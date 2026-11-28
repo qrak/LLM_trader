@@ -237,30 +237,30 @@ class BrainRouter:
             )
         elif embed_query:
             experiences = self.vector_memory.retrieve_similar_experiences(
-                embed_query, k=limit, where=where_filter
+                embed_query,
+                k=limit * self.vector_memory.RETRIEVAL_OVERFETCH_MULTIPLIER,
+                where=where_filter,
             )
         else:
             experiences = self.vector_memory.get_all_experiences(limit=limit, where=where_filter)
 
         current_atr_percentage = extract_current_atr_percentage(self.config)
-        scores = (
-            {
-                exp.id: self.vector_memory.condition_match_score(
+        scores: dict[str, float | None] = {}
+        match_counts: dict[str, tuple[int, int]] = {}
+        if embed_query:
+            for exp in experiences:
+                score, matched, comparable = self.vector_memory.condition_match_detail(
                     exp.metadata, embed_query, current_atr_percentage
                 )
-                for exp in experiences
-            }
-            if embed_query
-            else {}
-        )
+                scores[exp.id] = score
+                match_counts[exp.id] = (matched, comparable)
 
         def get_sort_key(item):
             meta = item.metadata
             if sort_by == "date":
                 return str(meta.get("timestamp", ""))
             if sort_by == "similarity":
-                score = scores.get(item.id)
-                return self._sort_number(score if score is not None else item.similarity)
+                return self._sort_number(scores.get(item.id))
             if sort_by == "pnl":
                 return self._sort_number(meta.get("pnl_pct"))
             if sort_by == "outcome":
@@ -277,9 +277,9 @@ class BrainRouter:
             {
                 "id": exp.id,
                 "document": exp.document,
-                "similarity": (
-                    scores[exp.id] if scores.get(exp.id) is not None else exp.similarity
-                ),
+                "similarity": scores.get(exp.id) if embed_query else exp.similarity,
+                "match_matched": match_counts.get(exp.id, (0, 0))[0],
+                "match_comparable": match_counts.get(exp.id, (0, 0))[1],
                 "recency": exp.recency,
                 "hybrid_score": exp.hybrid_score,
                 "metadata": exp.metadata,

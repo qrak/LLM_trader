@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 class TemplateManager:
-    PROMPT_VERSION = "trading-analysis-prompt-v2.4"
+    PROMPT_VERSION = "trading-analysis-prompt-v2.8"
     RESPONSE_CONTRACT_VERSION = "trading-analysis-response-v1"
     PROMPT_VARIANT = "decision-gated"
     NARRATIVE_TARGET_TOKENS = {  # noqa: RUF012
@@ -517,10 +517,11 @@ class TemplateManager:
                 "two swings."
             ),
             (
-                "- Volume comparisons: use the supplied closed-candle ratio and say '× the mean of the "
-                "previous N closed candles' with the actual window and timeframe from ### Volume. "
-                "Never write a bare '× average'. If you cannot cite that baseline, omit the multiple. "
-                "Do not recompute it from Raw OHLCV."
+                "- In the user-facing narrative, quote a volume multiple only for the last closed candle "
+                "using the supplied ratio, timeframe and averaging window from ### Volume. "
+                "If the baseline is missing or you discuss an older candle, omit the multiple. "
+                "For price and indicator comparisons in the narrative, prefer the supplied values and "
+                "preserve their unit, reference price and window. ATR multiples and indicator points are not percentages."
             ),
             (
                 "- Pattern lines: \"now\" means the state holds on the last closed candle, while "
@@ -785,7 +786,7 @@ RISK/REWARD GUIDELINES (R/R is an input to EV; enforce the floor only when activ
 - Brain-recommended R/R target: {min_rr:.1f}+ (aspirational — NOT enforced, NOT a gate; do NOT reject a valid setup just to match it)
 
 R/R: LONG/BUY reward = TP - entry, risk = entry - SL; SHORT/SELL reward = entry - TP, risk = SL - entry. Compute two positive distances from ONE explicit price triple, then divide reward by risk; multiply the ratio by risk to check it. Use null in JSON for HOLD/CLOSE. Python's RiskManager recomputes the executable R/R after price/SL/TP normalization; your ratio is not the source of truth. Do not reuse R/R numbers from the previous analysis or quote an unverified ratio in other narrative sections/reasoning.
-For HOLD without a position there is no active R/R. Only when the response format includes line 11 (RISK/REWARD), show at most one informative hypothetical example there using EXACTLY this format with ungrouped decimal numbers: RR_CHECK side=<LONG|SHORT> entry=<price> SL=<price> TP=<price> reward=<distance> risk=<distance> R/R=<ratio>. Use current levels, not prior prices. Otherwise omit the hypothetical ratio; write N/A only if the response format includes line 11. Python verifies RR_CHECK in that section; an incorrect actionable R/R blocks the entry.
+For HOLD without a position there is no active R/R. Only when the response format includes line 11 (RISK/REWARD), show at most one informative hypothetical example there using EXACTLY this format with ungrouped decimal numbers: RR_CHECK side=<LONG|SHORT> entry=<price> SL=<price> TP=<price> reward=<distance> risk=<distance> R/R=<ratio>. Use current levels, not prior prices. Otherwise omit the hypothetical ratio; write N/A only if the response format includes line 11. Python verifies RR_CHECK and recomputes entry R/R from the price levels. Invalid entry levels block the entry; a misquoted ratio is corrected.
 
 POSITION SIZING:
 - Max position: the ACTIVE RISK PROFILE cap ({profile_cap_text} — see ACTIVE RISK PROFILE section){cap_note}. If no profile is shown, fall back to {max_pos:.2f} ({max_pos*100:.0f}%). Never exceed the profile cap — the system clamps to it.
@@ -1127,7 +1128,7 @@ EV SCENARIOS (top-level "ev_scenarios", beside "analysis"):
 - One entry per side you evaluated, at most one LONG and one SHORT, including a side you reject and a side evaluated while flat.
 - Each entry carries ONLY the inputs: side, entry_price, stop_loss, take_profit, size_fraction (> 0 and <= 1 of capital), p_win (0-1).
 - Use the same entry/SL/TP values you quote for R/R on that side; omit a side entirely when you cannot supply all six inputs.
-- The only numeric win estimate for a scenario is its p_win. Explain the basis without repeating a probability in narrative or reasoning. Do not report EV, its threshold or the required probability; the bot computes them.
+- In the user-facing narrative, omit numeric EV, its threshold and win probabilities. Positive EV can still fall short of the required threshold. Say "does not clear the required EV threshold" for a setup that fails the threshold; Reserve "negative EV" for EV below zero and "non-positive EV" for EV at or below zero. analysis.reasoning may include calculations using the same scenario inputs.
 - A scenario is diagnostic context, not an order; the executed decision remains "analysis".
 
 HOLD semantics: HOLD(no position) = no position and no pending/future order; if the entry isn't valid at the current price, stay flat. HOLD(open position) = no execution change and must not repeat stale SL/TP values. UPDATE is for an open position only. Do not propose a stop change only to trigger the automatic breakeven move — the bot rechecks it on a fresh price.
@@ -1158,7 +1159,7 @@ Provide exactly ONE signal. No multi-step signals ("CLOSE then BUY", etc)."""
         analysis_steps = f"""
 ## Analysis Steps (use findings to determine trading signal):
 
-**Decision Gate:** Flat: BUY or SELL only if evidence, risk and EV pass; otherwise HOLD. Open: CLOSE on confirmed thesis invalidation; otherwise UPDATE only for a permitted SL/TP change, else HOLD.
+**Decision Gate:** Flat: BUY or SELL only if evidence and risk pass; otherwise HOLD. Open: CLOSE on confirmed thesis invalidation; otherwise UPDATE only for a permitted SL/TP change, else HOLD.
 
 1. MULTI-TIMEFRAME ASSESSMENT:
    {timeframe_desc} | Compare short vs multi-day vs long-term (365d macro, 200-week SMA)

@@ -66,14 +66,18 @@ class EVFrameworkFormatter:
                 "HOLD if it fails. Never use a fee or threshold from another position size."
             ),
             (
-                "- Use EV internally alongside the evidence and risk rules. Do not report numeric EV, "
-                "its threshold or a required win probability. Python computes diagnostics from ev_scenarios "
-                "after the response; a scenario is not an order."
+                "- In analysis.reasoning, write those numbers out in order: quantity, gross win, gross loss, "
+                "cost, EV and 1.5× cost, then the comparison. Judge pass/fail from that chain only; "
+                "if a step disagrees with another, recompute it before deciding."
             ),
             (
-                "- Put your estimate of reaching TP before SL only in p_win. Explain its basis qualitatively "
-                "in reasoning (confluences, regime and structure). Brain's historical win rate and sample size "
-                "are not p_win. An unsupported or inflated estimate does not justify entry."
+                "- Use EV alongside the evidence and risk rules. Python computes the official diagnostics "
+                "from ev_scenarios after the response; a scenario is not an order."
+            ),
+            (
+                "- Put the scenario win estimate in ev_scenarios.p_win: the chance of reaching TP before SL. "
+                "Explain its basis in reasoning (confluences, regime and structure). Brain's historical win rate "
+                "and sample size are not p_win. An unsupported or inflated estimate does not justify entry."
             ),
             "- Do not reject a setup that clears the evidence, risk and EV conditions purely out of fear of loss.",
             "",

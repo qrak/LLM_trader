@@ -15,7 +15,7 @@ from tests.conftest import make_config, null_logger
 SYMBOL = "BTC/USDT"
 
 DECISION_GATE = (
-    "**Decision Gate:** Flat: BUY or SELL only if evidence, risk and EV pass; otherwise HOLD. "
+    "**Decision Gate:** Flat: BUY or SELL only if evidence and risk pass; otherwise HOLD. "
     "Open: CLOSE on confirmed thesis invalidation; otherwise UPDATE only for a permitted SL/TP change, else HOLD."
 )
 CLOSED_CANDLE_DOCTRINE = (
@@ -253,7 +253,7 @@ def test_prompt_metadata_is_backend_only():
 
     manager = make_manager()
     assert manager.build_prompt_metadata() == {
-        "prompt_version": "trading-analysis-prompt-v2.4",
+        "prompt_version": "trading-analysis-prompt-v2.8",
         "response_contract_version": "trading-analysis-response-v1",
         "prompt_variant": "decision-gated",
         "model_verbosity": "high",
@@ -358,8 +358,9 @@ def test_system_prompt_renders_mandated_sections():
         "volume-price divergence compares the two halves of 20 bars and needs price "
         "beyond 2% with volume below -15%; divergences need at least 5 bars between the "
         "two swings."),
-        "with the actual window and timeframe from ### Volume",
-        "Never write a bare '× average'. If you cannot cite that baseline, omit the multiple.",
+        "In the user-facing narrative, quote a volume multiple only for the last closed candle",
+        "using the supplied ratio, timeframe and averaging window from ### Volume.",
+        "If the baseline is missing or you discuss an older candle, omit the multiple.",
         ("- Pattern lines: \"now\" means the state holds on the last closed candle, while "
         "\"N bars ago\" is when an event happened. State lines report how long they have "
         "already lasted (\"for N bars\") — a state running for dozens of bars is an "
@@ -931,9 +932,10 @@ def test_response_template_asks_for_one_json_object_in_json_output_mode():
     example = json.loads(match.group(1))
     assert set(example) == {"narrative", "ev_scenarios", "analysis"}
     assert set(example["ev_scenarios"][0]) == EV_SCENARIO_KEYS
-    assert "The only numeric win estimate for a scenario is its p_win" in template
-    assert "without repeating a probability in narrative or reasoning" in template
-    assert "Do not report EV, its threshold or the required probability" in template
+    assert "In the user-facing narrative, omit numeric EV, its threshold and win probabilities." in template
+    assert "Positive EV can still fall short of the required threshold." in template
+    assert "does not clear the required EV threshold" in template
+    assert "analysis.reasoning may include calculations using the same scenario inputs." in template
     assert set(example["analysis"]) == SNAPSHOT_KEYS
     assert example["analysis"]["signal"] == "HOLD"
 

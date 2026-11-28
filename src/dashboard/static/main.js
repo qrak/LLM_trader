@@ -3,7 +3,7 @@ import { initDecisionPanel, updateDecisionPanel } from './modules/decision_panel
 import { initRulesPanel, updateRulesPanel } from './modules/rules_panel.js?v=1.2';
 import { updateLogs } from './modules/log_viewer.js?v=5.0';
 import { updateVisuals } from './modules/visuals.js?v=4.9';
-import { initVectorPanel, updateVectorData } from './modules/vector_panel.js?v=5.6';
+import { initVectorPanel, updateVectorData } from './modules/vector_panel.js?v=5.7';
 import { initFullscreen } from './modules/fullscreen.js?v=5.0';
 import { initWebSocket, startCountdownLoop } from './modules/websocket.js?v=4.8';
 import { initPositionPanel, updatePositionData } from './modules/position_panel.js?v=4.19';

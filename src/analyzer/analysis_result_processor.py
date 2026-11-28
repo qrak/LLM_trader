@@ -134,11 +134,14 @@ class AnalysisResultProcessor:
             }.items():
                 if field in analysis:
                     analysis[field] = value
-        self._log_response_validation(parsed_response.get("response_validation"))
         if "narrative" not in parsed_response and "```json" in cleaned_response:
             parsed_response["narrative"] = cleaned_response.split("```json", 1)[0].strip()
         self._validate_llm_claims(parsed_response)
-        for issue in self._risk_reward_validator.validate(parsed_response):
+        rr_issues = self._risk_reward_validator.validate(parsed_response)
+        if rr_issues and str((parsed_response.get("analysis") or {}).get("signal", "")).upper() in ("BUY", "SELL"):
+            parsed_response["response_validation"] = self.unified_parser.validate_trading_response(parsed_response)
+        self._log_response_validation(parsed_response.get("response_validation"))
+        for issue in rr_issues:
             self.logger.warning("R/R validation: %s", issue)
         self._extract_ev_scenarios(parsed_response)
         self._log_analysis_result(parsed_response)

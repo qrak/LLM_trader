@@ -1766,6 +1766,11 @@ def test_parse_current_conditions_reads_every_field_from_the_query_document():
         "volume_state": "DISTRIBUTION",
         "supertrend": "BULLISH",
         "choppiness": 41.0,
+        "mfi": 45.4,
+        "cmf": -0.118,
+        "trend_strength": None,
+        "sentiment": None,
+        "order_book": None,
         "trend": "BEARISH",
     }
 
@@ -1791,9 +1796,102 @@ def test_condition_match_score_treats_a_different_atr_scale_as_a_mismatch():
     assert make_service().condition_match_score(meta, QUERY_DOCUMENT, 2.4) == 90.0
 
 
-def test_condition_match_score_bands_choppiness():
+def test_condition_match_score_treats_a_distant_choppiness_as_a_mismatch():
     meta = matching_meta(choppiness_at_entry=70.0)
     assert make_service().condition_match_score(meta, QUERY_DOCUMENT, 2.4) == 90.0
+
+
+def test_condition_match_score_treats_a_small_adx_gap_as_a_match():
+    service = make_service()
+    assert service.condition_match_score(matching_meta(adx_at_entry=26.5), QUERY_DOCUMENT, 2.4) == 100.0
+    assert service.condition_match_score(matching_meta(adx_at_entry=63.9), QUERY_DOCUMENT, 2.4) == 90.0
+
+
+def test_condition_match_score_treats_a_small_rsi_gap_as_a_match():
+    service = make_service()
+    assert service.condition_match_score(matching_meta(rsi_at_entry=40.0), QUERY_DOCUMENT, 2.4) == 100.0
+    assert service.condition_match_score(matching_meta(rsi_at_entry=75.0), QUERY_DOCUMENT, 2.4) == 90.0
+
+
+def test_condition_match_score_treats_a_small_choppiness_gap_as_a_match():
+    meta = matching_meta(choppiness_at_entry=48.0)
+    assert make_service().condition_match_score(meta, QUERY_DOCUMENT, 2.4) == 100.0
+
+
+EXTENDED_QUERY_DOCUMENT = (
+    "BEARISH + Medium ADX + MEDIUM Volatility Indicators: ADX=23.9 (Medium ADX) | RSI=36.2 (WEAK) | "
+    "Vol=MEDIUM | MACD=BEARISH | BB=MIDDLE | VolState=DISTRIBUTION | STrend=Bullish | "
+    "Chop=41 (Transitional) | TrendStr=49 Structure: Sentiment=FEAR | OB=SELL_PRESSURE | "
+    "MFI=42.1 | CMF=+0.128"
+)
+
+
+def extended_meta(**overrides) -> dict:
+    meta = matching_meta(
+        mfi_at_entry=50.0,
+        cmf_at_entry=0.15,
+        trend_strength=52.0,
+        market_sentiment="FEAR",
+        order_book_bias="SELL_PRESSURE",
+    )
+    meta.update(overrides)
+    return meta
+
+
+def test_condition_match_score_uses_mfi_within_ten_points():
+    service = make_service()
+    assert service.condition_match_score(extended_meta(), EXTENDED_QUERY_DOCUMENT) == 100.0
+    assert service.condition_match_score(extended_meta(mfi_at_entry=70.0), EXTENDED_QUERY_DOCUMENT) == 92.9
+
+
+def test_condition_match_score_uses_cmf_within_a_tenth():
+    service = make_service()
+    assert service.condition_match_score(extended_meta(), EXTENDED_QUERY_DOCUMENT) == 100.0
+    assert service.condition_match_score(extended_meta(cmf_at_entry=0.45), EXTENDED_QUERY_DOCUMENT) == 92.9
+
+
+def test_condition_match_score_uses_trend_strength_within_ten_points():
+    service = make_service()
+    assert service.condition_match_score(extended_meta(), EXTENDED_QUERY_DOCUMENT) == 100.0
+    assert service.condition_match_score(extended_meta(trend_strength=80.0), EXTENDED_QUERY_DOCUMENT) == 92.9
+
+
+def test_condition_match_score_compares_sentiment_and_order_book_by_label():
+    service = make_service()
+    assert service.condition_match_score(
+        extended_meta(market_sentiment="GREED"), EXTENDED_QUERY_DOCUMENT
+    ) == 92.9
+    assert service.condition_match_score(
+        extended_meta(order_book_bias="BUY_PRESSURE"), EXTENDED_QUERY_DOCUMENT
+    ) == 92.9
+    assert service.condition_match_score(
+        extended_meta(market_sentiment="GREED", order_book_bias="BUY_PRESSURE"), EXTENDED_QUERY_DOCUMENT
+    ) == 85.7
+
+
+NO_MFI_CMF_DOCUMENT = EXTENDED_QUERY_DOCUMENT.replace(" | MFI=42.1 | CMF=+0.128", "")
+ZERO_MFI_CMF_DOCUMENT = EXTENDED_QUERY_DOCUMENT.replace("MFI=42.1 | CMF=+0.128", "MFI=0.0 | CMF=+0.000")
+
+
+def test_condition_match_score_treats_a_measured_zero_mfi_as_a_value():
+    service = make_service()
+    zero_meta = extended_meta(mfi_at_entry=0.0, cmf_at_entry=0.0)
+
+    assert service.condition_match_detail(zero_meta, ZERO_MFI_CMF_DOCUMENT) == (100.0, 14, 14)
+    assert service.condition_match_detail(zero_meta, NO_MFI_CMF_DOCUMENT) == (100.0, 12, 12)
+    assert service.condition_match_detail(extended_meta(), ZERO_MFI_CMF_DOCUMENT) == (85.7, 12, 14)
+
+
+def test_parse_current_conditions_reads_signed_cmf_and_the_new_tokens():
+    parsed = VectorMemoryContextMixin._parse_current_conditions(
+        "BEARISH + Low ADX Indicators: ADX=18.0 | MFI=38.4 | TrendStr=0 "
+        "Structure: CMF=-0.042 | Sentiment=NEUTRAL | OB=BALANCED"
+    )
+    assert parsed["mfi"] == 38.4
+    assert parsed["cmf"] == -0.042
+    assert parsed["trend_strength"] == 0.0
+    assert parsed["sentiment"] == "NEUTRAL"
+    assert parsed["order_book"] == "BALANCED"
 
 
 def test_condition_match_score_is_none_below_four_comparable_conditions():
@@ -1845,7 +1943,7 @@ def test_stats_for_context_keeps_only_trades_above_the_condition_floor():
     )
 
     with patch.object(service, "retrieve_similar_experiences", return_value=[strong, weak]):
-        stats = service.get_stats_for_context(QUERY_DOCUMENT, k=2)
+        stats = service.get_stats_for_context(QUERY_DOCUMENT)
 
     assert stats == {"win_rate": 100.0, "avg_pnl": 2.0, "total_trades": 1}
 
@@ -1857,6 +1955,51 @@ def test_stats_for_context_is_empty_when_no_trade_clears_the_condition_floor():
     )
 
     with patch.object(service, "retrieve_similar_experiences", return_value=[weak]):
-        stats = service.get_stats_for_context(QUERY_DOCUMENT, k=1)
+        stats = service.get_stats_for_context(QUERY_DOCUMENT)
 
     assert stats == {"win_rate": 0, "avg_pnl": 0, "total_trades": 0}
+
+def test_context_ranks_condition_match_ahead_of_cosine_similarity():
+    service = make_service()
+    cosine_favourite = VectorSearchResult(
+        "a", "doc", 95.0, 0.0, 95.0,
+        {"outcome": "LOSS", "pnl_pct": -2.0, "direction": "LONG", "market_context": "cold cosine pick", **mismatched_meta()},
+    )
+    condition_favourite = VectorSearchResult(
+        "b", "doc", 10.0, 0.0, 10.0,
+        {"outcome": "WIN", "pnl_pct": 2.0, "direction": "SHORT", "market_context": "warm condition pick", **matching_meta()},
+    )
+
+    with patch.object(VectorMemoryService, "trade_count", new_callable=PropertyMock, return_value=8), patch.object(
+        service, "retrieve_similar_experiences", return_value=[cosine_favourite, condition_favourite]
+    ), patch.object(service, "get_anti_patterns_for_prompt", return_value=""):
+        prompt = service.get_context_for_prompt(QUERY_DOCUMENT, k=5)
+
+    assert prompt.index("warm condition pick") < prompt.index("cold cosine pick")
+    assert "[CONDITION MATCH 100%]" in prompt
+
+
+def test_context_keeps_hybrid_order_when_no_conditions_are_comparable():
+    service = make_service()
+    strong = VectorSearchResult("a", "doc", 90.0, 0.0, 90.0, {"outcome": "WIN", "pnl_pct": 1.0, "market_context": "first pick"})
+    weak = VectorSearchResult("b", "doc", 40.0, 0.0, 40.0, {"outcome": "LOSS", "pnl_pct": -1.0, "market_context": "second pick"})
+
+    with patch.object(VectorMemoryService, "trade_count", new_callable=PropertyMock, return_value=8), patch.object(
+        service, "retrieve_similar_experiences", return_value=[strong, weak]
+    ), patch.object(service, "get_anti_patterns_for_prompt", return_value=""):
+        prompt = service.get_context_for_prompt(QUERY_DOCUMENT, k=5)
+
+    assert prompt.index("first pick") < prompt.index("second pick")
+    assert "[SIMILARITY" in prompt
+
+
+def test_stats_cohort_reads_more_than_the_cosine_top_k():
+    service = make_service()
+    strong = VectorSearchResult(
+        "a", "doc", 90.0, 0.0, 90.0, {"outcome": "WIN", "pnl_pct": 2.0, **matching_meta()}
+    )
+
+    with patch.object(service, "retrieve_similar_experiences", return_value=[strong]) as retrieve:
+        service.get_stats_for_context(QUERY_DOCUMENT)
+
+    assert retrieve.call_args.args[1] == VectorMemoryService.STATS_COHORT_CANDIDATES

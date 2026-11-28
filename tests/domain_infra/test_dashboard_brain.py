@@ -180,6 +180,8 @@ def vector_memory_double(experiences, *, trade_count, min_trades=3) -> MagicMock
     memory.retrieve_similar_experiences.return_value = experiences
     memory.get_all_experiences.return_value = experiences
     memory.condition_match_score.return_value = None
+    memory.condition_match_detail.return_value = (None, 0, 0)
+    memory.RETRIEVAL_OVERFETCH_MULTIPLIER = 5
     return memory
 
 
@@ -952,7 +954,8 @@ async def test_get_vector_details_sorts_by_pnl_confidence_and_falls_back_on_unkn
     result = await router.get_vector_details(request, query="BULLISH", limit=3)
 
     assert [item["id"] for item in result["experiences"]] == ["high", "missing", "low"]
-    assert [item["similarity"] for item in result["experiences"]] == [30.0, 20.0, 10.0]
+    assert [item["similarity"] for item in result["experiences"]] == [None, None, None]
+    assert [item["match_comparable"] for item in result["experiences"]] == [0, 0, 0]
     assert [item.id for item in legacy_pnl] == ["low", "missing", "high"]
 
     confidences = confidence_experiences()
@@ -1045,6 +1048,7 @@ async def test_get_vector_details_ignores_an_unknown_scope(tmp_path):
     await router.get_vector_details(request, query="BULLISH", limit=5)
 
     vector_memory.retrieve_similar_experiences.assert_called_once()
+    assert vector_memory.retrieve_similar_experiences.call_args.kwargs["k"] == 25
 
 
 async def test_get_vector_details_without_vector_memory_returns_empty_payload(tmp_path):
@@ -1838,8 +1842,8 @@ async def test_get_vector_details_ranks_by_condition_match_when_available(tmp_pa
         VectorSearchResult("high", "doc", 80.0, 0.0, 80.0, {"outcome": "LOSS"}),
     ]
     memory = vector_memory_double(experiences, trade_count=2)
-    memory.condition_match_score.side_effect = (
-        lambda meta, *_: 20.0 if meta["outcome"] == "WIN" else 90.0
+    memory.condition_match_detail.side_effect = (
+        lambda meta, *_: (20.0, 2, 8) if meta["outcome"] == "WIN" else (90.0, 7, 8)
     )
     request = MagicMock()
     request.query_params = {"sort_by": "similarity", "order": "desc"}
@@ -1849,3 +1853,5 @@ async def test_get_vector_details_ranks_by_condition_match_when_available(tmp_pa
 
     assert [item["id"] for item in result["experiences"]] == ["high", "low"]
     assert [item["similarity"] for item in result["experiences"]] == [90.0, 20.0]
+    assert [item["match_matched"] for item in result["experiences"]] == [7, 2]
+    assert [item["match_comparable"] for item in result["experiences"]] == [8, 8]

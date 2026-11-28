@@ -85,6 +85,7 @@ from src.rag.market_components import (
     MarketDataProcessor,
     MarketOverviewBuilder,
 )
+from src.rag.news_archive import NewsArchive
 from src.rag.news_ingestion import ArticleBodyEnricher, RSSNewsProvider
 from src.rag.scoring_policy import ArticleScoringPolicy
 from src.trading import (
@@ -262,6 +263,7 @@ class ProvisioningMixin:
             news_client=apis["news"],
             session=infra["session"],
             article_processor=article_processor,
+            news_archive=NewsArchive(os.path.join(file_handler.data_dir, "news_archive"), self.logger),
         )
 
         marker_fetcher = MarketDataFetcher(

@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any
 
 from src.utils.indicator_classifier import (
     build_exit_execution_context,
-    classify_adx_label,
     classify_rsi_label,
     format_exit_execution_context,
 )
@@ -43,9 +42,21 @@ class VectorMemoryContextMixin:
         ("volume_state", r"VolState=(\w+)"),
         ("supertrend", r"STrend=(\w+)"),
         ("choppiness", r"Chop=([\d.]+)"),
+        ("mfi", r"MFI=([\d.]+)"),
+        ("cmf", r"CMF=([+-]?[\d.]+)"),
+        ("trend_strength", r"TrendStr=([\d.]+)"),
+        ("sentiment", r"Sentiment=(\w+)"),
+        ("order_book", r"OB=(\w+)"),
     )
     MIN_CONDITION_MATCH_PCT = 50.0
     MIN_COMPARABLE_CONDITIONS = 4
+    STATS_COHORT_CANDIDATES = 200
+    ADX_MATCH_TOLERANCE = 5.0
+    RSI_MATCH_TOLERANCE = 7.0
+    CHOP_MATCH_TOLERANCE = 10.0
+    MFI_MATCH_TOLERANCE = 10.0
+    CMF_MATCH_TOLERANCE = 0.10
+    TREND_STRENGTH_MATCH_TOLERANCE = 10.0
 
     @staticmethod
     def _sanitize_prompt_text(text: str) -> str:
@@ -306,6 +317,28 @@ class VectorMemoryContextMixin:
             self.logger.error("Failed to retrieve experiences: %s", e)
             return []
 
+    def _rank_by_condition_match(
+        self,
+        candidates: list[VectorSearchResult],
+        current_context: str,
+        current_atr_percentage: float | None,
+        k: int,
+    ) -> list[tuple[VectorSearchResult, float | None]]:
+
+        scored = [
+            (candidate, self.condition_match_score(candidate.metadata, current_context, current_atr_percentage))
+            for candidate in candidates
+        ]
+        return sorted(
+            scored,
+            key=lambda pair: (
+                pair[1] is not None,
+                pair[1] if pair[1] is not None else pair[0].hybrid_score,
+                pair[0].hybrid_score,
+            ),
+            reverse=True,
+        )[:k]
+
     def get_context_for_prompt(
         self,
         current_context: str,
@@ -316,28 +349,26 @@ class VectorMemoryContextMixin:
     ) -> str:
 
         display = display_context or current_context
-        experiences = self.retrieve_similar_experiences(
-            current_context, k, where={"outcome": {"$ne": "UPDATE"}}
+        candidates = self.retrieve_similar_experiences(
+            current_context,
+            k * self.RETRIEVAL_OVERFETCH_MULTIPLIER,
+            where={"outcome": {"$ne": "UPDATE"}},
         )
 
-        if not experiences:
+        if not candidates:
             return ""
 
-        max_similarity = max(exp.similarity for exp in experiences)
-        scores = [
-            self.condition_match_score(exp.metadata, current_context, current_atr_percentage)
-            for exp in experiences
-        ]
-        comparable = [score for score in scores if score is not None]
-        if comparable:
-            max_similarity = max(comparable)
+        ranked = self._rank_by_condition_match(candidates, current_context, current_atr_percentage, k)
+        experiences = [experience for experience, _ in ranked]
+        scores = [score for _, score in ranked]
+        max_match = scores[0] if scores[0] is not None else max(exp.similarity for exp in experiences)
         shown = len(experiences)
         brain_trades = self.trade_count
         context_header = (
             f"RELEVANT PAST EXPERIENCES (Context: {display}, active window: last {self._max_age_days} days):"
         )
         thin_sample = shown <= 2 and (
-            max_similarity < self.MIN_CONDITION_MATCH_PCT
+            max_match < self.MIN_CONDITION_MATCH_PCT
             or brain_trades < self.MIN_EVIDENCE_TRADES
         )
         if thin_sample:
@@ -628,27 +659,32 @@ class VectorMemoryContextMixin:
                 parsed[key] = None
                 continue
             raw = match.group(1)
-            parsed[key] = float(raw) if raw[0].isdigit() else raw.upper()
+            try:
+                parsed[key] = float(raw)
+            except ValueError:
+                parsed[key] = raw.upper()
         parsed["trend"] = (text.split(" + ")[0].strip().upper() or None) if text else None
         return parsed
 
-    @staticmethod
-    def _chop_band(value: float) -> str:
-
-        if value < 38:
-            return "TRENDING"
-        if value > 62:
-            return "CHOPPY"
-        return "TRANSITIONAL"
-
+    @classmethod
     def condition_match_score(
-        self,
+        cls,
         meta: dict[str, Any],
         query_document: str,
         current_atr_percentage: float | None = None,
     ) -> float | None:
 
-        current = self._parse_current_conditions(query_document)
+        return cls.condition_match_detail(meta, query_document, current_atr_percentage)[0]
+
+    @classmethod
+    def condition_match_detail(
+        cls,
+        meta: dict[str, Any],
+        query_document: str,
+        current_atr_percentage: float | None = None,
+    ) -> tuple[float | None, int, int]:
+
+        current = cls._parse_current_conditions(query_document)
         checks: list[bool] = []
 
         trend = meta.get("trend_direction_at_entry")
@@ -657,11 +693,11 @@ class VectorMemoryContextMixin:
 
         adx = meta.get("adx_at_entry")
         if adx is not None and current["adx"] is not None:
-            checks.append(classify_adx_label(adx) == classify_adx_label(current["adx"]))
+            checks.append(abs(float(adx) - current["adx"]) <= cls.ADX_MATCH_TOLERANCE)
 
         rsi = meta.get("rsi_at_entry")
         if rsi is not None and current["rsi"] is not None:
-            checks.append(classify_rsi_label(rsi) == classify_rsi_label(current["rsi"]))
+            checks.append(abs(float(rsi) - current["rsi"]) <= cls.RSI_MATCH_TOLERANCE)
 
         for current_key, meta_key in (
             ("volatility", "volatility_level"),
@@ -676,25 +712,47 @@ class VectorMemoryContextMixin:
 
         chop = meta.get("choppiness_at_entry")
         if chop is not None and current["choppiness"] is not None:
-            checks.append(self._chop_band(chop) == self._chop_band(current["choppiness"]))
+            checks.append(abs(float(chop) - current["choppiness"]) <= cls.CHOP_MATCH_TOLERANCE)
+
+        mfi = meta.get("mfi_at_entry")
+        if mfi is not None and current["mfi"] is not None:
+            checks.append(abs(float(mfi) - current["mfi"]) <= cls.MFI_MATCH_TOLERANCE)
+
+        cmf = meta.get("cmf_at_entry")
+        if cmf is not None and current["cmf"] is not None:
+            checks.append(abs(float(cmf) - current["cmf"]) <= cls.CMF_MATCH_TOLERANCE)
+
+        trend_strength = meta.get("trend_strength")
+        if trend_strength and current["trend_strength"]:
+            checks.append(
+                abs(float(trend_strength) - current["trend_strength"]) <= cls.TREND_STRENGTH_MATCH_TOLERANCE
+            )
+
+        for current_key, meta_key in (("sentiment", "market_sentiment"), ("order_book", "order_book_bias")):
+            stored = meta.get(meta_key)
+            if stored and current[current_key]:
+                checks.append(str(stored).upper() == current[current_key])
 
         atr_pct = meta.get("atr_percentage_at_entry")
         if atr_pct and current_atr_percentage:
             checks.append(0.5 <= atr_pct / current_atr_percentage <= 1.5)
 
-        if len(checks) < self.MIN_COMPARABLE_CONDITIONS:
-            return None
-        return round(100.0 * sum(checks) / len(checks), 1)
+        matched = sum(checks)
+        comparable = len(checks)
+        if comparable < cls.MIN_COMPARABLE_CONDITIONS:
+            return None, matched, comparable
+        return round(100.0 * matched / comparable, 1), matched, comparable
 
     def get_stats_for_context(
         self,
         current_context: str,
-        k: int = 20,
         current_atr_percentage: float | None = None,
     ) -> dict[str, Any]:
 
         experiences = self.retrieve_similar_experiences(
-            current_context, k, where={"outcome": {"$ne": "UPDATE"}}
+            current_context,
+            self.STATS_COHORT_CANDIDATES,
+            where={"outcome": {"$ne": "UPDATE"}},
         )
 
         matched = []

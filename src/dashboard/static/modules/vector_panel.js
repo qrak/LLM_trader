@@ -342,9 +342,11 @@ function renderExperienceTable(experiences) {
         const pnl = pnlValue === null ? '--' : `${pnlValue >= 0 ? '+' : ''}${pnlValue.toFixed(2)}%`;
         const pnlClass = pnlValue === null ? '' : (pnlValue >= 0 ? 'positive' : 'negative');
         const similarityValue = toNumber(experience.similarity);
-        const similarity = similarityValue !== null && similarityValue > 0
-            ? `${similarityValue.toFixed(1)}%`
-            : '--';
+        const matchComparable = toNumber(experience.match_comparable);
+        const matchMatched = toNumber(experience.match_matched);
+        const similarity = similarityValue === null
+            ? '--'
+            : `${similarityValue.toFixed(1)}%${matchComparable ? ` (${matchMatched}/${matchComparable})` : ''}`;
         const direction = meta.direction
             ? `<span class="market-direction">${escapeHtml(meta.direction)}</span>`
             : '';

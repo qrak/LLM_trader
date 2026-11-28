@@ -412,8 +412,6 @@ SNAPSHOT = MarketSnapshot(
     rsi_level="STRONG",
     exit_execution_context=EXIT_HARD_SOFT,
     atr_percentage=2.0,
-    mfi=0.0,
-    cmf=0.0,
 )
 SIGNAL_TECHNICAL_DATA = {"adx": 30, "rsi": 61, "plus_di": 30, "minus_di": 10, "atr_percent": 2.0}
 SIGNAL_CONTEXT = (
@@ -422,8 +420,8 @@ SIGNAL_CONTEXT = (
 )
 SIGNAL_QUERY = (
     f"{SIGNAL_CONTEXT} Indicators: ADX=30.0 (High ADX) | RSI=61.0 (STRONG) | Vol=MEDIUM | "
-    "MACD=NEUTRAL | BB=MIDDLE | RSI=STRONG Structure: "
-    "Exit Execution: SL hard/15m | TP soft/4h | MFI=0.0 | CMF=+0.000"
+    "MACD=NEUTRAL | BB=MIDDLE | VolState=NORMAL | RSI=STRONG | STrend=NEUTRAL "
+    "Structure: Sentiment=NEUTRAL | OB=BALANCED | Exit Execution: SL hard/15m | TP soft/4h"
 )
 
 
@@ -450,6 +448,14 @@ def test_blank_indicators_and_a_default_snapshot_yield_the_neutral_baseline():
         build_context_string_from_classified_values(MarketSnapshot())
         == "NEUTRAL + Low ADX + MEDIUM Volatility"
     )
+
+
+def test_query_document_keeps_a_measured_zero_mfi_and_cmf_but_drops_a_missing_one():
+    measured_zero = build_query_document_from_classified_values(MarketSnapshot(mfi=0.0, cmf=0.0))
+    assert "MFI=0.0" in measured_zero
+    assert "CMF=+0.000" in measured_zero
+    assert "MFI=" not in build_query_document_from_classified_values(MarketSnapshot())
+    assert build_query_document_from_technical_data({"mfi": None, "cmf": None}).count("CMF=") == 0
 
 
 def test_exit_execution_context_normalizes_case_whitespace_and_unknown_types():

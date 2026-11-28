@@ -145,7 +145,7 @@ class TechnicalFormatter:
 
         td_seq_str = self._format_td_setup(td)
 
-        sma_str = self._format_sma_structure(td, timeframe)
+        sma_str = self._format_sma_structure(td, timeframe, current_price)
 
         ichimoku_str = self._format_ichimoku_signal(td, current_price)
 
@@ -230,7 +230,7 @@ class TechnicalFormatter:
         atr = raw_atr if isinstance(raw_atr, float) and math.isfinite(raw_atr) and raw_atr > 0 else None
         lines = ["### Levels:"]
         if current_price is not None:
-            lines.append("Distances from live price (level minus price; quote units and ATR when available).")
+            lines.append("Distances from live price: level minus live price, in quote units, % of live price, and ATR when available.")
         if current_price is not None and atr is not None:
             lines.append(
                 f"- 1× ATR stop floor from live price: LONG SL at or below "
@@ -261,6 +261,14 @@ class TechnicalFormatter:
                 for label, key in levels
             )
             lines.append(f"- {source}: {rendered}")
+        lower = get_indicator_value(td, "donchian_lower")
+        upper = get_indicator_value(td, "donchian_upper")
+        if (
+            current_price is not None and isinstance(lower, float) and isinstance(upper, float)
+            and 0 < lower < upper < math.inf
+        ):
+            position = (current_price - lower) / (upper - lower) * 100
+            lines.append(f"- Live price position in Donchian ({TechnicalCalculator.LEVEL_WINDOW} bars): {position:.1f}% (lower=0%, upper=100%; not clamped)")
         return "\n".join(lines)
 
     def _format_level(self, level: float | str, current_price: float | None, atr: float | None) -> str:
@@ -276,7 +284,7 @@ class TechnicalFormatter:
         atr_distance = ""
         if atr is not None:
             atr_distance = f"; {delta / atr:+.2f} ATR" if delta else "; 0.00 ATR"
-        return f"{price} ({signed}{atr_distance})"
+        return f"{price} ({signed}; {delta / current_price * 100:+.2f}%{atr_distance})"
 
     def format_advanced_indicators_section(self, td: dict, history: dict) -> str:
 
@@ -386,29 +394,22 @@ class TechnicalFormatter:
             return f" | TD Setup:{count}↓⚠️" if count >= 8 else f" | TD Setup:{count}↓" if count >= 1 else ""
         return ""
 
-    def _format_sma_structure(self, td: dict, timeframe: str) -> str:
+    def _format_sma_structure(self, td: dict, timeframe: str, closed_price: float) -> str:
 
-        sma_20 = td.get("sma_20")
-        sma_50 = td.get("sma_50")
-        sma_200 = td.get("sma_200")
-
-        sma_20_val = get_last_valid_value(sma_20)
-        sma_50_val = get_last_valid_value(sma_50)
-        sma_200_val = get_last_valid_value(sma_200)
-
+        sma_50_val = get_last_valid_value(td.get("sma_50"))
+        sma_200_val = get_last_valid_value(td.get("sma_200"))
         sma_parts = []
-        if sma_20_val is not None:
-            sma_parts.append(f"20:{self.format_utils.fmt(sma_20_val, 8)}")
-        if sma_50_val is not None:
-            sma_parts.append(f"50:{self.format_utils.fmt(sma_50_val, 8)}")
-        if sma_200_val is not None:
-            sma_parts.append(f"200:{self.format_utils.fmt(sma_200_val, 8)}")
+        for period, value in ((20, get_last_valid_value(td.get("sma_20"))), (50, sma_50_val), (200, sma_200_val)):
+            if value is None or not 0 < value < math.inf:
+                continue
+            gap = f" (close vs SMA: {(closed_price - value) / value * 100:+.2f}%)" if 0 < closed_price < math.inf else ""
+            sma_parts.append(f"{period}:{self.format_utils.fmt(value, 8)}{gap}")
 
         if not sma_parts:
             return ""
 
         cross_signal = ""
-        if sma_50_val is not None and sma_200_val is not None:
+        if sma_50_val is not None and sma_200_val is not None and 0 < sma_50_val < math.inf and 0 < sma_200_val < math.inf:
             pct_diff = ((sma_50_val - sma_200_val) / sma_200_val) * 100
             if sma_50_val > sma_200_val:
                 cross_signal = f" | 50>200 (+{pct_diff:.1f}%)"
