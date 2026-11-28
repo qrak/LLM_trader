@@ -129,12 +129,27 @@ Closed trade ─▶ BrainExperienceRecorder ─▶ ChromaDB (vector memory)
                      ├── trade_count % interval == 0 → ReflectionEngine
                      │      (best-practice → anti-pattern → AI-mistake rules)
                      └── next cycle: BrainContextProvider queries ChromaDB for
-                            similar past trades (top-5, the nearest 20 re-filtered by
-                            condition match for the win rate),
+                            similar past trades (the nearest 25 candidates re-ranked by
+                            condition match, top-5; the win rate counts every comparable
+                            trade above the 50% condition floor),
                             rules ranked by similarity + evidence + timeframe freshness,
                             confidence stats by level, blocked-trade feedback → injected
                             into the LLM prompt
 ```
+
+Condition match is a fraction of the comparable entry conditions — up to fifteen: trend, ADX, RSI,
+choppiness, MFI, trend strength, volatility, MACD, Bollinger position, volume state, supertrend,
+ATR%, sentiment, order book and the ATR% band. Numbers match within a tolerance of their own units
+(ADX ±5 points, RSI ±7, choppiness ±10, MFI ±10, trend strength ±10, CMF ±0.10, ATR% within
+0.5–1.5× the current value) and the categorical ones (trend, volatility, MACD, Bollinger position,
+volume state, supertrend, sentiment, order book) require the same label. Tolerances rather than
+labels, because the ADX label above 25 is open-ended and would count 26 and 64 as identical. The
+query document emits `VolState=`, `STrend=`, `Sentiment=` and `OB=` unconditionally, so a neutral
+market does not drop those conditions; `MFI=` and `CMF=` appear whenever a value was measured — a
+measured `0.0` counts, absence stays `None` (`optional_scalar` keeps the difference) and the
+condition is skipped. `TrendStr=` still appears only above zero, since its missing default is `0.0`
+and this field treats zero as unmeasured. Equal percentages across trades are expected — the
+fraction is discrete.
 
 Semantic-rule policy:
 
@@ -234,7 +249,7 @@ LLM_trader/
 │   ├── platforms/               # AI provider clients + exchange APIs
 │   ├── parsing/                 # UnifiedParser
 │   ├── logger/                  # Structured logging
-│   ├── mcp_tools/               # MCP history server (read-only trade-history queries)
+│   ├── mcp_tools/               # MCP read-only server (trade history + brain recall)
 │   ├── notifiers/               # Discord, console, file handler
 │   └── utils/                   # Profiler, token counter, decorators, time_utils (classes only)
 ├── tests/                       # test_*.py in domain_{trading,brain,rag_indicators,infra}

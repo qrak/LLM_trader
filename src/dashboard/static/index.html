@@ -302,7 +302,9 @@
                         <span id="memory-meta" class="tab-meta">Loading memory…</span>
                     </div>
                     <p class="panel-caption">Closed trades the bot remembers; the first view is ranked by how many
-                        entry conditions match the market the last decision saw.</p>
+                        entry conditions match the market the last decision saw. The bracket is matched over
+                        comparable conditions — numbers within a tolerance of their own units, labels exactly —
+                        so two trades can share the same percentage; expand a row to see every condition compared.</p>
                     <div id="vector-content">
                         <div class="empty-state">
                             <div class="spinner"></div>
@@ -557,7 +559,7 @@
         </span>
     </div>
 
-    <script type="module" src="main.js?v=9.21"></script>
+    <script type="module" src="main.js?v=9.22"></script>
 </body>
 
 </html>

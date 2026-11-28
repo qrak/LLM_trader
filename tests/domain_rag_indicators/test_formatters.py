@@ -107,7 +107,7 @@ def test_ev_prompt_does_not_present_a_standard_position_as_the_scenario_threshol
     assert "$1.83" not in section
     assert "standard 8%" not in section
     assert "verify that the stated EV" not in section
-    assert "Do not report numeric EV" in section
+    assert "Do not report numeric EV" not in section
 
 
 @pytest.mark.parametrize(
@@ -137,14 +137,16 @@ def test_ev_section_fee_and_threshold_rules_are_position_based(ev_formatter):
     assert "HOLD if it fails" in section
     assert "the same entry, SL and TP for R/R and EV" in section
     assert "Gross win = quantity × |TP − entry|; gross loss = quantity × |entry − SL|" in section
+    assert "write those numbers out in order: quantity, gross win, gross loss, cost, EV and 1.5× cost" in section
+    assert "Judge pass/fail from that chain only" in section
     assert "$7.50" not in section
 
 
 def test_ev_section_asks_for_p_win_without_promising_a_score_nobody_computes(ev_formatter):
     section = ev_formatter.build_ev_framework_section(ev_formatter.ev_inputs(10000.0))
 
-    assert "reaching TP before SL only in p_win" in section
-    assert "Explain its basis qualitatively" in section
+    assert "Put the scenario win estimate in ev_scenarios.p_win: the chance of reaching TP before SL." in section
+    assert "Explain its basis in reasoning" in section
     assert "historical win rate and sample size are not p_win" in section
     assert "scored against the realized outcome" not in section
 
@@ -456,6 +458,9 @@ def test_technical_prompt_uses_history_only_for_temporal_context(technical_forma
         "donchian_lower": 96.0,
         "pivot_r2": 117.5,
         "fib_pivot_s2": 97.5,
+        "sma_20": 80.0,
+        "sma_50": 125.0,
+        "sma_200": 0.0,
         "atr": 5.0,
     }
     context.technical_history = {
@@ -467,22 +472,31 @@ def test_technical_prompt_uses_history_only_for_temporal_context(technical_forma
     assert "RSI:60.00 (↑ +7.6)" in result
     assert "ADX:25.00 (→ +3.8)" in result
     assert "Ichi:☁️↑" in result
+    assert "20:80.00 (close vs SMA: +50.00%)" in result
+    assert "50:125.00 (close vs SMA: -4.00%)" in result
+    assert "200:" not in result
     assert "[40." not in result
     assert "Distances from live price" in result
     assert "1× ATR stop floor from live price: LONG SL at or below 100.00, SHORT SL at or above 110.00 (ATR 5.00000000)" in result
-    assert "Support:100.00 (-5.00000000; -1.00 ATR)" in result
-    assert "Resistance:105.00 (0.00; 0.00 ATR)" in result
-    assert "Retested S/R (120 bars): Support:95.00 (-10.00; -2.00 ATR), Resistance:112.00 (+7.00000000; +1.40 ATR)" in result
-    assert "Donchian (20 bars): U:104.00 (-1.00000000; -0.20 ATR), L:96.00 (-9.00000000; -1.80 ATR)" in result
-    assert "R2:117.50 (+12.50; +2.50 ATR)" in result
-    assert "S2:97.50 (-7.50000000; -1.50 ATR)" in result
+    assert "Support:100.00 (-5.00000000; -4.76%; -1.00 ATR)" in result
+    assert "Resistance:105.00 (0.00; +0.00%; 0.00 ATR)" in result
+    assert "Retested S/R (120 bars): Support:95.00 (-10.00; -9.52%; -2.00 ATR), Resistance:112.00 (+7.00000000; +6.67%; +1.40 ATR)" in result
+    assert "Donchian (20 bars): U:104.00 (-1.00000000; -0.95%; -0.20 ATR), L:96.00 (-9.00000000; -8.57%; -1.80 ATR)" in result
+    assert "Live price position in Donchian (20 bars): 112.5%" in result
+    assert "R2:117.50 (+12.50; +11.90%; +2.50 ATR)" in result
+    assert "S2:97.50 (-7.50000000; -7.14%; -1.50 ATR)" in result
     assert "R1:N/A" in result
 
     context.technical_data["atr"] = float("inf")
     levels = technical_formatter.format_key_levels_section(context.technical_data, context.current_price)
-    assert "Support:100.00 (-5.00000000)" in levels
+    assert "Support:100.00 (-5.00000000; -4.76%)" in levels
     assert " ATR)" not in levels
     assert "1× ATR stop floor" not in levels
+    invalid_range = {**context.technical_data, "donchian_lower": 104.0}
+    assert "Live price position in Donchian" not in technical_formatter.format_key_levels_section(invalid_range, 105.0)
+    historical = {"retested_support": 59299.93, "retested_resistance": 60430.81, "atr": 1122.30}
+    levels = technical_formatter.format_key_levels_section(historical, 59784.97)
+    assert "Support:59299.93 (-485.04; -0.81%; -0.43 ATR)" in levels
 
     levels = technical_formatter.format_key_levels_section(context.technical_data, None)
     assert "Support:100.00" in levels

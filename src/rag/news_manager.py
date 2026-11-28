@@ -6,6 +6,7 @@ from src.logger.logger import Logger
 
 from .article_processor import ArticleProcessor
 from .file_handler import RagFileHandler
+from .news_archive import NewsArchive
 from .news_ingestion.schema_mapper import has_news_boilerplate, strip_news_boilerplate
 
 
@@ -17,12 +18,14 @@ class NewsManager:
         article_processor: ArticleProcessor,
         news_client=None,
         session=None,
+        news_archive: NewsArchive | None = None,
     ):
         self.logger = logger
         self.file_handler = file_handler
         self.news_client = news_client
         self.session = session
         self.article_processor = article_processor
+        self.news_archive = news_archive
 
         self.news_database: list[dict[str, Any]] = []
 
@@ -119,6 +122,8 @@ class NewsManager:
         combined.sort(key=self.article_processor.get_article_timestamp, reverse=True)
         self.news_database = self.file_handler.filter_articles_by_age(combined, max_age_seconds=86400)
         self.file_handler.save_news_articles(self.news_database)
+        if self.news_archive is not None:
+            self.news_archive.append(self.news_database)
 
         self.logger.debug("Updated news database with %s recent articles", len(self.news_database))
         return True

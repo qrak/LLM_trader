@@ -35,6 +35,17 @@ def resolve_scalar(value: Any, default: float = 0.0) -> float:
         return default
 
 
+def optional_scalar(value: Any) -> float | None:
+
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 def _classify_st_dir(raw: float) -> str:
 
     if raw > 0:
@@ -357,8 +368,8 @@ def build_query_document_from_technical_data(
             choppiness=resolve_scalar(technical_data.get("choppiness")),
             trend_strength=resolve_scalar(technical_data.get("trend_strength")),
             atr_percentage=resolve_scalar(technical_data.get("atr_percent")),
-            mfi=resolve_scalar(technical_data.get("mfi")),
-            cmf=resolve_scalar(technical_data.get("cmf")),
+            mfi=optional_scalar(technical_data.get("mfi")),
+            cmf=optional_scalar(technical_data.get("cmf")),
             vwap=resolve_scalar(technical_data.get("vwap")),
             supertrend_direction=_classify_st_dir(resolve_scalar(technical_data.get("supertrend_direction"))),
         )
@@ -380,20 +391,16 @@ def build_query_document_from_classified_values(snapshot: "MarketSnapshot") -> s
     if snapshot.choppiness is not None and snapshot.choppiness > 0:
         chop_label = "Trending" if snapshot.choppiness < 38 else "Choppy" if snapshot.choppiness > 62 else "Transitional"
         indicator_parts.append(f"Chop={snapshot.choppiness:.0f} ({chop_label})")
-    if snapshot.volume_state and snapshot.volume_state != "NORMAL":
-        indicator_parts.append(f"VolState={snapshot.volume_state}")
+    indicator_parts.append(f"VolState={snapshot.volume_state or 'NORMAL'}")
     if snapshot.trend_strength > 0:
         indicator_parts.append(f"TrendStr={snapshot.trend_strength:.0f}")
     if snapshot.rsi_level != "NEUTRAL":
         indicator_parts.append(f"RSI={snapshot.rsi_level}")
-    if snapshot.supertrend_direction not in ("NEUTRAL", ""):
-        indicator_parts.append(f"STrend={snapshot.supertrend_direction}")
+    indicator_parts.append(f"STrend={snapshot.supertrend_direction or 'NEUTRAL'}")
 
     structure_parts: list[str] = []
-    if snapshot.market_sentiment not in ("NEUTRAL", ""):
-        structure_parts.append(f"Sentiment={snapshot.market_sentiment}")
-    if snapshot.order_book_bias not in ("BALANCED", ""):
-        structure_parts.append(f"OB={snapshot.order_book_bias}")
+    structure_parts.append(f"Sentiment={snapshot.market_sentiment or 'NEUTRAL'}")
+    structure_parts.append(f"OB={snapshot.order_book_bias or 'BALANCED'}")
     exit_execution_text = format_exit_execution_context(snapshot.exit_execution_context)
     if exit_execution_text:
         structure_parts.append(exit_execution_text)

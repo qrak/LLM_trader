@@ -438,7 +438,7 @@ def test_get_vector_context_sends_query_display_context_and_appends_stats():
     }
     stats_query = brain.vector_memory.get_stats_for_context.call_args
     assert stats_query.args == (query,)
-    assert stats_query.kwargs == {"k": 20, "current_atr_percentage": 2.5}
+    assert stats_query.kwargs == {"current_atr_percentage": 2.5}
 
 
 def test_get_vector_context_omits_stats_block_and_empty_atr():

@@ -72,7 +72,7 @@ async def test_bad_hold_ratio_is_corrected_and_reaches_only_next_prompt(tmp_path
 
 
 @pytest.mark.parametrize("quoted", [0.62, float("nan")])
-def test_wrong_trade_ratio_is_blocked_before_strategy_receives_signal(quoted):
+def test_wrong_trade_ratio_is_corrected_without_changing_the_trade(quoted):
     response = {"analysis": {"signal": "SELL", "entry_price": 84380.0,
                              "stop_loss": 84750.0, "take_profit": 83726.0,
                              "risk_reward_ratio": quoted, "position_size": 0.08,
@@ -80,15 +80,16 @@ def test_wrong_trade_ratio_is_blocked_before_strategy_receives_signal(quoted):
                 "narrative": "11) RISK/REWARD: 0.62 R/R\n12) DECISION: SELL\n13) EXECUTION NOTE: place order"}
     issues = RiskRewardValidator().validate(response)
     assert issues
-    assert response["analysis"]["signal"] == "HOLD"
-    assert response["analysis"]["quantity"] == 0.0
-    assert response["analysis"]["stop_loss"] is None
-    assert "12) DECISION: HOLD" in response["narrative"]
-    assert "13) EXECUTION NOTE: no order" in response["narrative"]
+    assert response["analysis"]["signal"] == "SELL"
+    assert response["analysis"]["quantity"] == 0.01
+    assert response["analysis"]["stop_loss"] == 84750.0
+    assert response["analysis"]["risk_reward_ratio"] == pytest.approx(654 / 370)
+    assert "12) DECISION: SELL" in response["narrative"]
+    assert "13) EXECUTION NOTE: place order" in response["narrative"]
     assert "0.62 R/R" not in response["narrative"]
     rendered = AnalysisResultProcessor._render_response_text(response, json.dumps(response))
     parser = UnifiedParser(logger=MagicMock(), format_utils=FormatUtils())
-    assert parser.parse_ai_response(rendered)["analysis"]["signal"] == "HOLD"
+    assert parser.parse_ai_response(rendered)["analysis"]["signal"] == "SELL"
 
 
 @pytest.mark.parametrize("text", [
@@ -178,18 +179,18 @@ async def test_rr_feedback_survives_both_response_contracts(tmp_path, reply_shap
 
     result = await processor.process_analysis("system", "user")
 
-    assert result["analysis"]["signal"] == "HOLD"
+    assert result["analysis"]["signal"] == signal
     assert result["raw_response"].startswith("Python R/R validation of previous cycle:")
     assert "10) POSITION & RISK: flat" in result["raw_response"]
     assert "R/R=1.77" in result["raw_response"]
     assert "R/R=0.62" not in result["raw_response"]
-    assert "12) DECISION: SELL" not in result["raw_response"]
+    assert f"12) DECISION: {signal}" in result["raw_response"]
     saved_analysis = parser.parse_ai_response(result["raw_response"])["analysis"]
     assert saved_analysis == result["analysis"]
     if signal == "SELL":
-        assert saved_analysis["quantity"] == 0.0
-        assert saved_analysis["risk_reward_ratio"] is None
-        assert "13) EXECUTION NOTE: no order" in result["raw_response"]
+        assert saved_analysis["quantity"] == 0.01
+        assert saved_analysis["risk_reward_ratio"] == pytest.approx(654 / 370)
+        assert "13) EXECUTION NOTE: model recommendation" in result["raw_response"]
     manager.send_prompt.assert_awaited_once()
 
     persistence = PersistenceManager(logger, data_dir=str(tmp_path / "trading"))
@@ -200,13 +201,13 @@ async def test_rr_feedback_survives_both_response_contracts(tmp_path, reply_shap
     next_prompt = template.build_system_prompt("BTC/USDC", previous_response=loaded["response"])
     assert next_prompt.count("### PYTHON R/R FEEDBACK (previous cycle)") == 1
     assert "R/R=0.62" not in next_prompt
-    assert "12) DECISION: SELL" not in next_prompt
+    assert f"12) DECISION: {signal}" in next_prompt
 
 
 @pytest.mark.asyncio
-async def test_fenced_entry_without_narrative_persists_the_blocked_signal():
-    reply = '```json\n{"analysis":{"signal":"SELL","entry_price":84380,"stop_loss":84750,' \
-            '"take_profit":83726,"risk_reward_ratio":0.62,"quantity":0.01}}\n```'
+async def test_fenced_entry_with_missing_ratio_is_corrected_without_retry():
+    reply = '```json\n{"analysis":{"signal":"SELL","confidence":68,"entry_price":84380,"stop_loss":84750,' \
+            '"take_profit":83726,"position_size":0.08,"quantity":0.01}}\n```'
     manager = MagicMock()
     manager.send_prompt = AsyncMock(return_value=reply)
     logger = MagicMock()
@@ -218,4 +219,8 @@ async def test_fenced_entry_without_narrative_persists_the_blocked_signal():
     result = await processor.process_analysis("system", "user")
 
     assert result["raw_response"].startswith("Python R/R validation of previous cycle:")
-    assert parser.parse_ai_response(result["raw_response"])["analysis"]["signal"] == "HOLD"
+    analysis = parser.parse_ai_response(result["raw_response"])["analysis"]
+    assert analysis["signal"] == "SELL"
+    assert analysis["risk_reward_ratio"] == pytest.approx(654 / 370)
+    assert result["response_validation"]["status"] == "valid"
+    manager.send_prompt.assert_awaited_once()

@@ -99,6 +99,23 @@ def build_server(db_path: str | Path):
     def stats(symbol: str | None = None, days: int = 30) -> str:
         return json.dumps(reader.decision_stats(symbol=symbol, days=days), ensure_ascii=False)
 
+    @server.tool(
+        description=(
+            "Stored closed trades ranked by condition match against a market context document, "
+            "e.g. 'BEARISH + High ADX + RSI=30 Vol=MEDIUM MACD=BEARISH BB=LOWER VolState=NORMAL "
+            "STrend=Bearish Chop=50'."
+        )
+    )
+    def similar_context(context: str, limit: int = 5) -> str:
+        try:
+            from src.trading.brain_store_reader import BrainStoreReader
+        except ImportError as error:
+            return json.dumps({"error": f"brain reader unavailable: {error}"})
+        memory = BrainStoreReader.latest(Path(db_path).parent)
+        if memory is None:
+            return json.dumps({"error": "no brain store beside the trade history database"})
+        return json.dumps(memory.similar_context(context, limit), ensure_ascii=False)
+
     return server
 
 

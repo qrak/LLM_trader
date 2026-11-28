@@ -59,18 +59,24 @@ class RiskRewardValidator:
         return issues
 
     def _validate_entry(self, analysis: dict[str, Any], signal: str, issues: list[str]) -> bool:
-        values = [analysis.get(key) for key in ("entry_price", "stop_loss", "take_profit", "risk_reward_ratio")]
+        values = [analysis.get(key) for key in ("entry_price", "stop_loss", "take_profit")]
         if any(type(value) not in (float, int) for value in values):
-            issues.append("entry blocked: entry/SL/TP/R/R must all be numeric")
+            issues.append("entry blocked: entry/SL/TP must all be numeric")
             return True
-        entry, stop, target, quoted = cast(tuple[float, float, float, float], tuple(values))
-        actual = risk_reward_ratio_numba(entry, stop, target, self.ENTRY_SIDES[signal])
-        if not math.isfinite(actual) or not math.isfinite(quoted) or quoted < 0:
-            issues.append("entry blocked: invalid prices or non-finite R/R")
+        entry, stop, target = cast(tuple[float, float, float], tuple(values))
+        try:
+            actual = risk_reward_ratio_numba(float(entry), float(stop), float(target), self.ENTRY_SIDES[signal])
+        except OverflowError:
+            actual = math.nan
+        if not math.isfinite(actual) or actual <= 0:
+            issues.append("entry blocked: invalid prices or non-finite or non-positive computed R/R")
             return True
-        if abs(actual - quoted) > 0.055:
-            issues.append(f"entry blocked: model R/R {quoted:.2f}, Python R/R {actual:.2f} from entry={entry:g}, SL={stop:g}, TP={target:g}")
-            return True
+        quoted = analysis.get("risk_reward_ratio")
+        if (
+            not isinstance(quoted, (int, float)) or isinstance(quoted, bool)
+            or not 0 < quoted < math.inf or not actual - 0.055 <= quoted <= actual + 0.055
+        ):
+            issues.append(f"entry R/R corrected to {actual:.2f} from entry={entry:g}, SL={stop:g}, TP={target:g}")
         analysis["risk_reward_ratio"] = actual
         return False
 

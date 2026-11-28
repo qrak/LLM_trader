@@ -50,9 +50,6 @@ def validate_decision_payload(payload: Any) -> list[str]:
             elif signal == "SELL" and not target < entry < stop:
                 problems.append("SELL levels must satisfy take_profit < entry_price < stop_loss")
 
-        if _positive(analysis.get("risk_reward_ratio")) is None:
-            problems.append("analysis.risk_reward_ratio must be a positive number")
-
         size = analysis.get("position_size")
         if _is_number(size):
             if not 0 < size <= 1:

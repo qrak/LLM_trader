@@ -452,8 +452,8 @@ async def test_hold_clears_stale_execution_fields_and_blocked_buy_rewrites_mediu
     hold["analysis"].update(quantity=.01, order_type="market", reduce_only=True)
     buy = json.loads(json_object_reply("BUY"))
     buy["narrative"] = "5) ACTION & NEXT CHECK: BUY at market."
-    buy["analysis"]["risk_reward_ratio"] = 3.0
-    for reply in (hold, buy):
+    buy["analysis"]["stop_loss"] = buy["analysis"]["take_profit"]
+    for reply, expected_calls in ((hold, 1), (buy, 2)):
         processor, model = make_json_parser_processor(json.dumps(reply))
         result = await processor.process_analysis("system", "user")
         analysis = result["analysis"]
@@ -461,7 +461,7 @@ async def test_hold_clears_stale_execution_fields_and_blocked_buy_rewrites_mediu
         assert all(analysis[key] is None for key in ("entry_price", "stop_loss", "take_profit", "risk_reward_ratio"))
         assert analysis["position_size"] == 0.0
         assert "5) ACTION & NEXT CHECK: BUY" not in result["raw_response"]
-        model.send_prompt.assert_awaited_once()
+        assert model.send_prompt.await_count == expected_calls
 
 
 class GateClient:
@@ -729,8 +729,8 @@ def test_decision_synopsis_is_a_pure_function():
     assert data["latest_journal"] is None
 
 @pytest.mark.parametrize("json_mode", [True, False])
-@pytest.mark.parametrize("valid_entry", [True, False])
-async def test_full_markdown_report_survives_processing_and_python_rr_checks(json_mode, valid_entry):
+@pytest.mark.parametrize("quoted_ratio", [2.0, 9.0])
+async def test_full_markdown_report_survives_processing_and_python_rr_checks(json_mode, quoted_ratio):
     payload = json.loads(json_object_reply("BUY"))
     narrative = (
         "## 1) Technical Analysis Overview\n\n"
@@ -740,20 +740,18 @@ async def test_full_markdown_report_survives_processing_and_python_rr_checks(jso
         + "12) DECISION: BUY\n13) EXECUTION NOTE: current cycle only."
     )
     payload["narrative"] = narrative
-    if not valid_entry:
-        payload["analysis"]["risk_reward_ratio"] = 9.0
+    payload["analysis"]["risk_reward_ratio"] = quoted_ratio
     raw = json.dumps(payload) if json_mode else narrative + "\n```json\n" + json.dumps({"analysis": payload["analysis"]}) + "\n```"
     processor, model_manager = make_json_parser_processor(raw)
     result = await processor.process_analysis(system_prompt="system", prompt="prompt")
     assert result["response_validation"]["status"] == "valid"
-    assert result["analysis"]["signal"] == ("BUY" if valid_entry else "HOLD")
+    assert result["analysis"]["signal"] == "BUY"
+    assert result["analysis"]["risk_reward_ratio"] == 2.0
     assert "## 1) Technical Analysis Overview" in result["raw_response"]
     assert result["raw_response"].count("**Metrics:**") == 200
     assert "## 10) Risk Considerations & Final Synthesis" in result["raw_response"]
-    if not valid_entry:
-        assert "12) DECISION: HOLD" in result["raw_response"]
-        assert "13) EXECUTION NOTE: no order" in result["raw_response"]
-        assert "12) DECISION: BUY" not in result["raw_response"]
+    assert "12) DECISION: BUY" in result["raw_response"]
+    assert "13) EXECUTION NOTE: current cycle only." in result["raw_response"]
     block = result["raw_response"].split("```json", 1)[1].rsplit("```", 1)[0]
     assert json.loads(block)["analysis"]["signal"] == result["analysis"]["signal"]
     model_manager.send_prompt.assert_awaited_once()

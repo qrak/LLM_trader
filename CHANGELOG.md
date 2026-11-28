@@ -1,5 +1,99 @@
 # Changelog
 
+## 2026-11-28 — Score every stored indicator, not just ten of them
+
+`condition_match_score` now also compares MFI (±10), CMF (±0.10), trend strength (±10), sentiment and
+order-book bias (same label), taking the comparable conditions from ten to fifteen. The three
+indicators were already in the document and in the stored metadata but the parser did not know them;
+sentiment and order book were parsed only when they differed from neutral.
+
+`build_query_document_from_classified_values` emits `VolState=`, `STrend=`, `Sentiment=` and `OB=`
+unconditionally, so a neutral market no longer drops those conditions out of the denominator.
+`MFI=` and `CMF=` appear whenever a value was measured: `build_query_document_from_technical_data`
+now passes them through `optional_scalar` instead of `resolve_scalar`, so a missing reading stays
+`None` and a measured `0.0` is a value that gets compared rather than silently dropped. `TrendStr=`
+still requires a value above zero, because that field treats zero as unmeasured. Only the query
+document changed; the stored document and the prompt prose are untouched. `_parse_current_conditions`
+reads signed values now, so `CMF=-0.042` arrives as a number instead of a string.
+
+The dashboard's Match column shows the wider denominator on its own (`x/15`); its panel caption no
+longer enumerates tolerances, and the expanded row's "Match factors" now lists what the score
+actually uses. No measurement of decision impact was run — that is deferred by request.
+
+## 2026-11-28 — Compare numeric entry conditions by tolerance, not by label
+
+`condition_match_score` compared ADX, RSI and choppiness through their display labels, and the ADX
+label above 25 is open-ended, so a 26.5 entry and a 63.9 entry against an 18.0 market counted as the
+same reading. The three numeric conditions now match within a tolerance of their own units — ADX
+±5 points, RSI ±7, choppiness ±10 — while ATR% keeps its 0.5–1.5× band and the categorical
+conditions (trend, volatility, MACD, Bollinger position, volume state, supertrend) still require the
+same label. The display labels are untouched, so prompt prose and rule scope are unchanged, and no
+migration is needed: the stored metadata already holds the raw numbers.
+
+On the live store and the last decision's market this moves 6 of 23 trades (one of them upward, where
+a small ADX gap now matches across a label boundary), widens the score from 9 to 10 distinct values
+and leaves the ≥50% win-rate cohort at 14 trades. Two trades can still show the same percentage: the
+score is a fraction of the comparable conditions, so it is discrete by construction.
+
+## 2026-11-28 — Rank recalled trades by condition match, archive the news the model saw
+
+The recall block selected its trades by cosine, which on this store measures 0.94 between two random
+trades and therefore kept an arbitrary subset of the nearest candidates; the condition score was only
+printed. `get_context_for_prompt` now pulls the nearest 25 candidates and ranks them by
+`condition_match_score`, keeping the hybrid score as the fallback for a trade with too few comparable
+conditions, and `get_stats_for_context` counts every comparable trade above the 50% floor instead of
+the cosine top-20. The prompt's own numbers are unchanged in format.
+
+`NewsManager` now appends every article that enters `crypto_news.json` to
+`data/news_archive/<YYYY-MM>.jsonl` (id, title, url, source, publication time, detected coins; three
+months kept, duplicates skipped, a write failure only logs), so the news behind a trade stays readable
+after the 24 h database window. Two read-only scripts arrive with it: `scripts/brain_condition_stats.py`
+prints per-condition win rates over the stored trades, and `scripts/news_for_trade.py` prints the news
+rendered for the cycle nearest before a timestamp plus what was fetched but not rendered.
+
+The read-only MCP server gains `similar_context`, which ranks the stored trades against a condition
+document from the Chroma database without loading the embedding model.
+
+The dashboard's Memory panel now overfetches its recalled candidates (five times the display limit,
+then sorted by condition match and cut back), so the five rows it shows are the best five matches out
+of the store rather than the best five of the cosine pick. The caption already described match
+ranking; only the candidate set was narrower than the prompt's.
+
+The panel's Match column now prints the fraction behind the percentage (`87.5% (7/8)`) and shows `--`
+for a trade with too few stored conditions to compare, instead of falling back to its cosine value in
+the same column. Equal percentages are therefore readable as equal fractions rather than as duplicate
+data: with 7–8 comparable conditions the score moves in steps of 12.5 or 14.3 points.
+
+## 2026-11-28 — Make the EV arithmetic explicit in the reasoning
+
+Prompt v2.8 asks the model to write the EV chain in `analysis.reasoning` as numbers — quantity, gross
+win, gross loss, cost, EV and 1.5× cost — and to judge pass/fail only from that chain. The formula,
+the threshold and the entry rule are unchanged.
+
+## 2026-11-28 — Distinguish positive EV from clearing the entry threshold
+
+Prompt v2.7 asks the narrative to describe a setup below the EV threshold as failing the threshold,
+not as having negative EV when it is positive. The EV calculation and entry rule are unchanged.
+
+## 2026-11-28 — Precompute price comparisons for the model
+
+Prompt v2.6 shows signed distances to technical levels as percentages of the live price alongside
+quote units and ATR, the live price's position in the Donchian range, and the last closed candle's
+percentage distance from its SMAs. The narrative guidance keeps these reference prices and units
+separate. No strategy, risk, or execution rules changed.
+
+## 2026-11-28 — Keep volume and EV claims grounded in the narrative
+
+Prompt v2.5 quotes a volume multiple in the user-facing narrative only for the last closed candle,
+using the supplied ratio, timeframe and averaging window. Numeric EV and win probabilities stay out
+of the narrative; `analysis.reasoning` may show its calculations. The main Decision Gate again lists
+evidence and risk for entries; the existing EV rule stays in its own section with the same threshold.
+The structured response and Python EV diagnostics are unchanged.
+
+Python now corrects a wrong or missing entry R/R from the proposed prices instead of vetoing an
+otherwise valid BUY/SELL or retrying solely for the quoted ratio. Invalid price levels still block
+entry, and the effective minimum R/R after risk normalization is unchanged.
+
 ## 2026-11-27 — Align decisions, risk rules and narration after the prompt audit
 
 Prompt v2.4 uses canonical BUY/SELL signals in both market modes and separates the open-position
