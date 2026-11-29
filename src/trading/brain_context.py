@@ -109,7 +109,7 @@ class BrainContextProvider:
         if lines and not has_limited_data:
             lines.extend([
                 "",
-                "### Apply Insights (CoT Step 6 - Historical Evidence):",
+                "### Apply Insights (Analysis Step 5 - History):",
                 (
                     '- RULE APPLICATION: each rule declares the direction, regime, ADX bucket and confidence it was '
                     'learned under. Apply an AVOID / IMPROVE / AI-MISTAKE rule only when that declared condition '

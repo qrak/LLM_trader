@@ -15,13 +15,13 @@
     "source": "gh"
   },
   "tests": {
-    "collected": 3094,
-    "runnable": 3094,
+    "collected": 3098,
+    "runnable": 3098,
     "deselected": 0,
-    "suite_seconds": 54,
+    "suite_seconds": 45,
     "command_full": "python -m pytest tests -q",
     "command_ci": "python -m pytest tests -q -m \"not integration\"",
-    "measured_at": "2026-11-28"
+    "measured_at": "2026-11-29"
   },
   "ledger": {
     "available": true,

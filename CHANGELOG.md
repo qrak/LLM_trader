@@ -1,5 +1,33 @@
 # Changelog
 
+## 2026-11-29 — Prompt v2.9: one reasoning flow that reaches every data section
+
+The prompt gave the model six overlapping procedures (Decision Protocol, a debate that "replaces your
+default reasoning", Analysis Steps 1-8, the Decision Gate, the EV rule and a pre-flight checklist) and no
+instruction at all for half of the data: the raw OHLCV tables (48% of the user prompt), Indicator Changes,
+the Brain's calibration and condition tables, live microstructure versus the closed-candle rule. Across
+20 logged responses the model wrote the debate verdict, Hurst/Z-score, `MACRO CONFLICT` and a confluence
+count 0 times each, while every instruction that had a slot in the output (social sentiment, EV chain,
+rule scope) was followed every time.
+
+- Analysis Steps are now the single flow, nine steps, each naming the prompt sections it reads: regime →
+  structure and levels (raw candle tables included) → indicators and their changes → context (macro, news,
+  social, microstructure as a p_win/size input only) → history → setup → EV → gates → debate and decision.
+  The debate runs inside step 9 instead of replacing the steps; Apply Insights points at step 5.
+- `analysis.reasoning` carries eight slots matching the steps (`TemplateManager.REASONING_SLOTS`) at
+  medium and high verbosity, so a step has a place to land.
+- The transitional regime gains branch (c): ADX below the strong threshold with one DI leading by more
+  than 5 points, which (a) and (b) left uncovered.
+- Decision Rules define a confluence as one independent indicator family; `MACRO CONFLICT` is written into
+  `analysis.reasoning`, only for an entry against the 365D trend.
+- Removed instructions that pointed at nothing: the `line 11` RR_CHECK rule below high verbosity, the
+  funding-rate line on spot, "demand higher R/R" and the pre-flight "widen SL to reach required R/R"
+  while no R/R floor is active, and the undefined "ADAPT: if win rate is low". Confidence now has a
+  definition for HOLD/CLOSE/UPDATE.
+
+No threshold, gate, risk rule, response schema or execution path changed. Replay results:
+`G:\qrak\deepseek-harness-workspace\prompt_replay\out\` (v28-medium, v29-medium, v29-high).
+
 ## 2026-11-28 — Score every stored indicator, not just ten of them
 
 `condition_match_score` now also compares MFI (±10), CMF (±0.10), trend strength (±10), sentiment and
