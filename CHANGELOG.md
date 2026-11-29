@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-29 — Prompt v2.10: anchor reported numbers to the right observation
+
+- Distinguish the live ticker from the latest closed candle and historical levels; keep distance units on the same price basis and weekly classification separate from distance to the 200W SMA.
+- Supply the computed `pattern_quality` as input context only. Python fills the existing result fields even if the model omits them. Keep the four model-scored factors and the decision contract.
+- Require social citations to match the claim attributed to each post. EV, risk policy and order execution are unchanged.
+
+Verification: 3,098 tests passed in 63.30 s, with no failures or skips; Ruff and Pyright passed.
+
 ## 2026-11-29 — Prompt v2.9: one reasoning flow that reaches every data section
 
 The prompt gave the model six overlapping procedures (Decision Protocol, a debate that "replaces your

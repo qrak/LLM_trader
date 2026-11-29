@@ -235,7 +235,7 @@ class SocialSentimentAnalyst:
             ),
             (
                 'Return analysis.social_sentiment={"outlook":"BULLISH|BEARISH|MIXED|INSUFFICIENT_EVIDENCE",'
-                '"evidence":[message IDs],"reason":"<=240 chars"}. Cite supplied IDs; '
+                '"evidence":[message IDs],"reason":"<=240 chars"}. Check that each cited ID contains the claim attributed to it. '
                 "BULLISH/BEARISH/MIXED need evidence. Use INSUFFICIENT_EVIDENCE when no price bias is supported."
             ),
             "Messages from the last 48h; dates UTC:",

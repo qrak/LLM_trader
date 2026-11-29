@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 class TemplateManager:
-    PROMPT_VERSION = "trading-analysis-prompt-v2.9"
+    PROMPT_VERSION = "trading-analysis-prompt-v2.10"
     RESPONSE_CONTRACT_VERSION = "trading-analysis-response-v1"
     PROMPT_VARIANT = "decision-gated"
     NARRATIVE_TARGET_TOKENS = {  # noqa: RUF012
@@ -1065,7 +1065,6 @@ create additional signals. End with a brief risk disclaimer before the final thr
             "trend_alignment": 63,
             "momentum_strength": 71,
             "volume_support": 55,
-            "pattern_quality": {pattern_quality if pattern_quality is not None else 'null'},
             "support_resistance_strength": 78
         }},
         "entry_price": null,
@@ -1157,7 +1156,7 @@ TREND BLOCK (analysis.trend):
 {_alignment_rule}
 - analysis.social_sentiment: assess the supplied social message IDs using that section's contract; null when no eligible messages are supplied. Never reuse a previous cycle's assessment.
 
-KEY LEVELS: Use the supplied distances for matching levels, not mental arithmetic. Name the source of each cited level (e.g., rolling candle low or classic pivot R2). If you derive another level, label it as a projection with its basis in the reasoning; keep projections out of key_levels. Use empty arrays where no supplied level fits.
+KEY LEVELS: Use current-cycle levels for watch conditions. Label older levels as historical. Check a candle's OHLCV row before assigning a high, low or sweep to it. Name the source of each cited level (e.g., rolling low or classic pivot R2). Use supplied distances, not mental arithmetic. Keep points, percent and ATR on the same price basis; supplied live distances do not describe the candle close. Describe Donchian position separately from proximity to a retested level. Label derived levels as projections with their basis in reasoning and keep them out of key_levels. Use empty arrays where no supplied level fits. Report the supplied weekly classification separately from price versus 200W SMA.
 
 EV SCENARIOS (top-level "ev_scenarios", beside "analysis"):
 - One entry per side you evaluated, at most one LONG and one SHORT, including a side you reject and a side evaluated while flat.
@@ -1170,8 +1169,8 @@ HOLD semantics: HOLD(no position) = no position and no pending/future order; if 
 
 CONFLUENCE (0-100 per factor, 0=opposes, 50=neutral, 100=strong):
 1. trend_alignment  2. momentum_strength  3. volume_support
-4. pattern_quality  5. support_resistance_strength
-Copy the system-computed pattern_quality shown in the JSON template for this snapshot, even for HOLD. Do not estimate it or treat it as directional confidence. In your reasoning, distinguish supporting from conflicting patterns.
+4. support_resistance_strength
+System-computed pattern_quality: {pattern_quality if pattern_quality is not None else 'unavailable'}. Do not output pattern_quality; Python supplies it. In reasoning, distinguish supporting from conflicting patterns.
 For HOLD: score how much the other factors justify waiting (mixed signals = high).
 
 Provide exactly ONE signal. No multi-step signals ("CLOSE then BUY", etc)."""

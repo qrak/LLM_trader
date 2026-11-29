@@ -212,7 +212,7 @@ class PromptBuilder:
         sections.append(
             "## TASK\n"
             "Based on all the data above, perform a fresh analysis following the numbered Analysis Steps. "
-            "Re-derive model-scored confluence from CURRENT indicators; copy system-computed pattern_quality. "
+            "Re-derive model-scored confluence from CURRENT indicators. "
             "Treat any previous thesis as a hypothesis to retest against current evidence, not a template to repeat. "
             "If the current data contradicts the prior view, change the decision accordingly."
         )

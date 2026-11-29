@@ -878,8 +878,9 @@ async def test_the_engine_reports_the_transport_that_produced_the_answer():
     assert "chart" not in manager.describe_provider_and_model.call_args.kwargs
     assert result["analysis"]["pattern_quality"] == 80
     system_message = manager.send_prompt.call_args.kwargs["system_message"]
-    assert '"pattern_quality": 80,' in system_message
-    assert "Copy the system-computed pattern_quality" in system_message
+    assert result["analysis"]["confluence_factors"]["pattern_quality"] == 80
+    assert "System-computed pattern_quality: 80" in system_message
+    assert '"pattern_quality":' not in system_message
     assert "supporting/total" not in system_message
     assert "CHART" not in system_message
     assert "P1-price" not in system_message
