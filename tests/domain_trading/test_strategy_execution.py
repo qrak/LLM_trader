@@ -2264,7 +2264,7 @@ class TestBlockedTradeStore:
         assert "CRITICAL FEEDBACK" in feedback
         assert "R/R Minimum Guard" in feedback
         assert "PRE-FLIGHT CHECKLIST" in feedback
-        assert "R/R >= required minimum" in feedback
+        assert "verify the setup against the current Decision Rules" in feedback
         assert "gap:" in feedback
         assert "1.20" in feedback
         assert "2.50" in feedback

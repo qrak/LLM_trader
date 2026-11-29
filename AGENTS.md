@@ -81,7 +81,7 @@ AnalysisEngine.analyze_market()
   ├── ChartGenerator (1920×1080 PNG) → dashboard + Discord only, rendered in parallel with the model call
   ├── RAG context retrieval
   ├── Brain context injection (confidence + rules similar to current conditions)
-  ├── AI provider call → TradingAnalysisResponseModel (prompt step 5.5: the model must
+  ├── AI provider call → TradingAnalysisResponseModel (prompt step 6: the model must
   │      name a specific invalidation trigger or HOLD)
   └── Structured dict returned to TradingStrategy
        ↓

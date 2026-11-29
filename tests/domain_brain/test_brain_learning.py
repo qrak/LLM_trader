@@ -189,9 +189,7 @@ The following trade suggestions were BLOCKED by risk guards. ADJUST your paramet
      - Your thesis: "Expecting quick bounce off support"
 
 ### PRE-FLIGHT CHECKLIST (MANDATORY):
-- Before outputting BUY/SELL, verify: R/R >= required minimum from Decision Rules; historical values above are diagnostic only.
-- If volatility is HIGH, widen SL to >1x ATR to achieve required R/R.
-- If volatility is LOW, do not use 2x+ ATR SL — tighten to keep R/R viable.
+- Before outputting BUY/SELL, verify the setup against the current Decision Rules (R/R floor only when one is active, EV threshold, SL beyond a supplied level and the 1x ATR floor); historical values above are diagnostic only.
 - Compare your proposed SL/TP against the last rejection patterns above.
 - If Decision Rules set a positive R/R floor and reasonable SL/TP cannot meet it, output HOLD.
 """
@@ -1521,7 +1519,7 @@ def test_critical_feedback_block_reaches_prompt_intact():
         "Your R/R: 0.67 | Required: 0.00 (gap: +0.67)",
     ]
     assert len(pct_lines) == 4
-    assert count_checklist_items(context) == 5
+    assert count_checklist_items(context) == 3
 
     headers = [line for line in context.split("\n") if line.startswith("#")]
     assert headers
@@ -1989,7 +1987,7 @@ def test_blocked_trade_feedback_formatter_drops_non_finite_rr_and_caps_events():
     assert "- Your TP: 4.00% from entry" in feedback
     assert feedback.count("Your R/R: 1.20 | Required: 2.00 (gap: -0.80)") == 1
     assert "nan" not in feedback.lower()
-    assert count_checklist_items(feedback) == 5
+    assert count_checklist_items(feedback) == 3
 
 
 def test_blocked_trade_feedback_formatter_raises_on_non_numeric_rr():
