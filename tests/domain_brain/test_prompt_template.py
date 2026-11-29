@@ -253,7 +253,7 @@ def test_prompt_metadata_is_backend_only():
 
     manager = make_manager()
     assert manager.build_prompt_metadata() == {
-        "prompt_version": "trading-analysis-prompt-v2.9",
+        "prompt_version": "trading-analysis-prompt-v2.10",
         "response_contract_version": "trading-analysis-response-v1",
         "prompt_variant": "decision-gated",
         "model_verbosity": "high",
@@ -914,7 +914,6 @@ def test_response_template_json_example_is_parser_safe():
         "trend_alignment",
         "momentum_strength",
         "volume_support",
-        "pattern_quality",
         "support_resistance_strength",
     }
 
@@ -999,7 +998,7 @@ def test_response_template_tables_and_hold_semantics():
         "- leverage: Use 1 for spot.",
         '"key_levels": {"support": [], "resistance": []}',
         "Name the source of each cited level",
-        "keep projections out of key_levels",
+        "keep them out of key_levels",
         "HOLD semantics: HOLD(no position) = no position and no pending/future order; "
         "if the entry isn't valid at the current price, stay flat. " + HOLD_OPEN_CONTRACT
         + ". UPDATE is for an open position only. Do not propose a stop change only to "
@@ -1007,9 +1006,11 @@ def test_response_template_tables_and_hold_semantics():
         "HOLD semantics: HOLD(no position) = no position and no pending/future order",
         "CONFLUENCE (0-100 per factor, 0=opposes, 50=neutral, 100=strong):",
         "1. trend_alignment  2. momentum_strength  3. volume_support",
-        '"pattern_quality": 0,',
-        "4. pattern_quality  5. support_resistance_strength",
-        "Copy the system-computed pattern_quality shown in the JSON template for this snapshot, even for HOLD.",
+        "System-computed pattern_quality: 0",
+        "4. support_resistance_strength",
+        "Do not output pattern_quality",
+        "Use current-cycle levels for watch conditions",
+        "Keep points, percent and ATR on the same price basis",
         "For HOLD: score how much the other factors justify waiting (mixed signals = high).",
         "Provide exactly ONE signal. No multi-step signals (\"CLOSE then BUY\", etc).",
     ])

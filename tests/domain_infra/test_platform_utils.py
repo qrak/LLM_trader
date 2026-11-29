@@ -234,8 +234,9 @@ def test_trading_provisioning_connects_saved_lessons_to_the_analysis_prompt(
     assert "ADX < 20: weak" in prompt and "ADX >= 20: strong" in prompt
     assert ": developing —" not in prompt
     assert "Open: CLOSE on confirmed thesis invalidation; otherwise UPDATE" in prompt
-    assert '"pattern_quality": 75' in prompt
-    assert "copy system-computed pattern_quality" in user_prompt
+    assert "System-computed pattern_quality: 75" in prompt
+    assert '"pattern_quality":' not in prompt
+    assert "copy system-computed pattern_quality" not in user_prompt
     marker = "### Trade Journal (Recent Post-Mortem Lessons):"
     if lesson_count:
         assert marker in prompt

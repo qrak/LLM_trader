@@ -281,8 +281,10 @@ class PatternQualityScorer:
         analysis["pattern_quality"] = computed
 
         confluence_factors = analysis.get("confluence_factors")
-        if isinstance(confluence_factors, dict) and "pattern_quality" in confluence_factors:
-            confluence_factors["pattern_quality"] = float(computed)
+        if not isinstance(confluence_factors, dict):
+            confluence_factors = {}
+            analysis["confluence_factors"] = confluence_factors
+        confluence_factors["pattern_quality"] = float(computed)
 
         analysis["_pattern_validation"] = quality.to_dict()
 
