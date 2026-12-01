@@ -417,6 +417,9 @@ class CompositionRoot(ProvisioningMixin):
             if dashboard_server and self.shutdown_manager:
                 self.shutdown_manager.register_shutdown_callback(dashboard_server.stop)
 
+            if dashboard_server:
+                dashboard_server.reload_requester = bot.request_reload
+
             await bot.run(symbol, timeframe)
 
         except asyncio.CancelledError:

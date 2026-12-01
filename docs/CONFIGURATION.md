@@ -4,11 +4,11 @@ Runtime configuration lives in `config/config.ini` (gitignored); the tracked tem
 `config/config.ini.example`. The loader in `src/config/loader.py` is the single source of truth
 for key names and validation — if this page and the loader disagree, the loader wins.
 
-Edits take effect on the next start of the process (the bot console's `Shift+R` in-place restart).
-`Config` is read once at import and services bind their frame/provider/dependencies during
-provisioning, so every key is `restart`-scoped. The local settings desk at
-`http://localhost:8000/admin/` edits these keys through a form, uses the comments in the local INI as
-field help, and validates the candidate with this loader before an atomic write; it is
+Edits take effect on the next start of the process: **Restart bot** in the settings desk or `Shift+R`
+in the bot console both relaunch it in place. `Config` is read once at import and services bind their
+frame/provider/dependencies during provisioning, so every key is `restart`-scoped. The local settings
+desk at `http://localhost:8000/admin/` edits these keys through a form, uses the comments in the local
+INI as field help, and validates the candidate with this loader before an atomic write; it is
 loopback-only and never promises hot reload. Hand-editing the file remains supported. See
 [SETTINGS_PANEL.md](SETTINGS_PANEL.md).
 

@@ -75,7 +75,9 @@ Unless dependency installation is skipped, each launcher checks the direct requi
 | `Shift+R` | In-place reload (relaunches `start.py` through the launcher) |
 
 `Shift+R` only works when the process was started by one of the platform launchers: they export
-`LLM_TRADER_RELOAD_SUPPORTED=1` and restart the bot when it exits with code `42`.
+`LLM_TRADER_RELOAD_SUPPORTED=1` and restart the bot when it exits with code `42`. The settings desk's
+**Restart bot** button requests the same reload over HTTP, so it is unavailable when the bot was
+started by hand.
 
 ## Secrets
 
@@ -104,9 +106,10 @@ While the bot runs, open `http://localhost:8000/admin/` on the same machine:
   this project's README and `CONTRIBUTING.md`.
 
 The desk requires a loopback client, a local `Host` and, when present, a local `Origin`; tunnel and
-LAN requests get `403`. There is no login or session. Every key is `restart`-scoped: press `Shift+R`
-in the bot console (or restart the launcher) and check the `Effective configuration: ...` startup
-line. Full contract and troubleshooting: [SETTINGS_PANEL.md](SETTINGS_PANEL.md).
+LAN requests get `403`. There is no login or session. Every key is `restart`-scoped: click
+**Restart bot** in the desk (it polls until the bot is back), or press `Shift+R` in the bot console,
+and check the `Effective configuration: ...` startup line. Full contract and troubleshooting:
+[SETTINGS_PANEL.md](SETTINGS_PANEL.md).
 
 | Variable | Required | For |
 |----------|----------|-----|

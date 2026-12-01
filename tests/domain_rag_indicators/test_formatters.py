@@ -469,8 +469,8 @@ def test_technical_prompt_uses_history_only_for_temporal_context(technical_forma
     }
     result = technical_formatter.format_technical_analysis(context, "4h")
 
-    assert "RSI:60.00 (↑ +7.6)" in result
-    assert "ADX:25.00 (→ +3.8)" in result
+    assert "RSI:60.00 (↑ +7.6 over 12 bars)" in result
+    assert "ADX:25.00 (→ +3.8 over 12 bars)" in result
     assert "Ichi:☁️↑" in result
     assert "20:80.00 (close vs SMA: +50.00%)" in result
     assert "50:125.00 (close vs SMA: -4.00%)" in result
@@ -481,7 +481,9 @@ def test_technical_prompt_uses_history_only_for_temporal_context(technical_forma
     assert "Support:100.00 (-5.00000000; -4.76%; -1.00 ATR)" in result
     assert "Resistance:105.00 (0.00; +0.00%; 0.00 ATR)" in result
     assert "Retested S/R (120 bars): Support:95.00 (-10.00; -9.52%; -2.00 ATR), Resistance:112.00 (+7.00000000; +6.67%; +1.40 ATR)" in result
-    assert "Donchian (20 bars): U:104.00 (-1.00000000; -0.95%; -0.20 ATR), L:96.00 (-9.00000000; -8.57%; -1.80 ATR)" in result
+    assert "Rolling candle low/high = Donchian (20 bars): Support:100.00 (-5.00000000; -4.76%; -1.00 ATR), Resistance:105.00 (0.00; +0.00%; 0.00 ATR)" in result
+    assert "Donchian (20 bars): U:" not in result
+    assert result.count("Retested S/R (120 bars)") == 1
     assert "Live price position in Donchian (20 bars): 112.5%" in result
     assert "R2:117.50 (+12.50; +11.90%; +2.50 ATR)" in result
     assert "S2:97.50 (-7.50000000; -7.14%; -1.50 ATR)" in result
@@ -645,6 +647,43 @@ def test_long_term_formatter_renders_the_sma_sections_from_the_calculator(format
     assert "## Volume Moving Averages (Daily):" in section
     assert "## Price Position vs SMAs (Daily):" in section
     assert "SMA200: 150.00" in section
+
+
+def test_macro_trend_section_names_the_daily_sma_pair(format_utils):
+    payload = {
+        "sma_values": {20: 90.0, 50: 102.0, 100: 95.0, 200: 100.0},
+        "macro_trend": {"trend_direction": "Bullish", "sma_50_vs_200": "Bullish"},
+    }
+
+    section = LongTermFormatter(format_utils=format_utils).format_long_term_analysis(
+        payload, current_price=110.0
+    )
+
+    assert "## Macro Trend Analysis (daily SMAs; 365D price change):" in section
+    assert "Daily 50vs200 SMA: Bullish (SMA50 +2.00% vs SMA200)" in section
+
+
+def test_macro_trend_section_keeps_the_pair_label_without_sma_values(format_utils):
+    section = LongTermFormatter(format_utils=format_utils).format_long_term_analysis(
+        {"macro_trend": {"sma_50_vs_200": "Bearish"}}, current_price=110.0
+    )
+
+    assert "Daily 50vs200 SMA: Bearish |" in section
+
+
+def test_daily_sma_distance_keeps_two_decimals(format_utils):
+    section = LongTermFormatter(format_utils=format_utils).format_long_term_analysis(
+        {"sma_values": {20: 100.0}}, current_price=103.07303384
+    )
+
+    assert "SMA20: 3.07% above" in section
+    assert "3.07303384" not in section
+
+
+def test_temporal_delta_names_the_number_of_observations(technical_formatter):
+    assert technical_formatter._format_temporal_array(
+        {"rsi": np.array([1.0, 2.0, 5.0])}, "rsi", 12, 1
+    ) == " (↑ +4.0 over 3 bars)"
 
 
 def test_td_setup_display_names_the_setup_phase(technical_formatter):

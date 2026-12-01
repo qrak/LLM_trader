@@ -1,3 +1,5 @@
+import re
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -281,3 +283,106 @@ def test_unknown_doc_is_404(remote_client):
 
     assert response.status_code == 404
     assert response.json()["error"] == "Document not found."
+
+
+def local_client_with_reload(desk, requester):
+    router = SettingsRouter(
+        logger=MagicMock(),
+        settings_editor=desk.editor,
+        docs_library=desk.docs,
+        started_at=1234.5,
+        reload_requester=requester,
+    )
+    app = FastAPI()
+    app.include_router(router.router)
+    return TestClient(
+        app,
+        client=("127.0.0.1", 50000),
+        headers={"host": "localhost:8000", "origin": "http://localhost:8000"},
+    )
+
+
+def test_reload_is_accepted_once_from_loopback(desk):
+    calls = []
+
+    def requester():
+        calls.append("reload")
+        return None
+
+    with local_client_with_reload(desk, requester) as client:
+        response = client.post("/api/settings/reload")
+
+    assert response.status_code == 202
+    assert response.json() == {"restarting": True}
+    assert calls == ["reload"]
+
+
+def test_reload_reports_the_refusal_reason(desk):
+    with local_client_with_reload(
+        desk, lambda: "A shutdown is already in progress."
+    ) as client:
+        response = client.post("/api/settings/reload")
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "A shutdown is already in progress."
+
+
+def test_reload_without_a_hook_is_unavailable(desk):
+    with local_client_with_reload(desk, None) as client:
+        response = client.post("/api/settings/reload")
+
+    assert response.status_code == 503
+
+
+def test_reload_is_forbidden_from_remote(remote_client):
+    response = remote_client.post("/api/settings/reload")
+
+    assert response.status_code == 403
+    assert "localhost" in response.json()["error"]
+
+
+def test_status_reports_the_process_start_time(desk):
+    with local_client_with_reload(desk, lambda: None) as client:
+        response = client.get("/api/settings/status")
+
+    assert response.json()["started_at"] == 1234.5
+
+
+def repo_file(*parts):
+    return Path(__file__).resolve().parents[2].joinpath(*parts)
+
+
+def test_every_docs_page_is_allowlisted_or_listed_as_excluded():
+    allowed = {path for path, _title in DocsLibrary.DOCS.values()}
+    excluded = {
+        "docs/MCP.md",
+        "docs/PUBLIC-NUMBERS.md",
+        "docs/changelog-archive-2025.md",
+        "docs/changelog-archive-2026.md",
+    }
+    on_disk = {f"docs/{path.name}" for path in repo_file("docs").glob("*.md")}
+
+    assert on_disk - allowed == excluded
+
+
+def test_docs_library_escapes_raw_html_on_the_server():
+    assert DocsLibrary()._md.options["html"] is False
+
+
+def test_settings_desk_needs_no_cdn_script():
+    page = repo_file("src", "dashboard", "static", "admin", "index.html")
+
+    assert "cdn.jsdelivr.net" not in page.read_text(encoding="utf-8")
+
+
+def test_both_pages_request_the_same_stylesheet_version():
+    static = repo_file("src", "dashboard", "static")
+    dashboard = (static / "index.html").read_text(encoding="utf-8")
+    desk = (static / "admin" / "index.html").read_text(encoding="utf-8")
+
+    versions = {
+        re.search(r"style\.css\?v=([\w.]+)", text).group(1)
+        for text in (dashboard, desk)
+    }
+
+    assert len(versions) == 1

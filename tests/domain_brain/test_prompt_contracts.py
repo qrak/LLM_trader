@@ -420,7 +420,7 @@ def test_previous_indicators_section_contract(config):
 
     assert builder.build_previous_indicators_section({}, {}) == ""
     assert unchanged == (
-        "## Indicator Changes (1h, previous → current):\n"
+        "## Indicator Changes (1h, previous cycle → current cycle):\n"
         "\n"
         "No significant indicator changes observed since last analysis.\n"
         "\n"
@@ -428,7 +428,7 @@ def test_previous_indicators_section_contract(config):
         "(divergence, exhaustion)."
     )
     assert changed == (
-        "## Indicator Changes (1h, previous → current):\n"
+        "## Indicator Changes (1h, previous cycle → current cycle):\n"
         "\n"
         "- RSI: 50.00 → 55.00 (↑ +10.0%)\n"
         "\n"

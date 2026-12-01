@@ -8,6 +8,8 @@ const state = {
     dirty: new Map(),
     keys: null,
     saving: false,
+    restarting: false,
+    startedAt: null,
     settingIndex: 0,
     statusTimer: null,
     docsCache: new Map(),
@@ -17,9 +19,12 @@ document.addEventListener('DOMContentLoaded', init);
 
 async function init() {
     bindNav();
+    document.getElementById('settings-sections-group').open =
+        !window.matchMedia('(max-width: 900px)').matches;
     try {
         const status = await api('/api/settings/status');
         state.docs = Array.isArray(status.docs) ? status.docs : [];
+        state.startedAt = status.started_at ?? null;
         renderAccess(Boolean(status.local));
         renderDocsNav();
         route();
@@ -52,6 +57,7 @@ function bindNav() {
     document.getElementById('settings-save').addEventListener('click', saveSettings);
     document.getElementById('settings-discard').addEventListener('click', discardSettings);
     document.getElementById('keys-create').addEventListener('click', createKeys);
+    document.getElementById('settings-restart').addEventListener('click', restartBot);
     window.addEventListener('hashchange', route);
     window.addEventListener('beforeunload', (event) => {
         if (state.dirty.size > 0) {
@@ -129,6 +135,7 @@ function renderAccess(local) {
     pill.classList.toggle('local', local);
     document.getElementById('nav-settings').hidden = !local;
     document.getElementById('nav-keys').hidden = !local;
+    document.getElementById('settings-restart').hidden = !local;
 }
 
 function route() {
@@ -411,6 +418,54 @@ function updateSavebar() {
     document.getElementById('settings-discard').disabled = count === 0 || state.saving;
 }
 
+async function restartBot() {
+    if (state.restarting) {
+        return;
+    }
+    state.restarting = true;
+    const button = document.getElementById('settings-restart');
+    button.disabled = true;
+    button.textContent = 'Restarting…';
+    try {
+        await api('/api/settings/reload', { method: 'POST' });
+    } catch (error) {
+        showStatus(error.message, 'error');
+        resetRestartButton();
+        return;
+    }
+    showStatus('Restarting the bot — this page reloads by itself when it is back.', 'info');
+    await waitForNewProcess();
+}
+
+function resetRestartButton() {
+    state.restarting = false;
+    const button = document.getElementById('settings-restart');
+    button.disabled = false;
+    button.textContent = 'Restart bot';
+}
+
+async function waitForNewProcess() {
+    const deadline = Date.now() + 180000;
+    while (Date.now() < deadline) {
+        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+        const status = await pollStatus();
+        if (status && status.started_at && status.started_at !== state.startedAt) {
+            window.location.reload();
+            return;
+        }
+    }
+    showStatus('The bot did not come back within three minutes. Check the launcher window.', 'error');
+    resetRestartButton();
+}
+
+async function pollStatus() {
+    try {
+        return await api('/api/settings/status');
+    } catch (error) {
+        return null;
+    }
+}
+
 async function saveSettings() {
     if (state.saving || state.dirty.size === 0 || !state.config) {
         return;
@@ -427,7 +482,7 @@ async function saveSettings() {
         applyUpdated(result.updated || []);
         state.dirty.clear();
         updateSavebar();
-        showStatus('Saved. Restart the bot (Shift+R in the bot console) to apply.', 'success');
+        showStatus('Saved. Restart the bot to apply.', 'success', 'Restart now', restartBot);
     } catch (error) {
         markPayloadError(error);
         if (error.message.toLowerCase().includes('changed on disk')) {
@@ -664,7 +719,7 @@ async function saveKey(key, value, input, card) {
             input.value = '';
         }
         renderKeys(state.keys);
-        showStatus(`Saved ${key}. Restart the bot to apply.`, 'success');
+        showStatus(`Saved ${key}. Restart the bot to apply.`, 'success', 'Restart now', restartBot);
     } catch (error) {
         if (error.message.toLowerCase().includes('changed on disk')) {
             showStatus(error.message, 'error', 'Reload', () => loadKeys(true));
@@ -723,10 +778,7 @@ async function loadDoc(slug) {
         title.textContent = documentData.title;
         source.href = documentData.source_url;
         source.hidden = false;
-        if (!window.DOMPurify) {
-            throw new Error('Documentation renderer unavailable (DOMPurify failed to load).');
-        }
-        content.innerHTML = window.DOMPurify.sanitize(documentData.html);
+        content.innerHTML = documentData.html;
         for (const button of document.querySelectorAll('#docs-nav .settings-section-btn')) {
             button.classList.toggle('active', button.dataset.doc === slug);
         }

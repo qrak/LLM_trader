@@ -1497,6 +1497,7 @@ def test_admin_page_is_the_settings_desk(client):
     assert "Settings &amp; docs" in page.text
     assert "admin.js" in page.text
     assert "admin.css" in page.text
+    assert 'id="settings-restart"' in page.text
     assert "onclick=" not in page.text
     assert client.get("/api/admin/health").status_code == 404
     assert client.get("/api/monitor/github_activity").status_code == 404

@@ -50,7 +50,9 @@ class LongTermFormatter:
                 sections.append(ichimoku_section)
 
         if "macro_trend" in long_term_data:
-            macro_trend_section = self._format_macro_trend_section(long_term_data["macro_trend"])
+            macro_trend_section = self._format_macro_trend_section(
+                long_term_data["macro_trend"], long_term_data.get("sma_values")
+            )
             if macro_trend_section:
                 sections.append(macro_trend_section)
 
@@ -108,7 +110,7 @@ class LongTermFormatter:
             if sma_value:
                 percentage = ((current_price - sma_value) / sma_value) * 100
                 direction = "above" if percentage > 0 else "below"
-                items.append(f"SMA{period}: {self.format_utils.fmt(abs(percentage))}% {direction}")
+                items.append(f"SMA{period}: {abs(percentage):.2f}% {direction}")
 
         return "## Price Position vs SMAs (Daily):\n" + " | ".join(items) if items else ""
 
@@ -184,7 +186,7 @@ class LongTermFormatter:
             return "## Ichimoku Analysis (Daily):\n" + " | ".join(ichimoku_items)
         return ""
 
-    def _format_macro_trend_section(self, macro_trend: dict) -> str:
+    def _format_macro_trend_section(self, macro_trend: dict, sma_values: dict | None = None) -> str:
 
         if not macro_trend:
             return ""
@@ -197,6 +199,9 @@ class LongTermFormatter:
         death_cross = macro_trend.get("death_cross", False)
         long_term_price_change_pct = macro_trend.get("long_term_price_change_pct")
 
+        pair_distance = self._daily_sma_pair_distance(sma_values)
+        pair_suffix = f" (SMA50 {pair_distance:+.2f}% vs SMA200)" if pair_distance is not None else ""
+
         status_parts = []
         status_parts.append(f"Trend: {trend_direction}")
 
@@ -205,7 +210,7 @@ class LongTermFormatter:
             status_parts.append(f"365D Change: {change_sign}{self.format_utils.fmt(long_term_price_change_pct)}%")
 
         status_parts.append(f"SMA Alignment: {sma_alignment}")
-        status_parts.append(f"50vs200 SMA: {sma_50_vs_200}")
+        status_parts.append(f"Daily 50vs200 SMA: {sma_50_vs_200}{pair_suffix}")
         status_parts.append(f"Price>200SMA: {'✓' if price_above_200sma else '✗'}")
 
         if golden_cross:
@@ -213,7 +218,18 @@ class LongTermFormatter:
         elif death_cross:
             status_parts.append("Death Cross Detected")
 
-        return f"## Macro Trend Analysis (365D):\n{' | '.join(status_parts)}"
+        return f"## Macro Trend Analysis (daily SMAs; 365D price change):\n{' | '.join(status_parts)}"
+
+    @classmethod
+    def _daily_sma_pair_distance(cls, sma_values: dict | None) -> float | None:
+
+        sma_50 = cls._measurement((sma_values or {}).get(50))
+        sma_200 = cls._measurement((sma_values or {}).get(200))
+        if sma_50 is None or sma_200 is None or not math.isfinite(sma_50) or not math.isfinite(sma_200):
+            return None
+        if sma_200 == 0:
+            return None
+        return (sma_50 - sma_200) / sma_200 * 100
 
     def _format_weekly_macro_section(self, weekly_macro: dict) -> str:
 
