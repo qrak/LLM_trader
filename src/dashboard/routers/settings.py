@@ -1,5 +1,6 @@
 import asyncio
 import ipaddress
+from collections.abc import Callable
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Request
@@ -33,10 +34,14 @@ class SettingsRouter:
         logger,
         settings_editor: SettingsEditor | None = None,
         docs_library: DocsLibrary | None = None,
+        started_at: float | None = None,
+        reload_requester: Callable[[], str | None] | None = None,
     ):
         self.router = APIRouter(prefix="/api/settings", tags=["settings"])
         self.settings_editor = settings_editor or SettingsEditor(logger=logger)
         self.docs_library = docs_library or DocsLibrary()
+        self.started_at = started_at
+        self.reload_requester = reload_requester
 
         self.router.add_api_route("/status", self.get_status, methods=["GET"])
         self.router.add_api_route(
@@ -55,6 +60,9 @@ class SettingsRouter:
             "/keys/init", self.init_keys, methods=["POST"], response_model=None
         )
         self.router.add_api_route(
+            "/reload", self.reload, methods=["POST"], response_model=None
+        )
+        self.router.add_api_route(
             "/docs/{slug}", self.get_doc, methods=["GET"], response_model=None
         )
 
@@ -62,6 +70,7 @@ class SettingsRouter:
         return {
             "local": self._client_is_local(request),
             "docs": self.docs_library.nav(),
+            "started_at": self.started_at,
         }
 
     async def get_config(self, request: Request) -> dict | JSONResponse:
@@ -139,6 +148,17 @@ class SettingsRouter:
         if document is None:
             return self._error(404, "Document not found.")
         return document
+
+    async def reload(self, request: Request) -> JSONResponse:
+        denied = self._denied(request)
+        if denied is not None:
+            return denied
+        if self.reload_requester is None:
+            return self._error(503, "Restart is unavailable in this process.")
+        reason = self.reload_requester()
+        if reason is not None:
+            return self._error(409, reason)
+        return JSONResponse(status_code=202, content={"restarting": True})
 
     @staticmethod
     def _is_loopback_host(host: str) -> bool:

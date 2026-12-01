@@ -10,12 +10,11 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
-        href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap"
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap"
         rel="stylesheet">
     <link rel="stylesheet" href="/css/style.css?v=7.35">
-    <link rel="stylesheet" href="admin.css?v=1">
-    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.6/dist/purify.min.js" defer></script>
-    <script src="admin.js?v=1" defer></script>
+    <link rel="stylesheet" href="admin.css?v=3">
+    <script src="admin.js?v=3" defer></script>
 </head>
 
 <body class="settings-desk">
@@ -31,6 +30,7 @@
         </div>
         <div class="settings-topbar-actions">
             <span id="settings-access" class="settings-pill" hidden></span>
+            <button id="settings-restart" class="settings-btn" type="button" hidden>Restart bot</button>
             <a class="settings-back" href="/">← Dashboard</a>
         </div>
     </header>
@@ -45,10 +45,10 @@
                 <button id="nav-docs" class="settings-nav-btn" type="button" role="tab" aria-selected="false"
                     aria-controls="view-docs">Documentation</button>
             </div>
-            <div id="settings-sections-group" class="settings-nav-group" hidden>
-                <p class="settings-nav-title">Configuration sections</p>
+            <details id="settings-sections-group" class="settings-nav-group" open hidden>
+                <summary class="settings-nav-title">Jump to a section</summary>
                 <div id="settings-section-nav"></div>
-            </div>
+            </details>
             <div id="docs-group" class="settings-nav-group" hidden>
                 <p class="settings-nav-title">Documentation</p>
                 <div id="docs-nav"></div>
@@ -90,7 +90,7 @@
                 <div class="settings-view-head">
                     <div>
                         <h2 id="docs-title">Documentation</h2>
-                        <p class="settings-muted">The same pages as docs/ in the repository.</p>
+                        <p class="settings-muted">Selected pages from docs/; the rest open on GitHub.</p>
                     </div>
                     <a id="docs-source" class="settings-back" href="https://github.com/qrak/LLM_trader"
                         target="_blank" rel="noopener noreferrer" hidden>View on GitHub ↗</a>

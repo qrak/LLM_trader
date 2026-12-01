@@ -239,14 +239,13 @@ class TechnicalFormatter:
             )
         for source, levels in (
             (
-                f"Rolling candle low/high ({TechnicalCalculator.LEVEL_WINDOW} bars)",
+                f"Rolling candle low/high = Donchian ({TechnicalCalculator.LEVEL_WINDOW} bars)",
                 (("Support", "basic_support"), ("Resistance", "basic_resistance")),
             ),
             (
                 f"Retested S/R ({TechnicalCalculator.RETEST_WINDOW} bars)",
                 (("Support", "retested_support"), ("Resistance", "retested_resistance")),
             ),
-            (f"Donchian ({TechnicalCalculator.LEVEL_WINDOW} bars)", (("U", "donchian_upper"), ("L", "donchian_lower"))),
             ("Classic pivot (previous closed bar)", (
                 ("P", "pivot_point"), ("S1", "pivot_s1"), ("S2", "pivot_s2"), ("S3", "pivot_s3"),
                 ("R1", "pivot_r1"), ("R2", "pivot_r2"), ("R3", "pivot_r3"),
@@ -296,9 +295,7 @@ class TechnicalFormatter:
 
         return (
             "### Advanced:\n"
-            f"- Retested S/R ({TechnicalCalculator.RETEST_WINDOW} bars): {self.format_utils.fmt_ta(td, 'retested_support', 8)}/{self.format_utils.fmt_ta(td, 'retested_resistance', 8)}\n"
             f"- CCI:{self.format_utils.fmt_ta(td, 'cci', 1)}{cci_temporal} | ATR%:{self.format_utils.fmt_ta(td, 'atr_percent', 2)}% | SAR:{self.format_utils.fmt_ta(td, 'sar', 8)}\n"
-            f"- Donchian ({TechnicalCalculator.LEVEL_WINDOW} bars): U:{self.format_utils.fmt_ta(td, 'donchian_upper', 8)} L:{self.format_utils.fmt_ta(td, 'donchian_lower', 8)}\n"
             f"- UltOsc:{self.format_utils.fmt_ta(td, 'uo', 1)} | Coppock:{self.format_utils.fmt_ta(td, 'coppock', 2)}{coppock_temporal} | KST:{self.format_utils.fmt_ta(td, 'kst', 2)}{kst_temporal}\n"
             f"- Chandelier: Long:{self.format_utils.fmt_ta(td, 'chandelier_long', 8)} Short:{self.format_utils.fmt_ta(td, 'chandelier_short', 8)}"
         )
@@ -485,7 +482,7 @@ class TechnicalFormatter:
             trend_text = "↑" if delta > 0 else "↓"
         else:
             trend_text = "→"
-        return f" ({trend_text} {delta_sign}{delta:.{decimals}f})"
+        return f" ({trend_text} {delta_sign}{delta:.{decimals}f} over {len(last_n)} bars)"
 
     def _format_choppiness(self, td: dict) -> str:
 

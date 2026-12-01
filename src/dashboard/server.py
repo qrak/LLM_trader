@@ -5,6 +5,7 @@ import hashlib
 import os
 import time as time_module
 from collections import defaultdict
+from collections.abc import Callable
 from contextlib import asynccontextmanager, nullcontext
 
 import uvicorn
@@ -64,12 +65,21 @@ class DashboardServer:
         self.port = port
         self.server_task = None
         self._server = None
+        self.started_at = time_module.time()
+        self.reload_requester: Callable[[], str | None] | None = None
         self.dashboard_state = DashboardState(connection_manager=connection_manager)
 
         self.log_stream_manager = LogStreamManager()
         self.console_buffer = ConsoleBuffer(max_days=7, max_lines_per_day=10000)
 
         self.app = self._create_app()
+
+    def request_reload(self) -> str | None:
+
+        requester = self.reload_requester
+        if requester is None:
+            return "Restart is unavailable: the running process registered no reload hook."
+        return requester()
 
     def _create_app(self) -> FastAPI:
 
@@ -175,7 +185,11 @@ class DashboardServer:
             persistence=self.persistence,
         )
         visuals_router = visuals.VisualsRouter(analysis_engine=self.analysis_engine)
-        settings_router = settings.SettingsRouter(logger=self.logger)
+        settings_router = settings.SettingsRouter(
+            logger=self.logger,
+            started_at=self.started_at,
+            reload_requester=self.request_reload,
+        )
         websocket_router = ws_router.WebSocketRouter(
             manager_instance=self.dashboard_state.connection_manager,
             config=self.config,

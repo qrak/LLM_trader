@@ -357,7 +357,7 @@ class PromptBuilder:
         if not previous_indicators or not current_indicators:
             return ""
 
-        lines = [f"## Indicator Changes ({self.timeframe}, previous → current):", ""]
+        lines = [f"## Indicator Changes ({self.timeframe}, previous cycle → current cycle):", ""]
         key_indicators = [
             ("rsi", "RSI"),
             ("macd_line", "MACD Line"),

@@ -36,6 +36,10 @@ gets `403` for the settings API; its documentation view still works.
 - Values recognized by the editor as booleans are checkboxes, supported enums are selects, and the rest use text fields with
   an appropriate input mode.
 - **Search** filters keys by name and help text. **Restart** marks every key that needs a new process.
+- **Jump to a section** is the collapsible section list. Below 900 px it starts collapsed, so the first
+  field sits one tap below the search box instead of under sixteen section buttons; the same breakpoint
+  turns the three tabs into a row, the section and page lists into two columns, and every control into a
+  target at least 40 px tall, which is what a touch session through remote desktop needs.
 - `Save` sends only the changed keys. `Discard` restores the last loaded values.
 
 The server validates the whole candidate file with the real loader (`Config(config_path=...)`) before
@@ -81,27 +85,36 @@ panel; GitHub renders them.
 Nothing in the panel is hot-reloaded. `Config` is read once at import and the services bind their
 provider/frame during startup, so every key is `restart`-scoped. After `Save`:
 
-1. Press `Shift+R` in the bot console (the launcher restarts `start.py` in place), or restart the bot
-   the way you normally do.
+1. Click **Restart bot** (topbar, or the `Restart now` action in the confirmation). The page asks
+   `/api/settings/reload`, which requests the same in-place restart as `Shift+R`; the page then polls
+   until a new process answers and reloads itself.
 2. Check the startup line `Effective configuration: ...` — that confirms the logged subset of the effective configuration was
    read.
 3. `keys.env` is read at startup too; an OS environment variable still wins over it.
+
+The button needs a launcher-started process: the platform launchers export
+`LLM_TRADER_RELOAD_SUPPORTED=1` and restart the bot when it exits with code `42`. Started by hand, the
+endpoint answers `409` and the desk tells you to relaunch through `scripts/start_script_main.ps1`.
+A second request while the first restart is running also gets `409`.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
 | `403 Settings are available only from this machine` | The page was opened through the tunnel, LAN IP, or a proxy that forwards the visitor | Open `http://localhost:8000/admin/` on the machine running the bot |
+| `409 This launch cannot restart in place` | The bot was started by hand, without a launcher | Start it via `scripts/start_script_main.ps1`, then use the button |
+| `409 A shutdown is already in progress` | The restart was already requested, or the bot is stopping | Wait for the process to come back; the page reloads itself |
 | `409 config/config.ini changed on disk` | The file was edited by hand or in another tab after the page loaded | Reload the page; the unsaved form values are discarded on reload |
 | `400 Expected one of: ...` or a loader message | A value the loader refuses | Use the field name or loader message to correct the value; the live file was not written |
 | `config/config.ini not found` | The bot was started without copying the template | `cp config/config.ini.example config/config.ini`, then restart |
 | Keys tab says `keys.env does not exist` | Only the OS environment is configured | Use `Create keys.env from the template`, or keep using environment variables |
 | A key still has the old value after restart | The OS environment defines it and wins | Remove the environment variable (or change it), then restart |
-| Documentation does not render | The DOMPurify CDN was blocked | The settings tabs still work; use the GitHub links in the documentation list |
+| `The bot did not come back within three minutes` | The launcher window is gone or the bot crashed on startup | Read the launcher window; the desk cannot revive a dead launcher |
 
 ## What this panel does not do
 
-- No hot reload and no restart button. The running process keeps the old values until it restarts.
+- No hot reload. The restart button relaunches the process, so the running bot keeps the old values
+  until it restarts.
 - No editing of OS environment variables; only `keys.env`.
 - No adding INI keys through the form; edit `config/config.ini` first. An API key can be added by the
   panel if it is in `keys.env.example`, or edited if it already exists in `keys.env`.

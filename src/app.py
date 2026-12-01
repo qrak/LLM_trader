@@ -409,7 +409,7 @@ class CryptoTradingBot:
         self.keyboard_handler.register_command("h", self._show_help, "Show available keyboard commands")
         self.keyboard_handler.register_command("q", self._request_shutdown, "Quit the application")
         self.keyboard_handler.register_command(
-            "R", self._request_reload, "Reload (in-place restart)"
+            "R", self._reload_keyboard_command, "Reload (in-place restart)"
         )
 
         keyboard_task = asyncio.create_task(
@@ -1494,22 +1494,28 @@ class CryptoTradingBot:
                 if not task.done():
                     task.cancel()
 
-    async def _request_reload(self):
+    def request_reload(self) -> str | None:
 
         if not self.shutdown_manager:
-            self.logger.warning("Reload unavailable: shutdown manager missing")
-            return
+            return "Restart is unavailable: shutdown manager missing."
         if os.environ.get("LLM_TRADER_RELOAD_SUPPORTED") != "1":
             self.logger.warning(
                 "Reload requested, but this launch cannot restart in place "
                 "(start the bot via scripts/start_script_main.ps1). Use 'q' to quit."
             )
-            return
+            return (
+                "This launch cannot restart in place. Start the bot via "
+                "scripts/start_script_main.ps1 and use this button again."
+            )
         if not self.shutdown_manager.request_reload():
-            self.logger.info("Reload ignored - shutdown already in progress")
-            return
+            return "A shutdown is already in progress."
         self.logger.info("Reload requested - shutting down for in-place restart...")
         self.running = False
+        return None
+
+    async def _reload_keyboard_command(self) -> None:
+
+        self.request_reload()
 
     async def _report_state_divergence(self) -> None:
 

@@ -1,5 +1,127 @@
 # Changelog
 
+## 2026-12-01 — One copy of each range bound in `### Levels`
+
+The 20-bar rolling high/low and the Donchian channel are the same two numbers by construction
+(`donchian_channels_numba` calls `support_resistance_numba`), yet the prompt printed them as two
+separate rows, and `### Advanced` repeated both the Donchian bounds and the retested support/resistance
+that `### Levels` already carried with their distances. Three prints of one bound invite a reader to
+count them as independent confirmation.
+
+### Changed
+- `Levels` prints one row, `Rolling candle low/high = Donchian (20 bars)`, keeping the Support/Resistance
+  labels and every distance. The separate Donchian row is gone.
+- `Advanced` loses its `Retested S/R (120 bars)` and `Donchian (20 bars)` lines, which duplicated the
+  `Levels` rows verbatim; the section keeps CCI, ATR%, SAR, UltOsc, Coppock, KST and Chandelier.
+- No computed value, threshold, rule or schema changed. On the 2026-12-01 block the two phases together
+  are +10 characters and −31 cl100k tokens; this one removes 182 characters.
+
+Verification: 3,111 tests passed in 66.47 s with no failures or skips; `ruff check src/` and
+`pyright src start.py` passed, and the repository gates (`check_comment_policy`, `check_dead_symbols`,
+`check_loose_helpers`, `check_config_contract`, `check_hardcoded_timeframes`, `check_agents_md`,
+`check_claims`) are green.
+
+## 2026-12-01 — Prompt v2.11: name the frame next to the number
+
+Two numbers in the indicator block could be read against the wrong frame. The daily SMA50/200 relation
+was printed inside `## Macro Trend Analysis (365D)`, and the 17:02 cycle answered it backwards —
+"SMA50 72 856,03 is above SMA200 71 514,21" became "50<200 on both 4h and daily" in the bear case. Every
+temporal delta `(↑ +3.2)` measured the last 12 closed bars while `## Indicator Changes` measured the
+previous cycle, and neither line said which window it used.
+
+### Changed
+- `## Macro Trend Analysis (daily SMAs; 365D price change):` names the frame its flags are computed on,
+  and `Daily 50vs200 SMA: Bullish (SMA50 +1.88% vs SMA200)` carries the computed distance, so the
+  relation is quoted rather than inferred from two numbers three sections apart.
+- A temporal delta now states its own window: `(↑ +3.2 over 12 bars)`, with the real count of valid
+  observations when fewer than 12 exist.
+- `## Indicator Changes (4h, previous cycle → current cycle):` names the comparison point, which is the
+  previous saved cycle (`app.py:1198-1200`), not necessarily the previous candle.
+- `## Price Position vs SMAs (Daily)` prints two decimals like its neighbours (`3.07%` instead of
+  `3.07303384%`).
+- `PROMPT_VERSION` moves to `trading-analysis-prompt-v2.11`.
+
+### Not changed
+- No threshold, decision rule, response schema or execution path. `FormatUtils` is untouched, so
+  low-priced instruments keep their existing precision.
+- Candle geometry was considered and dropped: the model computed the last candle's wicks correctly
+  (lower 909,38 USD, upper 190,10 USD).
+
+Verification: 3,111 tests passed in 66.47 s with no failures or skips; `ruff check src/` and
+`pyright src start.py` passed, and the repository gates are green. The running bot still serves the
+pre-change build; the new prompt reaches it only after a reload.
+
+## 2026-12-01 — The settings desk is operable in a small window
+
+The desk was built for a 1400 px monitor and it showed. In a narrow window the whole navigation — three
+tabs, sixteen section buttons, the documentation list — stacked above the first field, so changing one
+value began with half a screen of scrolling, and every control was 33–35 px tall, which a touch session
+over remote desktop cannot hit reliably. Nothing overflowed horizontally; the page was simply built at
+the wrong density.
+
+### Changed
+- **The section list is a disclosure.** `#settings-sections-group` is a `<details>` labelled
+  "Jump to a section"; below 900 px it starts collapsed (one line of JS at boot), on a wide window it
+  stays open. The first field now appears 470 px from the top at 600 px wide instead of 790 px.
+- **The narrow layout is a grid, not a stack.** Under 900 px the three tabs sit in one row, the section
+  and documentation lists become two columns, and each field keeps heading, control and help on its own
+  line.
+- **Every control is at least 40 px tall** at any width: navigation buttons, section buttons, help
+  disclosures, toolbar buttons, text and select inputs, the search box (44 px) and the restart button.
+  Field values, help text and key names moved from 12 to 13 px, the documentation body from 13 to 14 px,
+  and checkboxes from 18 to 20 px.
+- `admin.css` and `admin.js` bumped to `?v=3`.
+
+### Verified
+- Playwright against the running desk at 1400×900, 1100×800, 900×800, 760×900 and 600×900 on all three
+  views: `document.documentElement.scrollWidth` equals `innerWidth` everywhere, no element is wider than
+  the viewport, and no visible control is shorter than 39 px (the probe before the change counted 140
+  short targets on the Settings view alone).
+- Screenshots read back at 600 and 1400 px for Settings, API keys and Documentation.
+- `pytest tests/domain_infra/test_dashboard_brain.py tests/domain_infra/test_dashboard_settings.py` 116
+  passed; `node --check admin.js` and `check_comment_policy` clean.
+
+## 2026-12-01 — The settings desk restarts the bot itself
+
+Every save in the desk built on 2026-11-10 ended with "Restart the bot (Shift+R in the bot console) to
+apply", so `config.ini` still could not be changed without a terminal — the panel moved the editing but
+not the deployment. It also kept two October leftovers: the `Exo 2` font, which the dashboard dropped on
+2026-11-15, and DOMPurify from a CDN, which broke the Documentation tab whenever jsdelivr was unreachable
+even though the server already escapes raw HTML.
+
+### Changed
+- **`POST /api/settings/reload`** requests the same in-place restart as `Shift+R`: `202` when accepted,
+  `409` with the reason when the process was not launcher-started or a shutdown is already running, `403`
+  from anything but a loopback client. `CryptoTradingBot.request_reload()` is the single decision point —
+  public, synchronous, returns the refusal reason or `None`; the `R` key binding reaches it through
+  `_reload_keyboard_command`, so the console shortcut and the button share one implementation.
+  `DashboardServer.reload_requester` is set by `start.py` once the bot exists, and the router reads it at
+  call time, so construction order (dashboard first, bot second) stays as it is.
+- **`GET /api/settings/status` carries `started_at`.** The desk polls it every 2 s after a restart and
+  reloads the page when a *different* process answers, so it cannot mistake the old server — still
+  answering for about a second while the cycle loop unwinds — for the new one.
+- **The desk has a `Restart bot` button** in the topbar (local access only) and a `Restart now` action in
+  the save confirmation. It refuses a second request, and gives up after three minutes with a message
+  pointing at the launcher window instead of pretending the restart worked.
+- **`admin/index.html` no longer requests `Exo 2`** and no longer loads DOMPurify; `admin.js` inserts the
+  server-rendered HTML directly. That is safe because `DocsLibrary` renders with `html: False` and
+  rewrites every `href`/`src` through its scheme allowlist, and a test now pins both facts. The dashboard
+  shell keeps DOMPurify for `marked` on runtime text.
+- **The Documentation caption said "The same pages as docs/ in the repository"** — it is a subset by
+  design (`docs/MCP.md`, `docs/PUBLIC-NUMBERS.md` and the changelog archives open on GitHub), so the
+  caption now says so and a test compares the allowlist against `docs/*.md` so a new page cannot vanish
+  silently. `admin.css` and `admin.js` bumped to `?v=2`.
+
+### Verified
+- `pytest tests -q`: **3,107 passed in 41.46 s** (was 3,098; +9 tests: reload 403/409/503/202, the
+  process start time, the docs-allowlist drift guard, the server-side HTML guarantee, the no-CDN guard
+  and the `style.css?v=` parity guard).
+- `ruff check src scripts start.py`, `pyright src start.py` (0 errors), `check_comment_policy`,
+  `check_dead_symbols`, `check_loose_helpers`, `check_agents_md`, `check_config_contract`,
+  `check_hardcoded_timeframes`, `check_claims.py --pytest`: green.
+- The endpoint was exercised through `TestClient` only. The live process still runs the pre-change code,
+  so the button itself is proven on the next restart, not by this entry.
+
 ## 2026-11-29 — Prompt v2.10: anchor reported numbers to the right observation
 
 - Distinguish the live ticker from the latest closed candle and historical levels; keep distance units on the same price basis and weekly classification separate from distance to the 200W SMA.

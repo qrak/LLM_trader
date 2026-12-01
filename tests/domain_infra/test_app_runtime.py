@@ -338,10 +338,11 @@ async def test_request_reload_command(monkeypatch, launcher_supported, manager_a
     manager.request_reload.return_value = manager_accepts
     bot.shutdown_manager = manager
 
-    await bot._request_reload()
+    reason = bot.request_reload()
 
     assert manager.request_reload.call_count == expected_requests
     assert bot.running is expected_running
+    assert (reason is None) is (not expected_running)
 
 
 async def test_keyboard_commands_are_case_sensitive(monkeypatch):
