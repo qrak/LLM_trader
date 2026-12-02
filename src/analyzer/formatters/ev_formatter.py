@@ -63,7 +63,8 @@ class EVFrameworkFormatter:
                 "- Cost = round-trip fee on that setup's notional (capital × size_fraction) + rolling inference cost. "
                 "EV = p_win × gross win − (1 − p_win) × gross loss − cost. "
                 f"The EV condition is strictly EV > {EVCalculator.THRESHOLD_MULTIPLE:g}× that setup's cost; "
-                "HOLD if it fails. Never use a fee or threshold from another position size."
+                "EV is one input to the decision, not a veto: report pass or fail and weigh it with the "
+                "evidence and risk rules. Never use a fee or threshold from another position size."
             ),
             (
                 "- In analysis.reasoning, write those numbers out in order: quantity, gross win, gross loss, "

@@ -134,7 +134,8 @@ def test_ev_section_fee_and_threshold_rules_are_position_based(ev_formatter):
     assert "Round-trip trading fee: 0.150% of position notional (0.075% per side)" in section
     assert "round-trip fee on that setup's notional (capital × size_fraction) + rolling inference cost" in section
     assert "strictly EV > 1.5× that setup's cost" in section
-    assert "HOLD if it fails" in section
+    assert "HOLD if it fails" not in section
+    assert "EV is one input to the decision, not a veto" in section
     assert "the same entry, SL and TP for R/R and EV" in section
     assert "Gross win = quantity × |TP − entry|; gross loss = quantity × |entry − SL|" in section
     assert "write those numbers out in order: quantity, gross win, gross loss, cost, EV and 1.5× cost" in section

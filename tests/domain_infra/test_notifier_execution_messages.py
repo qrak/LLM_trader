@@ -14,6 +14,7 @@ from src.notifiers.notifier import (
     DiscordNotifier,
     format_utc_stamp,
 )
+from src.parsing.unified_parser import UnifiedParser
 from tests.conftest import make_config, make_position
 
 
@@ -54,6 +55,56 @@ def field_value(embed: discord.Embed, name: str) -> str | None:
         if field.name == name:
             return field.value
     return None
+
+
+class TestAnalysisNarrative:
+    async def test_json_only_reply_sends_a_card_without_internal_reasoning(self) -> None:
+        subject = notifier()
+        subject.unified_parser = UnifiedParser(logger=subject.logger)
+        subject.send_message = AsyncMock()
+        subject._send_embed = AsyncMock()
+        analysis = {"signal": "HOLD", "confidence": 72, "reasoning": "Internal journal and EV calculation." * 200}
+
+        for raw_response in (
+            '{"ev_scenarios": [], "analysis": {"signal": "HOLD", "reasoning": "' + analysis["reasoning"] + '"}}',
+            '```json\n{"analysis": {"signal": "HOLD"}}\n```',
+            '```\n{"analysis": {"signal": "HOLD"}}\n```',
+            "",
+        ):
+            subject._send_embed.reset_mock()
+            await subject.send_analysis_notification(
+                result={"analysis": analysis, "raw_response": raw_response},
+                symbol="BTC/USDC",
+                timeframe="4h",
+                channel_id=123,
+            )
+
+            subject.send_message.assert_not_awaited()
+            subject._send_embed.assert_awaited_once()
+            embed = sent_embed(subject)
+            assert embed.title == "📊 BTC/USDC - HOLD"
+            assert embed.description == "The model did not provide a readable summary."
+            assert field_value(embed, "Model score") == "72/100"
+
+    async def test_human_narrative_is_sent_without_the_json(self) -> None:
+        subject = notifier()
+        subject.unified_parser = UnifiedParser(logger=subject.logger)
+        subject.send_message = AsyncMock()
+        subject._send_embed = AsyncMock()
+
+        for payload in ('```json\n{"analysis":{"signal":"HOLD"}}\n```', '{"analysis":{"signal":"HOLD"}}'):
+            await subject.send_analysis_notification(
+                result={
+                    "analysis": {"signal": "HOLD", "confidence": 72},
+                    "raw_response": f"HOLD: price is mid-range.\n\n{payload}",
+                },
+                symbol="BTC/USDC",
+                timeframe="4h",
+                channel_id=123,
+            )
+
+            subject.send_message.assert_not_awaited()
+            assert sent_embed(subject).description == "HOLD: price is mid-range."
 
 
 class TestRecommendationNotExecuted:

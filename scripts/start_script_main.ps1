@@ -110,9 +110,15 @@ if (Test-Path $StartPath) {
     # In-place reload: the bot exits with code 42 on SHIFT+R; restart it here so
     # no manual stop/start is needed. LLM_TRADER_RELOAD_SUPPORTED tells the bot
     # this launcher can restart it (otherwise SHIFT+R is politely refused).
+    # A crash (non-zero exit) is retried up to 5 times with a 60 s pause; a run
+    # that lasted 5 minutes clears the counter, so only consecutive crashes count.
     $ReloadExitCode = 42
+    $RestartDelaySeconds = 60
+    $RestartLimit = 5
+    $RestartAttempts = 0
     $env:LLM_TRADER_RELOAD_SUPPORTED = "1"
     while ($true) {
+        $runStartedAt = Get-Date
         & python $StartPath @startArgs
         $exitCode = $LASTEXITCODE
         if ($exitCode -eq $ReloadExitCode) {
@@ -120,11 +126,20 @@ if (Test-Path $StartPath) {
             Start-Sleep -Seconds 1
             continue
         }
-        break
-    }
-
-    if ($exitCode -ne 0) {
-        Write-Output "`n=== Process exited with error code: $exitCode ===`n"
+        if ($exitCode -eq 0) {
+            break
+        }
+        if (((Get-Date) - $runStartedAt).TotalMinutes -ge 5) {
+            $RestartAttempts = 0
+        }
+        $RestartAttempts++
+        Write-Output "`n=== Process exited with error code: $exitCode (crash $RestartAttempts/$RestartLimit) ===`n"
+        if ($RestartAttempts -ge $RestartLimit) {
+            Write-Output "=== $RestartLimit consecutive crashes - not restarting again. Check the error above. ===`n"
+            break
+        }
+        Write-Output "=== Restarting in $RestartDelaySeconds s... ===`n"
+        Start-Sleep -Seconds $RestartDelaySeconds
     }
 }
 else {

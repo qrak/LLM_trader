@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -827,6 +828,45 @@ async def test_fetch_candlestick_data_handles_exchange_timeframe_advertising():
     assert unlisted_logger.warning.call_args_list == [
         call(TIMEFRAME_UNLISTED, "3m", "binance")
     ]
+
+
+async def test_fetch_candlestick_data_retries_are_bounded(monkeypatch):
+    sleep = AsyncMock()
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    exchange = MagicMock()
+    exchange.id = "binance"
+    exchange.timeframes = {"30m": "30m"}
+    exchange.fetch_ohlcv = AsyncMock(side_effect=ConnectionResetError("network is unreachable"))
+    logger = MagicMock()
+
+    with pytest.raises(ConnectionResetError):
+        await DataFetcher(exchange=exchange, logger=logger).fetch_candlestick_data(
+            "BTC/USDT", "30m", 400
+        )
+
+    assert exchange.fetch_ohlcv.await_count == 5
+    assert sleep.await_count == 4
+    assert logger.error.call_args_list[-1][0][0].endswith(
+        "Function DataFetcher.fetch_candlestick_data failed after 4 retries. "
+        "Last error: ConnectionResetError - network is unreachable"
+    )
+
+
+async def test_fetch_candlestick_data_recovers_within_the_retry_bound(monkeypatch):
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    exchange = MagicMock()
+    exchange.id = "binance"
+    exchange.timeframes = {"30m": "30m"}
+    exchange.fetch_ohlcv = AsyncMock(
+        side_effect=[ConnectionResetError("network is unreachable"), ohlcv_rows(401)]
+    )
+
+    result = await DataFetcher(exchange=exchange, logger=MagicMock()).fetch_candlestick_data(
+        "BTC/USDT", "30m", 400
+    )
+
+    assert exchange.fetch_ohlcv.await_count == 2
+    assert result[0].shape == (400, 6)
 
 
 async def test_fetch_ohlcv_stores_candles_and_fans_out_secondary_fetches(collector):

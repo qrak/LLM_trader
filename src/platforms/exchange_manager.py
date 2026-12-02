@@ -3,11 +3,9 @@ import asyncio
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-import aiohttp
 import ccxt.async_support as ccxt
 
 from src.logger.logger import Logger
-from src.utils.decorators import retry_async
 
 if TYPE_CHECKING:
     from src.config.loader import Config
@@ -23,6 +21,8 @@ class ExchangeManager:
         self.exchanges: dict[str, ccxt.Exchange] = {}
         self.symbols_by_exchange: dict[str, set[str]] = {}
         self.exchange_last_loaded: dict[str, datetime] = {}
+        self._load_failures: dict[str, int] = {}
+        self._last_errors: dict[str, str] = {}
         self._update_task: asyncio.Task | None = None
         self._shutdown_in_progress = False
         self.exchange_config: dict[str, Any] = {
@@ -30,13 +30,10 @@ class ExchangeManager:
             "options": {"defaultType": "spot"}
         }
         self.exchange_names = self.config.SUPPORTED_EXCHANGES
-        self.session: aiohttp.ClientSession | None = None
 
     async def initialize(self) -> None:
 
         self.logger.debug("Initializing ExchangeManager with lazy loading")
-        self.session = aiohttp.ClientSession()
-        self.exchange_config["session"] = self.session
 
         self._update_task = asyncio.create_task(self._periodic_update())
         self._update_task.add_done_callback(self._handle_update_task_done)
@@ -69,34 +66,24 @@ class ExchangeManager:
             except Exception as e:  # noqa: BLE001
                 self.logger.error("Error closing %s connection: %s", exchange_id, e)
 
-        if self.session:
-            try:
-                self.logger.debug("Closing shared aiohttp session")
-                await self.session.close()
-            except Exception as e:  # noqa: BLE001
-                self.logger.error("Error closing shared aiohttp session: %s", e)
-            finally:
-                self.session = None
-
         self.exchanges.clear()
         self.symbols_by_exchange.clear()
         self.exchange_last_loaded.clear()
         self.logger.info("ExchangeManager shutdown complete")
 
-    @retry_async()
     async def _load_exchange(self, exchange_id: str) -> ccxt.Exchange | None:
 
+        if self._shutdown_in_progress:
+            return None
+
         self.logger.debug("Loading %s markets", exchange_id)
+        exchange = None
         try:
             try:
                 exchange_class = ccxt.__dict__[exchange_id]
             except KeyError:
-                self.logger.error("Failed to load %s: Not found in ccxt", exchange_id)
-                return None
+                raise LookupError("Not found in ccxt") from None
             exchange_config = self.exchange_config.copy()
-
-            if self.session:
-                exchange_config["session"] = self.session
 
             exchange = exchange_class(exchange_config)
 
@@ -112,12 +99,45 @@ class ExchangeManager:
             self.exchanges[exchange_id] = exchange
             self.symbols_by_exchange[exchange_id] = set(exchange.symbols)
             self.exchange_last_loaded[exchange_id] = datetime.now(timezone.utc)
+            self._note_exchange_success(exchange_id)
             self.logger.debug("Loaded %s with %s symbols", exchange_id, len(exchange.symbols))
 
             return exchange
         except Exception as e:  # noqa: BLE001
-            self.logger.error("Failed to load %s markets: %s", exchange_id, e)
+            self._note_exchange_failure(exchange_id, e)
+            if exchange is not None:
+                try:
+                    await exchange.close()
+                except Exception as close_error:  # noqa: BLE001
+                    self.logger.debug("Error closing unreachable %s: %s", exchange_id, close_error)
             return None
+
+    def _note_exchange_success(self, exchange_id: str) -> None:
+
+        failures = self._load_failures.pop(exchange_id, 0)
+        self._last_errors.pop(exchange_id, None)
+        if failures:
+            self.logger.info(
+                "Exchange %s reachable again after %d failed attempt(s)", exchange_id, failures
+            )
+
+    def _note_exchange_failure(self, exchange_id: str, error: Exception) -> None:
+
+        failures = self._load_failures.get(exchange_id, 0) + 1
+        self._load_failures[exchange_id] = failures
+        self._last_errors[exchange_id] = str(error) or type(error).__name__
+        log = (
+            self.logger.error if failures == 1 or failures % 10 == 0 else self.logger.debug
+        )
+        log("Failed to load %s markets (attempt %d): %s", exchange_id, failures, error)
+
+    def unavailable_summary(self) -> str:
+
+        return "; ".join(
+            f"{exchange_id}: {self._last_errors[exchange_id]}"
+            for exchange_id in self.exchange_names
+            if exchange_id in self._last_errors
+        )
 
     async def _ensure_exchange_loaded(self, exchange_id: str) -> ccxt.Exchange | None:
 
