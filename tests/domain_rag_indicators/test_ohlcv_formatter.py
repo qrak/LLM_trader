@@ -139,3 +139,20 @@ def test_truncation_handles_a_trailing_ohlcv_section():
 def test_truncation_leaves_a_prompt_without_the_section_untouched():
 
     assert truncate_ohlcv_section("## Market Data\n4h: +1%") == "## Market Data\n4h: +1%"
+
+
+def test_truncation_ignores_the_section_name_quoted_in_the_instructions():
+
+    prompt = (
+        "2. STRUCTURE & LEVELS (## Raw OHLCV, ### Levels, ## Period Metrics):\n"
+        "read the tables\n\n"
+        "## Raw OHLCV\n\n### 4h OHLCV\ntime,open\n1,2\n\n## Technical (4h)\nRSI 55"
+    )
+
+    truncated = truncate_ohlcv_section(prompt)
+
+    assert truncated == (
+        "2. STRUCTURE & LEVELS (## Raw OHLCV, ### Levels, ## Period Metrics):\n"
+        "read the tables\n\n"
+        "## Raw OHLCV\n<truncated>\n## Technical (4h)\nRSI 55"
+    )

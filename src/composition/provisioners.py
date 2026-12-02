@@ -126,7 +126,7 @@ class ProvisioningMixin:
     console: Any
     logger: Logger
 
-    _DISCORD_READY_TIMEOUT: ClassVar[float] = 90.0
+    _DISCORD_READY_TIMEOUT: ClassVar[float] = 30.0
 
     def _init_directories(self):
 

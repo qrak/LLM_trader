@@ -1,9 +1,8 @@
 
-import re
 from enum import Enum
-from typing import Annotated, Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class MessageModel(BaseModel):
@@ -113,44 +112,23 @@ class TrendModel(BaseModel):
         return migrated
 
 
-SOCIAL_REASON_MAX_CHARS = 240
+class SocialCitationModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    id: int = Field(strict=True, ge=1)
+    quote: str = Field(min_length=1, max_length=240)
 
 
 class SocialAssessmentModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     outlook: Literal["BULLISH", "BEARISH", "MIXED", "INSUFFICIENT_EVIDENCE"]
-    evidence: list[Annotated[int, Field(strict=True, ge=1)]]
-    reason: str = Field(min_length=1, max_length=SOCIAL_REASON_MAX_CHARS)
-
-    @field_validator("reason", mode="before")
-    @classmethod
-    def clamp_reason_length(cls, value: Any) -> Any:
-
-        if not isinstance(value, str) or len(value) <= SOCIAL_REASON_MAX_CHARS:
-            return value
-        clipped = value[:SOCIAL_REASON_MAX_CHARS]
-        boundary = clipped.rfind(" ")
-        return (clipped[:boundary] if boundary > 0 else clipped).rstrip()
-
-    @field_validator("evidence", mode="before")
-    @classmethod
-    def coerce_decimal_string_evidence(cls, value: Any) -> Any:
-
-        if not isinstance(value, (list, tuple)):
-            return value
-        coerced: list[Any] = []
-        for item in value:
-            if isinstance(item, str) and re.fullmatch(r"[0-9]+", item.strip()):
-                coerced.append(int(item.strip()))
-            else:
-                coerced.append(item)
-        return coerced
+    evidence: list[SocialCitationModel]
 
     @model_validator(mode="after")
     def validate_evidence(self) -> "SocialAssessmentModel":
 
-        if len(self.evidence) != len(set(self.evidence)):
+        if len(self.evidence) != len({citation.id for citation in self.evidence}):
             raise ValueError("Social evidence IDs must be unique")
         if self.outlook != "INSUFFICIENT_EVIDENCE" and not self.evidence:
             raise ValueError("Social outlook requires message evidence")

@@ -294,7 +294,7 @@ class DiscordNotifier(BaseNotifier):
 
             raw_response = result.get("raw_response", "")
             narrative = self.unified_parser.extract_text_before_json(raw_response) if raw_response else ""
-            body = narrative or str(analysis.get("reasoning") or "")
+            body = narrative or "The model did not provide a readable summary."
             inline = len(body) <= EMBED_DESCRIPTION_LIMIT
 
             if body and not inline:

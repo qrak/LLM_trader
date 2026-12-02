@@ -1,5 +1,86 @@
 # Changelog
 
+## 2026-12-02 — The OHLCV truncation finds the section heading, not its quote
+
+- `truncate_ohlcv_section` matched the first `## Raw OHLCV` substring, which the instructions quote in
+  prose, so console and dashboard cut the prompt from the instructions onward. It now matches only a
+  heading on its own line; one test pins the quoted-name case. Gates for the day's changes: 3,124 tests
+  passed in 46 s with no failures or skips, `pyright src start.py` 0 errors, `ruff` and every repository
+  gate green.
+
+## 2026-12-02 — Social assessments verify cited excerpts
+
+- Social evidence pairs each message ID with a verbatim excerpt instead of a separate free-text reason. The bot checks excerpts against the numbered prompt sample and discards an unsupported social assessment without changing the trade signal. This verifies quote provenance, not interpretation.
+
+## 2026-12-02 — Prompt v2.12: EV is an input, not a prompt veto
+
+The policy since 2026-11-29 is that the model decides and EV is a measurement, yet the prompt's EV rule
+still ended with "HOLD if it fails" (added in `665f946`, 2026-11-27) — a hard veto moved from code into
+the prompt, contradicting the "do not reject out of fear of loss" and "HOLD only when no edge" rules
+around it. Across the 32 cycles with `ev_diagnostics` no HOLD cited EV as its only reason, and the six
+positive-EV scenarios below the threshold had a historical mean of about −0.10R after fees, so the
+sentence changed no measured outcome; it is removed for consistency with the policy.
+
+### Changed
+- `EVFormatter` says EV is one input to the decision, not a veto: the model reports pass or fail and
+  weighs it with the evidence and risk rules.
+- `PROMPT_VERSION` moves to `trading-analysis-prompt-v2.12`.
+
+### Not changed
+- The EV formula, the 1.5× cost threshold, the ordered EV chain in `analysis.reasoning`, sizing, the
+  Python EV diagnostics and every execution path.
+
+## 2026-12-02 — Discord no longer posts raw analysis JSON
+
+- If the model provides no readable narrative, Discord sends the standard decision card with a short notice. Raw JSON, hypothetical EV scenarios and internal reasoning stay out of the notification. Decision validation and stored analysis are unchanged.
+
+## 2026-12-02 — A network outage no longer kills the bot at startup
+
+On 2026-12-02 at 06:58 the host lost DNS and the bot was started into that outage at 07:44:49. After the
+90-second Discord timeout all five configured exchanges failed `load_markets`, `app.py.run` logged
+`Symbol BTC/USDC not found on any configured exchange` and returned, so the process ended and the
+launcher waited at its prompt; only a manual start at 07:47:54 brought it back. The `@retry_async()` on
+`ExchangeManager._load_exchange` never retried anything because that method swallowed its own exception
+and returned `None`, `DataFetcher` retried network calls forever (1 s → 1 h), and both launchers
+restarted only exit code 42.
+
+### Changed
+- `CryptoTradingBot._await_exchange_connectivity` waits for the market before the first analysis:
+  30 / 60 / 120 / 240 / 300 s through `_interruptible_sleep`, one WARNING per attempt naming each
+  exchange's last error, an INFO with elapsed time and attempt count on recovery. `run()` no longer
+  returns on an unreachable exchange (a shutdown still ends the wait within a second); a pair
+  missing from markets that did load is a configuration error, logged once at ERROR with a
+  `crypto_pair` / `[exchanges] supported` hint, and the loop does not start instead of retrying.
+- `ExchangeManager` loses the dead `@retry_async()`, closes the client after a failed `load_markets`
+  instead of leaking it, counts consecutive failures (`unavailable_summary()`, ERROR on the first and
+  every tenth failure, DEBUG otherwise) and gives every exchange its own ccxt aiohttp session. The
+  shared session coupled all exchanges to one connection pool and, after the 2026-12-02 egress block,
+  the running process kept failing for ten minutes after the block was lifted while a fresh process
+  loaded 4,748 binance symbols; with per-exchange sessions the process recovered on its next attempt,
+  76 s after the wait began.
+- `DataFetcher`'s seven bare `@retry_async()` decorators become one bounded policy: 5 attempts at
+  5/10/20/40 s, so a mid-cycle outage fails that cycle instead of wedging the loop for hours.
+- The Discord ready wait drops from 90 s to 30 s (startups since 2026-11-28 took 3–14 s to log in,
+  so 10 s would have dropped two of four to console-only), `start.py` returns exit code 1 for an unhandled
+  exception, and `scripts/start_script_main.ps1` relaunches a crash up to 5 consecutive times, 60 s
+  apart, resetting the counter after a run of 5 minutes; `q` and `Ctrl+C` still exit without a restart.
+- `AGENTS.md` records that a readiness wait is not a retry loop, and `docs/SETUP.md` describes the
+  offline start, the retry envelope and the crash relaunch.
+
+### Not changed
+- The AI-provider retry policy (5 attempts with 60 s / 4 / 16 / 64 min, stopped 15 min before the next
+  candle), the decision wire format, the ledger, the dashboard and every configuration key.
+
+Verification: 3,119 tests passed in 53.84 s with no failures or skips; `ruff check src/ start.py` and
+`pyright src start.py` (0 errors) passed, and the repository gates (`check_comment_policy`,
+`check_dead_symbols`, `check_loose_helpers`, `check_config_contract`, `check_hardcoded_timeframes`,
+`check_agents_md`) are green. Live proof with egress blocked per program (2026-12-02 08:47:40 start):
+08:50:18 `Exchange unreachable (attempt 1) ... retrying in 30s`; 08:50:49, after the block was lifted,
+`connectivity restored after 76s (2 attempts): BTC/USDC on binance`, then `next check 09:00`. No order
+state moved: `state/execution.db` untouched since 2026-11-25 and `position_state.json` stayed `{}`. The
+block was applied to `G:\Tools\python\python.exe`, because a venv's `.venv\Scripts\python.exe` is a
+launcher shim and a per-program rule on it filters nothing.
+
 ## 2026-12-01 — One copy of each range bound in `### Levels`
 
 The 20-bar rolling high/low and the Donchian channel are the same two numbers by construction

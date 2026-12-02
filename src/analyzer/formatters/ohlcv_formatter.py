@@ -1,5 +1,6 @@
 
 
+import re
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -13,17 +14,18 @@ if TYPE_CHECKING:
 WEEKLY_TIMEFRAMES = frozenset({"1w", "1W", "1wk", "7d"})
 SECTION_START = "## Raw OHLCV"
 TRUNCATED = "<truncated>"
+SECTION_HEADING = re.compile(rf"(?:^|\n){re.escape(SECTION_START)}\n")
 
 
 def truncate_ohlcv_section(text: str) -> str:
 
-    start = text.find(SECTION_START)
-    if start < 0:
+    match = SECTION_HEADING.search(text)
+    if match is None:
         return text
-    end = text.find("\n## ", start + len(SECTION_START))
+    end = text.find("\n## ", match.end())
     if end < 0:
         end = len(text)
-    return f"{text[:start]}{SECTION_START}\n{TRUNCATED}{text[end:]}"
+    return f"{text[:match.start()]}{match.group(0)}{TRUNCATED}{text[end:]}"
 
 
 class OhlcvTableFormatter:

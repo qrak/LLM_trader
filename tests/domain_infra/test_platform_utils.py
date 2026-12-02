@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+import src.platforms.exchange_manager as exchange_manager_module
 from scripts.check_requirements import find_missing, resolve_constraints_path
 from src.analyzer.analysis_context import AnalysisContext
 from src.analyzer.formatters import (
@@ -349,6 +350,76 @@ async def test_exchange_manager_symbol_lookup_returns_exchange_and_identifier():
 
     manager.symbols_by_exchange["binance"] = {"BTC/USDT"}
     assert manager.get_all_symbols() == {"BTC/USDT"}
+
+
+async def test_exchange_load_failure_closes_the_client_and_keeps_the_reason(monkeypatch):
+    created = []
+
+    class FailingExchange:
+        def __init__(self, config):
+            self.symbols = set()
+            self.closed = False
+            created.append(self)
+
+        def set_sandbox_mode(self, enabled):
+            return None
+
+        async def load_markets(self):
+            raise ConnectionError("Could not contact DNS servers")
+
+        async def close(self):
+            self.closed = True
+
+    manager = make_exchange_manager()
+    monkeypatch.setattr(
+        exchange_manager_module, "ccxt", types.SimpleNamespace(binance=FailingExchange)
+    )
+
+    assert await manager._load_exchange("binance") is None
+    assert created[0].closed is True
+    assert manager.unavailable_summary() == "binance: Could not contact DNS servers"
+    assert manager._load_failures["binance"] == 1
+
+
+async def test_exchange_load_success_clears_the_failure_state(monkeypatch):
+    outcomes = [ConnectionError("Could not contact DNS servers"), None]
+    created = []
+
+    class FlakyExchange:
+        def __init__(self, config):
+            self.symbols = {"BTC/USDT"}
+            self.closed = False
+            created.append(self)
+
+        def set_sandbox_mode(self, enabled):
+            return None
+
+        async def load_markets(self):
+            outcome = outcomes.pop(0)
+            if outcome:
+                raise outcome
+
+        async def close(self):
+            self.closed = True
+
+    manager = make_exchange_manager()
+    manager.config.EXCHANGE_SANDBOX = False
+    monkeypatch.setattr(
+        exchange_manager_module, "ccxt", types.SimpleNamespace(binance=FlakyExchange)
+    )
+
+    assert await manager._load_exchange("binance") is None
+    assert manager.unavailable_summary() == "binance: Could not contact DNS servers"
+
+    loaded = await manager._load_exchange("binance")
+
+    assert isinstance(loaded, FlakyExchange)
+    assert manager.unavailable_summary() == ""
+    assert "binance" not in manager._load_failures
+
+
+def test_discord_startup_wait_is_bounded():
+    assert provisioners.ProvisioningMixin._DISCORD_READY_TIMEOUT <= 30
 
 
 class SilentlyDeadNotifier:

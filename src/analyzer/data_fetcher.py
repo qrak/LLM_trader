@@ -10,6 +10,13 @@ from src.utils.decorators import retry_async
 from src.utils.profiler import profile_performance
 from src.utils.timeframe_validator import TimeframeValidator
 
+MARKET_DATA_RETRY = {
+    "max_retries": 4,
+    "initial_delay": 5,
+    "backoff_factor": 2,
+    "max_delay": 60,
+}
+
 
 class DataFetcher:
     TREND_TIMEFRAME = "1d"
@@ -19,7 +26,7 @@ class DataFetcher:
         self.exchange = exchange
         self.logger: Logger = logger
 
-    @retry_async()
+    @retry_async(**MARKET_DATA_RETRY)
     @profile_performance
     async def fetch_candlestick_data(self,
                                      pair: str,
@@ -87,7 +94,7 @@ class DataFetcher:
         except ValueError:
             return 0.0
 
-    @retry_async()
+    @retry_async(**MARKET_DATA_RETRY)
     async def fetch_daily_historical_data(self,
                                          pair: str,
                                          days: int = 365
@@ -133,7 +140,7 @@ class DataFetcher:
                 "error": str(e)
             }
 
-    @retry_async()
+    @retry_async(**MARKET_DATA_RETRY)
     async def fetch_weekly_historical_data(self, pair: str, target_weeks: int = 300) -> dict[str, Any]:
 
         try:
@@ -158,7 +165,7 @@ class DataFetcher:
                 "error": str(e)
             }
 
-    @retry_async()
+    @retry_async(**MARKET_DATA_RETRY)
     async def fetch_multiple_tickers(self, symbols: list[str] | None = None) -> dict[str, Any]:
 
 
@@ -361,7 +368,7 @@ class DataFetcher:
             "distance_bps": distance_bps
         }
 
-    @retry_async()
+    @retry_async(**MARKET_DATA_RETRY)
     async def fetch_order_book_depth(self, pair: str, limit: int = 100) -> dict[str, Any] | None:
 
         try:
@@ -434,7 +441,7 @@ class DataFetcher:
             self.logger.error("Error fetching order book for %s: %s", pair, e)
             return None
 
-    @retry_async()
+    @retry_async(**MARKET_DATA_RETRY)
     async def fetch_recent_trades(self, pair: str, limit: int = 1000) -> dict[str, Any] | None:
 
         try:
@@ -478,7 +485,7 @@ class DataFetcher:
             self.logger.error("Error fetching trades for %s: %s", pair, e)
             return None
 
-    @retry_async()
+    @retry_async(**MARKET_DATA_RETRY)
     async def fetch_funding_rate(self, pair: str) -> dict[str, Any] | None:
 
         try:

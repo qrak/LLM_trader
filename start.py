@@ -479,6 +479,7 @@ class CompositionRoot(ProvisioningMixin):
                     self.logger.exception(
                         "Unhandled exception in main loop — shutting down"
                     )
+                    exit_code = 1
                     self.loop.run_until_complete(
                         self.shutdown_manager.shutdown_gracefully()
                     )

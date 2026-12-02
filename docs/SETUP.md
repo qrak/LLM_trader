@@ -79,6 +79,14 @@ Unless dependency installation is skipped, each launcher checks the direct requi
 **Restart bot** button requests the same reload over HTTP, so it is unavailable when the bot was
 started by hand.
 
+Startup does not require a reachable exchange. When no configured exchange answers (DNS or network
+outage), the bot stays up, logs the reason and retries with a growing delay (30 s up to 5 min), then
+continues normally once the market is tradable. If the markets load but the configured pair is not
+listed on any exchange, that is a configuration error: the bot logs it and does not start trading. Market-data fetches inside a cycle retry 5 times
+over ~75 s and then fail that cycle instead of hanging it. A crash (non-zero exit) makes the Windows
+launcher relaunch the bot up to 5 consecutive times, 60 s apart; `q` / `Ctrl+C` still exit without a
+restart.
+
 ## Secrets
 
 Secrets come from **OS / service environment variables (recommended)** or an optional `keys.env`

@@ -56,6 +56,8 @@ SLEEP_CHUNK_SIZE = 1.0
 CANDLE_BUFFER_SECONDS = 2
 ERROR_WAIT_SHORT = 60
 ERROR_WAIT_LONG = 300
+EXCHANGE_WAIT_INITIAL_SECONDS = 30
+EXCHANGE_WAIT_MAX_SECONDS = 300
 SOCIAL_REFRESH_SECONDS = 1800
 SOCIAL_FIRST_SAMPLE_TIMEOUT = 180
 
@@ -149,7 +151,7 @@ class CryptoTradingBot:
 
         self.current_symbol: str | None = None
         self.current_timeframe: str | None = None
-        self._social_post_count = 0
+        self._social_evidence_messages: tuple[str, ...] = ()
         self._social_posts: dict[str, Any] | None = None
         self._social_refresh_task: asyncio.Task | None = None
         self._social_first_sample = asyncio.Event()
@@ -468,9 +470,9 @@ class CryptoTradingBot:
             self.logger.error("Invalid timeframe or exit monitoring config '%s': %s", requested_timeframe, e)
             return
 
-        exchange, exchange_id = await self.exchange_manager.find_symbol_exchange(symbol)
+        self.running = True
+        exchange, exchange_id = await self._await_exchange_connectivity(symbol)
         if not exchange:
-            self.logger.error("Symbol %s not found on any configured exchange", symbol)
             return
 
         self.current_exchange = exchange
@@ -483,7 +485,6 @@ class CryptoTradingBot:
             timeframe=self.current_timeframe
         )
 
-        self.running = True
         self._start_social_refresh()
         check_count = 0
 
@@ -525,6 +526,38 @@ class CryptoTradingBot:
             except Exception as e:  # noqa: BLE001
                 self.logger.error("Error in trading loop: %s", e)
                 await self._interruptible_sleep(ERROR_WAIT_SHORT)
+
+    async def _await_exchange_connectivity(self, symbol: str) -> tuple[Any, str | None]:
+
+        delay = EXCHANGE_WAIT_INITIAL_SECONDS
+        started = time.monotonic()
+        attempt = 0
+        while self.running:
+            attempt += 1
+            exchange, exchange_id = await self.exchange_manager.find_symbol_exchange(symbol)
+            if exchange:
+                self.logger.info(
+                    "Exchange connectivity restored after %.0fs (%d attempt(s)): %s on %s",
+                    time.monotonic() - started, attempt, symbol, exchange_id,
+                )
+                return exchange, exchange_id
+            reason = self.exchange_manager.unavailable_summary()
+            if not reason:
+                self.logger.error(
+                    "Markets loaded but %s is not listed on any configured exchange — check "
+                    "crypto_pair and [exchanges] supported; trading loop not started",
+                    symbol,
+                )
+                self.running = False
+                return None, None
+            self.logger.warning(
+                "Exchange unreachable (attempt %d): %s — staying up and retrying in %.0fs",
+                attempt, reason, delay,
+            )
+            await self._interruptible_sleep(delay, respect_force_analysis=False)
+            delay = min(delay * 2, EXCHANGE_WAIT_MAX_SECONDS)
+        self.logger.info("Trading loop stopped before the exchange became reachable")
+        return None, None
 
     async def _execute_trading_check(self, check_count: int, force_news_update: bool = True, is_candle_close: bool = True):
 
@@ -591,7 +624,7 @@ class CryptoTradingBot:
         if analysis is not None:
             analysis["social_sentiment"] = (
                 self.sentiment_analyst.validate_assessment(
-                    analysis.get("social_sentiment"), self._social_post_count
+                    analysis.get("social_sentiment"), self._social_evidence_messages
                 ) if self.sentiment_analyst is not None else None
             )
         demo_capital = float(self.config.DEMO_QUOTE_CAPITAL)
@@ -1203,7 +1236,7 @@ class CryptoTradingBot:
         dynamic_thresholds = self.brain_service.get_dynamic_thresholds()
 
         additional_context = ""
-        self._social_post_count = 0
+        self._social_evidence_messages = ()
         if (
             self.config.SOCIAL_SENTIMENT_ENABLED
             and self.sentiment_analyst is not None
@@ -1212,7 +1245,7 @@ class CryptoTradingBot:
                 posts_data = await self._social_sample()
                 social_context = self.sentiment_analyst.build_context(posts_data)
                 additional_context += social_context.text
-                self._social_post_count = social_context.post_count
+                self._social_evidence_messages = social_context.messages
             except Exception as e:  # noqa: BLE001
                 self.logger.warning("Failed to fetch social sentiment: %s", e)
 

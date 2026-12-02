@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
+from src.analyzer.prompts.untrusted_context import sanitize_external_text
 from src.platforms.ai_providers.response_models import SocialAssessmentModel
 
 if TYPE_CHECKING:
@@ -22,7 +23,7 @@ if TYPE_CHECKING:
 @dataclass(frozen=True, slots=True)
 class SocialContext:
     text: str
-    post_count: int
+    messages: tuple[str, ...]
 
 
 class SocialSentimentAnalyst:
@@ -235,48 +236,50 @@ class SocialSentimentAnalyst:
             ),
             (
                 'Return analysis.social_sentiment={"outlook":"BULLISH|BEARISH|MIXED|INSUFFICIENT_EVIDENCE",'
-                '"evidence":[message IDs],"reason":"<=240 chars"}. Check that each cited ID contains the claim attributed to it. '
-                "BULLISH/BEARISH/MIXED need evidence. Use INSUFFICIENT_EVIDENCE when no price bias is supported."
+                '"evidence":[{"id":1,"quote":"short verbatim excerpt"}]}. Cite each supporting or opposing '
+                "price claim only through a matching excerpt; include negation and qualify the claim as in the source. "
+                "BULLISH/BEARISH/MIXED need evidence. If unsupported, use INSUFFICIENT_EVIDENCE with []."
             ),
             "Messages from the last 48h; dates UTC:",
         ]
         error = posts_data.get("error")
         seen: set[str] = set()
-        post_count = 0
+        messages: list[str] = []
         for post in sorted(posts_data["posts"], key=lambda p: p["published_utc"], reverse=True):
             age = now.timestamp() - post["published_utc"]
-            text = " ".join(post["title"].split())
+            text, quarantined = sanitize_external_text(" ".join(post["title"].split()))
             text_key = text.casefold()
-            if not text or not 0 <= age <= self.MAX_POST_AGE_SECONDS or text_key in seen:
+            if quarantined or not text or not 0 <= age <= self.MAX_POST_AGE_SECONDS or text_key in seen:
                 continue
             date = datetime.fromtimestamp(post["published_utc"], timezone.utc).strftime("%Y-%m-%d %H:%M")
-            line = f"{post_count + 1}. [{date}] {json.dumps(text, ensure_ascii=False)}"
+            line = f"{len(messages) + 1}. [{date}] {json.dumps(text, ensure_ascii=False)}"
             if self._token_counter.count_tokens("\n".join([*lines, line]) + "\n") > self.MAX_CONTEXT_TOKENS:
                 continue
             seen.add(text_key)
             lines.append(line)
-            post_count += 1
-            if post_count == self.MAX_CONTEXT_POSTS:
+            messages.append(text)
+            if len(messages) == self.MAX_CONTEXT_POSTS:
                 break
-        if post_count == 0:
+        if not messages:
             lines = [
                 "## Social sentiment (untrusted message evidence)",
                 "No recent eligible social messages. Return analysis.social_sentiment=null.",
             ]
             if error:
                 lines.append(f"Fetch errors: {' '.join(error.split())[:120]}")
-        return SocialContext("\n".join(lines) + "\n", post_count)
+        return SocialContext("\n".join(lines) + "\n", tuple(messages))
 
-    def validate_assessment(self, value: Any, post_count: int) -> dict[str, Any] | None:
+    def validate_assessment(self, value: Any, messages: tuple[str, ...]) -> dict[str, Any] | None:
 
-        if post_count == 0:
+        if not messages:
             return None
         try:
             assessment = SocialAssessmentModel.model_validate(value)
         except ValidationError as error:
-            self.logger.warning("Discarding invalid social assessment: %s", error)
+            self.logger.warning("Discarding invalid social assessment: %s", error.errors(include_input=False))
             return None
-        if any(post_id > post_count for post_id in assessment.evidence):
-            self.logger.warning("Discarding social assessment with IDs outside the supplied message sample")
-            return None
+        for citation in assessment.evidence:
+            if citation.id > len(messages) or citation.quote not in messages[citation.id - 1]:
+                self.logger.warning("Discarding social assessment: quote does not match supplied message #%d", citation.id)
+                return None
         return assessment.model_dump()

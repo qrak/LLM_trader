@@ -226,12 +226,8 @@ class UnifiedParser:
 
     def extract_text_before_json(self, text: str) -> str:
 
-        if not text:
-            return ""
-        start = text.lower().find("```json")
-        if start != -1:
-            return text[:start].strip()
-        return text.strip()
+        boundary = re.search(r'```json\b|(?:```\s*)?\{\s*(?=["}]|$)', text, re.IGNORECASE)
+        return (text[:boundary.start()] if boundary else text).strip()
 
 
     @staticmethod

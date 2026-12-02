@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -1330,3 +1330,65 @@ def test_execution_note_reports_a_pending_command_as_not_confirmed() -> None:
     assert "local state" in pending_note.lower() or "do NOT count" in pending_note
     assert confirmed_note is None, "a confirmed command is an execution — no disclaimer"
     assert missing_note is None, "no intent layer (test double) keeps the legacy behaviour"
+
+
+async def test_run_waits_for_exchange_connectivity_before_analyzing():
+    bot = wait_bot()
+    exchange = MagicMock()
+    bot.exchange_manager.find_symbol_exchange = AsyncMock(
+        side_effect=[(None, None), (None, None), (exchange, "binance")]
+    )
+    bot.exchange_manager.unavailable_summary = MagicMock(return_value="binance: dns down")
+    bot.trading_strategy.current_position = None
+    bot.persistence.get_last_analysis_time = MagicMock(return_value=None)
+    bot._fetch_current_ticker = AsyncMock(return_value=None)
+
+    async def stop_after_first_check(*_args, **_kwargs):
+        bot.running = False
+
+    bot._execute_trading_check = AsyncMock(side_effect=stop_after_first_check)
+
+    await bot.run("BTC/USDC", "4h")
+
+    assert bot.exchange_manager.find_symbol_exchange.await_count == 3
+    bot.market_analyzer.initialize_for_symbol.assert_called_once_with(
+        symbol="BTC/USDC", exchange=exchange, timeframe="4h"
+    )
+    assert bot._interruptible_sleep.await_args_list[:2] == [
+        call(30, respect_force_analysis=False),
+        call(60, respect_force_analysis=False),
+    ]
+    assert bot.running is False
+
+
+async def test_run_stops_cleanly_when_shutdown_arrives_while_waiting():
+    bot = wait_bot()
+    bot.exchange_manager.find_symbol_exchange = AsyncMock(return_value=(None, None))
+    bot.exchange_manager.unavailable_summary = MagicMock(return_value="binance: dns down")
+
+    async def stop(_seconds, respect_force_analysis=True):
+        bot.running = False
+        return False
+
+    bot._interruptible_sleep = AsyncMock(side_effect=stop)
+
+    await bot.run("BTC/USDC", "4h")
+
+    assert bot.exchange_manager.find_symbol_exchange.await_count == 1
+    bot.market_analyzer.initialize_for_symbol.assert_not_called()
+    assert bot.running is False
+
+
+async def test_run_stops_without_retrying_when_the_pair_is_missing_from_loaded_markets():
+    bot = wait_bot()
+    bot.exchange_manager.find_symbol_exchange = AsyncMock(return_value=(None, None))
+    bot.exchange_manager.unavailable_summary = MagicMock(return_value="")
+    bot._interruptible_sleep = AsyncMock()
+
+    await bot.run("BTC/USDC", "4h")
+
+    assert bot.exchange_manager.find_symbol_exchange.await_count == 1
+    bot._interruptible_sleep.assert_not_awaited()
+    bot.market_analyzer.initialize_for_symbol.assert_not_called()
+    assert bot.running is False
+    assert "is not listed" in bot.logger.error.call_args.args[0]
