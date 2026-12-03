@@ -4,7 +4,7 @@ import asyncio
 import ipaddress
 import re
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import aiohttp
 from trafilatura import extract
@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 
 class ArticleBodyEnricher:
+    MAX_REDIRECTS = 5
     USER_AGENT = (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
@@ -73,11 +74,9 @@ class ArticleBodyEnricher:
             return False
         try:
             ip = ipaddress.ip_address(hostname)
-            if ip.is_private or ip.is_loopback or ip.is_link_local:
-                return False
         except ValueError:
-            pass
-        return True
+            return "." in hostname and not hostname.replace(".", "").isdigit() and not hostname.lower().startswith("0x")
+        return not (ip.is_private or ip.is_loopback or ip.is_link_local)
 
     @classmethod
     def _is_unusable_body(cls, text: str) -> bool:
@@ -109,14 +108,22 @@ class ArticleBodyEnricher:
     ) -> str | None:
 
         try:
-            async with session.get(
-                url,
-                headers={"User-Agent": self.USER_AGENT},
-                timeout=aiohttp.ClientTimeout(total=self.timeout),
-            ) as resp:
-                if resp.status != 200:
-                    return None
-                return self._extract_body(await resp.text(errors="replace"))
+            for _ in range(self.MAX_REDIRECTS + 1):
+                async with session.get(
+                    url,
+                    headers={"User-Agent": self.USER_AGENT},
+                    timeout=aiohttp.ClientTimeout(total=self.timeout),
+                    allow_redirects=False,
+                ) as resp:
+                    if resp.status in (301, 302, 303, 307, 308):
+                        url = urljoin(url, resp.headers.get("Location", ""))
+                        if not self._is_safe_external_url(url):
+                            return None
+                        continue
+                    if resp.status != 200:
+                        return None
+                    return self._extract_body(await resp.text(errors="replace"))
+            return None
         except Exception:  # noqa: BLE001
             return None
 

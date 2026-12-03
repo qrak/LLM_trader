@@ -216,15 +216,15 @@ function renderStatsCards(data) {
     return `
         <div class="stat-card">
             <div class="stat-label">Win rate by confidence</div>
-            ${renderProgressRow('High', confidenceStats.HIGH?.win_rate || '--')}
-            ${renderProgressRow('Medium', confidenceStats.MEDIUM?.win_rate || '--')}
-            ${renderProgressRow('Low', confidenceStats.LOW?.win_rate || '--')}
+            ${renderProgressRow('High', confidenceStats.HIGH?.win_rate ?? '--')}
+            ${renderProgressRow('Medium', confidenceStats.MEDIUM?.win_rate ?? '--')}
+            ${renderProgressRow('Low', confidenceStats.LOW?.win_rate ?? '--')}
         </div>
         <div class="stat-card">
             <div class="stat-label">Win rate by ADX</div>
-            ${renderProgressRow('High above 25', adxStats.HIGH?.win_rate || '--')}
-            ${renderProgressRow('Medium 20-25', adxStats.MEDIUM?.win_rate || '--')}
-            ${renderProgressRow('Low below 20', adxStats.LOW?.win_rate || '--')}
+            ${renderProgressRow('High above 25', adxStats.HIGH?.win_rate ?? '--')}
+            ${renderProgressRow('Medium 20-25', adxStats.MEDIUM?.win_rate ?? '--')}
+            ${renderProgressRow('Low below 20', adxStats.LOW?.win_rate ?? '--')}
         </div>
         <div class="stat-card">
             <div class="stat-label">Win rate by sentiment</div>

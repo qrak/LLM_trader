@@ -154,6 +154,19 @@ def test_public_forwarded_for_is_forbidden(local_client):
     assert response.status_code == 403
 
 
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"x-forwarded-for": "127.0.0.1, 203.0.113.7"},
+        {"x-real-ip": "203.0.113.7"},
+        {"forwarded": "for=127.0.0.1"},
+    ],
+    ids=["appended-hop", "real-ip", "rfc7239"],
+)
+def test_spoofed_proxy_chain_is_forbidden(local_client, headers):
+    assert local_client.get("/api/settings/config", headers=headers).status_code == 403
+
+
 def test_foreign_host_is_forbidden(local_client):
     for host in ("evil.example", "[::1"):
         response = local_client.get(

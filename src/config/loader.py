@@ -297,7 +297,7 @@ class Config:
 
         google_max_tokens = self.get_config("model_config", "google_max_tokens", None)
 
-        if google_max_tokens is None and self.PROVIDER == "googleai":
+        if google_max_tokens is None and self.PROVIDER.lower() == "googleai":
             raise RuntimeError("`google_max_tokens` is required in [model_config] of config.ini when using Google models")
 
         self._google_model_config = {

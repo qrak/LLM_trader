@@ -186,9 +186,12 @@ class GoogleAIClient(BaseAIClient):
                 return self.create_response(content_text, usage=usage)
             except Exception as e: # pylint: disable=broad-exception-caught  # noqa: BLE001
                 if include_thinking and self._should_retry_without_thinking(e):
-                    self.logger.warning("Model may not support thinking_config, retrying without it: %s", e)
+                    self.logger.warning(
+                        "Model may not support thinking_config, retrying without it: %s",
+                        self._sanitize_error_message(str(e)),
+                    )
                     continue
-                self.logger.error("Error during Google AI request: %s", e)
+                self.logger.error("Error during Google AI request: %s", self._sanitize_error_message(str(e)))
                 return self._handle_exception(e)
         return None
 

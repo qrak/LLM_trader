@@ -311,7 +311,7 @@ class BrainReflectionEngine:
             failure_reason = self.analyzer.derive_ai_mistake_reason(matched_mistakes, failed_assumption)
             recommended_adjustment = self.analyzer.derive_ai_mistake_adjustment(matched_mistakes)
             rule_text = (
-                f"🧠 AI MISTAKE: {confidence} confidence continuation theses ran into a non-trending regime. "
+                f"🧠 AI MISTAKE: {confidence} confidence entries ({failed_assumption}) ran into a non-trending regime. "
                 f"Exit profile: {metrics['dominant_exit_profile']}. "
                 f"({mistake_count} flagged: {metrics['wins']}W/{metrics['losses']}L — "
                 f"{metrics['win_rate']:.0%} win rate vs {baseline_win_rate:.0%} on the other "

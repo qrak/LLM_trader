@@ -104,7 +104,7 @@ class RiskManager:
         direction = entry_direction(signal)
         mc = market_conditions
 
-        atr = mc.atr if mc and mc.atr > 0 else current_price * 0.02
+        atr = mc.atr if mc and mc.atr > 0 else current_price * RegimeRiskProfileSelector.UNMEASURED_ATR_PCT / 100
         atr_pct = mc.atr_percentage if mc and mc.atr_percentage > 0 else (atr / current_price) * 100
 
         if atr_pct > 3:

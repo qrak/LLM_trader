@@ -134,8 +134,8 @@ class AnalysisResultProcessor:
             }.items():
                 if field in analysis:
                     analysis[field] = value
-        if "narrative" not in parsed_response and "```json" in cleaned_response:
-            parsed_response["narrative"] = cleaned_response.split("```json", 1)[0].strip()
+        if "narrative" not in parsed_response and "```json" in cleaned_response.lower():
+            parsed_response["narrative"] = self.unified_parser.extract_text_before_json(cleaned_response)
         self._validate_llm_claims(parsed_response)
         rr_issues = self._risk_reward_validator.validate(parsed_response)
         if rr_issues and str((parsed_response.get("analysis") or {}).get("signal", "")).upper() in ("BUY", "SELL"):

@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 import math
 import os
 from dataclasses import dataclass, field, replace
@@ -231,12 +232,18 @@ class PositionIntentLedger:
 
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.path, "a", encoding="utf-8") as handle:
-                handle.write(json.dumps(record) + "\n")
+            with open(self.path, "a+b") as handle:
+                separator = b""
+                if handle.seek(0, os.SEEK_END):
+                    handle.seek(-1, os.SEEK_END)
+                    separator = b"" if handle.read(1) == b"\n" else b"\n"
+                handle.write(separator + (json.dumps(record) + "\n").encode("utf-8"))
                 handle.flush()
                 os.fsync(handle.fileno())
-        except OSError:
-            return
+        except OSError as error:
+            logging.getLogger(__name__).critical(
+                "Intent journal write failed at %s for %s: %s", self.path, record.get("key"), error
+            )
 
     def record(
         self,

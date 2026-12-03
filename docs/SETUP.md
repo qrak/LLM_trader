@@ -79,6 +79,9 @@ Unless dependency installation is skipped, each launcher checks the direct requi
 **Restart bot** button requests the same reload over HTTP, so it is unavailable when the bot was
 started by hand.
 
+A second start while the bot is running exits with code `3` (another instance holds the lock). The
+Windows launcher stops on that code instead of counting it as a crash and retrying.
+
 Startup does not require a reachable exchange. When no configured exchange answers (DNS or network
 outage), the bot stays up, logs the reason and retries with a growing delay (30 s up to 5 min), then
 continues normally once the market is tradable. If the markets load but the configured pair is not

@@ -51,7 +51,9 @@ class DashboardServer:
         port=8000,
         post_mortem_repo=None,
         connection_manager=None,
+        cost_storage=None,
     ):
+        self.cost_storage = cost_storage
         self.brain_service = brain_service
         self.vector_memory = vector_memory
         self.analysis_engine = analysis_engine
@@ -177,6 +179,7 @@ class DashboardServer:
             dashboard_state=self.dashboard_state,
             analysis_engine=self.analysis_engine,
             rag_engine=rag_engine,
+            cost_storage=self.cost_storage,
         )
         performance_router = performance.PerformanceRouter(
             config=self.config,
@@ -378,7 +381,7 @@ class DashboardServer:
         if path.startswith("/api/settings/"):
             return NO_STORE_HEADERS
 
-        if path.endswith(("/refresh-price", "/brain/refresh", "/status/state")):
+        if path.endswith(("/refresh-price", "/brain/refresh", "/status/state", "/brain/position", "/brain/status")):
             return NO_STORE_HEADERS
 
         if path.endswith("/vectors") and query_params.get("query"):
@@ -428,7 +431,7 @@ class DashboardServer:
             csp = (
                 "default-src 'self'; "
                 "frame-ancestors 'none'; "
-                "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com "
+                "script-src 'self' https://cdn.jsdelivr.net https://unpkg.com "
                 "https://*.cloudflare.com https://ajax.cloudflare.com "
                 "https://static.cloudflareinsights.com; "
                 "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "

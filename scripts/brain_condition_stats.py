@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 from collections import Counter
 from pathlib import Path
@@ -12,35 +13,17 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from src.config.loader import config
+from src.dashboard.decision_presenter import (
+    build_current_market_context,
+    extract_current_atr_percentage,
+)
 from src.trading.brain_store_reader import BrainStoreReader
-from src.utils.indicator_classifier import classify_adx_label, classify_rsi_label
+from src.trading.vector_memory_context import VectorMemoryContextMixin
 
-
-def _chop_label(value: float) -> str:
-
-    if value < 38:
-        return "TRENDING"
-    if value > 62:
-        return "CHOPPY"
-    return "TRANSITIONAL"
-
-
-CONDITIONS = (
-    ("direction", lambda meta: meta.get("direction")),
-    ("regime", lambda meta: meta.get("market_regime")),
-    ("adx", lambda meta: classify_adx_label(meta["adx_at_entry"]) if meta.get("adx_at_entry") is not None else None),
-    ("rsi", lambda meta: classify_rsi_label(meta["rsi_at_entry"]) if meta.get("rsi_at_entry") is not None else None),
-    ("volatility", lambda meta: meta.get("volatility_level")),
-    ("macd", lambda meta: meta.get("macd_signal")),
-    ("bb", lambda meta: meta.get("bb_pos")),
-    ("volume", lambda meta: meta.get("volume_state")),
-    ("supertrend", lambda meta: meta.get("supertrend_signal")),
-    (
-        "chop",
-        lambda meta: _chop_label(meta["choppiness_at_entry"])
-        if meta.get("choppiness_at_entry")
-        else None,
-    ),
+LABEL_CONDITIONS = (
+    ("direction", "direction"),
+    ("regime", "market_regime"),
 )
 
 
@@ -50,23 +33,18 @@ def win_rate(bucket: list[dict[str, Any]]) -> tuple[int, int, float]:
     return wins, len(bucket), (100.0 * wins / len(bucket)) if bucket else 0.0
 
 
-def report(experiences: list[dict[str, Any]], min_n: int) -> str:
+def label_rows(experiences: list[dict[str, Any]], min_n: int) -> list[str]:
 
-    wins, total, baseline = win_rate(experiences)
-    lines = [f"closed trades: {total}  baseline win rate: {baseline:.1f}% ({wins}W)"]
-    for name, extractor in CONDITIONS:
+    lines = []
+    for name, key in LABEL_CONDITIONS:
         buckets: dict[str, list[dict[str, Any]]] = {}
         for meta in experiences:
-            try:
-                label = extractor(meta)
-            except (KeyError, TypeError):
-                label = None
-            if label in (None, ""):
-                continue
-            buckets.setdefault(str(label), []).append(meta)
+            label = meta.get(key)
+            if label not in (None, ""):
+                buckets.setdefault(str(label), []).append(meta)
         usable = {label: bucket for label, bucket in buckets.items() if len(bucket) >= min_n}
         if len(usable) < 2:
-            lines.append(f"{name:<11} not enough bucketed trades (needs two buckets with n >= {min_n})")
+            lines.append(f"{name:<14} not enough bucketed trades (needs two buckets with n >= {min_n})")
             continue
         rates = {label: win_rate(bucket) for label, bucket in usable.items()}
         spread = max(rate for _, _, rate in rates.values()) - min(rate for _, _, rate in rates.values())
@@ -74,15 +52,67 @@ def report(experiences: list[dict[str, Any]], min_n: int) -> str:
             f"{label}:{rate:.0f}%/{n}"
             for label, (_, n, rate) in sorted(rates.items(), key=lambda item: -item[1][2])
         )
-        lines.append(f"{name:<11} spread {spread:4.0f} pp   {detail}")
+        lines.append(f"{name:<14} spread {spread:4.0f} pp   {detail}")
+    return lines
+
+
+def match_rows(
+    experiences: list[dict[str, Any]],
+    query_document: str,
+    current_atr_percentage: float | None,
+    min_n: int,
+) -> list[str]:
+
+    match: dict[str, list[dict[str, Any]]] = {}
+    differs: dict[str, list[dict[str, Any]]] = {}
+    for meta in experiences:
+        checks = VectorMemoryContextMixin.condition_checks(meta, query_document, current_atr_percentage)
+        for condition, matched in checks.items():
+            (match if matched else differs).setdefault(condition, []).append(meta)
+    lines = []
+    for condition in sorted(set(match) | set(differs)):
+        _, n_match, rate_match = win_rate(match.get(condition, []))
+        _, n_differs, rate_differs = win_rate(differs.get(condition, []))
+        cells = f"match {rate_match:3.0f}%/{n_match:<3} differs {rate_differs:3.0f}%/{n_differs:<3}"
+        if min(n_match, n_differs) < min_n:
+            lines.append(f"{condition:<14} {cells} (a side has n < {min_n})")
+            continue
+        lines.append(f"{condition:<14} {cells} spread {abs(rate_match - rate_differs):4.0f} pp")
+    return lines or ["no condition is comparable between the stored trades and the current market"]
+
+
+def report(
+    experiences: list[dict[str, Any]],
+    query_document: str,
+    current_atr_percentage: float | None,
+    min_n: int,
+) -> str:
+
+    wins, total, baseline = win_rate(experiences)
+    lines = [
+        f"closed trades: {total}  baseline win rate: {baseline:.1f}% ({wins}W)",
+        *label_rows(experiences, min_n),
+        f"current market: {query_document}",
+        *match_rows(experiences, query_document, current_atr_percentage, min_n),
+    ]
     return "\n".join(lines)
+
+
+def current_market() -> tuple[str, float | None]:
+
+    _, query_document = build_current_market_context(config, logging.getLogger("brain_condition_stats"))
+    return query_document, extract_current_atr_percentage(config)
 
 
 def main(argv: list[str] | None = None) -> int:
 
-    parser = argparse.ArgumentParser(description="Per-condition win rates over stored closed trades")
+    parser = argparse.ArgumentParser(
+        description="Per-condition win rates over stored closed trades, split by the prompt's condition match"
+    )
     parser.add_argument("--brain", default="", help="brain directory (default: newest under data/trading)")
     parser.add_argument("--min-n", type=int, default=3, help="minimum trades per bucket")
+    parser.add_argument("--context", default="", help="query document to compare against (default: last decision)")
+    parser.add_argument("--atr-pct", type=float, default=None, help="current ATR%% when --context is given")
     args = parser.parse_args(argv)
 
     root = REPO_ROOT / "data" / "trading"
@@ -94,7 +124,11 @@ def main(argv: list[str] | None = None) -> int:
     if not experiences:
         print(f"no closed trades in {reader.database}", file=sys.stderr)
         return 1
-    print(report(experiences, args.min_n))
+    query_document, atr_pct = (args.context, args.atr_pct) if args.context else current_market()
+    if not query_document:
+        print("no current market context: pass --context or run one analysis first", file=sys.stderr)
+        return 1
+    print(report(experiences, query_document, atr_pct, args.min_n))
     outcomes = Counter(str(meta.get("outcome")) for meta in experiences)
     print(f"outcomes: {dict(outcomes)}")
     return 0

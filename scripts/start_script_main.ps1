@@ -112,7 +112,9 @@ if (Test-Path $StartPath) {
     # this launcher can restart it (otherwise SHIFT+R is politely refused).
     # A crash (non-zero exit) is retried up to 5 times with a 60 s pause; a run
     # that lasted 5 minutes clears the counter, so only consecutive crashes count.
+    # Exit code 3 means another instance holds the lock: never a crash, never retried.
     $ReloadExitCode = 42
+    $AlreadyRunningExitCode = 3
     $RestartDelaySeconds = 60
     $RestartLimit = 5
     $RestartAttempts = 0
@@ -127,6 +129,10 @@ if (Test-Path $StartPath) {
             continue
         }
         if ($exitCode -eq 0) {
+            break
+        }
+        if ($exitCode -eq $AlreadyRunningExitCode) {
+            Write-Output "`n=== Another instance is already running - not restarting. ===`n"
             break
         }
         if (((Get-Date) - $runStartedAt).TotalMinutes -ge 5) {

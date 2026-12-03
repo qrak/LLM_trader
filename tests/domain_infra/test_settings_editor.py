@@ -289,7 +289,10 @@ def test_the_reasoning_effort_stays_a_string_while_a_real_flag_stays_a_bool(tmp_
         "commandcode_reasoning_effort = off\r\n"
         "\r\n"
         "[dashboard]\r\n"
-        "enable_cors = off\r\n",
+        "enable_cors = off\r\n"
+        "\r\n"
+        "[executor_api]\r\n"
+        "max_position_usdc = 0\r\n",
     )
     editor = SettingsEditor(
         config_path=config,
@@ -316,3 +319,10 @@ def test_the_reasoning_effort_stays_a_string_while_a_real_flag_stays_a_bool(tmp_
             [{"section": "model_config", "key": "commandcode_reasoning_effort", "value": value}],
         )
         assert entry("commandcode_reasoning_effort")["value"] == value
+
+    assert entry("max_position_usdc")["type"] == "float"
+    snapshot = editor.read_config()
+    editor.update_config(
+        snapshot["etag"], [{"section": "executor_api", "key": "max_position_usdc", "value": "250"}],
+    )
+    assert entry("max_position_usdc")["value"] == "250.0"

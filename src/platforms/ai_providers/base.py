@@ -55,7 +55,7 @@ class BaseAIClient(ABC):
             )
             return self.convert_pydantic_response(response)
         except Exception as e:  # noqa: BLE001
-            self.logger.error("Error during %s request: %s", type(self).__name__, str(e))
+            self.logger.error("Error during %s request: %s", type(self).__name__, self._sanitize_error_message(str(e)))
             return self._handle_exception(e)
 
     def _prepare_messages(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -151,7 +151,7 @@ class BaseAIClient(ABC):
         result = self.handle_common_errors(exception)
         if result:
             return result
-        self.logger.error("Unhandled %s error: %s", type(self).__name__, exception)
+        self.logger.error("Unhandled %s error: %s", type(self).__name__, self._sanitize_error_message(str(exception)))
         return None
 
     def convert_pydantic_response(self, response: Any) -> ChatResponseModel:
@@ -274,9 +274,11 @@ class BaseAIClient(ABC):
         match = re.search(r"unexpected keyword argument '(\w+)'", error_msg)
         if match:
             return match.group(1)
-        match = re.search(r"unknown (parameter|argument)[:\s]+['\"]?(\w+)['\"]?", error_msg, re.IGNORECASE)
+        match = re.search(
+            r"(?:unknown|unsupported|invalid) (?:parameter|argument)[:\s]+['\"]?(\w+)['\"]?", error_msg, re.IGNORECASE
+        )
         if match:
-            return match.group(2)
+            return match.group(1)
         match = re.search(r"Additional properties are not allowed \('(\w+)' was unexpected\)", error_msg)
         if match:
             return match.group(1)

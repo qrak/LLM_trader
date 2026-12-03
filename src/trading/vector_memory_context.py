@@ -410,7 +410,7 @@ class VectorMemoryContextMixin:
             lines.append(f"   - Result: {outcome} ({pnl:+.2f}%)")
             lines.append(f"   - Context: {raw_context}")
 
-            match_factors = self._build_match_factors(meta, display, current_atr_percentage)
+            match_factors = self._build_match_factors(meta, current_context, current_atr_percentage)
             if match_factors:
                 lines.append(f"   - Match Factors: {match_factors}")
 
@@ -502,65 +502,44 @@ class VectorMemoryContextMixin:
     def _build_match_factors(
         self,
         meta: dict[str, Any],
-        current_context: str,
+        query_document: str,
         current_atr_percentage: float | None = None,
     ) -> str:
 
+        checks = self.condition_checks(meta, query_document, current_atr_percentage)
+
+        def flag(key: str) -> str:
+            return " ⚠️" if checks.get(key) is False else ""
+
         parts: list[str] = []
-        ctx_upper = current_context.upper()
 
         adx = meta.get("adx_at_entry")
         if adx is not None:
-            stored_label = self._adx_label(adx)
-            stored_upper = stored_label.upper()
-            current_adx_mismatch = (
-                ("LOW ADX" in stored_upper) != ("LOW ADX" in ctx_upper)
-                or ("HIGH ADX" in stored_upper) != ("HIGH ADX" in ctx_upper)
-                or ("MEDIUM ADX" in stored_upper) != ("MEDIUM ADX" in ctx_upper)
-            )
-            flag = " ⚠️" if current_adx_mismatch else ""
-            parts.append(f"ADX={adx:.0f} ({stored_label}){flag}")
+            parts.append(f"ADX={adx:.0f} ({self._adx_label(adx)}){flag('adx')}")
 
         rsi = meta.get("rsi_at_entry")
         if rsi is not None:
-            stored_rsi_label = classify_rsi_label(rsi).upper()
-            rsi_mismatch = (
-                (stored_rsi_label in ("OVERBOUGHT", "STRONG") and f"RSI {stored_rsi_label}" not in ctx_upper)
-                or (stored_rsi_label in ("OVERSOLD", "WEAK") and f"RSI {stored_rsi_label}" not in ctx_upper)
-            ) if stored_rsi_label != "NEUTRAL" else False
-            flag = " ⚠️" if rsi_mismatch else ""
-            parts.append(f"RSI={rsi:.0f} ({classify_rsi_label(rsi)}){flag}")
+            parts.append(f"RSI={rsi:.0f} ({classify_rsi_label(rsi)}){flag('rsi')}")
 
         vol = meta.get("volatility_level", "")
         if vol:
-            vol_mismatch = vol.upper() not in ctx_upper
-            flag = " ⚠️" if vol_mismatch else ""
-            parts.append(f"Vol={vol}{flag}")
+            parts.append(f"Vol={vol}{flag('volatility')}")
 
         macd = meta.get("macd_signal", "")
         if macd:
-            macd_mismatch = (
-                (macd == "BULLISH" and "MACD BULLISH" not in ctx_upper)
-                or (macd == "BEARISH" and "MACD BEARISH" not in ctx_upper)
-            ) if macd != "NEUTRAL" else False
-            flag = " ⚠️" if macd_mismatch else ""
-            parts.append(f"MACD={macd}{flag}")
+            parts.append(f"MACD={macd}{flag('macd')}")
 
         bb = meta.get("bb_pos", "")
-        if bb and bb != "MIDDLE":
-            bb_mismatch = f"BB {bb.upper()}" not in ctx_upper
-            flag = " ⚠️" if bb_mismatch else ""
-            parts.append(f"BB={bb}{flag}")
+        if bb:
+            parts.append(f"BB={bb}{flag('bb')}")
 
         bb_pct_b = meta.get("bb_percent_b")
         if bb_pct_b is not None:
             parts.append(f"BB%B={bb_pct_b:.2f}")
 
         ob = meta.get("order_book_bias", "")
-        if ob and ob not in ("BALANCED", ""):
-            ob_mismatch = f"ORDERBOOK {ob.upper()}" not in ctx_upper
-            flag = " ⚠️" if ob_mismatch else ""
-            parts.append(f"OB={ob}{flag}")
+        if ob:
+            parts.append(f"OB={ob}{flag('order_book')}")
 
         fgi = meta.get("fear_greed_index")
         if fgi is not None:
@@ -572,15 +551,7 @@ class VectorMemoryContextMixin:
 
         atr_pct_val = meta.get("atr_percentage_at_entry")
         if atr_pct_val is not None and atr_pct_val > 0:
-            atr_scale_mismatch = (
-                current_atr_percentage is not None
-                and current_atr_percentage > 0
-                and (
-                    atr_pct_val > current_atr_percentage * 1.5
-                    or atr_pct_val < current_atr_percentage / 1.5
-                )
-            )
-            if atr_scale_mismatch:
+            if checks.get("atr_pct") is False:
                 parts.append(
                     f"ATR%={atr_pct_val:.1f}% ⚠️ vs current {current_atr_percentage:.1f}% "
                     "(different volatility scale)"
@@ -591,25 +562,19 @@ class VectorMemoryContextMixin:
         chop = meta.get("choppiness_at_entry")
         if chop is not None and chop > 0:
             chop_label = "Trending" if chop < 38 else "Choppy" if chop > 62 else "Transitional"
-            ctx_has_trending = "Trending" in ctx_upper
-            ctx_has_choppy = "Choppy" in ctx_upper
-            chop_mismatch = (ctx_has_trending or ctx_has_choppy) and chop_label.upper() not in ctx_upper
-            flag = " ⚠️" if chop_mismatch else ""
-            parts.append(f"Chop={chop:.0f}({chop_label}){flag}")
+            parts.append(f"Chop={chop:.0f}({chop_label}){flag('choppiness')}")
 
         vol_state = meta.get("volume_state", "")
-        if vol_state and vol_state != "NORMAL":
-            vol_state_mismatch = f"VolState={vol_state}".upper() not in ctx_upper and f"VOLUME {vol_state}" not in ctx_upper
-            flag = " ⚠️" if vol_state_mismatch else ""
-            parts.append(f"VolState={vol_state}{flag}")
+        if vol_state:
+            parts.append(f"VolState={vol_state}{flag('volume_state')}")
 
         trend_str = meta.get("trend_strength")
         if trend_str is not None and trend_str > 0:
-            parts.append(f"TrendStr={trend_str:.0f}")
+            parts.append(f"TrendStr={trend_str:.0f}{flag('trend_strength')}")
 
         st_signal = meta.get("supertrend_signal", "")
-        if st_signal and st_signal != "NEUTRAL":
-            parts.append(f"ST={st_signal}")
+        if st_signal:
+            parts.append(f"ST={st_signal}{flag('supertrend')}")
 
         pfe_val = meta.get("pfe_at_entry")
         if pfe_val is not None:
@@ -617,11 +582,11 @@ class VectorMemoryContextMixin:
 
         mfi_val = meta.get("mfi_at_entry")
         if mfi_val is not None:
-            parts.append(f"MFI={mfi_val:.0f}")
+            parts.append(f"MFI={mfi_val:.0f}{flag('mfi')}")
 
         cmf_val = meta.get("cmf_at_entry")
         if cmf_val is not None:
-            parts.append(f"CMF={cmf_val:+.2f}")
+            parts.append(f"CMF={cmf_val:+.2f}{flag('cmf')}")
 
         vwap_dist = meta.get("vwap_distance_pct")
         if vwap_dist is not None:
@@ -638,9 +603,7 @@ class VectorMemoryContextMixin:
 
         social_sent = meta.get("social_sentiment", "")
         if social_sent and social_sent not in ("NEUTRAL", "NO_DATA"):
-            social_mismatch = f"Social={social_sent}" not in ctx_upper and social_sent.upper() not in ctx_upper
-            flag = " ⚠️" if social_mismatch else ""
-            parts.append(f"Social={social_sent}{flag}")
+            parts.append(f"Social={social_sent}")
 
         pf_pnl = meta.get("portfolio_pnl_pct")
         if pf_pnl is not None:
@@ -677,27 +640,27 @@ class VectorMemoryContextMixin:
         return cls.condition_match_detail(meta, query_document, current_atr_percentage)[0]
 
     @classmethod
-    def condition_match_detail(
+    def condition_checks(
         cls,
         meta: dict[str, Any],
         query_document: str,
         current_atr_percentage: float | None = None,
-    ) -> tuple[float | None, int, int]:
+    ) -> dict[str, bool]:
 
         current = cls._parse_current_conditions(query_document)
-        checks: list[bool] = []
+        checks: dict[str, bool] = {}
 
         trend = meta.get("trend_direction_at_entry")
         if trend and current["trend"]:
-            checks.append(str(trend).upper() == current["trend"])
+            checks["trend"] = str(trend).upper() == current["trend"]
 
-        adx = meta.get("adx_at_entry")
-        if adx is not None and current["adx"] is not None:
-            checks.append(abs(float(adx) - current["adx"]) <= cls.ADX_MATCH_TOLERANCE)
-
-        rsi = meta.get("rsi_at_entry")
-        if rsi is not None and current["rsi"] is not None:
-            checks.append(abs(float(rsi) - current["rsi"]) <= cls.RSI_MATCH_TOLERANCE)
+        for key, meta_key, tolerance in (
+            ("adx", "adx_at_entry", cls.ADX_MATCH_TOLERANCE),
+            ("rsi", "rsi_at_entry", cls.RSI_MATCH_TOLERANCE),
+        ):
+            stored = meta.get(meta_key)
+            if stored is not None and current[key] is not None:
+                checks[key] = abs(float(stored) - current[key]) <= tolerance
 
         for current_key, meta_key in (
             ("volatility", "volatility_level"),
@@ -708,36 +671,44 @@ class VectorMemoryContextMixin:
         ):
             stored = meta.get(meta_key)
             if stored and current[current_key]:
-                checks.append(str(stored).upper() == current[current_key])
+                checks[current_key] = str(stored).upper() == current[current_key]
 
-        chop = meta.get("choppiness_at_entry")
-        if chop is not None and current["choppiness"] is not None:
-            checks.append(abs(float(chop) - current["choppiness"]) <= cls.CHOP_MATCH_TOLERANCE)
-
-        mfi = meta.get("mfi_at_entry")
-        if mfi is not None and current["mfi"] is not None:
-            checks.append(abs(float(mfi) - current["mfi"]) <= cls.MFI_MATCH_TOLERANCE)
-
-        cmf = meta.get("cmf_at_entry")
-        if cmf is not None and current["cmf"] is not None:
-            checks.append(abs(float(cmf) - current["cmf"]) <= cls.CMF_MATCH_TOLERANCE)
+        for key, meta_key, tolerance in (
+            ("choppiness", "choppiness_at_entry", cls.CHOP_MATCH_TOLERANCE),
+            ("mfi", "mfi_at_entry", cls.MFI_MATCH_TOLERANCE),
+            ("cmf", "cmf_at_entry", cls.CMF_MATCH_TOLERANCE),
+        ):
+            stored = meta.get(meta_key)
+            if stored is not None and current[key] is not None:
+                checks[key] = abs(float(stored) - current[key]) <= tolerance
 
         trend_strength = meta.get("trend_strength")
         if trend_strength and current["trend_strength"]:
-            checks.append(
+            checks["trend_strength"] = (
                 abs(float(trend_strength) - current["trend_strength"]) <= cls.TREND_STRENGTH_MATCH_TOLERANCE
             )
 
         for current_key, meta_key in (("sentiment", "market_sentiment"), ("order_book", "order_book_bias")):
             stored = meta.get(meta_key)
             if stored and current[current_key]:
-                checks.append(str(stored).upper() == current[current_key])
+                checks[current_key] = str(stored).upper() == current[current_key]
 
         atr_pct = meta.get("atr_percentage_at_entry")
         if atr_pct and current_atr_percentage:
-            checks.append(0.5 <= atr_pct / current_atr_percentage <= 1.5)
+            checks["atr_pct"] = 0.5 <= atr_pct / current_atr_percentage <= 1.5
 
-        matched = sum(checks)
+        return checks
+
+    @classmethod
+    def condition_match_detail(
+        cls,
+        meta: dict[str, Any],
+        query_document: str,
+        current_atr_percentage: float | None = None,
+    ) -> tuple[float | None, int, int]:
+
+        checks = cls.condition_checks(meta, query_document, current_atr_percentage)
+        matched = sum(checks.values())
         comparable = len(checks)
         if comparable < cls.MIN_COMPARABLE_CONDITIONS:
             return None, matched, comparable

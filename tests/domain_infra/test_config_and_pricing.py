@@ -538,6 +538,29 @@ def test_statistics_calculator_trade_pairing_and_pnl():
     assert calculator.calculate_from_history(history(("BUY", 0.0, 1.0), ("CLOSE", 110.0, 1.0))).total_trades == 0
 
 
+def test_statistics_calculator_long_signal_direction_and_bad_exit_price():
+    rows = [
+        {"id": 1, "action": "LONG", "price": 100.0, "quantity": 1.0},
+        {"id": 2, "action": "CLOSE_LONG", "price": 110.0, "quantity": 1.0},
+        {"id": 3, "action": "BUY", "price": 100.0, "quantity": 1.0},
+        {"id": 4, "action": "CLOSE", "price": None, "quantity": 1.0},
+        {"id": 5, "action": "BUY", "price": 100.0, "quantity": 1.0},
+        {"id": 6, "action": "CLOSE", "price": float("nan"), "quantity": 1.0},
+    ]
+    warnings = []
+    scan = StatisticsCalculator.scan_closed_trades(rows, warnings.append)
+
+    assert [trade.direction for trade in scan.trades] == ["LONG"]
+    assert scan.excluded_trades == 2
+    assert len(warnings) == 2
+
+
+def test_statistics_calculator_without_closed_trades_keeps_initial_capital():
+    for history in ([], [{"action": "BUY", "price": 100.0, "quantity": 1.0}]):
+        stats = StatisticsCalculator.calculate_from_history(history, initial_capital=2500.0)
+        assert (stats.initial_capital, stats.current_capital) == (2500.0, 2500.0)
+
+
 def test_statistics_calculator_degenerate_metrics():
     calculator = StatisticsCalculator()
 

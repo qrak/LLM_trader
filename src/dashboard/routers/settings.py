@@ -200,8 +200,15 @@ class SettingsRouter:
     def _client_is_local(self, request: Request) -> bool:
         if request.headers.get("cf-connecting-ip"):
             return False
-        forwarded = request.headers.get("x-forwarded-for", "")
-        if forwarded and not self._is_loopback_host(forwarded.split(",")[0].strip()):
+        if request.headers.get("forwarded"):
+            return False
+        hops = [
+            hop.strip()
+            for header in ("x-forwarded-for", "x-real-ip")
+            for hop in request.headers.get(header, "").split(",")
+            if hop.strip()
+        ]
+        if any(not self._is_loopback_host(hop) for hop in hops):
             return False
         client = request.client.host if request.client else ""
         if not self._is_loopback_host(client):

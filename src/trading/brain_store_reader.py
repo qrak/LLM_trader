@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
+
+from .vector_memory_context import VectorMemoryContextMixin
 
 EXPERIENCES_COLLECTION = "trading_experiences"
 
@@ -31,7 +34,7 @@ class BrainStoreReader:
 
         if not self.database.is_file():
             return []
-        with self._connect_ro() as connection:
+        with closing(self._connect_ro()) as connection:
             rows = connection.execute(
                 "SELECT em.id, em.key, em.string_value, em.int_value, em.float_value, em.bool_value "
                 "FROM embedding_metadata em "
@@ -60,8 +63,6 @@ class BrainStoreReader:
         current_atr_percentage: float | None = None,
     ) -> list[dict[str, Any]]:
 
-        from .vector_memory_context import VectorMemoryContextMixin
-
         scored = [
             (VectorMemoryContextMixin.condition_match_score(experience, context, current_atr_percentage), experience)
             for experience in self.experiences()
@@ -85,7 +86,6 @@ class BrainStoreReader:
         ]
 
     def _connect_ro(self) -> sqlite3.Connection:
-        path = self.database.resolve()
-        connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+        connection = sqlite3.connect(f"{self.database.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
         connection.execute("PRAGMA query_only = ON")
         return connection

@@ -134,6 +134,23 @@ def test_start_module_exposes_composition_root_and_single_instance_lock():
     assert callable(lock.release)
 
 
+def test_second_instance_exits_with_the_code_the_launcher_does_not_restart(monkeypatch):
+
+    import start as start_module
+
+    monkeypatch.setattr(start_module, "Logger", MagicMock())
+    monkeypatch.setattr(start_module.SingleInstanceLock, "acquire", lambda self: False)
+    monkeypatch.setattr(start_module, "show_error_dialog", lambda title, message: True)
+
+    with pytest.raises(SystemExit) as raised:
+        start_module.CompositionRoot().start()
+
+    assert raised.value.code == start_module.ALREADY_RUNNING_EXIT_CODE
+    launcher = Path("scripts/start_script_main.ps1").read_text(encoding="utf-8")
+    assert f"$AlreadyRunningExitCode = {start_module.ALREADY_RUNNING_EXIT_CODE}" in launcher
+    assert "$exitCode -eq $AlreadyRunningExitCode" in launcher
+
+
 def test_startup_console_width_follows_the_live_terminal(monkeypatch):
 
     import start as start_module

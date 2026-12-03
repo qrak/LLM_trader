@@ -852,6 +852,42 @@ async def test_fetch_candlestick_data_retries_are_bounded(monkeypatch):
     )
 
 
+async def test_microstructure_fetches_retry_a_transient_network_error(monkeypatch):
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    trade = {"amount": 1.0, "side": "buy", "timestamp": 0}
+    exchange = SimpleNamespace(
+        id="binance",
+        has={"fetchOrderBook": True, "fetchTrades": True},
+        fetch_order_book=AsyncMock(side_effect=[
+            ConnectionResetError("reset"), ConnectionResetError("reset"),
+            {"bids": [[99.0, 1.0]], "asks": [[101.0, 1.0]]},
+        ]),
+        fetch_trades=AsyncMock(side_effect=[ConnectionResetError("reset"), [trade, {**trade, "timestamp": 60000}]]),
+    )
+    fetcher = DataFetcher(exchange=exchange, logger=MagicMock())
+
+    book = await fetcher.fetch_order_book_depth("BTC/USDT")
+    trades = await fetcher.fetch_recent_trades("BTC/USDT")
+
+    assert book is not None and book["mid_price"] == 100.0
+    assert exchange.fetch_order_book.await_count == 3
+    assert trades is not None and trades["total_trades"] == 2
+    assert exchange.fetch_trades.await_count == 2
+
+
+async def test_daily_history_does_not_nest_retries(monkeypatch):
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    exchange = MagicMock()
+    exchange.id = "binance"
+    exchange.timeframes = {"1d": "1d"}
+    exchange.fetch_ohlcv = AsyncMock(side_effect=ConnectionResetError("reset"))
+
+    result = await DataFetcher(exchange=exchange, logger=MagicMock()).fetch_daily_historical_data("BTC/USDT")
+
+    assert result["data"] is None and result["error"] == "reset"
+    assert exchange.fetch_ohlcv.await_count == 5
+
+
 async def test_fetch_candlestick_data_recovers_within_the_retry_bound(monkeypatch):
     monkeypatch.setattr(asyncio, "sleep", AsyncMock())
     exchange = MagicMock()

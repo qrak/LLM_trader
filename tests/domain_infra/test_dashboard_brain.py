@@ -27,6 +27,7 @@ from src.dashboard.console_buffer import ConsoleBuffer
 from src.dashboard.log_stream import LogStreamHandler
 from src.dashboard.routers.brain import BrainRouter
 from src.dashboard.routers.console import ConsoleRouter
+from src.dashboard.routers.monitor import MonitorRouter
 from src.dashboard.routers.performance import PerformanceRouter
 from src.dashboard.routers.ws_router import ConnectionManager
 from src.dashboard.server import (
@@ -235,6 +236,7 @@ def dashboard_server(tmp_path) -> DashboardServer:
         unified_parser=MagicMock(),
         persistence=flat_persistence(),
         exchange_manager=MagicMock(),
+        cost_storage=_FakeCostStorage(),
     )
 
 
@@ -255,15 +257,34 @@ class _FakeCostStorage:
         return SimpleNamespace(total_cost=self._costs.get(provider, 0.0))
 
 
-def test_costs_include_commandcode(client, monkeypatch):
-    monkeypatch.setattr("src.dashboard.routers.monitor.CostStorage", _FakeCostStorage)
-
+def test_costs_include_commandcode(client):
     payload = client.get("/api/monitor/costs").json()
 
     assert payload["costs_by_provider"]["commandcode"] == pytest.approx(0.004)
     assert payload["total_session_cost"] == pytest.approx(0.004)
     assert payload["formatted_total"] == "$0.004000"
     assert set(payload["costs_by_provider"]) == set(_FakeCostStorage.PROVIDERS)
+
+
+def test_costs_read_the_injected_storage_without_building_one(client, monkeypatch):
+    monkeypatch.setattr(
+        "src.dashboard.routers.monitor.CostStorage.__init__",
+        lambda self, *args, **kwargs: pytest.fail("a request must not construct CostStorage"),
+    )
+
+    assert client.get("/api/monitor/costs").status_code == 200
+
+
+async def test_an_empty_news_read_is_not_cached(dashboard_server):
+    rag = MagicMock()
+    rag.get_news_cache_snapshot.return_value = []
+    router = MonitorRouter(
+        dashboard_server.config, MagicMock(), dashboard_server.dashboard_state, MagicMock(), rag, None,
+    )
+
+    assert (await router.get_news())["count"] == 0
+    rag.get_news_cache_snapshot.return_value = [{"title": "Late", "url": "https://example.org/x"}]
+    assert (await router.get_news())["count"] == 1
 
 
 @pytest.mark.parametrize("source", ["disk", "cache", "rag"])
@@ -1382,7 +1403,7 @@ def test_cache_policy_matrix_per_path_family(client):
         ("GET", "/index.html", 200, SHELL_BROWSER, SHELL_EDGE),
         ("GET", "/api/does-not-exist", 404, API_BROWSER, API_EDGE),
         ("GET", "/api/brain/vectors", 200, API_BROWSER, API_EDGE),
-        ("HEAD", "/api/brain/status", 404, API_BROWSER, API_EDGE),
+        ("HEAD", "/api/brain/rules", 404, API_BROWSER, API_EDGE),
         ("GET", "/api/monitor/health", 200, API_BROWSER, API_EDGE),
     )
 
@@ -1397,6 +1418,8 @@ def test_no_store_endpoints_bypass_cache_and_omit_etag(client):
         ("GET", "/api/brain/refresh-price", 200),
         ("GET", "/api/brain/vectors?query=btc&limit=50", 200),
         ("POST", "/api/brain/refresh", 200),
+        ("GET", "/api/brain/status", 200),
+        ("GET", "/api/brain/position", 200),
     )
 
     for method, path, status in cases:
@@ -1406,22 +1429,22 @@ def test_no_store_endpoints_bypass_cache_and_omit_etag(client):
 
 
 def test_cacheable_api_emits_etag_and_honours_conditionals(client):
-    first = client.get("/api/brain/status")
+    first = client.get("/api/brain/rules")
     etag = first.headers["ETag"]
 
     assert first.status_code == 200
     assert etag.startswith('W/"')
-    assert client.get("/api/brain/status").headers["ETag"] == etag
-    assert client.get("/api/brain/status", headers={"If-None-Match": etag}).status_code == 304
+    assert client.get("/api/brain/rules").headers["ETag"] == etag
+    assert client.get("/api/brain/rules", headers={"If-None-Match": etag}).status_code == 304
 
-    listed = client.get("/api/brain/status", headers={"If-None-Match": f'W/"other", {etag}'})
+    listed = client.get("/api/brain/rules", headers={"If-None-Match": f'W/"other", {etag}'})
 
     assert listed.status_code == 304
     assert listed.headers["ETag"] == etag
     assert listed.headers.get("Content-Length") is None
-    assert client.get("/api/brain/status", headers={"If-None-Match": "*"}).status_code == 304
+    assert client.get("/api/brain/rules", headers={"If-None-Match": "*"}).status_code == 304
     assert (
-        client.get("/api/brain/status", headers={"If-None-Match": 'W/"other"'}).status_code == 200
+        client.get("/api/brain/rules", headers={"If-None-Match": 'W/"other"'}).status_code == 200
     )
 
 
@@ -1484,6 +1507,7 @@ def test_served_csp_allows_the_dashboard_scripts_and_no_wildcard(client):
     assert "https://cdn.jsdelivr.net" in sources
     assert "https://unpkg.com" in sources
     assert "https://cdn.tailwindcss.com" not in sources
+    assert "'unsafe-inline'" not in sources
     assert "*" not in sources
     assert "default-src 'self'" in csp
     assert "frame-ancestors 'none'" in csp

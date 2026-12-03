@@ -135,17 +135,6 @@ class FormatUtils:
             return "Bearish"
         return "Neutral"
 
-    def format_bollinger_interpretation(self, td: dict) -> str:
-
-        bb_position = get_indicator_value(td, "bb_position")
-        if isinstance(bb_position, (int, float)):
-            if bb_position > 0.8:
-                return " [Near upper band - possible overbought]"
-            if bb_position < 0.2:
-                return " [Near lower band - possible oversold]"
-            return " [Within normal range]"
-        return ""
-
     def format_cmf_interpretation(self, td: dict) -> str:
 
         cmf_val = get_indicator_value(td, "cmf")

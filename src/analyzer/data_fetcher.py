@@ -94,7 +94,6 @@ class DataFetcher:
         except ValueError:
             return 0.0
 
-    @retry_async(**MARKET_DATA_RETRY)
     async def fetch_daily_historical_data(self,
                                          pair: str,
                                          days: int = 365
@@ -140,7 +139,6 @@ class DataFetcher:
                 "error": str(e)
             }
 
-    @retry_async(**MARKET_DATA_RETRY)
     async def fetch_weekly_historical_data(self, pair: str, target_weeks: int = 300) -> dict[str, Any]:
 
         try:
@@ -168,33 +166,27 @@ class DataFetcher:
     @retry_async(**MARKET_DATA_RETRY)
     async def fetch_multiple_tickers(self, symbols: list[str] | None = None) -> dict[str, Any]:
 
-
-        try:
-            if not self._validate_exchange_support():
-                return {}
-
-            if symbols is not None:
-                markets = await self.exchange.load_markets()
-                skipped = [symbol for symbol in symbols if symbol not in markets]
-                symbols = [symbol for symbol in symbols if symbol in markets]
-                if skipped:
-                    self.logger.debug(
-                        "Skipping unsupported ticker symbols on %s: %s",
-                        self.exchange.id, ", ".join(skipped),
-                    )
-                if not symbols:
-                    return {}
-
-            tickers = await self.exchange.fetch_tickers(symbols)
-            if not tickers:
-                self.logger.warning("No ticker data returned from exchange")
-                return {}
-
-            return self._process_ticker_data(tickers)
-
-        except Exception as e:  # noqa: BLE001
-            self.logger.error("Error fetching multiple tickers: %s", e)
+        if not self._validate_exchange_support():
             return {}
+
+        if symbols is not None:
+            markets = await self.exchange.load_markets()
+            skipped = [symbol for symbol in symbols if symbol not in markets]
+            symbols = [symbol for symbol in symbols if symbol in markets]
+            if skipped:
+                self.logger.debug(
+                    "Skipping unsupported ticker symbols on %s: %s",
+                    self.exchange.id, ", ".join(skipped),
+                )
+            if not symbols:
+                return {}
+
+        tickers = await self.exchange.fetch_tickers(symbols)
+        if not tickers:
+            self.logger.warning("No ticker data returned from exchange")
+            return {}
+
+        return self._process_ticker_data(tickers)
 
     def _validate_exchange_support(self) -> bool:
 
@@ -205,7 +197,7 @@ class DataFetcher:
 
     def _process_ticker_data(self, tickers: dict[str, Any]) -> dict[str, Any]:
 
-        result = {"RAW": {}, "DISPLAY": {}}
+        result = {"RAW": {}}
 
         for symbol, ticker in tickers.items():
             base_currency, quote_currency = self._extract_currencies(symbol)
@@ -233,16 +225,7 @@ class DataFetcher:
     def _add_ticker_to_result(self, result: dict[str, Any], base_currency: str,
                             quote_currency: str, ticker: dict[str, Any]) -> None:
 
-        if base_currency not in result["RAW"]:
-            result["RAW"][base_currency] = {}
-        if base_currency not in result["DISPLAY"]:
-            result["DISPLAY"][base_currency] = {}
-
-        result["RAW"][base_currency][quote_currency] = self._create_raw_ticker_data(ticker)
-
-        result["DISPLAY"][base_currency][quote_currency] = self._create_display_ticker_data(
-            ticker, quote_currency
-        )
+        result["RAW"].setdefault(base_currency, {})[quote_currency] = self._create_raw_ticker_data(ticker)
 
     def _create_raw_ticker_data(self, ticker: dict[str, Any]) -> dict[str, Any]:
 
@@ -271,26 +254,6 @@ class DataFetcher:
             "MKTCAP": None,
 
             "INFO": ticker.get("info", {}),
-        }
-
-    def _create_display_ticker_data(self, ticker: dict[str, Any], quote_currency: str) -> dict[str, Any]:
-
-        is_usd_quote = quote_currency in ("USD", "USDT")
-
-        def format_price(value: float) -> str:
-            if is_usd_quote:
-                return f"$ {value:,.2f}"
-            return f"{value:,.8f}"
-
-        return {
-            "PRICE": format_price(ticker.get("last", 0)),
-            "CHANGEPCT24HOUR": f"{ticker.get('percentage', 0):,.2f}",
-            "VOLUME24HOUR": f"{ticker.get('baseVolume', 0):,.2f}",
-            "HIGH24HOUR": format_price(ticker.get("high", 0)),
-            "LOW24HOUR": format_price(ticker.get("low", 0)),
-            "VWAP": format_price(ticker.get("vwap", 0)),
-            "BID": format_price(ticker.get("bid", 0)),
-            "ASK": format_price(ticker.get("ask", 0)),
         }
 
     def _calculate_depth_imbalance(self, bid_depth: float, ask_depth: float) -> float:
@@ -371,121 +334,110 @@ class DataFetcher:
     @retry_async(**MARKET_DATA_RETRY)
     async def fetch_order_book_depth(self, pair: str, limit: int = 100) -> dict[str, Any] | None:
 
-        try:
-            if not self.exchange.has.get("fetchOrderBook", False):
-                self.logger.debug("Exchange %s does not support fetchOrderBook", self.exchange.id)
-                return None
-
-            order_book = await self.exchange.fetch_order_book(pair, limit=limit)
-
-            if not order_book or not order_book.get("bids") or not order_book.get("asks"):
-                self.logger.warning("Empty order book returned for %s", pair)
-                return None
-
-            bids = np.array(order_book["bids"], dtype=np.float64)
-            asks = np.array(order_book["asks"], dtype=np.float64)
-
-            if len(bids) == 0 or len(asks) == 0:
-                self.logger.warning("Order book has empty bids or asks for %s", pair)
-                return None
-
-            best_bid = float(bids[0][0])
-            best_ask = float(asks[0][0])
-            best_bid_size = float(bids[0][1])
-            best_ask_size = float(asks[0][1])
-            spread = best_ask - best_bid
-            spread_percent = (spread / best_bid * 100) if best_bid > 0 else 0
-            mid_price = (best_bid + best_ask) / 2
-
-            bid_depth = float(np.sum(bids[:, 1]))
-            ask_depth = float(np.sum(asks[:, 1]))
-            imbalance = self._calculate_depth_imbalance(bid_depth, ask_depth)
-
-            depth_by_level = {
-                str(level): self._calculate_depth_bucket(bids, asks, min(level, len(bids), len(asks)))
-                for level in (5, 10, 20)
-            }
-            liquidity_near_mid = {
-                "10bps": self._calculate_near_mid_liquidity(bids, asks, mid_price, 10),
-                "25bps": self._calculate_near_mid_liquidity(bids, asks, mid_price, 25)
-            }
-
-            result = {
-                "bids": order_book["bids"],
-                "asks": order_book["asks"],
-                "timestamp": order_book.get("timestamp"),
-                "levels_requested": limit,
-                "levels_analyzed": int(min(len(bids), len(asks))),
-                "spread": spread,
-                "spread_percent": spread_percent,
-                "bid_depth": bid_depth,
-                "ask_depth": ask_depth,
-                "imbalance": imbalance,
-                "mid_price": mid_price,
-                "best_bid": best_bid,
-                "best_ask": best_ask,
-                "best_bid_size": best_bid_size,
-                "best_ask_size": best_ask_size,
-                "bid_notional": float(np.sum(bids[:, 0] * bids[:, 1])),
-                "ask_notional": float(np.sum(asks[:, 0] * asks[:, 1])),
-                "depth_by_level": depth_by_level,
-                "liquidity_near_mid": liquidity_near_mid,
-                "largest_bid_wall": self._calculate_largest_wall(bids, mid_price),
-                "largest_ask_wall": self._calculate_largest_wall(asks, mid_price)
-            }
-
-
-            return result
-
-        except Exception as e:  # noqa: BLE001
-            self.logger.error("Error fetching order book for %s: %s", pair, e)
+        if not self.exchange.has.get("fetchOrderBook", False):
+            self.logger.debug("Exchange %s does not support fetchOrderBook", self.exchange.id)
             return None
+
+        order_book = await self.exchange.fetch_order_book(pair, limit=limit)
+
+        if not order_book or not order_book.get("bids") or not order_book.get("asks"):
+            self.logger.warning("Empty order book returned for %s", pair)
+            return None
+
+        bids = np.array(order_book["bids"], dtype=np.float64)
+        asks = np.array(order_book["asks"], dtype=np.float64)
+
+        if len(bids) == 0 or len(asks) == 0:
+            self.logger.warning("Order book has empty bids or asks for %s", pair)
+            return None
+
+        best_bid = float(bids[0][0])
+        best_ask = float(asks[0][0])
+        best_bid_size = float(bids[0][1])
+        best_ask_size = float(asks[0][1])
+        spread = best_ask - best_bid
+        spread_percent = (spread / best_bid * 100) if best_bid > 0 else 0
+        mid_price = (best_bid + best_ask) / 2
+
+        bid_depth = float(np.sum(bids[:, 1]))
+        ask_depth = float(np.sum(asks[:, 1]))
+        imbalance = self._calculate_depth_imbalance(bid_depth, ask_depth)
+
+        depth_by_level = {
+            str(level): self._calculate_depth_bucket(bids, asks, min(level, len(bids), len(asks)))
+            for level in (5, 10, 20)
+        }
+        liquidity_near_mid = {
+            "10bps": self._calculate_near_mid_liquidity(bids, asks, mid_price, 10),
+            "25bps": self._calculate_near_mid_liquidity(bids, asks, mid_price, 25)
+        }
+
+        result = {
+            "bids": order_book["bids"],
+            "asks": order_book["asks"],
+            "timestamp": order_book.get("timestamp"),
+            "levels_requested": limit,
+            "levels_analyzed": int(min(len(bids), len(asks))),
+            "spread": spread,
+            "spread_percent": spread_percent,
+            "bid_depth": bid_depth,
+            "ask_depth": ask_depth,
+            "imbalance": imbalance,
+            "mid_price": mid_price,
+            "best_bid": best_bid,
+            "best_ask": best_ask,
+            "best_bid_size": best_bid_size,
+            "best_ask_size": best_ask_size,
+            "bid_notional": float(np.sum(bids[:, 0] * bids[:, 1])),
+            "ask_notional": float(np.sum(asks[:, 0] * asks[:, 1])),
+            "depth_by_level": depth_by_level,
+            "liquidity_near_mid": liquidity_near_mid,
+            "largest_bid_wall": self._calculate_largest_wall(bids, mid_price),
+            "largest_ask_wall": self._calculate_largest_wall(asks, mid_price)
+        }
+
+
+        return result
 
     @retry_async(**MARKET_DATA_RETRY)
     async def fetch_recent_trades(self, pair: str, limit: int = 1000) -> dict[str, Any] | None:
 
-        try:
-            if not self.exchange.has.get("fetchTrades", False):
-                self.logger.debug("Exchange %s does not support fetchTrades", self.exchange.id)
-                return None
-
-            trades = await self.exchange.fetch_trades(pair, limit=limit)
-
-            if not trades or len(trades) == 0:
-                self.logger.warning("No trades returned for %s", pair)
-                return None
-
-            buy_volume = sum(float(t["amount"]) for t in trades if t.get("side") == "buy")
-            sell_volume = sum(float(t["amount"]) for t in trades if t.get("side") == "sell")
-            total_volume = buy_volume + sell_volume
-
-            time_span_ms = trades[-1]["timestamp"] - trades[0]["timestamp"]
-            time_span_minutes = time_span_ms / (1000 * 60) if time_span_ms > 0 else 1
-            trade_velocity = len(trades) / time_span_minutes if time_span_minutes > 0 else 0
-
-            buy_sell_ratio = buy_volume / sell_volume if sell_volume > 0 else float("inf")
-            buy_pressure_percent = (buy_volume / total_volume * 100) if total_volume > 0 else 50
-
-            result = {
-                "trades": trades,
-                "buy_volume": buy_volume,
-                "sell_volume": sell_volume,
-                "buy_sell_ratio": buy_sell_ratio,
-                "buy_pressure_percent": buy_pressure_percent,
-                "avg_trade_size": total_volume / len(trades) if len(trades) > 0 else 0,
-                "trade_velocity": trade_velocity,
-                "total_trades": len(trades),
-                "time_span_minutes": time_span_minutes
-            }
-
-
-            return result
-
-        except Exception as e:  # noqa: BLE001
-            self.logger.error("Error fetching trades for %s: %s", pair, e)
+        if not self.exchange.has.get("fetchTrades", False):
+            self.logger.debug("Exchange %s does not support fetchTrades", self.exchange.id)
             return None
 
-    @retry_async(**MARKET_DATA_RETRY)
+        trades = await self.exchange.fetch_trades(pair, limit=limit)
+
+        if not trades or len(trades) == 0:
+            self.logger.warning("No trades returned for %s", pair)
+            return None
+
+        buy_volume = sum(float(t["amount"]) for t in trades if t.get("side") == "buy")
+        sell_volume = sum(float(t["amount"]) for t in trades if t.get("side") == "sell")
+        total_volume = buy_volume + sell_volume
+
+        time_span_ms = trades[-1]["timestamp"] - trades[0]["timestamp"]
+        time_span_minutes = time_span_ms / (1000 * 60) if time_span_ms > 0 else 1
+        trade_velocity = len(trades) / time_span_minutes if time_span_minutes > 0 else 0
+
+        buy_sell_ratio = buy_volume / sell_volume if sell_volume > 0 else float("inf")
+        buy_pressure_percent = (buy_volume / total_volume * 100) if total_volume > 0 else 50
+
+        result = {
+            "trades": trades,
+            "buy_volume": buy_volume,
+            "sell_volume": sell_volume,
+            "buy_sell_ratio": buy_sell_ratio,
+            "buy_pressure_percent": buy_pressure_percent,
+            "avg_trade_size": total_volume / len(trades) if len(trades) > 0 else 0,
+            "trade_velocity": trade_velocity,
+            "total_trades": len(trades),
+            "time_span_minutes": time_span_minutes
+        }
+
+
+        return result
+
     async def fetch_funding_rate(self, pair: str) -> dict[str, Any] | None:
 
         try:

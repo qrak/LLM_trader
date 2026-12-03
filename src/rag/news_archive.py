@@ -25,7 +25,12 @@ class NewsArchive:
             self.archive_dir.mkdir(parents=True, exist_ok=True)
             path = self.archive_dir / f"{datetime.now(timezone.utc):%Y-%m}.jsonl"
             known = self._known_ids(path)
-            fresh = [self._record(article) for article in articles if str(article.get("id")) not in known]
+            fresh = []
+            for article in articles:
+                record = self._record(article)
+                if record["id"] and record["id"] not in known:
+                    known.add(record["id"])
+                    fresh.append(record)
             if not fresh:
                 return 0
             with path.open("a", encoding="utf-8") as handle:

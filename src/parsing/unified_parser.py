@@ -33,26 +33,9 @@ class UnifiedParser:
     def parse_ai_response(self, raw_text: str) -> dict[str, Any]:
 
         try:
-            if "```json" in raw_text:
-                json_start = raw_text.find("```json") + 7
-                json_end = raw_text.find("```", json_start)
-                if json_end > json_start:
-                    try:
-                        result = json.loads(raw_text[json_start:json_end].strip())
-                        result = self._normalize_numeric_fields(result)
-                        return self._attach_response_validation(result)
-                    except json.JSONDecodeError:
-                        pass
-
-            first_brace = raw_text.find("{")
-            if first_brace != -1:
-                try:
-                    decoder = json.JSONDecoder()
-                    result, _ = decoder.raw_decode(raw_text, first_brace)
-                    result = self._normalize_numeric_fields(result)
-                    return self._attach_response_validation(result)
-                except json.JSONDecodeError:
-                    pass
+            result = self.parse_json_object(raw_text)
+            if result is not None:
+                return self._attach_response_validation(self._normalize_numeric_fields(result))
 
             self.logger.warning("Unable to parse AI response, using fallback. Preview: %s", raw_text[:200])
             return self._create_fallback_response(raw_text)
@@ -176,15 +159,19 @@ class UnifiedParser:
                 decoded = None
             if isinstance(decoded, dict):
                 return decoded
-            for brace in range(len(stripped)):
-                if stripped[brace] != "{":
-                    continue
+            last: dict[str, Any] | None = None
+            brace = stripped.find("{")
+            while brace != -1:
                 try:
-                    decoded, _end = json.JSONDecoder().raw_decode(stripped, brace)
+                    decoded, end = json.JSONDecoder().raw_decode(stripped, brace)
                 except (json.JSONDecodeError, ValueError):
+                    brace = stripped.find("{", brace + 1)
                     continue
                 if isinstance(decoded, dict):
-                    return decoded
+                    last = decoded
+                brace = stripped.find("{", end)
+            if last is not None:
+                return last
         return None
 
     @classmethod
@@ -226,7 +213,8 @@ class UnifiedParser:
 
     def extract_text_before_json(self, text: str) -> str:
 
-        boundary = re.search(r'```json\b|(?:```\s*)?\{\s*(?=["}]|$)', text, re.IGNORECASE)
+        fences = list(re.finditer(r"```json\b", text, re.IGNORECASE))
+        boundary = fences[-1] if fences else re.search(r"^[ \t]*(?:```[ \t]*\n[ \t]*)?\{", text, re.MULTILINE)
         return (text[:boundary.start()] if boundary else text).strip()
 
 
@@ -337,6 +325,8 @@ class UnifiedParser:
                 )
                 return None
             return numeric_value
+        if field in ("confidence", "confidence_score"):
+            return round(numeric_value)
         if isinstance(default_value, int) and float(numeric_value).is_integer():
             return int(numeric_value)
         return numeric_value

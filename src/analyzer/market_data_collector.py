@@ -156,7 +156,7 @@ class MarketDataCollector:
                 self.logger.error("Cannot fetch long-term data: symbol, exchange, or data_fetcher not initialized")
                 return False
 
-            result = await self.data_fetcher.fetch_daily_historical_data(  # type: ignore[reportCallIssue]
+            result = await self.data_fetcher.fetch_daily_historical_data(
                 pair=self.symbol,
                 days=days
             )

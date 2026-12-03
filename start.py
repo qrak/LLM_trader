@@ -151,6 +151,7 @@ class SingleInstanceLock:
 
 
 RELOAD_EXIT_CODE = 42
+ALREADY_RUNNING_EXIT_CODE = 3
 EXIT_THREAD_GRACE_SECONDS = 3.0
 
 
@@ -439,7 +440,7 @@ class CompositionRoot(ProvisioningMixin):
             )
             if not shown:
                 print("Another instance of Crypto Trading Bot is already running.")
-            sys.exit(1)
+            sys.exit(ALREADY_RUNNING_EXIT_CODE)
 
         if sys.platform == "win32":
             try:

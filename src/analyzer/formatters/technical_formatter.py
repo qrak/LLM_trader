@@ -207,8 +207,6 @@ class TechnicalFormatter:
 
     def format_volatility_section(self, td: dict, history: dict) -> str:
 
-        bb_interpretation = self.format_utils.format_bollinger_interpretation(td)
-
         atr_temporal = self._format_temporal_array(history, "atr", 12, 2)
 
         bb_percent_b_temporal = self._format_temporal_array(history, "bb_percent_b", 12, 2)
@@ -217,7 +215,7 @@ class TechnicalFormatter:
 
         return (
             "### Volatility:\n"
-            f"- BB: U:{self.format_utils.fmt_ta(td, 'bb_upper', 8)} M:{self.format_utils.fmt_ta(td, 'bb_middle', 8)} L:{self.format_utils.fmt_ta(td, 'bb_lower', 8)}{bb_interpretation} %B:{self.format_utils.fmt_ta(td, 'bb_percent_b', 2)}{bb_percent_b_temporal}\n"
+            f"- BB: U:{self.format_utils.fmt_ta(td, 'bb_upper', 8)} M:{self.format_utils.fmt_ta(td, 'bb_middle', 8)} L:{self.format_utils.fmt_ta(td, 'bb_lower', 8)} %B:{self.format_utils.fmt_ta(td, 'bb_percent_b', 2)}{bb_percent_b_temporal}\n"
             f"- ATR:{self.format_utils.fmt_ta(td, 'atr', 8)}{atr_temporal} | KC: U:{self.format_utils.fmt_ta(td, 'kc_upper', 8)} M:{self.format_utils.fmt_ta(td, 'kc_middle', 8)} L:{self.format_utils.fmt_ta(td, 'kc_lower', 8)}\n"
             f"{chop_str}"
         )
@@ -477,7 +475,12 @@ class TechnicalFormatter:
             delta_pct = abs(delta / last_n[0]) * 100
         else:
             delta_pct = abs(delta) * 100
-        threshold_pct = 3.0 if key in ["rsi", "stoch_k", "stoch_d", "mfi", "cci"] else 5.0
+        if key == "bb_percent_b":
+            threshold_pct = 0.05
+        elif key in ["rsi", "stoch_k", "stoch_d", "mfi", "cci"]:
+            threshold_pct = 3.0
+        else:
+            threshold_pct = 5.0
         if delta_pct >= threshold_pct:
             trend_text = "↑" if delta > 0 else "↓"
         else:
