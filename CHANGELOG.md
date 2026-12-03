@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-03 — Prompt v2.13: EV is measured after the decision
+
+- Remove EV pass/fail language, arithmetic and the threshold from the decision instructions, response contract and Brain pre-flight checklist. The model still weighs market evidence, payoff and trading costs, and returns scenario inputs. Python still records the same private EV diagnostics and 1.5× cost comparison without changing the signal or order.
+
 ## 2026-12-02 — The OHLCV truncation finds the section heading, not its quote
 
 - `truncate_ohlcv_section` matched the first `## Raw OHLCV` substring, which the instructions quote in

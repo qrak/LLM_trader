@@ -128,26 +128,20 @@ def test_ev_section_reports_portfolio_status(ev_formatter, current_capital, real
     assert f"- Realized P&L: {realized_pnl} ({realized_pct})" in section
 
 
-def test_ev_section_fee_and_threshold_rules_are_position_based(ev_formatter):
+def test_ev_section_reports_fee_but_leaves_the_ev_calculation_to_python(ev_formatter):
     section = ev_formatter.build_ev_framework_section(ev_formatter.ev_inputs(10000.0))
 
     assert "Round-trip trading fee: 0.150% of position notional (0.075% per side)" in section
-    assert "round-trip fee on that setup's notional (capital × size_fraction) + rolling inference cost" in section
-    assert "strictly EV > 1.5× that setup's cost" in section
-    assert "HOLD if it fails" not in section
-    assert "EV is one input to the decision, not a veto" in section
-    assert "the same entry, SL and TP for R/R and EV" in section
-    assert "Gross win = quantity × |TP − entry|; gross loss = quantity × |entry − SL|" in section
-    assert "write those numbers out in order: quantity, gross win, gross loss, cost, EV and 1.5× cost" in section
-    assert "Judge pass/fail from that chain only" in section
-    assert "$7.50" not in section
+    assert "Python computes EV after the response from ev_scenarios" in section
+    for fragment in ("EV Decision Rule", "EV =", "1.5×", "pass/fail", "before deciding", "EV conditions"):
+        assert fragment not in section
 
 
 def test_ev_section_asks_for_p_win_without_promising_a_score_nobody_computes(ev_formatter):
     section = ev_formatter.build_ev_framework_section(ev_formatter.ev_inputs(10000.0))
 
     assert "Put the scenario win estimate in ev_scenarios.p_win: the chance of reaching TP before SL." in section
-    assert "Explain its basis in reasoning" in section
+    assert "Base it on confluences, regime and structure." in section
     assert "historical win rate and sample size are not p_win" in section
     assert "scored against the realized outcome" not in section
 
@@ -156,13 +150,12 @@ def test_ev_section_with_zero_inference_cost_is_identical(ev_formatter):
     assert ev_formatter.build_ev_framework_section(ev_formatter.ev_inputs(10000.0, 0.0)) == ev_formatter.build_ev_framework_section(ev_formatter.ev_inputs(10000.0))
 
 
-def test_ev_section_charges_inference_cost_in_the_threshold(ev_formatter):
+def test_ev_section_displays_inference_cost_without_a_threshold(ev_formatter):
     section = ev_formatter.build_ev_framework_section(ev_formatter.ev_inputs(10000.0, 0.50))
 
     assert "- Inference cost (rolling average per analysis): $0.5000" in section
-    assert "+ rolling inference cost" in section
     assert "$2.55" not in section
-    assert "EV must exceed $1.80" not in section
+    assert "EV must exceed" not in section
 
 
 @pytest.mark.parametrize(

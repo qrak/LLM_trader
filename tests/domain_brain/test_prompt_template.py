@@ -253,7 +253,7 @@ def test_prompt_metadata_is_backend_only():
 
     manager = make_manager()
     assert manager.build_prompt_metadata() == {
-        "prompt_version": "trading-analysis-prompt-v2.12",
+        "prompt_version": "trading-analysis-prompt-v2.13",
         "response_contract_version": "trading-analysis-response-v1",
         "prompt_variant": "decision-gated",
         "model_verbosity": "high",
@@ -379,7 +379,7 @@ def test_system_prompt_renders_mandated_sections():
         ("- UPDATE sparingly: tighten SL only after the hybrid tightening policy "
         "threshold is met; TP/thesis updates require a material structure change "
         "confirmed by closed candles. Not on intra-candle wicks."),
-        ("- BIAS TO ACTION: a setup that clears the gates on the latest closed candle must be taken THIS cycle. Do not skip a valid setup to wait for more confirmation — a missed +EV trade costs the same as a realized loss."),
+        ("- BIAS TO ACTION: a setup that clears the gates on the latest closed candle must be taken THIS cycle. Do not skip a valid setup to wait for more confirmation."),
     ])
     assert_absent(prompt, [
         "ADAPT: if win rate is low",
@@ -678,7 +678,7 @@ def test_decision_rules_render_one_line_per_rule():
         "Choppiness > 61.8 = ranging, < 38.2 = trending, 38.2–61.8 = transitional",
         "Override with exceptional conviction (3+ confluences). State reasoning.",
         "SIGNALS:",
-        ("- BUY/SELL: 60+ conf, clear SL/TP, R/R >= 1.0 (sanity floor only — entry quality is decided by EV, not by the ratio)"),
+        ("- BUY/SELL: 60+ conf, clear SL/TP, R/R >= 1.0 (sanity floor only)"),
         "- HOLD: strong evidence against entry. CLOSE: thesis invalidated.",
         ("- UPDATE: tighten SL only after the hybrid tightening policy threshold is met "
         "(see SL Tightening Policy in position context)"),
@@ -734,9 +734,9 @@ def test_stop_loss_rule_permits_tighter_structural_stop():
     ({}, {}, [
         "ADX < 20: weak trend — needs 2+ confluences",
         "ADX >= 25: strong trend",
-        ("- BUY/SELL: 60+ conf, clear SL/TP, R/R >= 1.0 (sanity floor only — entry quality is decided by EV, not by the ratio)"),
+        ("- BUY/SELL: 60+ conf, clear SL/TP, R/R >= 1.0 (sanity floor only)"),
         "- R/R < 1.0: REJECTED — below the sanity floor (hard block)",
-        "- R/R >= 1.0: NOT a rejection by itself. Judge the trade on EV (see EXPECTED VALUE FRAMEWORK)",
+        "- R/R >= 1.0: assess the payoff alongside market evidence and trading costs.",
         ("- Brain-recommended R/R target: 2.0+ (aspirational — NOT enforced, NOT a "
         "gate; do NOT reject a valid setup just to match it)"),
         ("- Max position: the ACTIVE RISK PROFILE cap (AGGRESSIVE 10% / NEUTRAL 8% / "
@@ -761,9 +761,9 @@ def test_stop_loss_rule_permits_tighter_structural_stop():
         "18 <= ADX < 30: developing — 4+ confluences",
         "ADX >= 30: strong trend",
         "Override with exceptional conviction (6+ confluences). State reasoning.",
-        ("- BUY/SELL: 75+ conf, clear SL/TP, R/R >= 2.9 (sanity floor only — entry quality is decided by EV, not by the ratio)"),
+        ("- BUY/SELL: 75+ conf, clear SL/TP, R/R >= 2.9 (sanity floor only)"),
         "- R/R < 2.9: REJECTED — below the sanity floor (hard block)",
-        "- R/R >= 2.9: NOT a rejection by itself. Judge the trade on EV (see EXPECTED VALUE FRAMEWORK)",
+        "- R/R >= 2.9: assess the payoff alongside market evidence and trading costs.",
         "- R/R >= 2.5: Preferred / exceptional setup",
         "- Brain-recommended R/R target: 2.5+ (aspirational",
         "Default SL reference: 3.0% from entry — no closed-trade average yet (guidance, not a hard cap).",
@@ -775,7 +775,7 @@ def test_stop_loss_rule_permits_tighter_structural_stop():
         "trade_count": 0,
         "learned_keys": [],
     }, [
-        "R/R >= 2.9 (sanity floor only — entry quality is decided by EV, not by the ratio)",
+        "R/R >= 2.9 (sanity floor only)",
         "R/R < 2.9: REJECTED — below the sanity floor (hard block)",
         "R/R >= 2.5: Preferred / exceptional setup",
         "Brain-recommended R/R target: 2.0+ (aspirational",
@@ -787,7 +787,7 @@ def test_stop_loss_rule_permits_tighter_structural_stop():
         "trade_count": 0,
         "learned_keys": [],
     }, [
-        "R/R >= 1.5 (sanity floor only — entry quality is decided by EV, not by the ratio)",
+        "R/R >= 1.5 (sanity floor only)",
         "R/R < 1.5: REJECTED — below the sanity floor (hard block)",
     ]),
 ], ids=["defaults", "custom-thresholds", "borderline-below-config-floor", "brain-tighter-clamped"])
@@ -833,7 +833,7 @@ def test_zero_configured_rr_floor_lets_ev_decide_without_a_ratio_gate():
         dynamic_thresholds={}
     )
 
-    assert "no hard R/R floor — entry quality is decided by EV" in rules
+    assert "no hard R/R floor" in rules
     assert "No hard R/R floor is active" in rules
     assert "R/R < 0.0" not in rules
     assert "R/R >= 0.0" not in rules
@@ -935,10 +935,9 @@ def test_response_template_asks_for_one_json_object_in_json_output_mode():
     example = json.loads(match.group(1))
     assert set(example) == {"narrative", "ev_scenarios", "analysis"}
     assert set(example["ev_scenarios"][0]) == EV_SCENARIO_KEYS
-    assert "In the user-facing narrative, omit numeric EV, its threshold and win probabilities." in template
-    assert "Positive EV can still fall short of the required threshold." in template
-    assert "does not clear the required EV threshold" in template
-    assert "analysis.reasoning may include calculations using the same scenario inputs." in template
+    assert "for post-decision diagnostics only" in template
+    assert "Base HOLD on market evidence and risk, not on a diagnostic threshold." in template
+    assert_absent(template, ["required EV threshold", "EV chain", "1.5× cost", "pass/fail"])
     assert set(example["analysis"]) == SNAPSHOT_KEYS
     assert example["analysis"]["signal"] == "HOLD"
 
@@ -1084,7 +1083,7 @@ def test_model_verbosity_argument_overrides_config():
     ("spot", "market", [
         "emit BUY for a long or SELL for a short THIS cycle",
         "Allowed signals: BUY, SELL, HOLD, CLOSE, UPDATE.",
-        ("- BUY/SELL: 60+ conf, clear SL/TP, R/R >= 1.0 (sanity floor only — entry quality is decided by EV, not by the ratio)"),
+        ("- BUY/SELL: 60+ conf, clear SL/TP, R/R >= 1.0 (sanity floor only)"),
         ("| BUY/SELL | number | number | number | > 0 and <= 1.0 | number > 0 | \"market\" | "
         "false | number |"),
         ("BUY/SELL: quantity = (available_capital × position_size) / entry_price, "
@@ -1102,7 +1101,7 @@ def test_model_verbosity_argument_overrides_config():
     ("futures", "market", [
         "emit BUY for a long or SELL for a short THIS cycle",
         "Allowed signals: BUY, SELL, HOLD, CLOSE, UPDATE.",
-        ("- BUY/SELL: 60+ conf, clear SL/TP, R/R >= 1.0 (sanity floor only — entry quality is decided by EV, not by the ratio)"),
+        ("- BUY/SELL: 60+ conf, clear SL/TP, R/R >= 1.0 (sanity floor only)"),
         ("| BUY/SELL | number | number | number | > 0 and <= 1.0 | number > 0 | \"market\" | "
         "false | number |"),
         ("BUY/SELL: quantity = (available_capital × position_size) / entry_price, "
@@ -1185,7 +1184,7 @@ def test_garbage_min_rr_config_degrades_to_the_documented_floor():
     ).build_decision_rules(dynamic_thresholds={"rr_borderline_min": "n/a"})
     assert_fragments(rules, [
         "- R/R < 1.0: REJECTED — below the sanity floor (hard block)",
-        "R/R >= 1.0 (sanity floor only — entry quality is decided by EV, not by the ratio)",
+        "R/R >= 1.0 (sanity floor only)",
         "min(0.020, active profile cap), never a minimum. Don't round up.",
     ])
 
@@ -1482,7 +1481,7 @@ def test_one_reasoning_flow_reaches_every_data_section():
     assert "CONFLUENCE COUNT: a confluence is one independent indicator family" in rules
     assert 'write "365D MACRO CONFLICT: [direction]" in analysis.reasoning' in rules
     assert "line 11" not in rules
-    for slot in ("(1) regime", "(5) history", "(6) bull vs bear verdict", "(7) EV chain"):
+    for slot in ("(1) regime", "(5) history", "(6) bull vs bear verdict", "(7) payoff and trading costs"):
         assert slot in template
 
 
