@@ -1,27 +1,27 @@
 {
   "schema": 1,
-  "generated": "2026-11-27",
+  "generated": "2026-12-03",
   "repo": {
     "full_name": "qrak/LLM_trader",
     "url": "https://github.com/qrak/LLM_trader",
     "homepage": "https://semanticsignal.qrak.org",
     "created": "2025-02-28",
-    "stars": 141,
+    "stars": 143,
     "forks": 48,
     "open_issues": 0,
-    "commits": 672,
+    "commits": 681,
     "releases": 14,
-    "measured_at": "2026-11-28",
+    "measured_at": "2026-12-03",
     "source": "gh"
   },
   "tests": {
-    "collected": 3124,
-    "runnable": 3124,
+    "collected": 3179,
+    "runnable": 3179,
     "deselected": 0,
-    "suite_seconds": 46,
+    "suite_seconds": 48,
     "command_full": "python -m pytest tests -q",
     "command_ci": "python -m pytest tests -q -m \"not integration\"",
-    "measured_at": "2026-12-02"
+    "measured_at": "2026-12-03"
   },
   "ledger": {
     "available": true,
@@ -632,6 +632,14 @@
     {
       "field": "runnable_tests",
       "value": 3043
+    },
+    {
+      "field": "collected_tests",
+      "value": 3124
+    },
+    {
+      "field": "runnable_tests",
+      "value": 3124
     }
   ],
   "sources": {
