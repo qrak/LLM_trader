@@ -1,7 +1,9 @@
 
 
+import ast
 import asyncio
 import io
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -406,3 +408,31 @@ async def test_transient_retry_policy(notifier_bundle, status, expected_attempts
 
     assert notifier._send_with_spacing.await_count == expected_attempts
     assert sleep_mock.await_count == expected_sleeps
+
+
+@pytest.mark.parametrize("key_levels", [[61000.0, 63000.0], "61000", None])
+def test_a_non_object_trend_or_key_levels_does_not_drop_the_analysis_card(key_levels):
+    fields = BaseNotifier.extract_analysis_fields({"signal": "BUY", "trend": "BULLISH", "key_levels": key_levels})
+
+    assert fields["trend"] == {}
+    assert fields["key_levels"] == {}
+    assert fields["signal"] == "BUY"
+
+
+def test_no_retry_decorator_wraps_a_body_that_swallows_every_exception():
+    offenders = []
+    for path in Path("src").rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if not any(ast.unparse(d).startswith("retry_") for d in node.decorator_list):
+                continue
+            for statement in node.body:
+                if not isinstance(statement, ast.Try):
+                    continue
+                for handler in statement.handlers:
+                    broad = handler.type is None or ast.unparse(handler.type) in ("Exception", "BaseException")
+                    if broad and not any(isinstance(inner, ast.Raise) for inner in ast.walk(handler)):
+                        offenders.append(f"{path}:{node.lineno} {node.name}")
+
+    assert offenders == []

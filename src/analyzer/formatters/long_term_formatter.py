@@ -67,7 +67,7 @@ class LongTermFormatter:
     @staticmethod
     def _measurement(value: float | None) -> float | None:
 
-        if isinstance(value, (int, float)) and not math.isnan(value):
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
             return float(value)
         return None
 
@@ -109,6 +109,9 @@ class LongTermFormatter:
             sma_value = self._measurement(sma_values.get(period))
             if sma_value:
                 percentage = ((current_price - sma_value) / sma_value) * 100
+                if round(percentage, 2) == 0:
+                    items.append(f"SMA{period}: at")
+                    continue
                 direction = "above" if percentage > 0 else "below"
                 items.append(f"SMA{period}: {abs(percentage):.2f}% {direction}")
 
@@ -197,7 +200,7 @@ class LongTermFormatter:
         price_above_200sma = macro_trend.get("price_above_200sma", False)
         golden_cross = macro_trend.get("golden_cross", False)
         death_cross = macro_trend.get("death_cross", False)
-        long_term_price_change_pct = macro_trend.get("long_term_price_change_pct")
+        long_term_price_change_pct = self._measurement(macro_trend.get("long_term_price_change_pct"))
 
         pair_distance = self._daily_sma_pair_distance(sma_values)
         pair_suffix = f" (SMA50 {pair_distance:+.2f}% vs SMA200)" if pair_distance is not None else ""
@@ -206,8 +209,7 @@ class LongTermFormatter:
         status_parts.append(f"Trend: {trend_direction}")
 
         if long_term_price_change_pct is not None:
-            change_sign = "+" if long_term_price_change_pct >= 0 else ""
-            status_parts.append(f"365D Change: {change_sign}{self.format_utils.fmt(long_term_price_change_pct)}%")
+            status_parts.append(f"365D Change: {long_term_price_change_pct:+.2f}%")
 
         status_parts.append(f"SMA Alignment: {sma_alignment}")
         status_parts.append(f"Daily 50vs200 SMA: {sma_50_vs_200}{pair_suffix}")

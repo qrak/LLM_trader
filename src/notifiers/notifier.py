@@ -13,7 +13,6 @@ from src.trading.lifecycle import (
     VERIFICATION_EXECUTOR_REPORTED,
     VERIFICATION_UNVERIFIED,
 )
-from src.utils.decorators import retry_async_default
 from src.utils.indicator_classifier import format_adx_readings
 from src.utils.time_utils import utc_stamp as format_utc_stamp
 
@@ -174,7 +173,6 @@ class DiscordNotifier(BaseNotifier):
         except Exception as e:  # noqa: BLE001
             self.logger.warning("Error during Discord notifier shutdown: %s", e)
 
-    @retry_async_default
     async def send_message(
             self,
             message: str,
@@ -276,7 +274,6 @@ class DiscordNotifier(BaseNotifier):
             self.logger.error("Error sending embed: %s", e)
             return None
 
-    @retry_async_default
     async def send_analysis_notification(
             self,
             result: dict,
@@ -451,7 +448,6 @@ class DiscordNotifier(BaseNotifier):
         except Exception as e:  # noqa: BLE001
             self.logger.error("Error sending position status: %s", e)
 
-    @retry_async_default
     async def send_performance_stats(
             self,
             trade_history: list[dict[str, Any]],

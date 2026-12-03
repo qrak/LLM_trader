@@ -121,6 +121,33 @@ def test_order_lifecycle_has_no_execution_terminal():
     }
 
 
+def test_a_record_after_a_torn_last_line_survives_a_restart(tmp_path):
+    path = tmp_path / "intents.jsonl"
+    path.write_text('{"key": "entry:BTC/USDC:order-0", "sta', encoding="utf-8")
+
+    PositionIntentLedger(path).record(
+        INTENT_ACTION_ENTRY,
+        "BTC/USDC",
+        key="entry:BTC/USDC:order-1",
+        order_id="order-1",
+        decision_hash="hash-1",
+        state=INTENT_PENDING,
+    )
+
+    assert PositionIntentLedger(path).pending_entry_hashes() == frozenset({"hash-1"})
+
+
+def test_a_failed_intent_write_is_logged_as_critical(tmp_path, caplog):
+    blocker = tmp_path / "not-a-directory"
+    blocker.write_text("", encoding="utf-8")
+
+    PositionIntentLedger(blocker / "intents.jsonl").record(
+        INTENT_ACTION_ENTRY, "BTC/USDC", key="entry:BTC/USDC:order-1", order_id="order-1", state=INTENT_PENDING,
+    )
+
+    assert any(record.levelname == "CRITICAL" for record in caplog.records)
+
+
 def test_pending_entry_survives_a_restart_and_clears_when_confirmed(tmp_path):
     path = tmp_path / "intents.jsonl"
     ledger = PositionIntentLedger(path)

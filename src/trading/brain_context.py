@@ -14,6 +14,7 @@ from src.utils.prompt_budget import PromptBudgetPolicy
 from .brain_exit_profiles import ExitProfileResolver
 from .brain_patterns import rule_scope_matches
 from .data_models import MarketSnapshot
+from .regime_risk_profile import RegimeRiskProfileSelector
 from .threshold_defaults import apply_defaults
 from .vector_memory import VectorMemoryService
 
@@ -124,8 +125,8 @@ class BrainContextProvider:
                     "do not use it as a confidence prior without explaining the mismatch."
                 ),
                 (
-                    "- CHOPPINESS MISMATCH: If a stored trade had low snapshot.choppiness (Trending) but the current market "
-                    "shows high snapshot.choppiness (Choppy), treat this as a ⚠️ regime mismatch — a trade that worked in "
+                    "- CHOPPINESS MISMATCH: If a stored trade had low choppiness (Trending) but the current market "
+                    "shows high choppiness (Choppy), treat this as a ⚠️ regime mismatch — a trade that worked in "
                     "a clean trend may fail in noise. Reduce confidence accordingly."
                 ),
                 (
@@ -279,10 +280,10 @@ class BrainContextProvider:
 
     def _build_regime_risk_profile_context(self, choppiness: float | None, atr_percentage: float) -> str:
 
-        from .regime_risk_profile import RegimeRiskProfileSelector
-
         selector = RegimeRiskProfileSelector()
-        profile = selector.select_profile(choppiness=choppiness, atr_percentage=atr_percentage)
+        measured = atr_percentage > 0
+        effective_atr = atr_percentage if measured else RegimeRiskProfileSelector.UNMEASURED_ATR_PCT
+        profile = selector.select_profile(choppiness=choppiness, atr_percentage=effective_atr)
 
         reason_parts = []
         if choppiness is not None:
@@ -292,7 +293,10 @@ class BrainContextProvider:
                 reason_parts.append(f"Choppiness {choppiness:.1f} (trending)")
             else:
                 reason_parts.append(f"Choppiness {choppiness:.1f} (transitional)")
-        reason_parts.append(f"ATR {atr_percentage:.1f}%")
+        reason_parts.append(
+            f"ATR {atr_percentage:.1f}%" if measured
+            else f"ATR unmeasured (risk sizing assumes {effective_atr:.1f}%)"
+        )
         reason = "; ".join(reason_parts)
 
         brain_stats: dict[str, dict[str, Any]] | None = None

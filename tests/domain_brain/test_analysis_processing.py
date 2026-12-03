@@ -14,6 +14,7 @@ import pytest
 from src.analyzer.analysis_context import AnalysisContext
 from src.analyzer.analysis_engine import AnalysisEngine
 from src.analyzer.analysis_result_processor import AnalysisResultProcessor
+from src.analyzer.decision_contract import validate_decision_payload
 from src.analyzer.decision_gate import DecisionGate
 from src.analyzer.pattern_quality_scorer import PatternQualityScorer
 from src.analyzer.risk_reward_validator import RiskRewardValidator
@@ -772,6 +773,47 @@ class TestCommaDecimalPrices:
         parser = UnifiedParser(logger=MagicMock(), format_utils=FormatUtils())
 
         assert parser._parse_finite_number(value, None) == expected
+
+
+class TestFractionalConfidence:
+    @pytest.mark.parametrize(("raw", "expected"), [(72.5, 72), (72.6, 73), ("81", 81), (64, 64)])
+    def test_a_fractional_score_is_rounded_so_the_contract_holds(self, raw: Any, expected: int) -> None:
+
+        parsed = UnifiedParser(logger=MagicMock(), format_utils=FormatUtils()).parse_ai_response(
+            json.dumps({"analysis": {"signal": "HOLD", "confidence": raw}})
+        )
+
+        assert parsed["analysis"]["confidence"] == expected
+        assert validate_decision_payload(parsed) == []
+
+
+class TestResponseBlockSelection:
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            pytest.param('Reasoning.\n```JSON\n{"analysis": {"signal": "SELL"}}\n```', id="upper_fence"),
+            pytest.param('Reasoning.\n```Json\n{"analysis": {"signal": "SELL"}}\n```', id="mixed_fence"),
+            pytest.param(
+                'Draft:\n```json\n{"analysis": {"signal": "BUY"}}\n```\nFinal:\n'
+                '```json\n{"analysis": {"signal": "SELL"}}\n```',
+                id="last_block_wins",
+            ),
+            pytest.param('RSI read {"rsi": 70} earlier.\n{"analysis": {"signal": "SELL"}}', id="no_fence"),
+        ],
+    )
+    def test_the_decision_block_is_found(self, raw: str) -> None:
+
+        parsed = UnifiedParser(logger=MagicMock(), format_utils=FormatUtils()).parse_ai_response(raw)
+
+        assert parsed["analysis"]["signal"] == "SELL"
+
+    def test_inline_json_in_prose_does_not_cut_the_narrative(self) -> None:
+
+        raw = 'RSI read {"rsi": 70} on the last bar, so I wait.\n```json\n{"analysis": {"signal": "HOLD"}}\n```'
+
+        narrative = UnifiedParser(logger=MagicMock()).extract_text_before_json(raw)
+
+        assert narrative == 'RSI read {"rsi": 70} on the last bar, so I wait.'
 
 
 class TestNonObjectTrendField:

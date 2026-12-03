@@ -4,6 +4,91 @@
 
 - Remove EV pass/fail language, arithmetic and the threshold from the decision instructions, response contract and Brain pre-flight checklist. The model still weighs market evidence, payoff and trading costs, and returns scenario inputs. Python still records the same private EV diagnostics and 1.5× cost comparison without changing the signal or order.
 
+## 2026-12-03 — A second instance stops the launcher; condition stats use the prompt's comparator
+
+- `start.py` exits with `ALREADY_RUNNING_EXIT_CODE = 3` when the single-instance lock is held, instead
+  of `1`. `scripts/start_script_main.ps1` stops on that code; before, a second start (task re-run, a
+  click on the shortcut) was treated as a crash and relaunched up to 5 times, 60 s apart, each time
+  with a modal "already running" dialog. The other launchers restart only on `42` and are unchanged.
+- `scripts/brain_condition_stats.py` grouped ADX, RSI and choppiness by display labels, while the
+  prompt's condition match uses tolerances (`363b6e3`). It now splits every condition into the trades
+  that match the current market under `condition_checks` and those that differ, with each side's win
+  rate; `direction` and `regime` stay label buckets. The current market comes from the last decision
+  (`build_current_market_context`, as in the Memory panel) or from `--context`/`--atr-pct`.
+
+## 2026-12-03 — Second audit round: malformed replies, settings types, SSRF, secrets in logs
+
+- A previous reply whose `analysis.trend` or `analysis.key_levels` is not an object no longer raises in
+  `TemplateManager._format_previous_decision_snapshot`. Before, the failed cycle never overwrote
+  `previous_response.json`, so every later cycle failed on the same line. `BaseNotifier.extract_analysis_fields`
+  returns `{}` for those shapes, so the Discord and console cards are no longer dropped.
+- Settings desk: `[executor_api] max_position_usdc = 0` was typed as a boolean (a checkbox whose "on"
+  saves `true`, read back as a $1 cap). It is a number now.
+- Dashboard: `/api/monitor/costs` reads the `CostStorage` built in the composition root instead of
+  constructing one per request (each one registered an `atexit` callback); an empty news read is no
+  longer cached for an hour.
+- Article enrichment follows redirects by hand and re-checks each `Location`; `127.1`, decimal and hex
+  loopback forms and single-label hosts are refused.
+- Provider error lines go through `_sanitize_error_message`, so an error body that echoes the API key no
+  longer reaches `Bot.log`; `Unsupported parameter: 'x'` and `Invalid parameter: 'x'` are recognised by
+  the unsupported-parameter retry.
+- `Position.regime_profile` is persisted in `positions.json`, so a trade that spans a restart is learned
+  under its real risk profile instead of `NEUTRAL`.
+- `provider = GoogleAI` (any case) now requires `google_max_tokens`, like the lower-case spelling.
+
+## 2026-12-03 — Audit round 2, decided items
+
+- Closing a position when `positions.json` is locked (`PermissionError` on `unlink`) overwrites the
+  file with `null`, so a restart no longer reloads the closed position.
+- The intent journal starts a new line after a torn last line instead of gluing the record onto it,
+  and a failed write is logged `CRITICAL` instead of being silent. The executor journal readers are
+  unchanged on purpose: a corrupt verdict line still fails open.
+- `_execute_trading_check` clears the `analyzing` marker in a `finally`, so a cycle that raises no
+  longer shows `analyzing` until the next candle; a suppressed duplicate entry is explained as
+  pending at the executor, not as "exit detected".
+- An unmeasured ATR% (0.0) selects the risk profile with the same 2% stand-in `RiskManager` uses
+  (`RegimeRiskProfileSelector.UNMEASURED_ATR_PCT`) and says so, instead of advertising AGGRESSIVE.
+- An AI-mistake rule names the failed assumption instead of always saying "continuation theses".
+- The futures leverage line no longer refers to a leverage setting that does not exist.
+- The Bollinger annotation that read a key no producer sets is removed; the `%B` arrow uses a 0.05
+  threshold on its 0–1 scale instead of 5.0.
+- A fractional `confidence` (72.5) is rounded at parse time instead of costing a contract retry.
+- `/api/brain/position` and `/api/brain/status` are `no-store`, as `src/dashboard/AGENTS.md` states;
+  `script-src` no longer allows `'unsafe-inline'` (no page has an inline script or handler).
+
+## 2026-12-03 — Audit fixes: live retries, one condition comparator, parser picks the decision block
+
+- `DataFetcher`: `fetch_multiple_tickers`, `fetch_order_book_depth` and `fetch_recent_trades` lost the
+  inner `except Exception: return None/{}` that made their `@retry_async` dead; every caller already
+  catches and degrades. `fetch_daily/weekly_historical_data` and `fetch_funding_rate` lose the decorator
+  instead: the first two wrap `fetch_candlestick_data`, which retries itself (nesting would be 5×5), and
+  funding fails with a non-retryable `NotSupported` on spot every cycle. The unused `DISPLAY` ticker
+  branch (and its USD/USDT-only quote check) is deleted.
+- `DiscordNotifier`: `@retry_async_default` removed from three methods that swallow every error;
+  Discord 5xx retries live in `_send_with_transient_retry`. A test fails on any `@retry_*` function
+  whose body swallows `Exception` without re-raising.
+- Match factors: the ⚠️ flags come from `condition_checks`, the same comparator as the condition-match
+  score, instead of substring searches in the display string (choppiness never flagged, `LOW` matched
+  `LOW ADX`, ATR% used a /1.5 band, ADX/RSI used labels). Measured in the 05:00 prompt: `ADX=47 (High
+  ADX) ⚠️` against a current `High ADX` context. `Social=` carries no flag, it is not compared.
+- `UnifiedParser.parse_ai_response` goes through `parse_json_object`: case-insensitive fence, last
+  parseable block, raw control-character repair, and without a fence the last top-level object.
+  `extract_text_before_json` cuts at the last fence or a line-leading `{`, not at `{"` in prose.
+- `StatisticsCalculator`: `LONG` entries are booked as LONG; a close without a finite positive price is
+  excluded with a warning; no closed trades keeps the given `initial_capital`.
+- `NewsArchive` keys dedup by `id or url`, skips keyless articles and dedups within a batch.
+- Settings desk: any non-loopback hop in `X-Forwarded-For`/`X-Real-IP`, or any `Forwarded` header, is
+  refused.
+- Logger: old day folders are pruned at startup too, `os.listdir` errors are tolerated, and the crash
+  log path follows the midnight switch.
+- Read-only SQLite: connections are closed (`contextlib.closing`), URIs built with `Path.as_uri()`, and
+  the in-function import in `brain_store_reader` moved to the top.
+- Long-term formatter: `inf` and `bool` are not measurements; `365D Change` prints two decimals; a price
+  equal to an SMA prints `at`. Brain prompt text no longer says `snapshot.choppiness`. Dashboard shows a
+  0% win rate instead of `--`.
+- Gates: 3,145 tests passed, `pyright src start.py` 0 errors, `ruff check src scripts start.py` and the
+  repository gates green.
+
 ## 2026-12-02 — The OHLCV truncation finds the section heading, not its quote
 
 - `truncate_ohlcv_section` matched the first `## Raw OHLCV` substring, which the instructions quote in

@@ -34,6 +34,7 @@ from src.trading.data_models import (
 )
 from src.trading.executor_reconciliation import ExitEvidence
 from src.trading.market_conditions_extractor import MarketConditionsExtractor
+from src.trading.regime_risk_profile import RegimeRiskProfileSelector
 from src.trading.stop_loss_tightening_policy import (
     StopLossTighteningPolicy,
     TighteningEvaluation,
@@ -1101,6 +1102,22 @@ def test_ai_mistake_reflection_stores_a_significantly_worse_regime_contradiction
     assert "0W/5L" in rule["rule_text"]
     assert "vs 50% on the other 10 trades" in rule["rule_text"]
     assert "hard" in metadata["recommended_adjustment"]
+    assert f"({metadata['failed_assumption']})" in rule["rule_text"]
+
+
+def test_an_ai_mistake_rule_for_reversal_theses_does_not_call_them_continuation():
+    brain = learning_brain(exit_execution_context=HARD_15M)
+    cohort = [
+        dict(meta, reasoning="Price holds support; I want a measured bounce.") if meta.get("outcome") == "LOSS" else meta
+        for meta in ai_mistake_cohort()
+    ]
+    brain.vector_memory.get_trade_metadatas.return_value = cohort
+
+    brain.trigger_ai_mistake_reflection()
+
+    rule = brain.vector_memory.store_semantic_rule.call_args.kwargs
+    assert rule["metadata"]["failed_assumption"] == "expected reversal follow-through"
+    assert "continuation" not in rule["rule_text"]
 
 
 def test_ai_mistake_rule_is_not_stored_when_the_flagged_group_is_not_worse():
@@ -1760,13 +1777,25 @@ def test_brain_emergency_budget_still_bounds_oversized_records_and_warns():
     assert warning.args[3] == budget.brain_max_tokens
 
 
+def test_an_unmeasured_atr_advertises_the_profile_the_risk_manager_enforces():
+    brain = learning_brain()
+
+    context = brain.get_context(MarketSnapshot(adx=25, choppiness=70.0, atr_percentage=0.0))
+    enforced = RegimeRiskProfileSelector().select_profile(
+        choppiness=70.0, atr_percentage=RegimeRiskProfileSelector.UNMEASURED_ATR_PCT
+    )
+
+    assert f"## ACTIVE RISK PROFILE: {enforced.value.upper()}" in context
+    assert "ATR 0.0%" not in context
+
+
 def test_empty_brain_context_only_contains_the_regime_risk_profile():
     brain = learning_brain()
 
     context = brain.get_context(MarketSnapshot(adx=25, trend_direction="BULLISH"))
 
     assert context.startswith("\n## ACTIVE RISK PROFILE: NEUTRAL")
-    assert "Profile reason: ATR 0.0%" in context
+    assert "Profile reason: ATR unmeasured (risk sizing assumes 2.0%)" in context
     assert "###" not in context
     assert "Trading Brain" not in context
     assert "CRITICAL FEEDBACK" not in context

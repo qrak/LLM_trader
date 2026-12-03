@@ -287,6 +287,24 @@ class TestSharedBaseContract:
             "Additional properties are not allowed ('thinking_budget' was unexpected)"
         ) == "thinking_budget"
         assert client._detect_unsupported_param("plain provider failure") is None
+        assert client._detect_unsupported_param(
+            "Error code: 400 - Unsupported parameter: 'reasoning_effort' is not supported with this model"
+        ) == "reasoning_effort"
+        assert client._detect_unsupported_param("Error code: 400 - Invalid parameter: 'top_p'.") == "top_p"
+
+    async def test_an_unhandled_provider_error_never_logs_the_api_key(self) -> None:
+
+        logger = MagicMock()
+        client = _openrouter_client()
+        client.logger = logger
+        client.api_key = "sk-live-SECRET-123456"
+        client._client = _openai_sdk(AsyncMock(side_effect=RuntimeError("400 bad request sk-live-SECRET-123456")))
+
+        await client._chat("m", [{"role": "user", "content": "x"}], {})
+
+        logged = " ".join(str(arg) for call in logger.error.call_args_list for arg in call.args)
+        assert "sk-live-SECRET-123456" not in logged
+        assert "[REDACTED_API_KEY]" in logged
 
 
 class TestGoogleGenerationConfig:

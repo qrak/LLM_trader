@@ -285,9 +285,9 @@ class BrainRouter:
                 "metadata": exp.metadata,
                 "match_factors": (
                     self.vector_memory._build_match_factors(
-                        exp.metadata, display_context, current_atr_percentage
+                        exp.metadata, embed_query, current_atr_percentage
                     )
-                    if display_context
+                    if embed_query
                     else None
                 ),
             }

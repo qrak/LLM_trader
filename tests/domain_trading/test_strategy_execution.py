@@ -1260,11 +1260,14 @@ class TestPositionPersistence:
             take_profit_check_interval_at_entry="4h",
             order_book_bias_at_entry="BUY_PRESSURE",
             conditions_at_entry=snapshot,
+            regime_profile="aggressive",
         )
         manager = PersistenceManager(null_logger(), data_dir=str(tmp_path))
         manager.save_position(position)
         loaded = PersistenceManager(null_logger(), data_dir=str(tmp_path)).load_position()
 
+        assert loaded.regime_profile == "aggressive"
+        assert manager.validate_loaded_position() == []
         assert loaded.entry_price == 63408.99
         assert loaded.entry_time == position.entry_time
         assert loaded.size == 1.0
@@ -1364,6 +1367,17 @@ class TestPositionPersistence:
         assert manager._position_cache_valid is True
         assert manager.positions_file.exists() is False
         assert manager.load_position() is None
+
+    def test_a_locked_position_file_cannot_resurrect_a_closed_position(self, tmp_path: Path) -> None:
+
+        manager = PersistenceManager(null_logger(), data_dir=str(tmp_path))
+        manager.save_position(make_position())
+
+        with patch.object(Path, "unlink", side_effect=PermissionError(13, "locked")):
+            manager.save_position(None)
+
+        assert manager.load_position() is None
+        assert PersistenceManager(null_logger(), data_dir=str(tmp_path)).load_position() is None
 
     def test_save_trade_decision_returns_monotonic_row_ids(self, tmp_path: Path) -> None:
 

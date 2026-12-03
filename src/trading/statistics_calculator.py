@@ -53,12 +53,9 @@ class StatisticsCalculator:
         warn: Callable[[str], None] | None = None,
     ) -> TradingStatistics:
 
-        if not trade_history:
-            return TradingStatistics()
-
         trades = StatisticsCalculator.scan_closed_trades(trade_history, warn).trades
         if not trades:
-            return TradingStatistics()
+            return TradingStatistics(initial_capital=initial_capital, current_capital=initial_capital)
 
         pnl_percentages = np.array([t.pnl_pct for t in trades])
         pnl_amounts = np.array([t.pnl_quote for t in trades])
@@ -143,15 +140,18 @@ class StatisticsCalculator:
                 exit_price = trade.get("price", 0)
                 quantity = open_position.get("quantity", 0) or 0.0
                 quote_amount = open_position.get("quote_amount", 0) or 0.0
-                if entry_price is None or not math.isfinite(entry_price) or entry_price <= 0:
+                if not StatisticsCalculator._is_positive_price(entry_price):
                     scan.excluded_trades += 1
                     open_position = None
                     continue
-                price_move = (
-                    exit_price - entry_price
-                    if open_position.get("action", "").upper() in LONG_ENTRY_SIGNALS
-                    else entry_price - exit_price
-                )
+                if not StatisticsCalculator._is_positive_price(exit_price):
+                    if warn is not None:
+                        warn(f"Trade statistics: close {trade.get('id')} has no usable exit price {exit_price!r}")
+                    scan.excluded_trades += 1
+                    open_position = None
+                    continue
+                is_long = open_position.get("action", "").upper() in LONG_ENTRY_SIGNALS
+                price_move = exit_price - entry_price if is_long else entry_price - exit_price
                 pnl_pct = (price_move / entry_price) * 100
                 pnl_quote = price_move * quantity if quantity > 0 else pnl_pct / 100 * quote_amount
                 scan.trades.append(ClosedTradeResult(
@@ -160,10 +160,15 @@ class StatisticsCalculator:
                     pnl_pct=pnl_pct,
                     pnl_quote=pnl_quote,
                     quantity=quantity,
-                    direction="LONG" if open_position.get("action", "").upper() == "BUY" else "SHORT",
+                    direction="LONG" if is_long else "SHORT",
                 ))
                 open_position = None
         return scan
+
+    @staticmethod
+    def _is_positive_price(price: Any) -> bool:
+
+        return isinstance(price, (int, float)) and not isinstance(price, bool) and math.isfinite(price) and price > 0
 
     @staticmethod
     def _calculate_drawdowns(equity_curve: np.ndarray) -> tuple:

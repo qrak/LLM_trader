@@ -561,6 +561,13 @@ class CryptoTradingBot:
 
     async def _execute_trading_check(self, check_count: int, force_news_update: bool = True, is_candle_close: bool = True):
 
+        try:
+            await self._run_trading_check(check_count, force_news_update, is_candle_close)
+        finally:
+            self._analyzing_since = None
+
+    async def _run_trading_check(self, check_count: int, force_news_update: bool, is_candle_close: bool):
+
         if self.current_symbol is None:
             self.logger.error("Trading check skipped: no symbol is selected")
             return
@@ -776,6 +783,7 @@ class CryptoTradingBot:
             protection_guard_note=protection_guard_note,
             protection_version_note=protection_version_note,
             intent_state=intent_state,
+            duplicate_suppressed=duplicate_suppressed,
         )
         await self._send_discord_notification(result, execution_note=execution_note)
         await self._report_unconfirmed_intent()
@@ -1049,6 +1057,7 @@ class CryptoTradingBot:
         protection_guard_note: str | None = None,
         protection_version_note: str | None = None,
         intent_state: str | None = None,
+        duplicate_suppressed: bool = False,
     ) -> str | None:
 
         analysis = result.get("analysis") or {}
@@ -1067,7 +1076,12 @@ class CryptoTradingBot:
                 )
             return None
 
-        if protection_version_note:
+        if duplicate_suppressed:
+            reason = (
+                "the same entry is already pending at the executor without a confirmation — "
+                "it is being reconciled instead of being sent again"
+            )
+        elif protection_version_note:
             reason = (
                 "the position protection was replaced during the analysis, so the proposed "
                 f"UPDATE describes an outdated state: {protection_version_note}"

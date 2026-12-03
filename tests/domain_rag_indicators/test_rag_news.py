@@ -806,6 +806,10 @@ def test_enricher_flags_unusable_bodies(body_text, expected):
         ("http://10.1.2.3/article", False),
         ("http://192.168.0.10/article", False),
         ("http://169.254.1.1/article", False),
+        ("http://127.1/decision", False),
+        ("http://2130706433/decision", False),
+        ("http://0x7f000001/decision", False),
+        ("http://intranet/decision", False),
     ],
     ids=[
         "https",
@@ -821,10 +825,46 @@ def test_enricher_flags_unusable_bodies(body_text, expected):
         "private-10",
         "private-192",
         "link-local",
+        "short-loopback",
+        "decimal-loopback",
+        "hex-loopback",
+        "single-label",
     ],
 )
 def test_enricher_ssrf_guard_rejects_internal_and_non_http_targets(url, expected):
     assert ArticleBodyEnricher._is_safe_external_url(url) is expected
+
+
+async def test_enricher_never_follows_a_redirect_to_an_internal_host():
+    redirect = MagicMock()
+    redirect.status = 302
+    redirect.headers = {"Location": "http://127.0.0.1:9199/decision"}
+    redirect.__aenter__ = AsyncMock(return_value=redirect)
+    redirect.__aexit__ = AsyncMock(return_value=False)
+    session = MagicMock()
+    session.get = MagicMock(return_value=redirect)
+    enricher = ArticleBodyEnricher(logger=null_logger(), min_chars=100)
+
+    assert await enricher._fetch_body_aiohttp(session, "https://publisher.example/story") is None
+    assert session.get.call_count == 1
+    assert session.get.call_args.kwargs["allow_redirects"] is False
+
+
+async def test_enricher_follows_a_redirect_between_public_pages():
+    body = "Bitcoin liquidity improved across exchanges during the session. " * 12
+    redirect = MagicMock()
+    redirect.status = 301
+    redirect.headers = {"Location": "/story-final"}
+    redirect.__aenter__ = AsyncMock(return_value=redirect)
+    redirect.__aexit__ = AsyncMock(return_value=False)
+    session = MagicMock()
+    session.get = MagicMock(side_effect=[redirect, fake_response(200, f"<article><p>{body}</p></article>")])
+    enricher = ArticleBodyEnricher(logger=null_logger())
+
+    extracted = await enricher._fetch_body_aiohttp(session, "https://www.coindesk.com/story")
+
+    assert extracted is not None and extracted.startswith("Bitcoin liquidity improved")
+    assert session.get.call_args.args[0] == "https://www.coindesk.com/story-final"
 
 
 @pytest.mark.parametrize(

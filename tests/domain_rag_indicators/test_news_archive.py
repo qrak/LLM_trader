@@ -39,6 +39,15 @@ def test_append_skips_articles_already_archived(tmp_path):
     assert len(archive_lines(tmp_path)) == 2
 
 
+def test_append_keys_articles_without_id_by_url_and_dedupes_within_a_batch(tmp_path):
+    archive = NewsArchive(tmp_path, null_logger())
+    no_id = {"title": "No id", "url": "https://example.com/x"}
+
+    assert archive.append([no_id, no_id, {"title": "Nothing"}]) == 1
+    assert archive.append([no_id]) == 0
+    assert [record["id"] for record in archive_lines(tmp_path)] == ["https://example.com/x"]
+
+
 def test_append_prunes_months_outside_the_retention_window(tmp_path):
     stale = tmp_path / "2020-01.jsonl"
     stale.write_text('{"id": "old"}\n', encoding="utf-8")

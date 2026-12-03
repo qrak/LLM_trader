@@ -14,13 +14,14 @@ NEWS_FILES = ("crypto_news.json", "news_cache/recent_news.json")
 
 class MonitorRouter:
     # pylint: disable=too-many-arguments,too-many-positional-arguments
-    def __init__(self, config, logger, dashboard_state, analysis_engine, rag_engine):
+    def __init__(self, config, logger, dashboard_state, analysis_engine, rag_engine, cost_storage: CostStorage | None):
         self.router = APIRouter(prefix="/api/monitor", tags=["monitor"])
         self.config = config
         self.logger = logger
         self.dashboard_state = dashboard_state
         self.analysis_engine = analysis_engine
         self.rag_engine = rag_engine
+        self.cost_storage = cost_storage
 
         self.router.add_api_route("/last_prompt", self.get_last_prompt, methods=["GET"])
         self.router.add_api_route("/last_response", self.get_last_response, methods=["GET"])
@@ -86,9 +87,9 @@ class MonitorRouter:
         cached = self.dashboard_state.get_cached("costs", ttl_seconds=30.0)
         if cached:
             return cached
-        storage = await asyncio.to_thread(CostStorage)
+        storage = self.cost_storage
         costs_by_provider = {
-            provider: storage.get_provider_costs(provider).total_cost
+            provider: storage.get_provider_costs(provider).total_cost if storage is not None else 0.0
             for provider in CostStorage.PROVIDERS
         }
         total = sum(costs_by_provider.values())
@@ -128,7 +129,8 @@ class MonitorRouter:
                             break
                     except Exception:
                         self.logger.error("Failed to load news from %s", news_path, exc_info=True)  # noqa: G201
-        self.dashboard_state.set_cached("news", articles)
+        if articles:
+            self.dashboard_state.set_cached("news", articles)
         return self._news_payload(articles, preview)
 
     @staticmethod

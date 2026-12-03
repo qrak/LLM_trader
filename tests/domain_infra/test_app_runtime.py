@@ -1332,6 +1332,30 @@ def test_execution_note_reports_a_pending_command_as_not_confirmed() -> None:
     assert missing_note is None, "no intent layer (test double) keeps the legacy behaviour"
 
 
+def test_execution_note_names_a_suppressed_duplicate_instead_of_an_exit() -> None:
+
+    harness = trading_check_bot()
+    harness.bot.trading_strategy.current_position = None
+
+    note = harness.bot._build_execution_note(
+        {"analysis": {"signal": "BUY"}}, None, False, None, duplicate_suppressed=True
+    )
+
+    assert note is not None
+    assert "already pending" in note
+    assert "exit detected" not in note
+
+
+async def test_a_cycle_that_raises_does_not_leave_the_analyzing_marker_behind():
+    harness = trading_check_bot()
+    harness.bot._cycle_checkpoints.record = MagicMock(side_effect=OSError("checkpoint disk full"))
+
+    with pytest.raises(OSError):
+        await harness.bot._execute_trading_check(check_count=1)
+
+    assert harness.bot._analyzing_since is None
+
+
 async def test_run_waits_for_exchange_connectivity_before_analyzing():
     bot = wait_bot()
     exchange = MagicMock()

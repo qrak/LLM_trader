@@ -298,7 +298,7 @@ class TemplateManager:
             lines.append("- " + " | ".join(level_parts))
 
         trend = analysis.get("trend")
-        if trend:
+        if isinstance(trend, dict):
             trend_parts = []
             direction = trend.get("direction")
             if direction:
@@ -316,10 +316,12 @@ class TemplateManager:
                 lines.append("- " + " | ".join(trend_parts))
 
         key_levels = analysis.get("key_levels")
-        if key_levels:
+        if isinstance(key_levels, dict):
             kl_parts = []
             supports = key_levels.get("support") or []
             resistances = key_levels.get("resistance") or []
+            supports = supports if isinstance(supports, list) else []
+            resistances = resistances if isinstance(resistances, list) else []
             if supports:
                 kl_parts.append(f"S: {', '.join(str(s) for s in supports[:2])}")
             if resistances:
@@ -937,7 +939,10 @@ create additional signals. End with a brief risk disclaimer before the final thr
 
         active_timeframe = self._normalise_timeframe(timeframe or self.config.TIMEFRAME)
 
-        leverage_rule = "Use configured futures leverage (default: 1)." if self.config.MARKET_TYPE == "futures" else "Use 1 for spot."
+        leverage_rule = (
+            "Use 1 — no leverage is configured, and the value you emit is forwarded as the venue leverage."
+            if self.config.MARKET_TYPE == "futures" else "Use 1 for spot."
+        )
         order_type = self.config.ENTRY_ORDER_TYPE.strip().lower()
         order_type_label = '"market"' if order_type == "market" else '"limit" or "market"'
 

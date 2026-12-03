@@ -92,6 +92,7 @@ class SettingsEditor:
     REQUIRED = Config.REQUIRED_CONFIG_KEYS
 
     STRINGS = frozenset({("model_config", "commandcode_reasoning_effort")})
+    NUMBERS = frozenset({("executor_api", "max_position_usdc")})
 
     def __init__(
         self,
@@ -298,6 +299,8 @@ class SettingsEditor:
             kind = "enum"
         elif (section, key) in self.STRINGS:
             kind = "string"
+        elif (section, key) in self.NUMBERS:
+            kind = "float"
         else:
             kind = self._value_type(value)
         return {

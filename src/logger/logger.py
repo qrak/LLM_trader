@@ -51,14 +51,19 @@ class DailyRotatingFileHandler(logging.FileHandler):
         self.logger_name = logger_name
         self.is_error_handler = is_error_handler
         super().__init__(filename, encoding=encoding)
+        if not is_error_handler:
+            self._prune_old_days(day_stamp())
 
     def emit(self, record):
+        global _CRASH_LOG_PATH
         try:
             current_date = day_stamp()
             target = os.path.normpath(self._target_path(current_date))
             if target != os.path.normpath(self.baseFilename):
                 self._switch_to(target)
                 self._prune_old_days(current_date)
+                if self.is_error_handler and _CRASH_LOG_PATH:
+                    _CRASH_LOG_PATH = target
         except Exception:  # noqa: BLE001
             self.handleError(record)
             return
@@ -86,7 +91,11 @@ class DailyRotatingFileHandler(logging.FileHandler):
             return
         cutoff = today - timedelta(days=self.RETENTION_DAYS)
         root = os.path.join(self.log_dir, self.logger_name)
-        for entry in os.listdir(root):
+        try:
+            entries = os.listdir(root)
+        except OSError:
+            return
+        for entry in entries:
             try:
                 day = datetime.strptime(entry, DISPLAY_DAY_FORMAT).replace(tzinfo=timezone.utc).date()
             except ValueError:

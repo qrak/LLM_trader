@@ -746,6 +746,7 @@ class ProvisioningMixin:
             port=self.config.DASHBOARD_PORT,
             post_mortem_repo=trading.get("post_mortem_repo"),
             connection_manager=connection_manager,
+            cost_storage=analyzer["engine"].model_manager.cost_storage,
         )
         strategy: TradingStrategy = trading["strategy"]
         strategy.set_dashboard_state(dashboard_server.dashboard_state)

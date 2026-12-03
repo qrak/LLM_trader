@@ -25,6 +25,7 @@ class RegimeRiskProfileSelector:
     CHOPPINESS_TRENDING: ClassVar[float] = 38.2
     HIGH_VOLATILITY_ATR_PCT: ClassVar[float] = 4.0
     LOW_VOLATILITY_ATR_PCT: ClassVar[float] = 1.5
+    UNMEASURED_ATR_PCT: ClassVar[float] = 2.0
 
     @staticmethod
     def _validated_position_cap(max_position_size: float | None) -> float | None:

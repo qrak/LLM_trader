@@ -93,4 +93,6 @@ def test_visuals_path_uses_the_long_edge_policy():
     browser, edge = DashboardServer._api_cache_policies("/api/visuals/charts/latest", {})
     assert browser == "public, max-age=60, stale-while-revalidate=300"
     assert edge == "public, max-age=300, stale-while-revalidate=60, stale-if-error=600"
-    assert DashboardServer._api_cache_policies("/api/brain/position", {})[1].startswith("public, max-age=60")
+    for fresh in ("/api/brain/position", "/api/brain/status"):
+        assert DashboardServer._api_cache_policies(fresh, {})[1] == "no-store"
+    assert DashboardServer._api_cache_policies("/api/brain/rules", {})[1].startswith("public, max-age=60")

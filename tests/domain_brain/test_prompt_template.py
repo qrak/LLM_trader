@@ -1126,6 +1126,7 @@ def test_market_and_order_type_matrix(market_type, order_type, expected):
     prompt = render(manager)
     assert_fragments(prompt, expected)
     assert_absent(prompt, ["EMIT BUY THIS cycle", "EMIT LONG THIS cycle", "Allowed signals: LONG, SHORT"])
+    assert_absent(prompt, ["configured futures leverage"])
     if order_type.strip().lower() == "market":
         assert_absent(prompt, ['"limit" or "market"'])
 
@@ -1462,6 +1463,25 @@ def test_the_previous_json_thesis_is_filtered_before_the_system_prompt():
 
     assert "Momentum is fading into the range." in prompt
     assert "PROVIDE EXACTLY ONE DECISION (BUY/SELL/HOLD/CLOSE/UPDATE)" not in prompt
+
+
+@pytest.mark.parametrize(
+    "analysis",
+    [
+        {"signal": "BUY", "key_levels": [61000.0, 63000.0]},
+        {"signal": "BUY", "trend": "BULLISH"},
+        {"signal": "BUY", "key_levels": {"support": 61000.0, "resistance": "63000"}},
+    ],
+    ids=["key-levels-list", "trend-string", "scalar-levels"],
+)
+def test_a_malformed_previous_reply_does_not_break_the_next_system_prompt(analysis):
+
+    previous = "Thesis.\n\n```json\n" + json.dumps({"analysis": analysis}) + "\n```"
+
+    prompt = make_manager().build_system_prompt(SYMBOL, previous_response=previous)
+
+    assert "- Signal: BUY" in prompt
+    assert "Key levels:" not in prompt
 
 
 def test_one_reasoning_flow_reaches_every_data_section():

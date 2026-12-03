@@ -865,15 +865,41 @@ def test_sufficient_evidence_keeps_full_unflagged_context():
 def test_match_factors_flag_volatility_scale_drift():
 
     service = make_service()
-    meta = {"outcome": "LOSS", "direction": "LONG", "atr_percentage_at_entry": 0.7}
+    meta = {"outcome": "LOSS", "direction": "LONG", "atr_percentage_at_entry": 0.5}
 
     drift = service._build_match_factors(meta, "BULLISH + High ADX", 1.2)
-    same = service._build_match_factors(meta, "BULLISH + High ADX", 0.8)
+    same = service._build_match_factors(meta, "BULLISH + High ADX", 0.9)
 
-    assert "ATR%=0.7% ⚠️ vs current 1.2%" in drift
+    assert "ATR%=0.5% ⚠️ vs current 1.2%" in drift
     assert "different volatility scale" in drift
     assert "⚠️" not in same
-    assert "ATR%=0.7%" in same
+    assert "ATR%=0.5%" in same
+
+
+@pytest.mark.parametrize(
+    ("meta_update", "fragment"),
+    [
+        ({"adx_at_entry": 24.0}, "ADX=24"),
+        ({"adx_at_entry": 40.0}, "ADX=40"),
+        ({"rsi_at_entry": 40.0}, "RSI=40"),
+        ({"rsi_at_entry": 50.0}, "RSI=50"),
+        ({"choppiness_at_entry": 55.0}, "Chop=55"),
+        ({"volatility_level": "LOW"}, "Vol=LOW"),
+        ({"macd_signal": "BEARISH"}, "MACD=BEARISH"),
+    ],
+)
+def test_match_factor_flags_agree_with_the_condition_score(meta_update, fragment):
+    service = make_service()
+    base = service.condition_match_detail(matching_meta(), QUERY_DOCUMENT, 2.4)
+    meta = matching_meta(**meta_update)
+    _, matched, comparable = service.condition_match_detail(meta, QUERY_DOCUMENT, 2.4)
+    flagged = any(
+        part.startswith(fragment) and "⚠️" in part
+        for part in service._build_match_factors(meta, QUERY_DOCUMENT, 2.4).split(" | ")
+    )
+
+    assert flagged == (matched < base[1])
+    assert comparable == base[2]
 
 
 def test_match_factors_include_stored_entry_fields():

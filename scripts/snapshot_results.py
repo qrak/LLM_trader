@@ -88,7 +88,7 @@ class LedgerSnapshot:
             raise FileNotFoundError(f"ledger database missing: {origin}")
         destination = self.target / DATABASE
         with (
-            sqlite3.connect(f"file:{origin.resolve()}?mode=ro", uri=True) as source,
+            sqlite3.connect(f"{origin.resolve().as_uri()}?mode=ro", uri=True) as source,
             sqlite3.connect(destination) as target,
         ):
             source.backup(target)

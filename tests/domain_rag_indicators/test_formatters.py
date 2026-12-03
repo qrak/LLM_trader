@@ -680,6 +680,16 @@ def test_temporal_delta_names_the_number_of_observations(technical_formatter):
     ) == " (↑ +4.0 over 3 bars)"
 
 
+@pytest.mark.parametrize(
+    ("series", "arrow"),
+    [([0.50, 0.70, 0.95], "↑"), ([0.95, 0.60, 0.10], "↓"), ([0.50, 0.51, 0.52], "→")],
+)
+def test_percent_b_arrow_uses_the_band_fraction_scale(technical_formatter, series, arrow):
+    rendered = technical_formatter._format_temporal_array({"bb_percent_b": np.array(series)}, "bb_percent_b", 12, 2)
+
+    assert rendered.startswith(f" ({arrow}")
+
+
 def test_td_setup_display_names_the_setup_phase(technical_formatter):
     assert technical_formatter._format_td_setup({"td_setup": np.array([1.0, 2.0, np.nan])}) == " | TD Setup:2↑"
     assert technical_formatter._format_td_setup({"td_setup": -9.0}) == " | TD Setup:9↓⚠️"

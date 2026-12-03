@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -33,7 +34,7 @@ class TradeHistoryReader:
             "position_size, quote_amount, quantity, fee "
             f"FROM trade_history {where}ORDER BY timestamp DESC, id DESC LIMIT ?"
         )
-        with self._connect_ro() as connection:
+        with closing(self._connect_ro()) as connection:
             rows = connection.execute(query, (*params, self._clamp(limit))).fetchall()
         return [dict(row) for row in rows]
 
@@ -48,7 +49,7 @@ class TradeHistoryReader:
         if symbol:
             where += " AND symbol = ?"
             params.append(symbol)
-        with self._connect_ro() as connection:
+        with closing(self._connect_ro()) as connection:
             counts = connection.execute(
                 f"SELECT action, COUNT(*) AS n FROM trade_history {where} GROUP BY action", params
             ).fetchall()
@@ -70,7 +71,7 @@ class TradeHistoryReader:
         path = self.db_path.resolve()
         if not path.exists():
             raise FileNotFoundError(f"trade history database not found: {path}")
-        connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+        connection = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA query_only = ON")
         return connection

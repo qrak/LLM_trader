@@ -295,6 +295,11 @@ class BaseNotifier(ABC):
             "stop_loss": analysis.get("stop_loss"),
             "take_profit": analysis.get("take_profit"),
             "risk_reward_ratio": analysis.get("risk_reward_ratio"),
-            "trend": analysis.get("trend", {}),
-            "key_levels": analysis.get("key_levels", {}),
+            "trend": BaseNotifier._dict_or_empty(analysis.get("trend")),
+            "key_levels": BaseNotifier._dict_or_empty(analysis.get("key_levels")),
         }
+
+    @staticmethod
+    def _dict_or_empty(value: Any) -> dict:
+
+        return value if isinstance(value, dict) else {}
