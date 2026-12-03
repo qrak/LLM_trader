@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 class TemplateManager:
-    PROMPT_VERSION = "trading-analysis-prompt-v2.12"
+    PROMPT_VERSION = "trading-analysis-prompt-v2.13"
     RESPONSE_CONTRACT_VERSION = "trading-analysis-response-v1"
     PROMPT_VARIANT = "decision-gated"
     NARRATIVE_TARGET_TOKENS = {  # noqa: RUF012
@@ -30,7 +30,7 @@ class TemplateManager:
     REASONING_SLOTS = (
         "(1) regime: branch and why, (2) structure and levels, (3) indicators and their changes, "
         "(4) context: macro, news, social, microstructure, (5) history: Brain rules and lessons applied "
-        "or discarded, (6) bull vs bear verdict and the resulting thesis, (7) EV chain per scenario, (8) invalidation trigger "
+        "or discarded, (6) bull vs bear verdict and the resulting thesis, (7) payoff and trading costs, (8) invalidation trigger "
         "and what to watch next."
     )
     PREVIOUS_REASONING_LINE_PATTERN = re.compile(r"^\d\)\s+[A-Z0-9 &/]+:")
@@ -608,7 +608,7 @@ class TemplateManager:
             f"- LET TRADES BREATHE: Do NOT tighten stops prematurely. {tightening_rule}",
             "- UPDATE sparingly: tighten SL only after the hybrid tightening policy threshold is met; TP/thesis updates require a material structure change confirmed by closed candles. Not on intra-candle wicks.",
             *breakeven_rules,
-            "- BIAS TO ACTION: a setup that clears the gates on the latest closed candle must be taken THIS cycle. Do not skip a valid setup to wait for more confirmation — a missed +EV trade costs the same as a realized loss.",
+            "- BIAS TO ACTION: a setup that clears the gates on the latest closed candle must be taken THIS cycle. Do not skip a valid setup to wait for more confirmation.",
         ])
 
         if brain_context:
@@ -722,24 +722,15 @@ class TemplateManager:
         if rr_floor > 0:
             entry_rr_rule = (
                 f"- BUY/SELL: {conf_threshold}+ conf, clear SL/TP, "
-                f"R/R >= {rr_floor_text} (sanity floor only — entry quality is decided by EV, not by the ratio)"
+                f"R/R >= {rr_floor_text} (sanity floor only)"
             )
             rr_gate_rules = (
                 f"- R/R < {rr_floor_text}: REJECTED — below the sanity floor (hard block)\n"
-                f"- R/R >= {rr_floor_text}: NOT a rejection by itself. Judge the trade on EV "
-                "(see EXPECTED VALUE FRAMEWORK): an R/R near the active floor with a high P(win) "
-                "can be a valid +EV trade; a high R/R with a low P(win) is negative EV and must be "
-                "rejected. Do not HOLD a setup solely because its R/R is small."
+                f"- R/R >= {rr_floor_text}: assess the payoff alongside market evidence and trading costs."
             )
         else:
-            entry_rr_rule = (
-                f"- BUY/SELL: {conf_threshold}+ conf, clear SL/TP; "
-                "no hard R/R floor — entry quality is decided by EV"
-            )
-            rr_gate_rules = (
-                "- No hard R/R floor is active. R/R remains an EV input; do not reject a positive-EV "
-                "setup only because its ratio is small."
-            )
+            entry_rr_rule = f"- BUY/SELL: {conf_threshold}+ conf, clear SL/TP; no hard R/R floor"
+            rr_gate_rules = "- No hard R/R floor is active. Assess the payoff alongside market evidence and trading costs."
         rr_strong = thresholds["rr_strong_setup"]
         trade_count = thresholds.get("trade_count", 0)
         learned_keys = set(thresholds.get("learned_keys", []))
@@ -815,7 +806,7 @@ DECIDE ON THE LATEST CLOSED CANDLE (no staged/future entries):
 - Do NOT propose or carry forward a conditional/future order (e.g. "buy stop above resistance" or "pre-staged trigger at $X"). A level for reassessment is allowed, but it is not a future trade decision. The execution layer accepts only market/limit orders placed THIS cycle — a staged/pending trigger can never actually be executed.
 - If the latest closed candle does not confirm the setup, HOLD with no entry and no carried-forward intention. Re-evaluate fresh on the next cycle.
 
-RISK/REWARD GUIDELINES (R/R is an input to EV; enforce the floor only when active):
+RISK/REWARD GUIDELINES (enforce the floor only when active):
 {rr_gate_rules}
 - R/R >= {rr_strong:.1f}: Preferred / exceptional setup
 - Brain-recommended R/R target: {min_rr:.1f}+ (aspirational — NOT enforced, NOT a gate; do NOT reject a valid setup just to match it)
@@ -1162,7 +1153,8 @@ EV SCENARIOS (top-level "ev_scenarios", beside "analysis"):
 - One entry per side you evaluated, at most one LONG and one SHORT, including a side you reject and a side evaluated while flat.
 - Each entry carries ONLY the inputs: side, entry_price, stop_loss, take_profit, size_fraction (> 0 and <= 1 of capital), p_win (0-1).
 - Use the same entry/SL/TP values you quote for R/R on that side; omit a side entirely when you cannot supply all six inputs.
-- In the user-facing narrative, omit numeric EV, its threshold and win probabilities. Positive EV can still fall short of the required threshold. Say "does not clear the required EV threshold" for a setup that fails the threshold; Reserve "negative EV" for EV below zero and "non-positive EV" for EV at or below zero. analysis.reasoning may include calculations using the same scenario inputs.
+- These inputs are for post-decision diagnostics only. Keep p_win in ev_scenarios; do not calculate EV or report an EV verdict in the narrative or analysis.reasoning.
+- Base HOLD on market evidence and risk, not on a diagnostic threshold. State what is missing and what would change the decision.
 - A scenario is diagnostic context, not an order; the executed decision remains "analysis".
 
 HOLD semantics: HOLD(no position) = no position and no pending/future order; if the entry isn't valid at the current price, stay flat. HOLD(open position) = no execution change and must not repeat stale SL/TP values. UPDATE is for an open position only. Do not propose a stop change only to trigger the automatic breakeven move — the bot rechecks it on a fresh price.
@@ -1220,11 +1212,11 @@ Provide exactly ONE signal. No multi-step signals ("CLOSE then BUY", etc)."""
 
 6. SETUP (STOP LOSS & TAKE PROFIT, ### Levels): for each side worth evaluating, set entry at the current price, SL beyond a supplied level and outside the 1× ATR floor, TP at structure or by measured move in a trend. Name the ONE price level or closed-candle condition that would prove the trade wrong; for a new entry without a falsifiable invalidation trigger, HOLD. For CLOSE, state the trigger that already fired.
 
-7. EV (EXPECTED VALUE FRAMEWORK): compute the chain for each scenario at its size and put the inputs in ev_scenarios.
+7. PAYOFF & COSTS (EXPECTED VALUE FRAMEWORK): weigh the payoff and trading costs alongside market evidence.
 
 8. GATES (Decision Rules): count confluences by family against the ADX and MACRO CONFLICT requirements, check the confidence threshold, the position-sizing cap and alignment reduction, the CRITICAL FEEDBACK rejections and the Profit Maximization rules for an open position.
 
-9. DEBATE & DECISION: argue the strongest bull case and the strongest bear case from steps 1-8, state "The bull case is STRONGER/WEAKER/EQUAL because ...", then choose ONE signal under the Decision Gate. Write steps 1-9 into the analysis.reasoning slots."""
+9. DEBATE & DECISION: argue the strongest bull case and the strongest bear case from steps 1-8, state "The bull case is STRONGER/WEAKER/EQUAL because ...", then choose ONE signal under the Decision Gate. Write steps 1-9 into the analysis.reasoning slots. After choosing the signal, record scenario inputs in ev_scenarios for offline diagnostics."""
 
         if has_retested_support_resistance:
             analysis_steps += """

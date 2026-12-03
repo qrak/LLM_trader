@@ -535,7 +535,7 @@ class VectorMemoryService(
         lines.extend([
             "",
             "### PRE-FLIGHT CHECKLIST (MANDATORY):",
-            "- Before outputting BUY/SELL, verify the setup against the current Decision Rules (R/R floor only when one is active, EV threshold, SL beyond a supplied level and the 1x ATR floor); historical values above are diagnostic only.",
+            "- Before outputting BUY/SELL, verify the setup against the current Decision Rules (R/R floor only when one is active, SL beyond a supplied level and the 1x ATR floor); historical values above are diagnostic only.",
             "- Compare your proposed SL/TP against the last rejection patterns above.",
             "- If Decision Rules set a positive R/R floor and reasonable SL/TP cannot meet it, output HOLD.",
             "",
