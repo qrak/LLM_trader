@@ -14,6 +14,8 @@
 
 [实时仪表盘](https://semanticsignal.qrak.org) · [交易账本](https://qrak.org/results/) · [一轮循环如何运作](https://qrak.org/story/) · [文档](../README.md)
 
+**可复现的基准测试：** `python scripts/replay_bench.py --data-dir results/2026-11-27` 在同一批 4 小时 K 线上把冻结的账本与机械化的进出场规则对比，无需联网，也无需 API 密钥。表格与方法见 [results/bench/report.md](../../results/bench/report.md)。
+
 ## 结果
 
 **窗口：** 2026-09-20 → 2026-11-25（67 天），BTC/USDC，4h K 线，10 000 USDC 模拟资金。

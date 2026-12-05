@@ -926,6 +926,11 @@ class ExecutorReconciliationMixin:
         payload: dict[str, Any] | None = None,
     ) -> PositionIntent:
 
+        position = self.current_position
+        if action == INTENT_ACTION_ENTRY and position is not None and position_id == position_identity(position):
+            payload = {
+                **(payload or {}), "entry_stop_loss": position.stop_loss, "entry_take_profit": position.take_profit,
+            }
         intent = self.position_intents().record(
             action,
             symbol,
@@ -1649,10 +1654,17 @@ class ExecutorReconciliationMixin:
             size_pct = position.size_pct
             if position.quote_amount > 0:
                 size_pct *= quote_amount / position.quote_amount
+            entry_stop = ExitRecords._positive_float(payload.get("entry_stop_loss")) or position.stop_loss
+            entry_target = ExitRecords._positive_float(payload.get("entry_take_profit")) or position.take_profit
+            direction = 1 if position.direction == "LONG" else -1
+            risk = max(0.0, direction * (price - entry_stop))
+            reward = max(0.0, direction * (entry_target - price))
             settled = replace(
                 position, entry_price=price, size=quantity, entry_fee=fee,
                 entry_execution_quality=quality,
                 quote_amount=quote_amount, size_pct=size_pct,
+                sl_distance_pct=risk / price, tp_distance_pct=reward / price,
+                rr_ratio_at_entry=reward / risk if risk > 0 else 0.0,
             )
             row_id = await asyncio.to_thread(
                 self.persistence.apply_entry_fill, settled, row_id=payload.get("entry_history_id"),
@@ -1665,6 +1677,7 @@ class ExecutorReconciliationMixin:
                 position_id=current.position_id, state=current.state,
                 evidence="executor_verdict_journal", detail=current.detail,
                 payload={**payload, "entry_history_id": row_id,
+                         "entry_stop_loss": entry_stop, "entry_take_profit": entry_target,
                          "position_id": receipt["position_id"], "entry_fill": fill},
             )
             self.logger.info(

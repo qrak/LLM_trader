@@ -14,6 +14,8 @@
 
 [Panel en vivo](https://semanticsignal.qrak.org) · [Registro de operaciones](https://qrak.org/results/) · [Cómo funciona un ciclo](https://qrak.org/story/) · [Documentación](../README.md)
 
+**Benchmark reproducible:** `python scripts/replay_bench.py --data-dir results/2026-11-27` reproduce el registro congelado frente a reglas mecánicas de entrada y salida sobre las mismas velas de 4h, sin red y sin clave de API. Tabla y método: [results/bench/report.md](../../results/bench/report.md).
+
 ## Resultados
 
 *Nota: esta copia localizada está congelada. Las cifras oficiales más recientes están en el [README en inglés](../../README.md).*

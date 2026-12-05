@@ -423,7 +423,7 @@ rename, and CI runs it on every push.
 7. **Read the diff after every edit:** a patch that matched the wrong anchor relocates or truncates code silently.
 8. **Never commit or push without explicit user consent.** Run the suite first; commit only with 0 failures.
 9. **Do not touch CI configuration** (`.github/workflows/`, test/lint settings) unless asked. A gate named in §12.1 is part of the change that adds the rule, so adding that step is the asked-for work; changing unrelated CI is not.
-10. **Documentation drift:** after moving or renaming a file, run `python scripts/check_agents_md.py` (it now covers `README.md`, `CONTRIBUTING.md` and `docs/*.md`, not only the AGENTS files); after changing the ledger shape, run `python scripts/results_report.py` and update the Results section in `README.md` in the same change.
+10. **Documentation drift:** after moving or renaming a file, run `python scripts/check_agents_md.py` (it now covers `README.md`, `CONTRIBUTING.md` and `docs/*.md`, not only the AGENTS files); after changing the ledger shape, run `python scripts/results_report.py` and update the Results section in `README.md` in the same change; after adding or changing a field the benchmark reads, run `python scripts/replay_bench.py --write` and commit its outputs with the change.
 
 ### 12.1 Enforcement map
 
@@ -465,6 +465,7 @@ Every rule that can be proved mechanically names the gate that proves it, so an 
 | The deletion policy or its gate is removed | `pytest tests/domain_infra/test_deletion_policy.py` |
 | The settings desk is reachable off loopback | `pytest tests/domain_infra/test_dashboard_settings.py -k "forbidden or loopback"` |
 | A secret value reaches a settings response or log | `pytest tests/domain_infra/test_settings_editor.py -k "never_returns or stays_out"` |
+| The committed benchmark or its README block drifts from a rerun | `python scripts/replay_bench.py --check` |
 
 The rule compounds: a "the agent forgot X" bug adds a row here and the gate that would have caught it, in the same change.
 

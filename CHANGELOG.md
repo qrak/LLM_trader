@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-05 — Prompt v2.24: distinguish evidence from later observations
+
+- Use levels that existed before a candle to confirm its rejection or breakout; pivots derived from that candle guide the forming candle instead.
+- Remove the model-facing confidence threshold reference; the executor's configured minimum is unchanged.
+- Report Stochastic extremes as ongoing states with the current %K and the duration. Distinguish an operator-reconstructed close from an executor-confirmed fill.
+- Keep fill-based entry risk metrics on the confirmed entry price without changing the order, protection or decision rules.
+- Verified: 3,344 tests passed, Ruff and Pyright clean, and the frozen replay benchmark is unchanged.
+
+## 2026-12-05 — Reproducible replay benchmark
+
+- `scripts/replay_bench.py` replays the frozen ledger against five mechanical rules on the same 4h candles, offline and without an API key: the booked exit, the initial stop and target held to the booked exit, a stale-exit rule, a 2x ATR trail and a Donchian 20/10 control, plus buy and hold and 1 000 random entries with the booked stop and target distances.
+- The booked arm reproduces `results/2026-11-27/statistics.json` exactly (23 trades, 52.17% win rate, +0.71%), and the buy-and-hold arm matches the published -25.67%, so the comparison starts from the numbers the README already quotes. Measured: the booked exit +0.71%, the initial brackets +0.66%, the stale exit +0.40%, the ATR trail +0.84%, Donchian -0.54%, buy and hold -25.67%; random entries reach a median +0.08%, which puts the booked result at the 97th percentile of that distribution.
+- `--check` rebuilds `results/bench/bench.json`, `results/bench/report.md` and the README block between `<!-- bench:start -->` and `<!-- bench:end -->` and fails on any difference or on a candle file whose sha256 no longer matches; it runs in CI and the pre-commit hook. `--validate` reports booked exits that sit outside their own candle: 4 of 23 do, because the ledger recorded a protective-order fill at a price the mainnet candles never traded, and the report says so instead of hiding it.
+- The candles are frozen once into `results/bench/BTCUSDC-4h.json` (461 bars, 40 KB) and read from there, so no reader needs the network; `--freeze` is the only command that fetches.
+- Verified: 3,334 passed, 0 failed, 0 skipped; ruff, pyright, all seven repository gates and `check_claims --pytest` green. No runtime behaviour, prompt, config or threshold changed.
+
 ## 2026-12-05 - Prompt v2.23: reference payoff in one model call
 
 - Carry forward the v2.22 wording changes; remove remaining fixed confluence counts and distinguish the executor confidence setting from Brain history.

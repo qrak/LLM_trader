@@ -1,0 +1,118 @@
+{
+  "schema": 1,
+  "snapshot": "results/2026-11-27",
+  "window": {
+    "start": "2026-09-20",
+    "end": "2026-11-25"
+  },
+  "candles": {
+    "file": "results/bench/BTCUSDC-4h.json",
+    "sha256": "f6d2977df06fd7a9a6b4430ee2668247b25e2ea0b0bc63b1d5568c5eb35185e5",
+    "bars": 461,
+    "first": "2026-09-10",
+    "last": "2026-11-26"
+  },
+  "costs": {
+    "fee_pct_per_side": 0.075,
+    "slippage_pct_per_side": 0.05,
+    "sides": 2
+  },
+  "ledger": {
+    "counted_trades": 23,
+    "excluded_trades": 8,
+    "capital_usdc": 10000.0,
+    "booked_exits_outside_candle": [
+      1,
+      27,
+      55,
+      80
+    ]
+  },
+  "arms": [
+    {
+      "key": "as_booked",
+      "label": "As booked (model exits)",
+      "trades": 23,
+      "win_rate_pct": 52.17,
+      "return_pct": 0.71,
+      "return_usd": 70.78,
+      "net_return_pct": 0.46,
+      "net_return_usd": 45.76,
+      "profit_factor": 1.91,
+      "sharpe": 0.31,
+      "max_drawdown_pct": -0.25
+    },
+    {
+      "key": "initial_brackets",
+      "label": "Initial stop and target held to the booked exit",
+      "trades": 23,
+      "win_rate_pct": 56.52,
+      "return_pct": 0.66,
+      "return_usd": 66.0,
+      "net_return_pct": 0.41,
+      "net_return_usd": 40.98,
+      "profit_factor": 1.94,
+      "sharpe": 0.32,
+      "max_drawdown_pct": -0.3
+    },
+    {
+      "key": "stale_exit_6",
+      "label": "Close after 6 bars without a new extreme",
+      "trades": 23,
+      "win_rate_pct": 56.52,
+      "return_pct": 0.4,
+      "return_usd": 40.02,
+      "net_return_pct": 0.15,
+      "net_return_usd": 15.0,
+      "profit_factor": 1.46,
+      "sharpe": 0.22,
+      "max_drawdown_pct": -0.4
+    },
+    {
+      "key": "atr_trail_2",
+      "label": "Trail 2 x ATR(14) from the initial stop, no target",
+      "trades": 23,
+      "win_rate_pct": 56.52,
+      "return_pct": 0.84,
+      "return_usd": 84.41,
+      "net_return_pct": 0.59,
+      "net_return_usd": 59.39,
+      "profit_factor": 2.3,
+      "sharpe": 0.38,
+      "max_drawdown_pct": -0.3
+    },
+    {
+      "key": "donchian_20_10",
+      "label": "Donchian 20/10 breakout with a 2 x ATR(14) stop",
+      "trades": 14,
+      "win_rate_pct": 7.14,
+      "return_pct": -0.54,
+      "return_usd": -53.56,
+      "net_return_pct": -0.69,
+      "net_return_usd": -69.34,
+      "profit_factor": 0.61,
+      "sharpe": -0.15,
+      "max_drawdown_pct": -0.98
+    },
+    {
+      "key": "buy_hold",
+      "label": "Buy and hold over the same window",
+      "trades": 1,
+      "win_rate_pct": 0.0,
+      "return_pct": -25.67,
+      "return_usd": -2567.18,
+      "net_return_pct": -25.92,
+      "net_return_usd": -2592.18,
+      "profit_factor": 0.0,
+      "sharpe": 0.0,
+      "max_drawdown_pct": -25.67
+    }
+  ],
+  "random": {
+    "seeds": 1000,
+    "p5": -0.44,
+    "p50": 0.08,
+    "p95": 0.61,
+    "percentile": 97.1
+  }
+}

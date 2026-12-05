@@ -9,4 +9,5 @@ fi
 "$python_bin" scripts/check_dead_symbols.py
 "$python_bin" scripts/check_comment_policy.py
 "$python_bin" scripts/check_line_length.py
+"$python_bin" scripts/replay_bench.py --check
 "$python_bin" -m ruff check src scripts start.py

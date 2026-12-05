@@ -14,6 +14,8 @@
 
 [실시간 대시보드](https://semanticsignal.qrak.org) · [거래 원장](https://qrak.org/results/) · [한 사이클의 동작 방식](https://qrak.org/story/) · [문서](../README.md)
 
+**재현 가능한 벤치마크:** `python scripts/replay_bench.py --data-dir results/2026-11-27` 는 동결된 원장을 동일한 4시간 봉에서 기계적 진입·청산 규칙과 비교합니다. 네트워크와 API 키가 필요 없습니다. 표와 방법: [results/bench/report.md](../../results/bench/report.md).
+
 ## 결과
 
 **기간:** 2026-09-20 → 2026-11-25(67일), BTC/USDC, 4시간 캔들, 시뮬레이션 자본 10 000 USDC.

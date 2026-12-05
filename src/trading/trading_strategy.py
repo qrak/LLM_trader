@@ -641,13 +641,17 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         if intent is None:
             return []
         stamp = (intent.created_at or intent.updated_at or "")[:16].replace("T", " ")
-        evidence = f" (evidence: {intent.evidence})" if intent.evidence else ""
+        payload = intent.payload or {}
+        rebooked_close = intent.action == "CLOSE" and intent.state == INTENT_CONFIRMED and payload.get("rebooked") is True
+        if rebooked_close:
+            provenance = " (provenance: operator reconstruction)"
+        else:
+            provenance = f" (evidence: {intent.evidence})" if intent.evidence else ""
         lines = [
             "",
             "### Last Action Outcome",
-            f"- {intent.action} {intent.symbol} at {stamp} UTC — state: {intent.state}{evidence}",
+            f"- {intent.action} {intent.symbol} at {stamp} UTC — state: {intent.state}{provenance}",
         ]
-        payload = intent.payload or {}
         override = payload.get("bot_override")
         if isinstance(override, str) and override:
             lines.append(f"- Bot override — {override}.")
@@ -660,7 +664,9 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             lines.append(
                 f"- proposed stop loss ${proposed_sl:,.2f} — stop loss in force stays {in_force_text}"
             )
-        if intent.state == INTENT_CONFIRMED:
+        if rebooked_close:
+            lines.append("- This close was rebooked from an operator reconstruction, not an executor-confirmed fill.")
+        elif intent.state == INTENT_CONFIRMED:
             lines.append("- Executor evidence confirms this command. This outcome supersedes earlier missing-confirmation alerts.")
         elif intent.state == INTENT_REFUSED:
             lines.append("- This command was refused; do not treat its requested levels as executed.")

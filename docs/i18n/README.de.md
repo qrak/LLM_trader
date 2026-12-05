@@ -14,6 +14,8 @@
 
 [Live-Dashboard](https://semanticsignal.qrak.org) · [Handelsjournal](https://qrak.org/results/) · [Ablauf eines Zyklus](https://qrak.org/story/) · [Dokumentation](../README.md)
 
+**Reproduzierbarer Benchmark:** `python scripts/replay_bench.py --data-dir results/2026-11-27` spielt das eingefrorene Handelsjournal gegen mechanische Ausstiegs- und Einstiegsregeln auf denselben 4h-Kerzen ab, ohne Netzwerk und ohne API-Schlüssel. Tabelle und Methode: [results/bench/report.md](../../results/bench/report.md).
+
 ## Ergebnisse
 
 Die folgende Auswertung basiert auf dem gespeicherten Stand vom 25. November 2026. Die neueste veröffentlichte Auswertung steht in der [englischen README](../../README.md).
