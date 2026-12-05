@@ -2,6 +2,7 @@
 
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -100,6 +101,26 @@ def entry_direction(signal: str) -> str:
     if normalized in SHORT_ENTRY_SIGNALS:
         return "SHORT"
     raise ValueError(f"{signal} is not an entry signal")
+
+
+class RetiredEvText:
+    EV_PLAY = re.compile(r"\+EV play")
+    EV_FIGURE = re.compile(r"\+?\$[\d.,]+ EV and ")
+    SENTENCE_END = re.compile(r"(?<=[.;])\s+")
+    RETIRED = re.compile(
+        r"\bEV\b|[Ee]xpected [Vv]alue|fee threshold|-fee bar|1\.5x hurdle|USD threshold"
+        r"|per BTC threshold|\bthe \d+(?:\.\d+)? threshold"
+    )
+
+    @classmethod
+    def strip(cls, text: str) -> str:
+
+        lines = []
+        for line in text.split("\n"):
+            line = cls.EV_FIGURE.sub("", cls.EV_PLAY.sub("preferred play", line))
+            kept = [part for part in cls.SENTENCE_END.split(line) if not cls.RETIRED.search(part)]
+            lines.append(" ".join(kept))
+        return "\n".join(lines)
 
 
 @dataclass(slots=True)
@@ -328,7 +349,7 @@ class TradingMemory(SerializableMixin):
         for decision in recent:
             time_str = f"{decision.timestamp.strftime('%Y-%m-%d %H:%M')} UTC"
             reasoning = self._format_recent_reasoning(
-                decision.reasoning,
+                RetiredEvText.strip(decision.reasoning),
                 close_pnl_by_key.get(self._decision_key(decision)),
             )
             lines.append(
@@ -396,9 +417,15 @@ class ExitExecutionContext:
 
         return ExitExecutionContext(
             stop_loss_type=self.stop_loss_type if self.stop_loss_type != "unknown" else defaults.stop_loss_type,
-            stop_loss_check_interval=self.stop_loss_check_interval if self.stop_loss_check_interval != "unknown" else defaults.stop_loss_check_interval,
+            stop_loss_check_interval=(
+                self.stop_loss_check_interval if self.stop_loss_check_interval != "unknown"
+                else defaults.stop_loss_check_interval
+            ),
             take_profit_type=self.take_profit_type if self.take_profit_type != "unknown" else defaults.take_profit_type,
-            take_profit_check_interval=self.take_profit_check_interval if self.take_profit_check_interval != "unknown" else defaults.take_profit_check_interval,
+            take_profit_check_interval=(
+                self.take_profit_check_interval if self.take_profit_check_interval != "unknown"
+                else defaults.take_profit_check_interval
+            ),
         )
 
 

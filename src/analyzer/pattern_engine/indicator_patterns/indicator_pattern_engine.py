@@ -172,7 +172,6 @@ class IndicatorPatternEngine:
                 ohlcv_data[:, 2],
                 ohlcv_data[:, 3],
                 ohlcv_data[:, 4],
-                timestamps
             )
             patterns["structure"].extend(structure_patterns)
 
@@ -183,7 +182,6 @@ class IndicatorPatternEngine:
         highs: np.ndarray,
         lows: np.ndarray,
         closes: np.ndarray,
-        timestamps: list | None
     ) -> list[dict[str, Any]]:
 
         patterns: list[dict[str, Any]] = []
@@ -487,7 +485,8 @@ class IndicatorPatternEngine:
                 found, first_idx, second_idx, first_p, second_p, first_i, second_i = detector_fn(prices, ind)
                 if found:
                     patterns.append(self._create_divergence_pattern(
-                        ptype, name, is_bullish, first_idx, second_idx, first_p, second_p, first_i, second_i, timestamps, data_length
+                        ptype, name, is_bullish, first_idx, second_idx, first_p,
+                        second_p, first_i, second_i, timestamps, data_length
                     ))
 
         return patterns
@@ -770,7 +769,9 @@ class IndicatorPatternEngine:
                 })
 
         if sma_20_array is not None and sma_50_array is not None:
-            found, is_bullish, periods_ago, sma_20_val, sma_50_val = detect_short_term_crossover_numba(sma_20_array, sma_50_array)
+            found, is_bullish, periods_ago, sma_20_val, sma_50_val = (
+                detect_short_term_crossover_numba(sma_20_array, sma_50_array)
+            )
             if found:
                 cross_type = "bull" if is_bullish else "bear"
                 pattern_index = len(sma_20_array) - 1 - periods_ago

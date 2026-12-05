@@ -27,6 +27,7 @@ class PromptBudgetPolicy:
     }
     BRAIN_NOTICE = "[Brain context reduced: estimated token budget reached; recent lessons and risk guidance preserved.]"
     OPTIONAL_SECTIONS = (
+        ("### EARLIER CYCLES", "### LAST CYCLE", "earlier cycles"),
         ("## Raw OHLCV", "## Technical (", "raw ohlcv"),
         ("## EXTERNAL MARKET CONTEXT (UNTRUSTED DATA)", "## TASK", "news"),
         ("## Recent Trading History", "## Overall Performance", "recent decisions"),
@@ -37,7 +38,7 @@ class PromptBudgetPolicy:
     PROTECTED_HEADERS = (
         "## CURRENT POSITION", "## Current Position", "### Last Action Outcome",
         "## Capital Status", "## Response Format", "## Decision Rules",
-        "## EXPECTED VALUE FRAMEWORK", "## Decision Protocol", "## Core Principles",
+        "## TRADING COSTS", "## Decision Protocol", "## Core Principles",
         "### Trade Journal", "## ACTIVE RISK PROFILE", "## TASK",
         "### PYTHON R/R FEEDBACK", "## SL Tightening Policy", "### SL Tightening Policy",
     )

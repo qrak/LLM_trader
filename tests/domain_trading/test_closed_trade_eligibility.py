@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+import pytest
+
 from src.trading.data_models import (
     FILL_DIVERGENCE_MARKER,
     PHANTOM_CLOSE_MARKER,
@@ -81,6 +83,15 @@ def test_a_marker_only_phantom_is_dropped_by_the_calculator_and_the_prompt() -> 
 
     assert stats.total_trades == 0
     assert "Total Closed Trades" not in summary
+
+
+def test_a_close_filled_at_a_different_quantity_books_the_fill() -> None:
+    entry = {"id": 1, "action": "BUY", "price": 70000.0, "quantity": 0.010, "quote_amount": 700.0}
+    rounding = [entry, {"id": 2, "action": "CLOSE_LONG", "price": 68600.0, "quantity": 0.00999}]
+    partial = [entry, {"id": 2, "action": "CLOSE_LONG", "price": 68600.0, "quantity": 0.006}]
+
+    assert StatisticsCalculator.calculate_from_history(rounding).total_pnl_quote == pytest.approx(-14.0)
+    assert StatisticsCalculator.calculate_from_history(partial).total_pnl_quote == pytest.approx(-8.4)
 
 
 def test_every_consumer_agrees_on_which_pairs_are_closed_trades() -> None:

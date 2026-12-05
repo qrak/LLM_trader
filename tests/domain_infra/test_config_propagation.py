@@ -306,6 +306,8 @@ def test_the_risk_profile_context_names_the_effective_cap(profile):
     )
 
     assert "max position 5%" in text
+    multiplier = RegimeRiskProfileSelector.get_sl_multiplier(profile)
+    assert f"SL beyond structure, fallback {multiplier:g}x ATR when no level exists" in text
 
 
 def test_the_brain_context_provider_forwards_the_configured_cap():

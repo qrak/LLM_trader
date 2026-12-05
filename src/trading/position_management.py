@@ -96,7 +96,7 @@ class PositionManagementMixin:
                     symbol,
                 )
                 await self.book_executor_side_exit(
-                    self.current_position, current_price, market_conditions, "CLOSE signal"
+                    self.current_position, market_conditions, "CLOSE signal"
                 )
                 return None
             if executor_pos_state is None:
@@ -188,7 +188,7 @@ class PositionManagementMixin:
                 symbol,
             )
             await self.book_executor_side_exit(
-                self.current_position, current_price, market_conditions, "Executor confirmed flat"
+                self.current_position, market_conditions, "Executor confirmed flat"
             )
             return None
         if executor_pos_state is None:
@@ -832,7 +832,10 @@ class PositionManagementMixin:
                             confidence=pos.confidence,
                             suggested_rr=pos.rr_ratio_at_entry,
                             required_rr=self._resolve_min_rr_for_entry(brain_thresholds=brain_thresholds),
-                            suggested_sl_pct=abs(stop_loss - pos.entry_price) / pos.entry_price if pos.entry_price else 0.0,
+                            suggested_sl_pct=(
+                                abs(stop_loss - pos.entry_price) / pos.entry_price
+                                if pos.entry_price else 0.0
+                            ),
                             suggested_tp_pct=pos.tp_distance_pct,
                             suggested_sl=stop_loss,
                             suggested_tp=pos.take_profit,

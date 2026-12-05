@@ -62,7 +62,10 @@ class ModelManager:
         model: str | None = None
     ) -> str:
 
-        messages = prepared_messages if prepared_messages is not None else self._prepare_messages(prompt, system_message)
+        messages = (
+            prepared_messages if prepared_messages is not None
+            else self._prepare_messages(prompt, system_message)
+        )
         effective_provider = provider if provider else self.provider
         result = await self._orchestrator.get_text_response(effective_provider, messages, model)
         return await self._process_result(result)

@@ -27,7 +27,9 @@ class CategoryCollisionResolver:
             return new_category
         return existing_category
 
-    def update_category_sets(self, important_categories: set[str], ticker_categories: set[str], general_categories: set[str], generic_priorities: dict[str, int] | None = None) -> None:
+    def update_category_sets(self, important_categories: set[str], ticker_categories: set[str],
+                             general_categories: set[str],
+                             generic_priorities: dict[str, int] | None = None) -> None:
 
         self.important_categories = important_categories
         self.ticker_categories = ticker_categories

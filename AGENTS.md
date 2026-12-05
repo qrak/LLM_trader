@@ -2,7 +2,7 @@
 
 > **Repository:** [https://github.com/qrak/LLM_trader.git](https://github.com/qrak/LLM_trader.git)
 > **Python:** 3.13, `.venv/`, `python start.py`
-> **Execution:** with `[executor_api] enabled = true` decisions are forwarded to a separate executor service (not in this repository); with `enabled = false` the book is simulated
+> **Execution:** with `[executor_api] enabled = true` decisions are forwarded to a separate executor service (not in this repository); with `enabled = false` nothing leaves the process and no close is ever booked, because only executor fill evidence closes a trade
 > **Live Dashboard:** [https://semanticsignal.qrak.org](https://semanticsignal.qrak.org)
 
 ---
@@ -109,9 +109,9 @@ BrainAgent.update_from_closed_trade()
 
 Per cycle the bot snapshots `CostStorage` before and after the LLM work (text,
 contract retry and any awaited post-mortem) and appends the delta to
-`data/trading/metrics/cycles.jsonl`. The last 20 measured costs feed the EV framework,
-whose 1.5× threshold covers the round-trip fee plus inference cost; with no measured
-cost the EV prompt stays fee-only.
+`data/trading/metrics/cycles.jsonl`. The last 20 measured costs feed the offline EV
+diagnostic, whose 1.5× threshold covers the round-trip fee plus inference cost; the
+prompt shows only the fee.
 
 ### 3.3 Shutdown
 
@@ -291,7 +291,7 @@ Keep platform-specific setup, startup, test, lint, and type-check commands in `R
 
 ### Safety
 
-- **Execution is delegated:** with `[executor_api] enabled = true` the bot forwards intents to the separate executor service, which places them on the venue (testnet or real, per its own config); with `enabled = false` the bot books a simulated book only. Check the config value before describing the mode.
+- **Execution is delegated:** with `[executor_api] enabled = true` the bot forwards intents to the separate executor service, which places them on the venue (testnet or real, per its own config); with `enabled = false` nothing is sent and no close is booked (a local SL/TP hit or a CLOSE signal leaves an `unknown` intent and the position stays open). Check the config value before describing the mode.
 - **Hard SL/TP exits** run at 15-minute intervals; soft candle-close exits are supported by `ExitMonitor`.
 - **Max position:** 10% of portfolio; **simulated capital:** $10,000 with a 0.075% fee model.
 - **Fail-closed behavior** if governance/risk validation cannot decide safely.
@@ -341,6 +341,11 @@ rename, and CI runs it on every push.
 ## 10. Code Conventions (all areas)
 
 **No comments. No docstrings.** A `#` comment in Python or a `//` comment in JS/CSS/HTML is deleted on sight; only machine directives survive (`# noqa`, `# type: ignore`, `# pylint:`, `# pragma:`, `/* eslint-disable */`). No module, class, function or method carries a docstring, and no bare string statement stands in for one — names, signatures and types must explain the code. Reasoning belongs in the commit message, the change description, the package `AGENTS.md` or this file. `python scripts/check_comment_policy.py` fails the build otherwise.
+
+### Line length, unused parameters and prompt text
+- **120 characters of code per line**, the limit `.pylintrc` already declares; `python scripts/check_line_length.py` fails the build otherwise. The gate scans `src/`, `scripts/` and `start.py`, never `tests/`, and does not count string or comment content: prompt and log text is data, and re-wrapping it rewrites the bytes the model receives.
+- **No parameter nobody reads.** `ruff check src scripts start.py` selects the `ARG` rules through `ruff.toml`. When one is reported, find out why the value was passed in the first place before touching it: `git log -S '<parameter>' -- <file>`, `python scripts/check_dead_symbols.py --symbol <name>` and every caller. Then either wire it, or delete the parameter together with every call-site argument in the same change. Keep it only when an abstract method, a base-class hook or a protocol dictates the signature; mark that parameter `# noqa: ARG002` and name the contract in the change description.
+- **Prompt prose is data.** Static sections and templates live in `src/analyzer/prompts/prompt_text.py`; `template_manager.py` computes values and formats them. No triple-quoted block starts at column zero inside a method.
 
 ### Architecture
 - **Dependency injection only.** Every class receives its dependencies (`logger`, `config`, collaborators) through `__init__`; the single composition root is `start.py`. Never construct a collaborator inside a method.
@@ -408,7 +413,7 @@ rename, and CI runs it on every push.
 
 1. **Reproduce before fixing.** A bug you cannot reproduce is a bug you cannot verify.
 2. **One change, one purpose.** Never refactor and fix in the same change; keep the diff minimal and behavior identical beyond the stated fix. A refactor or retirement is the opposite exception: it must remove the superseded implementation in the same change and its production diff must be net-negative (see §10, "Dead code and deletion discipline").
-3. **Fast gate first:** `py_compile` the touched files, `ruff check src/`, `python -c "import start"`, `python scripts/check_loose_helpers.py`, `python scripts/check_config_contract.py`, `python scripts/check_hardcoded_timeframes.py`, `python scripts/check_dead_symbols.py`, `python scripts/check_comment_policy.py`, then the targeted `pytest tests/<matching>.py -x -q -n0` (one file needs no workers; the suite default is half the logical cores, capped by free RAM in `tests/conftest.py`).
+3. **Fast gate first:** `py_compile` the touched files, `ruff check src scripts start.py` (its `ARG` rules fail an unread parameter), `python -c "import start"`, `python scripts/check_loose_helpers.py`, `python scripts/check_config_contract.py`, `python scripts/check_hardcoded_timeframes.py`, `python scripts/check_dead_symbols.py`, `python scripts/check_comment_policy.py`, `python scripts/check_line_length.py`, then the targeted `pytest tests/<matching>.py -x -q -n0` (one file needs no workers; the suite default is half the logical cores, capped by free RAM in `tests/conftest.py`).
 4. **Full gate before claiming done:** `pytest tests/ -q` with 0 failures and 0 skips, and `pyright src start.py` with no new errors. A refactor or retirement also runs `python scripts/check_net_diff.py --base origin/master --head HEAD --require-negative` and quotes the net in the change description.
 5. **Test isolation:** a test double must never default to a live state file, a live journal path (`data/trading/*.jsonl`) or a live brain database; point it at a temp directory.
 6. **A bug fix ships with a regression test**, added to the existing test file for that module rather than a new one.
@@ -433,7 +438,6 @@ Every rule that can be proved mechanically names the gate that proves it, so an 
 | Decision wire format unchanged | `pytest tests/domain_brain/test_decision_contract.py` |
 | Paths quoted in AGENTS files exist | `python scripts/check_agents_md.py` |
 | Public copy carries no first person or biography | `pytest tests/domain_infra/test_public_copy.py` |
-| The EV worked example quotes the position cap the runtime enforces | `pytest tests/domain_rag_indicators/test_formatters.py -k worked_example` |
 | The prompt supplies measured level distances and distinguishes estimated P(win) from history | `pytest tests/domain_rag_indicators/test_formatters.py -k 'history_only_for_temporal or asks_for_p_win'` |
 | The response template separates sourced levels and projections | `pytest tests/domain_brain/test_prompt_template.py -k tables_and_hold_semantics` |
 | The pattern-quality factor the brain learns is the computed one | `pytest tests/domain_rag_indicators/test_indicators_and_patterns.py -k factor_the_brain_learns` |
@@ -448,6 +452,8 @@ Every rule that can be proved mechanically names the gate that proves it, so an 
 | A refactor pull request is additive | `python scripts/check_net_diff.py --labels refactor` |
 | A retired feature keeps its tests, doubles or fixtures | full suite + `python scripts/check_dead_symbols.py` |
 | A comment, a docstring or a bare string returns | `python scripts/check_comment_policy.py` |
+| A code line carries more than 120 characters | `python scripts/check_line_length.py` |
+| A parameter is declared and never read | `ruff check src scripts start.py` (`ARG` rules) |
 | A `# type: ignore` suppresses nothing | `pyright src start.py` (`reportUnnecessaryTypeIgnoreComment` in the tracked `pyrightconfig.json`) |
 | A fresh entry suppresses itself | `pytest tests/domain_infra/test_app_runtime.py -k not_suppressed` |
 | An entry signal escapes the duplicate or rollback set | `pytest tests/domain_infra/test_app_runtime.py -k every_entry_signal` |

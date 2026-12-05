@@ -132,7 +132,7 @@ class FakeStrategy:
         return None
 
     async def resolve_position_intents_after_forward(
-        self, order_id: str | None, delivered: bool, symbol: str | None = None
+        self, order_id: str | None, delivered: bool
     ) -> str | None:
 
         return None

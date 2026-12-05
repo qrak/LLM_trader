@@ -997,3 +997,40 @@ def test_initialize_derives_the_default_candle_limit_from_the_timeframe(logger_d
     assert derived.timeframe == "5m"
     assert explicit.limit == 999
     assert logger_double.debug.call_args_list == [call(DERIVED_LIMIT, 8640, "5m", 30)]
+
+
+@pytest.mark.parametrize(("rate", "age", "symbol", "expected"), [
+    ("0.00009726", 1, "BTCUSDC", 0.009726),
+    ("-0.0001", 1, "BTCUSDC", -0.01),
+    ("0", 1, "BTCUSDC", 0.0),
+    (None, 1, "BTCUSDC", None),
+    ("nan", 1, "BTCUSDC", None),
+    ("0.0001", 180, "BTCUSDC", None),
+    ("0.0001", -60, "BTCUSDC", None),
+    ("0.0001", 1, "ETHUSDC", None),
+])
+async def test_btc_funding_is_independent_of_the_traded_pair(monkeypatch, rate, age, symbol, expected):
+    now = 1796329762
+    request = AsyncMock(return_value={
+        "symbol": symbol, "lastFundingRate": rate, "time": (now - age) * 1000,
+    })
+    client = MagicMock()
+    client.__aenter__.return_value = SimpleNamespace(fapiPublicGetPremiumIndex=request)
+    monkeypatch.setattr("src.analyzer.data_fetcher.ccxt.binance", MagicMock(return_value=client))
+    monkeypatch.setattr("src.analyzer.data_fetcher.time.time", lambda: now)
+    fetcher = DataFetcher(exchange=MagicMock(), logger=MagicMock())
+    fetcher.fetch_order_book_depth = AsyncMock(return_value=None)
+    fetcher.fetch_recent_trades = AsyncMock(return_value=None)
+
+    result = await fetcher.fetch_market_microstructure("ETH/USDC", cached_ticker={"last": 1})
+
+    request.assert_awaited_once_with({"symbol": "BTCUSDC"})
+    client.__aexit__.assert_awaited_once()
+    funding = result["funding_rate"]
+    if expected is None:
+        assert funding is None
+        assert "funding_rate" not in result["available_data"]
+    else:
+        assert funding["funding_rate_percent"] == pytest.approx(expected)
+        assert funding["funding_timestamp"] == (now - age) * 1000
+        assert "funding_rate" in result["available_data"]

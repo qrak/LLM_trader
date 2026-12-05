@@ -1,4 +1,12 @@
 #!/bin/sh
 set -eu
-python scripts/check_dead_symbols.py
-python scripts/check_comment_policy.py
+python_bin=python
+if [ -x .venv/Scripts/python.exe ]; then
+  python_bin=.venv/Scripts/python.exe
+elif [ -x .venv/bin/python ]; then
+  python_bin=.venv/bin/python
+fi
+"$python_bin" scripts/check_dead_symbols.py
+"$python_bin" scripts/check_comment_policy.py
+"$python_bin" scripts/check_line_length.py
+"$python_bin" -m ruff check src scripts start.py

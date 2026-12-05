@@ -460,7 +460,8 @@ class TechnicalIndicators(IndicatorBase):
             mamode
         )
 
-    def keltner_channels(self, length: int = 20, multiplier: float = 2.0, mamode: str = "ema", atr_mamode: str = "ema") -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def keltner_channels(self, length: int = 20, multiplier: float = 2.0, mamode: str = "ema",
+                         atr_mamode: str = "ema") -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         return self.calculate_indicator(
             keltner_channels_numba,
             self.high,

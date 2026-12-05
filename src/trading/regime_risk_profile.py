@@ -102,16 +102,19 @@ class RegimeRiskProfileSelector:
         descriptions = {
             RegimeRiskProfile.AGGRESSIVE: (
                 "AGGRESSIVE — ranging market with low/medium volatility. "
-                f"Tighter SL ({sl_multiplier:g}x ATR), TP at structure (range boundary), max position {cap_text}. "
+                f"SL beyond structure, fallback {sl_multiplier:g}x ATR when no level exists, "
+                f"TP at structure (range boundary), max position {cap_text}. "
                 "Mean-reversion setups at range boundaries."
             ),
             RegimeRiskProfile.NEUTRAL: (
                 "NEUTRAL — trending/transitional market. "
-                f"Standard SL ({sl_multiplier:g}x ATR), TP at structure (resistance/support), max position {cap_text}."
+                f"SL beyond structure, fallback {sl_multiplier:g}x ATR when no level exists, "
+                f"TP at structure (resistance/support), max position {cap_text}."
             ),
             RegimeRiskProfile.CONSERVATIVE: (
                 "CONSERVATIVE — high volatility (>4% ATR). "
-                f"Wider SL ({sl_multiplier:g}x ATR) to survive noise, TP at structure, max position {cap_text}. "
+                f"SL beyond structure, fallback {sl_multiplier:g}x ATR when no level exists, "
+                f"TP at structure, max position {cap_text}. "
                 "Prioritize capital preservation."
             ),
         }

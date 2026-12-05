@@ -139,6 +139,9 @@ class StatisticsCalculator:
                 entry_price = open_position.get("price", 0)
                 exit_price = trade.get("price", 0)
                 quantity = open_position.get("quantity", 0) or 0.0
+                filled = trade.get("quantity") or 0.0
+                if filled > 0 and abs(filled - quantity) > max(1e-9, quantity * 0.01):
+                    quantity = filled
                 quote_amount = open_position.get("quote_amount", 0) or 0.0
                 if not StatisticsCalculator._is_positive_price(entry_price):
                     scan.excluded_trades += 1

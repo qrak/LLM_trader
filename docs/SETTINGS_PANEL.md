@@ -101,12 +101,12 @@ A second request while the first restart is running also gets `409`.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `403 Settings are available only from this machine` | The page was opened through the tunnel, LAN IP, or a proxy that forwards the visitor | Open `http://localhost:8000/admin/` on the machine running the bot |
+| `403 Settings are available only from this machine (localhost).` | The page was opened through the tunnel, LAN IP, or a proxy that forwards the visitor | Open `http://localhost:8000/admin/` on the machine running the bot |
 | `409 This launch cannot restart in place` | The bot was started by hand, without a launcher | Start it via `scripts/start_script_main.ps1`, then use the button |
 | `409 A shutdown is already in progress` | The restart was already requested, or the bot is stopping | Wait for the process to come back; the page reloads itself |
 | `409 config/config.ini changed on disk` | The file was edited by hand or in another tab after the page loaded | Reload the page; the unsaved form values are discarded on reload |
 | `400 Expected one of: ...` or a loader message | A value the loader refuses | Use the field name or loader message to correct the value; the live file was not written |
-| `config/config.ini not found` | The bot was started without copying the template | `cp config/config.ini.example config/config.ini`, then restart |
+| `Configuration file not found: …` | The bot was started without copying the template | `cp config/config.ini.example config/config.ini`, then restart |
 | Keys tab says `keys.env does not exist` | Only the OS environment is configured | Use `Create keys.env from the template`, or keep using environment variables |
 | A key still has the old value after restart | The OS environment defines it and wins | Remove the environment variable (or change it), then restart |
 | `The bot did not come back within three minutes` | The launcher window is gone or the bot crashed on startup | Read the launcher window; the desk cannot revive a dead launcher |

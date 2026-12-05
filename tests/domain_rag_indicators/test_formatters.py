@@ -88,6 +88,21 @@ def market_formatter(format_utils):
     return MarketFormatter(format_utils=format_utils)
 
 
+@pytest.mark.parametrize(("rate", "expected"), [
+    (0.009726, "+0.009726% (longs pay shorts)"),
+    (-0.01, "-0.010000% (shorts pay longs)"),
+    (0.0, "+0.000000% (no payment at zero)"),
+    (None, "Unavailable this cycle. Do not reuse funding from a previous thesis."),
+])
+def test_funding_section_labels_btc_perpetual_and_provenance(market_formatter, rate, expected):
+    funding = None if rate is None else {"funding_rate_percent": rate, "funding_timestamp": 1796329761000}
+    section = market_formatter.format_funding_rate(funding)
+    assert section.startswith("## BTC Funding — Binance BTCUSDC Perpetual (BTC market context only)")
+    assert expected in section
+    assert ("UTC" in section) is (rate is not None)
+    assert "Annualized" not in section
+
+
 @pytest.fixture
 def technical_formatter(format_utils):
     return TechnicalFormatter(technical_calculator=MagicMock(), format_utils=format_utils)
@@ -122,7 +137,7 @@ def test_ev_prompt_does_not_present_a_standard_position_as_the_scenario_threshol
 def test_ev_section_reports_portfolio_status(ev_formatter, current_capital, realized_pnl, realized_pct):
     section = ev_formatter.build_ev_framework_section(ev_formatter.ev_inputs(current_capital))
 
-    assert "## EXPECTED VALUE FRAMEWORK" in section
+    assert "## TRADING COSTS" in section
     assert "- Starting Capital: $10,000.00" in section
     assert f"- Current Capital: ${current_capital:,.2f}" in section
     assert f"- Realized P&L: {realized_pnl} ({realized_pct})" in section
@@ -132,8 +147,7 @@ def test_ev_section_reports_fee_but_leaves_the_ev_calculation_to_python(ev_forma
     section = ev_formatter.build_ev_framework_section(ev_formatter.ev_inputs(10000.0))
 
     assert "Round-trip trading fee: 0.150% of position notional (0.075% per side)" in section
-    assert "Python computes EV after the response from ev_scenarios" in section
-    for fragment in ("EV Decision Rule", "EV =", "1.5×", "pass/fail", "before deciding", "EV conditions"):
+    for fragment in ("EV", "expected value", "Expected Value", "1.5×", "pass/fail", "Inference cost"):
         assert fragment not in section
 
 
@@ -150,10 +164,11 @@ def test_ev_section_with_zero_inference_cost_is_identical(ev_formatter):
     assert ev_formatter.build_ev_framework_section(ev_formatter.ev_inputs(10000.0, 0.0)) == ev_formatter.build_ev_framework_section(ev_formatter.ev_inputs(10000.0))
 
 
-def test_ev_section_displays_inference_cost_without_a_threshold(ev_formatter):
+def test_ev_section_keeps_inference_cost_out_of_the_prompt(ev_formatter):
     section = ev_formatter.build_ev_framework_section(ev_formatter.ev_inputs(10000.0, 0.50))
 
-    assert "- Inference cost (rolling average per analysis): $0.5000" in section
+    assert "Inference cost" not in section
+    assert "$0.5000" not in section
     assert "$2.55" not in section
     assert "EV must exceed" not in section
 
@@ -559,7 +574,7 @@ def test_long_term_formatter_omits_missing_daily_measurements(format_utils, key,
     ("payload", "expected"),
     [
         ({"daily_rsi": 0.0}, "Daily RSI: 0.00000000 (Oversold)"),
-        ({"daily_macd_line": 0.0, "daily_macd_signal": -1.0}, "Daily MACD: Bullish"),
+        ({"daily_macd_line": 0.0, "daily_macd_signal": -1.0}, "Daily MACD: 0.00000000 vs signal -1.00000000 (above signal, at zero)"),
         ({"daily_stoch_k": 0.0}, "Daily Stoch: 0.00000000 (Oversold)"),
         ({"daily_adx": 0.0}, "Trend Strength (Daily ADX): 0.00000000 (Weak/No Trend)"),
         ({"daily_ichimoku_conversion": 0.0}, "Tenkan: 0.00000000"),
@@ -696,3 +711,38 @@ def test_td_setup_display_names_the_setup_phase(technical_formatter):
     assert technical_formatter._format_td_setup({"td_setup": 0.0}) == ""
     assert technical_formatter._format_td_setup({"td_setup": None}) == ""
     assert technical_formatter._format_td_setup({}) == ""
+
+
+@pytest.mark.parametrize(
+    ("line", "signal", "expected"),
+    [
+        (-120.0, -150.0, "Daily MACD: -120.00 vs signal -150.00 (above signal, below zero)"),
+        (80.0, 100.0, "Daily MACD: 80.00 vs signal 100.00 (below signal, above zero)"),
+    ],
+    ids=["negative-above-signal", "positive-below-signal"],
+)
+def test_daily_macd_reports_signal_side_and_sign_not_a_trend_word(format_utils, line, signal, expected):
+    section = LongTermFormatter(format_utils=format_utils).format_long_term_analysis(
+        {"daily_macd_line": line, "daily_macd_signal": signal}, current_price=100.0
+    )
+
+    assert expected in section
+    assert "Daily MACD: Bullish" not in section
+
+
+def test_order_book_without_a_timestamp_omits_the_snapshot_line(market_formatter):
+    text = market_formatter.format_order_book_depth(
+        {"bid_depth": 1.0, "ask_depth": 1.0, "levels_analyzed": 50}, "BTC/USDC", "4h"
+    )
+
+    assert "Snapshot Timestamp" not in text
+    assert "Unavailable" not in text
+
+
+def test_the_trading_costs_section_is_protected_from_budget_trimming(ev_formatter):
+    from src.utils.prompt_budget import PromptBudgetPolicy
+
+    section = ev_formatter.build_ev_framework_section(ev_formatter.ev_inputs(10000.0))
+    header = next(line for line in section.splitlines() if line.startswith("## "))
+
+    assert header in PromptBudgetPolicy.PROTECTED_HEADERS

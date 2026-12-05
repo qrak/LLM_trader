@@ -139,6 +139,23 @@ def test_performance_stats_use_capital_not_sum_of_trade_returns():
     assert stats["closed_trades"] == 2
 
 
+def test_performance_stats_net_out_known_fees_and_book_the_filled_quantity():
+    notifier = StatsNotifier(None, SimpleNamespace(DEMO_QUOTE_CAPITAL=10000.0, TRANSACTION_FEE_PERCENT=0.0), None, None)
+    trade_history = [
+        {"action": "BUY", "price": 70000.0, "quantity": 0.010, "fee": 0.525},
+        {"action": "CLOSE_LONG", "price": 68600.0, "quantity": 0.006, "fee": 0.31},
+        {"action": "BUY", "price": 100.0, "quantity": 1.0, "fee": None},
+        {"action": "CLOSE_LONG", "price": 110.0, "quantity": 1.0, "fee": 0.1},
+    ]
+
+    stats = notifier.calculate_performance_stats(trade_history)
+
+    assert stats["total_pnl_quote"] == pytest.approx(-1400.0 * 0.006 + 10.0)
+    assert stats["total_fees"] == pytest.approx(0.835)
+    assert stats["net_pnl"] == pytest.approx(stats["total_pnl_quote"] - 0.835)
+    assert stats["fees_complete"] is False
+
+
 def test_stop_and_target_distances_guard_invalid_prices():
     notifier = StatsNotifier(None, MagicMock(), None, None)
     position = MagicMock()

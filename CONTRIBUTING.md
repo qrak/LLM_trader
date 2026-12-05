@@ -60,7 +60,7 @@ A refactor replaces code; it does not park a new implementation beside the old o
 - No deprecation warnings, `_v2`/`legacy_*` aliases or compatibility shims for our own code. External payload migrations and cache cleanup are the only documented exceptions.
 - `python scripts/check_dead_symbols.py` runs on every push and fails on a dead, test-only or deprecation-shim definition. Refactor pull requests also run the net-diff budget; add the `refactor` label so CI enforces it.
 
-The optional local hook runs the same orphan gate before a commit:
+The optional local hook runs the orphan, comment and code-width gates and `ruff check src scripts start.py` before a commit, through the repository virtual environment when `.venv` exists (`ruff` is a development dependency):
 
 ```powershell
 git config core.hooksPath .githooks
@@ -74,6 +74,12 @@ bypasses it. CI remains the blocker.
 - No `#` comments in Python and no `//` comments in JS/CSS/HTML. Machine directives (`# noqa`, `# type: ignore`, `# pylint:`, `# pragma:`, `/* eslint-disable */`) are the only exceptions.
 - No docstrings at all, and no bare string statement in their place. A fact a reader needs that the code cannot show goes into `AGENTS.md` or the change description.
 - `python scripts/check_comment_policy.py` fails the build otherwise.
+
+## Code Width and Parameters
+
+- A line of Python code stays within 120 characters, the limit `.pylintrc` already declares; `python scripts/check_line_length.py` fails the build otherwise. The gate scans `src/`, `scripts/` and `start.py`, never `tests/`, and does not count string or comment content: prompt and log text is data, and re-wrapping it rewrites the bytes the model receives.
+- No method, function or class declares a parameter it never reads: `ruff check src scripts start.py` selects the `ARG` rules through `ruff.toml`. When one is reported, find out why it was introduced first (`git log -S '<parameter>' -- <file>`, `python scripts/check_dead_symbols.py --symbol <name>`, every caller), then either wire it or delete the parameter together with every call-site argument in the same change. A signature dictated by an abstract method, a base-class hook or a protocol is kept and marked `# noqa: ARG002`, with the contract named in the change description.
+- Prompt prose is data: static sections and templates live in `src/analyzer/prompts/prompt_text.py`, and `template_manager.py` only computes and formats the values it supplies.
 
 ## Testing Expectations
 
@@ -122,13 +128,16 @@ context that never reports keeps the branch permanently unmergeable.
 - Link related issues.
 - Include test evidence (commands and results summary).
 - Change a loader key? Ship `config/config.ini.example`, `docs/CONFIGURATION.md` and the contract test in the same PR; `python scripts/check_config_contract.py` must pass.
-- Seven repository gates run in CI on every push and must pass locally too:
+- Eight repository gates run in CI on every push and must pass locally too:
   `python scripts/check_agents_md.py` (every path quoted in the AGENTS.md files and in the
   reader-facing docs exists), `python scripts/check_config_contract.py`,
   `python scripts/check_hardcoded_timeframes.py`, `python scripts/check_loose_helpers.py`,
   `python scripts/check_dead_symbols.py`, `python scripts/check_comment_policy.py`,
-  `python scripts/check_claims.py --pytest` (no public text quotes a number that disagrees with
-  `claims.json`; after changing tests or the ledger run `python scripts/claims_report.py`).
+  `python scripts/check_line_length.py` (no line carries more than 120 characters of code
+  outside string content), `python scripts/check_claims.py --pytest` (no public text quotes a
+  number that disagrees with `claims.json`; after changing tests or the ledger run
+  `python scripts/claims_report.py`). `ruff check src scripts start.py` enforces the unused
+  argument rules on top of its default set.
 - A refactor or retirement pull request carries the `refactor` label, deletes every superseded
   symbol with its tests and doubles, and reports `Net diff (code): +N / -M = -K lines` from
   `python scripts/check_net_diff.py --base origin/master --head HEAD --require-negative`.

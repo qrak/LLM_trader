@@ -115,9 +115,8 @@ class PromptBuilder:
                     if ticker_section:
                         sections.append(ticker_section)
 
-        if context.market_microstructure:
-            microstructure = context.market_microstructure
-
+        microstructure = context.market_microstructure or {}
+        if microstructure:
             snapshot_notice = self.market_formatter.format_microstructure_snapshot_notice(
                 context.symbol,
                 self.timeframe,
@@ -142,12 +141,7 @@ class PromptBuilder:
                 if trades_section:
                     sections.append(trades_section)
 
-            if microstructure.get("funding_rate"):
-                funding_section = self.market_formatter.format_funding_rate(
-                    microstructure["funding_rate"], context.symbol
-                )
-                if funding_section:
-                    sections.append(funding_section)
+        sections.append(self.market_formatter.format_funding_rate(microstructure.get("funding_rate")))
 
         coin_details_section = self.build_coin_details_section(
             context.coin_details
@@ -535,6 +529,7 @@ class PromptBuilder:
         *,
         pattern_quality: int | None = None,
         timeframe_alignment: str | None = None,
+        earlier_responses: list[dict[str, Any]] | None = None,
     ) -> str:
 
         self.context = context
@@ -551,6 +546,7 @@ class PromptBuilder:
             indicator_delta_alert="",
             dynamic_thresholds=dynamic_thresholds,
             model_verbosity=eff_verbosity,
+            earlier_responses=earlier_responses,
         )
 
         if ev_context:
@@ -571,7 +567,6 @@ class PromptBuilder:
 
         response_template = self.template_manager.build_response_template(
             model_verbosity=eff_verbosity,
-            dynamic_thresholds=dynamic_thresholds,
             timeframe=self.timeframe,
             pattern_quality=pattern_quality,
             timeframe_alignment=timeframe_alignment,

@@ -2370,19 +2370,30 @@ def test_pivot_points_follow_the_classic_floor_trader_ladder():
 
     pivot, r1, r2, r3, r4, s1, s2, s3, s4 = pivot_points_numba(highs, lows, closes)
 
-    for series in (pivot, r1, r2, r3, r4, s1, s2, s3, s4):
-        assert np.isnan(series[0])
+    assert pivot[0] == pytest.approx(9.0)
+    assert r1[0] == pytest.approx(10.0)
+    assert r2[0] == pytest.approx(11.0)
+    assert r3[0] == pytest.approx(13.0)
+    assert r4[0] == pytest.approx(15.0)
+    assert s1[0] == pytest.approx(8.0)
+    assert s2[0] == pytest.approx(7.0)
+    assert s3[0] == pytest.approx(5.0)
+    assert s4[0] == pytest.approx(3.0)
+    assert pivot[-1] == pytest.approx(13.0)
+    assert r4[0] > r3[0] > r2[0] > r1[0] > pivot[0] > s1[0] > s2[0] > s3[0] > s4[0]
 
-    assert pivot[1] == pytest.approx(9.0)
-    assert r1[1] == pytest.approx(10.0)
-    assert r2[1] == pytest.approx(11.0)
-    assert r3[1] == pytest.approx(13.0)
-    assert r4[1] == pytest.approx(15.0)
-    assert s1[1] == pytest.approx(8.0)
-    assert s2[1] == pytest.approx(7.0)
-    assert s3[1] == pytest.approx(5.0)
-    assert s4[1] == pytest.approx(3.0)
-    assert r4[1] > r3[1] > r2[1] > r1[1] > pivot[1] > s1[1] > s2[1] > s3[1] > s4[1]
+
+def test_pivots_for_the_forming_candle_come_from_the_last_closed_candle():
+    highs = candles(51411.59, 48898.90)
+    lows = candles(48550.00, 41742.19)
+    closes = candles(48719.56, 45447.11)
+
+    classic = pivot_points_numba(highs, lows, closes)
+    fibonacci = fibonacci_pivot_points_numba(highs, lows, closes)
+
+    assert classic[0][-1] == pytest.approx(45362.73, abs=0.01)
+    assert fibonacci[0][-1] == pytest.approx(45362.73, abs=0.01)
+    assert classic[0][-1] != pytest.approx(49560.38, abs=0.01)
 
 
 def test_fibonacci_pivots_use_the_documented_ratios():
@@ -2392,14 +2403,14 @@ def test_fibonacci_pivots_use_the_documented_ratios():
 
     pivot, r1, r2, r3, s1, s2, s3 = fibonacci_pivot_points_numba(highs, lows, closes)
 
-    assert np.isnan(pivot[0])
-    assert pivot[1] == pytest.approx(9.0)
-    assert r1[1] == pytest.approx(9.0 + 0.382 * 2.0)
-    assert r2[1] == pytest.approx(9.0 + 0.618 * 2.0)
-    assert r3[1] == pytest.approx(11.0)
-    assert s1[1] == pytest.approx(9.0 - 0.382 * 2.0)
-    assert s2[1] == pytest.approx(9.0 - 0.618 * 2.0)
-    assert s3[1] == pytest.approx(7.0)
+    assert pivot[0] == pytest.approx(9.0)
+    assert r1[0] == pytest.approx(9.0 + 0.382 * 2.0)
+    assert r2[0] == pytest.approx(9.0 + 0.618 * 2.0)
+    assert r3[0] == pytest.approx(11.0)
+    assert s1[0] == pytest.approx(9.0 - 0.382 * 2.0)
+    assert s2[0] == pytest.approx(9.0 - 0.618 * 2.0)
+    assert s3[0] == pytest.approx(7.0)
+    assert pivot[1] == pytest.approx(11.0)
 
 
 def test_donchian_channels_are_rolling_extremes_and_survive_nan_gaps():

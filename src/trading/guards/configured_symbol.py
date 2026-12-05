@@ -8,7 +8,7 @@ from . import GuardResult
 class ConfiguredSymbolGuard:
     name = "configured_symbol"
 
-    def check(self, intent, /, *, capital: float, config) -> GuardResult:
+    def check(self, intent, /, *, capital: float, config) -> GuardResult:  # noqa: ARG002
         symbol = intent.symbol
         configured_symbol = config.CRYPTO_PAIR
 

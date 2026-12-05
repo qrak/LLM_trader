@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from src.analyzer.analysis_context import AnalysisContext
+from src.analyzer.formatters.market_formatter import MarketFormatter
 from src.analyzer.prompts.prompt_builder import PromptBuilder
 from src.analyzer.prompts.template_manager import TemplateManager
 from src.utils.timeframe_validator import TimeframeValidator
@@ -125,6 +126,8 @@ def make_builder(config, timeframe: str = "1h") -> PromptBuilder:
 
     market_formatter = MagicMock()
     market_formatter.format_coin_details_section.return_value = ""
+    market_formatter.format_funding_rate.side_effect = MarketFormatter().format_funding_rate
+    market_formatter.format_microstructure_snapshot_notice.return_value = ""
     ohlcv_formatter = MagicMock()
     ohlcv_formatter.format_section.return_value = ""
     technical_formatter = MagicMock()
@@ -141,6 +144,14 @@ def make_builder(config, timeframe: str = "1h") -> PromptBuilder:
         template_manager=MagicMock(),
         timeframe_validator=TimeframeValidator,
     )
+
+
+@pytest.mark.parametrize("funding", [None, {"funding_rate_percent": -0.01, "funding_timestamp": 1796329761000}])
+def test_altcoin_prompt_labels_btc_funding_or_marks_it_unavailable(funding):
+    context = AnalysisContext(symbol="ETH/USDC", market_microstructure={"funding_rate": funding} if funding else {})
+    prompt = make_builder(make_config()).build_prompt(context)
+    assert "BTC Funding — Binance BTCUSDC Perpetual (BTC market context only)" in prompt
+    assert ("Unavailable this cycle. Do not reuse funding" if funding is None else "-0.010000% (shorts pay longs)") in prompt
 
 
 def previous_context(system_prompt: str) -> str:

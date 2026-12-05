@@ -55,6 +55,7 @@ class PositionStatusMonitor:
         reference_exits_enabled: Callable[[], bool] | None = None,
         reference_exit_check_seconds: float = DEFAULT_REFERENCE_CHECK_SECONDS,
         forward_local_close: Callable[[], Awaitable[Any]] | None = None,
+        reference_take_profit_price: Callable[[], Awaitable[float | None]] | None = None,
     ) -> None:
         self.logger = logger
         self.config = config
@@ -75,6 +76,7 @@ class PositionStatusMonitor:
         )
         self.reference_exit_check_seconds = max(0.0, float(reference_exit_check_seconds))
         self.forward_local_close = forward_local_close
+        self.reference_take_profit_price = reference_take_profit_price
         self._task: asyncio.Task | None = None
         self._position_close_lock = asyncio.Lock()
         self._last_reconcile_at: datetime | None = None
@@ -85,6 +87,8 @@ class PositionStatusMonitor:
         self._reference_exit_reported_key: tuple[str, str] | None = None
         self._reference_exit_position_key: str | None = None
         self._last_reference_missing_alert_at: datetime | None = None
+        self._last_virtual_target_alert_at: datetime | None = None
+        self._virtual_take_profit_mode: tuple[str, bool] | None = None
 
     def seconds_until_next_reference_check(self, now: datetime) -> float:
 
@@ -237,9 +241,37 @@ class PositionStatusMonitor:
             self.get_symbol(), self.reference_exit_check_seconds,
         )
 
-    async def check_reference_exits(self, current_price: float | None) -> None:
+    def _warn_take_profit_skipped(self, now: datetime, reason: str) -> None:
 
-        if not self.reference_exits_enabled():
+        last = self._last_virtual_target_alert_at
+        if last is not None and (now - last).total_seconds() < REFERENCE_MISSING_ALERT_SECONDS:
+            return
+        self._last_virtual_target_alert_at = now
+        self.logger.warning(
+            "Take-profit check SKIPPED for %s: %s — only the stop check and the "
+            "exchange backstop protect this position",
+            self.get_symbol(), reason,
+        )
+
+    def _resolved_virtual_mode(self, outcome: Any) -> bool | None:
+
+        key = self._current_position_key()
+        token = getattr(outcome, "snapshot_token", None) if outcome is not None else None
+        snapshot = getattr(self.trading_strategy, "position_snapshot_token", None)
+        if callable(snapshot) and token is not None and token != snapshot():
+            outcome = None
+        mode = getattr(outcome, "virtual_take_profit", None) if outcome is not None else None
+        if isinstance(mode, bool):
+            self._virtual_take_profit_mode = (key, mode)
+            return mode
+        remembered = self._virtual_take_profit_mode
+        return remembered[1] if remembered is not None and remembered[0] == key else None
+
+    async def check_reference_exits(
+        self, current_price: float | None, *, virtual_take_profit: bool | None = False
+    ) -> None:
+
+        if self.reference_exit_check_seconds <= 0 or not self.reference_exits_enabled():
             return
         if not self.trading_strategy.current_position:
             return
@@ -253,9 +285,38 @@ class PositionStatusMonitor:
         if self._reference_exit_already_requested(now):
             return
 
+        position_key = self._current_position_key()
+        target_price = current_price
+        evaluate_target = True
+        if virtual_take_profit is True:
+            target_price = None
+            if self.reference_take_profit_price is not None:
+                try:
+                    target_price = await self.reference_take_profit_price()
+                except Exception as e:  # noqa: BLE001
+                    self.logger.warning("Virtual take-profit reference price failed: %s", e)
+            evaluate_target = target_price is not None
+            if target_price is None:
+                self._warn_take_profit_skipped(now, "no fresh production Binance print")
+        elif virtual_take_profit is None:
+            target_price = None
+            evaluate_target = False
+            self._warn_take_profit_skipped(
+                now, "the executor has not reported the venue protection mode yet"
+            )
+
         try:
             async with self._position_close_lock:
-                await self.trading_strategy.check_reference_exit(current_price)
+                if self._current_position_key() != position_key:
+                    self.logger.debug(
+                        "Real-market exit skipped: the position changed while its price was fetched"
+                    )
+                    return
+                await self.trading_strategy.check_reference_exit(
+                    current_price,
+                    target_price=target_price,
+                    evaluate_target=evaluate_target,
+                )
         except Exception as e:  # noqa: BLE001
             self.logger.error("Real-market exit check failed: %s", e)
             return
@@ -503,12 +564,18 @@ class PositionStatusMonitor:
                         await self.handle_position_closed(close_reason)
                         break
 
-                    await self.check_reference_exits(current_price)
+                    await self.check_reference_exits(
+                        current_price,
+                        virtual_take_profit=self._resolved_virtual_mode(outcome),
+                    )
                     if not self.trading_strategy.current_position:
                         self.logger.debug("Position closed after the exit checks, stopping status updates")
                         break
 
-                    if self.notifier and self.trading_strategy.current_position and current_price is not None and self.exit_monitor.is_status_due(now, state):
+                    if (
+                        self.notifier and self.trading_strategy.current_position
+                        and current_price is not None and self.exit_monitor.is_status_due(now, state)
+                    ):
                         await self._send_position_status(self.trading_strategy.current_position, current_price)
                         await self.save_state(last_status_sent_at=now)
                         self.logger.debug("Sent position status update")

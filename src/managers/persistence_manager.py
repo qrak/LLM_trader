@@ -29,6 +29,7 @@ HISTORY_EXPORT_LIMIT = 2000
 
 class PersistenceManager:
     ENTRY_DECISION_MATCH_TOLERANCE_SECONDS = 0.5
+    EARLIER_RESPONSES_LIMIT = 5
 
     @staticmethod
     def _ensure_utc(dt: datetime) -> datetime:
@@ -486,7 +487,8 @@ class PersistenceManager:
 
             data_to_save = {
                 "response": response_dict,
-                "timestamp": datetime.now(timezone.utc).isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "earlier_responses": self._earlier_responses_after_save(),
             }
 
             if prompt:
@@ -499,6 +501,15 @@ class PersistenceManager:
             self.logger.debug("Saved previous response with %s indicators", len(technical_data) if technical_data else 0)
         except Exception as e:  # noqa: BLE001
             self.logger.error("Error saving previous response: %s", e)
+
+    def _earlier_responses_after_save(self) -> list[dict[str, Any]]:
+
+        current = self.load_previous_response()
+        if not current or not current.get("response"):
+            return []
+        earlier = current.get("earlier_responses") or []
+        earlier.append({"timestamp": current.get("timestamp"), "response": current["response"]})
+        return earlier[-self.EARLIER_RESPONSES_LIMIT:]
 
     async def async_save_previous_response(
         self,
@@ -573,10 +584,15 @@ class PersistenceManager:
                 text_analysis = response_data.get("text_analysis", "")
                 technical_indicators = {k: v for k, v in response_data.items() if k != "text_analysis"}
 
+                earlier = data.get("earlier_responses")
                 return {
                     "response": text_analysis,
                     "technical_indicators": technical_indicators if technical_indicators else None,
-                    "timestamp": data.get("timestamp")
+                    "timestamp": data.get("timestamp"),
+                    "earlier_responses": [
+                        entry for entry in earlier
+                        if isinstance(entry, dict) and isinstance(entry.get("response"), str)
+                    ] if isinstance(earlier, list) else [],
                 }
         except Exception as e:  # noqa: BLE001
             self.logger.error("Error loading previous response: %s", e)

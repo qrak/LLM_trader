@@ -33,7 +33,8 @@ class BrainRouter:
     PRICE_REFRESH_TTL_SECONDS = 10.0
 
     # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-instance-attributes
-    def __init__(self, config, logger, dashboard_state, vector_memory, unified_parser, persistence, exchange_manager, post_mortem_repo=None):
+    def __init__(self, config, logger, dashboard_state, vector_memory, unified_parser,
+                 persistence, exchange_manager, post_mortem_repo=None):
         self.router = APIRouter(prefix="/api/brain", tags=["brain"])
         self.config = config
         self.logger = logger
@@ -296,7 +297,8 @@ class BrainRouter:
         return result
 
     async def get_vector_details(
-        self, request: Request, query: str = Query(default=None, max_length=500), limit: int = Query(default=50, ge=1, le=500)
+        self, request: Request, query: str = Query(default=None, max_length=500),
+        limit: int = Query(default=50, ge=1, le=500)
     ) -> dict[str, Any]:
 
         sort_by = request.query_params.get("sort_by", "date")

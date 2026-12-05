@@ -471,6 +471,18 @@ def test_the_context_query_follows_the_market_state(percentage, phrase):
 
 
 @pytest.mark.parametrize(
+    ("offset_seconds", "fresh"),
+    [(-20 * 3600, True), (-25 * 3600, False), (60, True), (3 * 86400, False)],
+    ids=["20h-old", "25h-old", "clock-skew", "future-dated"],
+)
+def test_only_articles_inside_the_24h_window_are_fresh(offset_seconds, fresh):
+
+    published = datetime.now(timezone.utc).timestamp() + offset_seconds
+
+    assert RagEngine._is_fresh({"published_on": published}) is fresh
+
+
+@pytest.mark.parametrize(
     "ticker",
     [None, {}, {"percentage": None}],
     ids=["no-ticker", "empty-ticker", "no-percentage"],

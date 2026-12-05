@@ -11,7 +11,7 @@ ChromaDB stores closed-trade experiences, semantic rules and blocked-trade frict
 each decision the bot retrieves — and injects into the prompt — a bounded slice:
 
 - the **3 nearest past trades**,
-- win rate and average P&L over the **20 nearest trades**,
+- win rate and average P&L over every comparable trade above the **50% condition match** (up to 200 candidates),
 - the **3 highest-ranked learned rules** (ranked by a blend, see below),
 - up to **5 recent post-mortem lessons**,
 - the confidence-calibration and direction-bias summaries, the active risk profile, the
@@ -88,12 +88,11 @@ low), `structure_range` (the two disagree), `break_of_structure_bullish` / `_bea
 beyond the most recent pivot) and `double_top` / `double_bottom` (two pivots within half a percent). Each line
 carries the levels it compared, so the model can cite them.
 
-Candlestick patterns were measured and **not** shipped. `scripts/pattern_edge_report.py` replays
-8,108 BTC/USDC 4h candles through the TA-Lib-defined detectors and compares each pattern's forward
-6/12/24-bar hit rate with the unconditional base rate (one-sided binomial test, Bonferroni over 13
-patterns × 3 horizons, threshold p < 0.00128). No pattern passed: the best was `hanging_man` at 6 bars
-(p = 0.0102, edge +8.7 pp). The detectors and the script stay in the repository as the evidence, and
-nothing in the prompt claims a candlestick edge.
+Candlestick patterns were measured and **not** shipped. A replay over 8,108 BTC/USDC 4h candles
+through the TA-Lib-defined detectors compares each pattern's forward 6/12/24-bar hit rate with the
+unconditional base rate (one-sided binomial test, Bonferroni over 13 patterns × 3 horizons, threshold
+p < 0.00128). No pattern passed: the best was `hanging_man` at 6 bars (p = 0.0102, edge +8.7 pp). The
+detectors stay in the repository as the evidence, and nothing in the prompt claims a candlestick edge.
 
 ## Chart for humans, numbers for the model
 

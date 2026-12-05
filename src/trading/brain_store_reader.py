@@ -47,7 +47,9 @@ class BrainStoreReader:
         trades: dict[int, dict[str, Any]] = {}
         for row_id, key, string_value, int_value, float_value, bool_value in rows:
             value = next(
-                (candidate for candidate in (string_value, float_value, int_value, bool_value) if candidate is not None),
+                (candidate for candidate in
+                 (string_value, float_value, int_value, bool_value)
+                 if candidate is not None),
                 None,
             )
             trades.setdefault(row_id, {})[key] = value

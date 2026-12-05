@@ -112,7 +112,10 @@ class RagFileHandler:
             return
 
         try:
-            recent_articles.sort(key=lambda x: self.unified_parser.format_utils.parse_timestamp(x.get("published_on", 0)), reverse=True)  # type: ignore
+            recent_articles.sort(
+                key=lambda x: self.unified_parser.format_utils.parse_timestamp(x.get("published_on", 0)),  # type: ignore
+                reverse=True,
+            )
 
             news_data = {
                 "last_updated": datetime.now(timezone.utc).isoformat(),

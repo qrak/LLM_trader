@@ -115,6 +115,7 @@ PRODUCTION_DEFAULTS: dict[str, Any] = {
     "EXECUTOR_EXIT_PATH": "data/trading/executor_exits.jsonl",
     "EXECUTOR_MAX_POSITION_USDC": 0.0,
     "EXCHANGE_SANDBOX": False,
+    "REFERENCE_EXIT_CHECK_SECONDS": 10.0,
     "TIMEZONE": "",
     "FILE_MESSAGE_EXPIRY": 604800,
 }

@@ -383,7 +383,7 @@ class TestExitBookingNeedsAFill:
         )
 
         booked = await strategy.book_executor_side_exit(
-            position, 84500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         )
 
         assert booked is False
@@ -401,7 +401,7 @@ class TestExitBookingNeedsAFill:
         )
 
         booked = await strategy.book_executor_side_exit(
-            position, 84500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         )
 
         assert booked is False
@@ -421,7 +421,7 @@ class TestExitBookingNeedsAFill:
         )
 
         booked = await strategy.book_executor_side_exit(
-            position, 84500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         )
 
         assert booked is True
@@ -617,10 +617,10 @@ class TestIdempotencyAcrossRepeatsAndRestart:
         strategy, _, persistence = _strategy(tmp_path, position, EXECUTOR_EXIT_PATH=str(exit_path))
 
         first = await strategy.book_executor_side_exit(
-            position, 84500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         )
         second = await strategy.book_executor_side_exit(
-            position, 84500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         )
 
         assert (first, second) == (True, False)
@@ -634,7 +634,7 @@ class TestIdempotencyAcrossRepeatsAndRestart:
             tmp_path, position, EXECUTOR_EXIT_PATH=str(exit_path)
         )
         assert await first_strategy.book_executor_side_exit(
-            position, 84500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         ) is True
         assert first_persistence.async_save_trade_decision.await_count == 1
 
@@ -642,7 +642,7 @@ class TestIdempotencyAcrossRepeatsAndRestart:
             tmp_path, _position(), EXECUTOR_EXIT_PATH=str(exit_path)
         )
         booked_again = await restarted.book_executor_side_exit(
-            _position(), 84500.0, MarketConditions(), "Executor confirmed flat"
+            _position(), MarketConditions(), "Executor confirmed flat"
         )
 
         assert booked_again is False
@@ -667,16 +667,46 @@ class TestIdempotencyAcrossRepeatsAndRestart:
 
         with pytest.raises(RuntimeError):
             await strategy.book_executor_side_exit(
-                position, 84500.0, MarketConditions(), "Executor confirmed flat"
+                position, MarketConditions(), "Executor confirmed flat"
             )
 
         assert strategy.current_position is position, "a failed write booked nothing"
         assert strategy.position_intents().pending() or strategy.position_intents().booked_events == set()
 
         assert await strategy.book_executor_side_exit(
-            position, 84500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         ) is True
         assert strategy.current_position is None
+
+
+    async def test_a_crash_after_the_close_row_does_not_book_it_again_on_restart(self, tmp_path: Path) -> None:
+
+        position = _position()
+        exit_path = _journal(tmp_path / "exits.jsonl", [_exit_record()])
+        strategy, logger, _ = _strategy(tmp_path, position, EXECUTOR_EXIT_PATH=str(exit_path))
+        persistence = PersistenceManager(logger, str(tmp_path / "data"))
+        persistence.save_position(position)
+        strategy.persistence = persistence
+        save_position = persistence.async_save_position
+
+        async def crash_on_clear(value: Position | None) -> None:
+            if value is None:
+                raise OSError("disk unavailable")
+            await save_position(value)
+
+        persistence.async_save_position = crash_on_clear
+        with pytest.raises(OSError):
+            await strategy.book_executor_side_exit(position, MarketConditions(), "Executor confirmed flat")
+        persistence.async_save_position = save_position
+
+        restarted, _, _ = _strategy(tmp_path, persistence.load_position(), EXECUTOR_EXIT_PATH=str(exit_path))
+        restarted.persistence = persistence
+        assert await restarted.book_executor_side_exit(
+            restarted.current_position, MarketConditions(), "Executor confirmed flat"
+        ) is False
+
+        closes = [row for row in persistence.load_trade_history() if row["action"].startswith("CLOSE")]
+        assert len(closes) == 1
 
 
 class TestPendingExitReportSurvivesRestart:
@@ -692,7 +722,7 @@ class TestPendingExitReportSurvivesRestart:
         )
 
         assert await strategy.book_executor_side_exit(
-            position, 84500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         ) is True
 
         restarted, _, _ = _strategy(
@@ -840,7 +870,7 @@ class TestCommissionIsEvidenceOnly:
         )
 
         booked = await strategy.book_executor_side_exit(
-            position, 84500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         )
 
         assert booked is True
@@ -875,7 +905,7 @@ class TestCommissionIsEvidenceOnly:
         )
 
         assert await strategy.book_executor_side_exit(
-            position, 84500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         ) is True
 
         decision = persistence.async_save_trade_decision.await_args.args[0]
@@ -908,7 +938,7 @@ class TestCommissionIsEvidenceOnly:
         )
 
         assert await strategy.book_executor_side_exit(
-            position, 84500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         ) is True
 
         decision = persistence.async_save_trade_decision.await_args.args[0]
@@ -955,7 +985,7 @@ class TestNoRateDerivedCommissionSurvives:
         assert assessment.quote_amount * config.TRANSACTION_FEE_PERCENT > 0
 
         await strategy.book_executor_side_exit(
-            strategy.current_position, 84500.0, MarketConditions(), "Executor confirmed flat"
+            strategy.current_position, MarketConditions(), "Executor confirmed flat"
         )
         decision = persistence.async_save_trade_decision.await_args.args[0]
         assert decision.fee is None
@@ -1017,7 +1047,7 @@ class TestQuoteCurrencyFeesAreEvidence:
         )
 
         assert await strategy.book_executor_side_exit(
-            position, 84500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         ) is True
 
         decision = persistence.async_save_trade_decision.await_args.args[0]
@@ -1038,7 +1068,7 @@ class TestQuoteCurrencyFeesAreEvidence:
         )
 
         assert await strategy.book_executor_side_exit(
-            position, 84500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         ) is True
 
         decision = persistence.async_save_trade_decision.await_args.args[0]
@@ -1088,7 +1118,7 @@ class TestAveragePriceEvidence:
         )
 
         booked = await strategy.book_executor_side_exit(
-            position, 84500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         )
 
         assert booked is False
@@ -1119,7 +1149,7 @@ class TestAProvenExitTeachesTheBrainOnce:
         brain = strategy.brain_service
 
         assert await strategy.book_executor_side_exit(
-            position, 84500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         ) is True
 
         post_mortem.analyze_closed_trade.assert_awaited_once()
@@ -1147,7 +1177,7 @@ class TestAProvenExitTeachesTheBrainOnce:
         strategy.post_mortem_service = post_mortem
 
         assert await strategy.book_executor_side_exit(
-            position, 84500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         ) is False
 
         post_mortem.analyze_closed_trade.assert_not_awaited()
@@ -1861,6 +1891,25 @@ class TestExecutedEntrySettlement:
             await strategy.resolve_position_intents_after_forward(intent.order_id, True)
         assert persistence.load_trade_history() == before
         assert strategy.current_position.entry_price == 83881.61
+        assert strategy.position_intents().get(intent.key).state == INTENT_PENDING
+
+    async def test_an_unsettled_entry_fill_does_not_block_the_exit_check(self, tmp_path):
+        strategy, persistence, intent, receipt = self.setup_entry(tmp_path)
+        with sqlite3.connect(persistence.data_dir / "trade_history.db") as conn:
+            conn.execute("DELETE FROM trade_history")
+        strategy.position_intents().record(
+            intent.action, intent.symbol, key=intent.key, order_id=intent.order_id,
+            position_id=intent.position_id, payload={},
+        )
+        _verdicts(Path(strategy.config.EXECUTOR_VERDICT_PATH), [receipt])
+        strategy.book_executor_side_exit = AsyncMock(return_value=False)
+        strategy._executor_has_position = AsyncMock(return_value=False)
+
+        outcome = await strategy.reconcile_local_position()
+
+        strategy.book_executor_side_exit.assert_awaited_once()
+        assert outcome.exit_booked is False
+        assert "entry fill could not be settled" in (strategy.take_state_divergence() or "")
         assert strategy.position_intents().get(intent.key).state == INTENT_PENDING
 
     async def test_history_timestamp_correlates_even_when_initial_save_was_slow(self, tmp_path):

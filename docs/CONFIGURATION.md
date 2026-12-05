@@ -148,9 +148,10 @@ leaves the decision and the size untouched and logs one warning.
 
 ## Executor handoff
 
-`[executor_api]` points at the separate executor service. `enabled = false` keeps the bot a pure
-paper/simulator: decisions are booked locally and nothing is sent over HTTP. With
-`enabled = true`, a decision is POSTed to `executor_api_url`; HTTP 200 means **queued**, not
+`[executor_api]` points at the separate executor service. `enabled = false` sends nothing over
+HTTP and books no close: only executor fill evidence closes a trade, so a local SL/TP hit or a
+CLOSE signal leaves an `unknown` intent and the position stays open. With
+`enabled = true`, a decision is POSTed to `[executor_api] url`; HTTP 200 means **queued**, not
 executed, and the verdict journal (`[executor_api] verdict_path`) is the evidence of
 what actually happened.
 

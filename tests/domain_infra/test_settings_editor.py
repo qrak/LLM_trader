@@ -4,6 +4,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from src.config import loader
+from src.config.loader import ROOT_DIR, Config
 from src.config.settings_editor import SettingsEditor, SettingsError
 
 CONFIG_TEXT = (
@@ -326,3 +328,23 @@ def test_the_reasoning_effort_stays_a_string_while_a_real_flag_stays_a_bool(tmp_
         snapshot["etag"], [{"section": "executor_api", "key": "max_position_usdc", "value": "250"}],
     )
     assert entry("max_position_usdc")["value"] == "250.0"
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "value", "prop", "expected"),
+    [
+        ("demo_trading", "demo_quote_capital", "12500.50", "DEMO_QUOTE_CAPITAL", 12500.5),
+        ("risk_management", "reference_exit_check_seconds", "7.5", "REFERENCE_EXIT_CHECK_SECONDS", 7.5),
+        ("risk_management", "min_rr_entry", "1.25", "MIN_RR_ENTRY", 1.25),
+    ],
+)
+def test_the_template_accepts_every_float_the_loader_reads(tmp_path, monkeypatch, section, key, value, prop, expected):
+    config = tmp_path / "config.ini"
+    config.write_bytes((ROOT_DIR / "config" / "config.ini.example").read_bytes())
+    monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
+    editor = SettingsEditor(config_path=config, keys_path=tmp_path / "keys.env",
+                            keys_example_path=ROOT_DIR / "keys.env.example", logger=MagicMock())
+
+    editor.update_config(editor.read_config()["etag"], [{"section": section, "key": key, "value": value}])
+
+    assert getattr(Config(config_path=str(config)), prop) == expected

@@ -129,8 +129,12 @@ class LongTermFormatter:
         macd_line = self._measurement(long_term_data.get("daily_macd_line"))
         macd_signal = self._measurement(long_term_data.get("daily_macd_signal"))
         if macd_line is not None and macd_signal is not None:
-            macd_status = "Bullish" if macd_line > macd_signal else "Bearish"
-            indicator_items.append(f"Daily MACD: {macd_status}")
+            side = "above" if macd_line > macd_signal else "below" if macd_line < macd_signal else "at"
+            sign = "above zero" if macd_line > 0 else "below zero" if macd_line < 0 else "at zero"
+            indicator_items.append(
+                f"Daily MACD: {self.format_utils.fmt(macd_line)} vs signal {self.format_utils.fmt(macd_signal)} "
+                f"({side} signal, {sign})"
+            )
 
         stoch_val = self._measurement(long_term_data.get("daily_stoch_k"))
         if stoch_val is not None:

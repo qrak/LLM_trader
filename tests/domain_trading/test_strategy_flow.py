@@ -2114,3 +2114,17 @@ class TestTemplateManagerPreviousAnalysis:
             "reasoning": "Breakdown confirmed.",
         }
         assert manager._extract_previous_analysis("no json block at all") is None
+
+
+def test_recent_history_drops_retired_ev_statements_from_stored_reasoning() -> None:
+
+    history = [_decision(action="SELL", price=61272.76, quantity=0.0047, reasoning='(1) Confirmed rejection below supply. (3) Watch 60694 break toward 58600. P(win) 0.53 setup estimate; EV approx +1.99 USD on a 0.0047 BTC position, above the 1.82 threshold. (5) EV: P(win) 0.40, reward $28.48, risk $13.95, fee $0.68, EV +$2.34. (7) so the with-trend short is the +EV play.')]
+
+    summary = TradingMemory(decisions=history).get_context_summary(full_history=history)
+
+    assert "(1) Confirmed rejection below supply." in summary
+    assert "(3) Watch 60694 break toward 58600." in summary
+    assert "P(win) 0.53 setup estimate;" in summary
+    assert "the with-trend short is the preferred play" in summary
+    for fragment in ("EV", "threshold", "$2.34"):
+        assert fragment not in summary

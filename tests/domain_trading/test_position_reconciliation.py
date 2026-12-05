@@ -320,7 +320,7 @@ class TestBookExecutorSideExit:
         subject = position()
         instance, _, persistence = strategy(subject, EXECUTOR_EXIT_PATH=str(exit_journal(tmp_path, [exit_record()])))
 
-        booked = await instance.book_executor_side_exit(subject, 84000.0, MarketConditions(), "Executor confirmed flat")
+        booked = await instance.book_executor_side_exit(subject, MarketConditions(), "Executor confirmed flat")
 
         assert booked is True
         assert instance.current_position is None
@@ -345,7 +345,7 @@ class TestBookExecutorSideExit:
         instance.mark_position_intent_unknown(
             intent.key, source="executor_verdict_journal", detail="no verdict yet",
         )
-        assert await instance.book_executor_side_exit(subject, 83000.0, MarketConditions(), "flat") is False
+        assert await instance.book_executor_side_exit(subject, MarketConditions(), "flat") is False
         assert instance.current_position is subject
 
         verdict_path.write_text(json.dumps({
@@ -366,7 +366,7 @@ class TestBookExecutorSideExit:
         assert persistence.async_save_trade_decision.await_args.args[0].timestamp == datetime.fromisoformat("2026-09-23T16:04:07+00:00")
         updated = instance.position_intents().get(intent.key)
         assert updated is not None and updated.state == "confirmed"
-        assert await instance.book_executor_side_exit(subject, 83000.0, MarketConditions(), "flat") is False
+        assert await instance.book_executor_side_exit(subject, MarketConditions(), "flat") is False
         assert persistence.async_save_trade_decision.await_count == 1
 
     @pytest.mark.parametrize("change", [
@@ -396,7 +396,7 @@ class TestBookExecutorSideExit:
             position_id=position_identity(subject),
         )
 
-        assert await instance.book_executor_side_exit(subject, 83000.0, MarketConditions(), "flat") is False
+        assert await instance.book_executor_side_exit(subject, MarketConditions(), "flat") is False
         assert instance.current_position is subject
         persistence.async_save_trade_decision.assert_not_awaited()
 
@@ -405,8 +405,8 @@ class TestBookExecutorSideExit:
         subject = position()
         instance, _, persistence = strategy(subject, EXECUTOR_EXIT_PATH=str(exit_journal(tmp_path, [exit_record()])))
 
-        assert await instance.book_executor_side_exit(subject, 84000.0, MarketConditions(), "flat") is True
-        assert await instance.book_executor_side_exit(subject, 84000.0, MarketConditions(), "flat") is False
+        assert await instance.book_executor_side_exit(subject, MarketConditions(), "flat") is True
+        assert await instance.book_executor_side_exit(subject, MarketConditions(), "flat") is False
 
         assert persistence.async_save_trade_decision.await_count == 1
 
@@ -427,7 +427,7 @@ class TestBookExecutorSideExit:
             subject, EXECUTOR_EXIT_PATH=str(exit_journal(tmp_path, [exit_record(**record_overrides)]))
         )
 
-        booked = await instance.book_executor_side_exit(subject, 84000.0, MarketConditions(), "Executor confirmed flat")
+        booked = await instance.book_executor_side_exit(subject, MarketConditions(), "Executor confirmed flat")
 
         assert booked is False
         assert instance.current_position is subject
@@ -444,7 +444,7 @@ class TestBookExecutorSideExit:
             EXECUTOR_EXIT_PATH=str(exit_journal(tmp_path, [exit_record()])),
         )
 
-        assert await instance.book_executor_side_exit(position(), 84000.0, MarketConditions(), "flat") is False
+        assert await instance.book_executor_side_exit(position(), MarketConditions(), "flat") is False
 
         assert persistence.async_save_trade_decision.await_count == 0
 
@@ -579,7 +579,7 @@ class TestNeverExecutedEntry:
             BOT_INTENT_JOURNAL_PATH=str(pending_entry_journal(tmp_path, minutes_old=30)),
         )
 
-        booked = await instance.book_executor_side_exit(subject, 84000.0, MarketConditions(), "Executor confirmed flat")
+        booked = await instance.book_executor_side_exit(subject, MarketConditions(), "Executor confirmed flat")
 
         assert booked is False
         assert instance.current_position is None
@@ -607,7 +607,7 @@ class TestNeverExecutedEntry:
             BOT_INTENT_JOURNAL_PATH=str(pending_entry_journal(tmp_path, minutes_old=1)),
         )
 
-        assert await instance.book_executor_side_exit(subject, 84000.0, MarketConditions(), "flat") is False
+        assert await instance.book_executor_side_exit(subject, MarketConditions(), "flat") is False
 
         assert instance.current_position is subject
         persistence.async_save_position.assert_not_awaited()
@@ -638,7 +638,7 @@ class TestNeverExecutedEntry:
             BOT_INTENT_JOURNAL_PATH=str(pending_entry_journal(tmp_path, minutes_old=30)),
         )
 
-        assert await instance.book_executor_side_exit(subject, 84000.0, MarketConditions(), "flat") is False
+        assert await instance.book_executor_side_exit(subject, MarketConditions(), "flat") is False
 
         assert instance.current_position is subject
         assert "booking is on hold" in (instance.take_state_divergence() or "")
@@ -654,7 +654,7 @@ class TestNeverExecutedEntry:
             BOT_INTENT_JOURNAL_PATH=str(pending_entry_journal(tmp_path, minutes_old=30)),
         )
 
-        assert await instance.book_executor_side_exit(subject, 84000.0, MarketConditions(), "flat") is False
+        assert await instance.book_executor_side_exit(subject, MarketConditions(), "flat") is False
 
         assert instance.current_position is subject
 
@@ -722,6 +722,7 @@ class TestReconcileLocalPosition:
         assert result.state == RECONCILE_OPEN_EXECUTOR_REPORTED
         assert result.exchange_verified_at is not None
         assert result.evidence == EXECUTOR_VENUE_EVIDENCE
+        assert result.virtual_take_profit is False
         assert "protection active" in (result.detail or "")
         assert instance.dashboard_venue_stop(view, 60) == 65300.0
         assert instance.dashboard_venue_stop(view, 0) is None
@@ -740,6 +741,74 @@ class TestReconcileLocalPosition:
         detail["placed_stop_price"] = 65300.0
         payload["position_id"] = "another-position"
         assert (await instance.reconcile_local_position()).venue_stop_price is None
+
+    async def test_virtual_take_profit_verifies_with_the_stop_leg_only(self) -> None:
+        subject = position()
+        instance, _, _ = strategy(
+            subject, EXECUTOR_API_ENABLED=True, EXECUTOR_API_URL="http://127.0.0.1:9199/decision"
+        )
+        payload = verified_position_payload(subject)
+        payload["position_id"] = "venue-position"
+        payload["tp_order_id"] = None
+        payload["confirmation"]["virtual_take_profit"] = True
+        payload["confirmation"]["protection_detail"] = {"placed_stop_price": 80550.0}
+
+        async def reports_open(symbol: str) -> bool | None:
+            instance._last_executor_position_payload = payload
+            return True
+
+        instance._executor_has_position = reports_open
+        ledger = instance.position_intents()
+        identity = position_identity(subject)
+        ledger.record(
+            INTENT_ACTION_ENTRY, subject.symbol, key="entry", position_id=identity,
+            state=INTENT_CONFIRMED, payload={"position_id": "venue-position"},
+        )
+        view = {
+            "symbol": subject.symbol, "direction": subject.direction,
+            "entry_time": subject.entry_time.isoformat(),
+            "stop_loss": subject.stop_loss, "take_profit": subject.take_profit,
+        }
+
+        result = await instance.reconcile_local_position(source="periodic")
+
+        assert result.state == RECONCILE_OPEN_EXECUTOR_REPORTED
+        assert result.exchange_verified_at is not None
+        assert result.evidence == EXECUTOR_VENUE_EVIDENCE
+        assert result.virtual_take_profit is True
+        assert result.venue_stop_price == 80550.0
+        assert instance.dashboard_venue_stop(view, 60) == 80550.0
+
+    @pytest.mark.parametrize(
+        ("virtual_flag", "tp_order_id", "protection_verified", "expected"),
+        [
+            pytest.param(True, None, True, True, id="virtual-stop-only-proof"),
+            pytest.param(True, None, None, True, id="virtual-fresh-placement-verifies"),
+            pytest.param(True, None, False, False, id="virtual-unproven-leg-rejected"),
+            pytest.param("true", None, True, False, id="virtual-flag-must-be-strict-true"),
+            pytest.param(True, "2341241", True, False, id="virtual-cannot-carry-a-venue-tp"),
+            pytest.param(False, "2341241", None, True, id="legacy-oco-still-verifies"),
+            pytest.param(False, None, True, False, id="legacy-needs-a-venue-tp"),
+        ],
+    )
+    def test_virtual_take_profit_confirmation_is_strict(
+        self,
+        virtual_flag: Any,
+        tp_order_id: str | None,
+        protection_verified: bool | None,
+        expected: bool,
+    ) -> None:
+        subject = position()
+        instance, _, _ = strategy(
+            subject, EXECUTOR_API_ENABLED=True, EXECUTOR_API_URL="http://127.0.0.1:9199/decision"
+        )
+        payload = verified_position_payload(subject)
+        payload["tp_order_id"] = tp_order_id
+        payload["confirmation"]["protection_verified"] = protection_verified
+        if virtual_flag is not False:
+            payload["confirmation"]["virtual_take_profit"] = virtual_flag
+
+        assert instance._executor_exchange_verified(payload, subject.symbol, subject) is expected
 
     async def test_executor_venue_confirmation_requires_matching_position_facts(self) -> None:
         subject = position()

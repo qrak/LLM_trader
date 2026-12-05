@@ -244,7 +244,8 @@ class RagEngine:
     @staticmethod
     def _is_fresh(article: dict[str, Any]) -> bool:
 
-        return datetime.now(timezone.utc).timestamp() - float(article.get("published_on") or 0.0) < 86400
+        age = datetime.now(timezone.utc).timestamp() - float(article.get("published_on") or 0.0)
+        return -300 <= age < 86400
 
     def build_context_query(self, symbol: str, ticker: dict[str, Any] | None = None) -> str:
 
@@ -277,7 +278,8 @@ class RagEngine:
         return "range consolidation"
 
     @profile_performance
-    async def retrieve_context(self, query: str, symbol: str, k: int | None = None, max_tokens: int | None = None) -> str:
+    async def retrieve_context(self, query: str, symbol: str, k: int | None = None,
+                               max_tokens: int | None = None) -> str:
 
         k, max_tokens = self._resolve_retrieval_limits(k, max_tokens)
 

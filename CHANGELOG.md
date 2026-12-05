@@ -1,5 +1,55 @@
 # Changelog
 
+## 2026-12-05 — Prompt v2.17: one HOLD rule, structural stops, no EV vocabulary, true pivots
+
+- Pivots: `pivot_points_numba` and `fibonacci_pivot_points_numba` compute bar *i* from bar *i* itself, so `values[-1]` is the pivot set of the forming candle derived from the last closed candle. Before, the prompt showed the set derived from the candle before that (05.12 01:00: P 49,560.38 instead of 45,362.73, with S1/S2 above the price). No other consumer reads these arrays.
+- EV is gone from model-visible text: `## EXPECTED VALUE FRAMEWORK` is `## TRADING COSTS` (capital, P&L, round-trip fee, p_win instruction), the inference-cost line and the EV wording in the framework, step 7 and the scenario block are removed; the `ev_scenarios` key and the offline diagnostic are unchanged. `RetiredEvText` drops EV/threshold sentences from stored reasoning when it is inserted into Recent Trading History, Brain Key Insights and the previous-cycle thesis; the database and Brain are not rewritten.
+- R/R: with no active floor the prompt no longer shows `R/R >= 2.4 Preferred`, the Brain-recommended target, `recommended_rr` in THRESHOLD ORIGIN, the floor clauses in Core Principles and the rejection checklist, or `Required: 0.00` in rejection feedback.
+- HOLD has one definition: the Decision Gate. `SIGNALS` and the Decision Protocol now say HOLD means no setup passes the gate.
+- Stops: SL goes just beyond the `## Levels` level whose break invalidates the thesis, at least 1× ATR from entry; the profile ATR multiple is the fallback when no level exists, as `RiskManager` already uses it. Multipliers and `RiskManager` are unchanged. Of 16 real entries since 2026-10-25 the median stop was 1.13× ATR and none reached 2×.
+- With the executor enabled, EXIT EXECUTION describes the reference-price check every `reference_exit_check_seconds` and the exchange backstop instead of the inactive `hard/15m` setting; the Brain exit profile string is unchanged.
+- Safe Drawdown is learned only from measured winner drawdowns (`< 0`); zeros are missing measurements, so the live Brain now reports insufficient data instead of 0.05%.
+- Daily MACD prints the line, the signal and both relations instead of Bullish/Bearish; the Market Overview source time carries its age; the order-book line without a timestamp is omitted; `Last analysis` no longer reads `UTC UTC`; the ETH comparison without ETH data is removed.
+- `PromptBudgetPolicy` protects `## TRADING COSTS` under its new name.
+- Retired `scripts/news_for_trade.py` and `scripts/pattern_edge_report.py`: one-off analysis reads of the news archive and of candle-level pattern forward returns, with no caller in the runtime, the gates or the docs.
+- Verified: 3,287 passed, 0 failed, 0 skipped in 49.2 s; ruff, pyright (0 errors) and the repository gates green. Each regression test was run red before the fix.
+
+## 2026-12-04 — Prompt v2.16: earlier cycles in the previous-analysis context
+
+- `## PREVIOUS ANALYSIS CONTEXT` now opens with `### EARLIER CYCLES (oldest first)`: one line per response from the up to 5 cycles before the last one (time, candles ago, signal, confidence, entry/SL/TP, trend, two supports and resistances), a signal streak computed by Python, and a note that those levels are historical. The last cycle keeps its full snapshot under `### LAST CYCLE`.
+- `previous_response.json` carries the rolled `earlier_responses` (5 entries); a file written before this change loads with none, so the block fills over the next 20 hours. `PromptBudgetPolicy` drops the block first when a request is over budget.
+- Measured offline before shipping (replay of 24 logged cycles × 2 samples, 144 calls): the compact block adds ~330 tokens (+0.9% input, 38,190 → 38,528 mean) with no change in output tokens, call time, quote mismatches or signal agreement beyond repeat noise. A full-thesis variant (+6,964 tokens, +18.5%) gave no measurable benefit and was not shipped.
+- Verified: 3,270 passed, 0 failed, 0 skipped; ruff, pyright (0 errors) and the repository gates green.
+
+## 2026-12-04 — Audit fixes: every entry signal is monitored, exits book once, reconcile survives a missing entry row
+
+- `LONG`/`SHORT` decisions now start the position monitor and are patched to `HOLD` when the strategy rejects them; before, only `BUY`/`SELL` did, so a `LONG` the contract retry could not correct left the position without its reference-exit stop.
+- A booked exit marks its event in the intent ledger right after the CLOSE row is written, so a crash before the position file is cleared no longer books a second CLOSE on restart.
+- `reconcile_local_position` no longer aborts when the entry fill cannot be settled (missing or ambiguous ENTRY row); it logs CRITICAL, raises a state-divergence alert and still runs the exit check.
+- The `q` key no longer cancels its own task during shutdown, so every registered shutdown callback (providers, executor, RAG, exchange, HTTP session) runs.
+- The settings desk types every key the loader reads as a float as `float`, so `demo_quote_capital = 12500.50` is accepted.
+- Statistics and the notifier summary price a close at the filled quantity when it differs from the entry by more than 1% (the same threshold the booking uses); published numbers are unchanged.
+- RAG freshness rejects articles dated more than 5 minutes in the future.
+- The decision contract names a missing `confidence`, so the contract retry asks for it instead of defaulting to MEDIUM.
+- Docs: `enabled = false` books no close (AGENTS, managers AGENTS, CONFIGURATION), the executor key is `[executor_api] url`, the stats cohort is every trade above the 50% condition match, the benchmark is fetched live, SECURITY no longer claims a provider fallback or a push-time dependency review, the fast gate and hook text match CI, and the dead `-k worked_example` gate row is gone.
+- Verified: 3,235 passed in 48.7 s, 0 failed, 0 skipped; ruff, pyright (0 errors) and all eight repository gates green. Each fix was reverted once on a copy and its new test failed.
+
+## 2026-12-04 — Code gates for unread parameters and 120-character lines
+
+- `ruff.toml` extends the lint set with the `ARG` rules, so a method or function parameter nobody reads fails the pre-commit hook and CI; the convention requires tracing why the value was passed before rewriting the signature.
+- New `scripts/check_line_length.py` fails any line carrying more than 120 characters of code outside string content in `src/`, `scripts/` and `start.py`; both gates leave `tests/` alone.
+- Removed the never-read `dynamic_thresholds` from `build_response_template`, `width` from three chart helpers, `timestamps` from the structure detector, `symbol` from `resolve_position_intents_after_forward` and `current_price` from `book_executor_side_exit`. Parameters the base notifier, provider hook and guard protocol dictate keep `# noqa: ARG002`.
+- Prompt prose moved to `src/analyzer/prompts/prompt_text.py` as static sections and `str.format` templates; `template_manager.py` dropped from 1,236 to 986 lines and the rendered prompt is byte-identical, so `PROMPT_VERSION` stays `v2.15`.
+
+## 2026-12-04 — Prompt v2.15: keep hypothetical risk ratios out of flat HOLD narratives
+
+- Explain the trade-off and retain watch levels, but omit hypothetical R/R and stop-distance ATR multiples from the human narrative when flat on HOLD. Keep scenario inputs and diagnostics unchanged. For actual setups, tie any quoted ratios to the same entry, stop and target.
+
+## 2026-12-03 — Prompt v2.14: BTC perpetual funding with provenance
+
+- Use CCXT's public Binance USD-M endpoint for a fresh BTCUSDC perpetual funding snapshot, regardless of the traded pair. Label it as BTC context with a UTC timestamp; missing or stale data is explicitly unavailable and must not be carried over from prior analysis. No execution changes.
+- Reject snapshots older than 120 s. Added 14 test cases for source, freshness, payer and prompt rendering; 3,193 passed with no failures or skips. Ruff and Pyright passed.
+
 ## 2026-12-03 — Prompt v2.13: EV is measured after the decision
 
 - Remove EV pass/fail language, arithmetic and the threshold from the decision instructions, response contract and Brain pre-flight checklist. The model still weighs market evidence, payoff and trading costs, and returns scenario inputs. Python still records the same private EV diagnostics and 1.5× cost comparison without changing the signal or order.

@@ -232,6 +232,9 @@ class BaseNotifier(ABC):
                 open_action = open_position.get("action", "")
                 open_price = open_position.get("price", 0)
                 open_quantity = open_position.get("quantity", 0.0)
+                filled = decision_dict.get("quantity") or 0.0
+                if filled > 0 and abs(filled - open_quantity) > max(1e-9, open_quantity * 0.01):
+                    open_quantity = filled
 
                 if open_action in LONG_ENTRY_SIGNALS:
                     pnl_pct = ((price - open_price) / open_price) * 100

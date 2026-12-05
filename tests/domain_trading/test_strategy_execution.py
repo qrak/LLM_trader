@@ -2072,7 +2072,7 @@ class TestExecutorSideExitBooking:
         )
 
         await strategy.book_executor_side_exit(
-            position, 80500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         )
 
         assert strategy.current_position is None
@@ -2097,7 +2097,7 @@ class TestExecutorSideExitBooking:
         assert strategy.take_executor_side_exit_reason() is None
 
         await strategy.book_executor_side_exit(
-            position, 80500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         )
 
         reason = strategy.take_executor_side_exit_reason()
@@ -2114,7 +2114,7 @@ class TestExecutorSideExitBooking:
         )
 
         await strategy.book_executor_side_exit(
-            position, 80500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         )
 
         persistence.async_save_trade_decision.assert_not_awaited()
@@ -2132,7 +2132,7 @@ class TestExecutorSideExitBooking:
         )
 
         await strategy.book_executor_side_exit(
-            position, 80500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         )
 
         persistence.async_save_trade_decision.assert_not_awaited()
@@ -2146,7 +2146,7 @@ class TestExecutorSideExitBooking:
         strategy, _, persistence = _strategy(position, EXECUTOR_EXIT_PATH=str(path))
 
         await strategy.book_executor_side_exit(
-            position, 80500.0, MarketConditions(), "Executor confirmed flat"
+            position, MarketConditions(), "Executor confirmed flat"
         )
 
         persistence.async_save_trade_decision.assert_not_awaited()

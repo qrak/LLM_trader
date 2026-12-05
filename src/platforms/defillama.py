@@ -196,7 +196,10 @@ class DefiLlamaClient:
 
             total_stable_mc = sum(s.circulating for s in stables)
             total_stable_mc_prev = sum(s.circulatingPrevDay for s in stables)
-            stable_change = ((total_stable_mc - total_stable_mc_prev) / total_stable_mc_prev * 100) if total_stable_mc_prev else 0
+            stable_change = (
+                (total_stable_mc - total_stable_mc_prev) / total_stable_mc_prev * 100
+                if total_stable_mc_prev else 0
+            )
 
             total_tvl = sum(c.tvl for c in chains)
 
