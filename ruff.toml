@@ -1,0 +1,5 @@
+[lint]
+extend-select = ["ARG"]
+
+[lint.per-file-ignores]
+"tests/**" = ["ARG"]

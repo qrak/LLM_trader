@@ -1482,8 +1482,9 @@ def test_safe_mae_excludes_missing_malformed_and_impossible_drawdowns(invalid):
 @pytest.mark.parametrize(("drawdowns", "expected"), [
     ([-1.0, -2.0, -3.0, -4.0], None),
     ([-1.0, -2.0, -3.0, -4.0, -5.0], 0.05),
-    ([0.0, 0.0, 0.0, 0.0, 0.0], 0.0),
-    ([0.0, -1.0, -2.0, "-1.5", -0.5], 0.02),
+    ([0.0, 0.0, 0.0, 0.0, 0.0], None),
+    ([0.0, -1.0, -2.0, "-1.5", -0.5], None),
+    ([-0.1, -1.0, -2.0, "-1.5", -0.5], 0.02),
 ])
 def test_safe_mae_learns_observed_winner_maximum_in_fraction_units(drawdowns, expected):
     service = make_service()
@@ -2029,3 +2030,18 @@ def test_stats_cohort_reads_more_than_the_cosine_top_k():
         service.get_stats_for_context(QUERY_DOCUMENT)
 
     assert retrieve.call_args.args[1] == VectorMemoryService.STATS_COHORT_CANDIDATES
+
+
+def test_key_insight_drops_retired_ev_statements():
+    service = make_service()
+    insight = experience(90.0)
+    insight.metadata["reasoning"] = '(1) Confirmed rejection below supply. (3) Watch 60694 break toward 58600. P(win) 0.53 setup estimate; EV approx +1.99 USD on a 0.0047 BTC position, above the 1.82 threshold. (5) EV: P(win) 0.40, reward $28.48, risk $13.95, fee $0.68, EV +$2.34. (7) so the with-trend short is the +EV play.'
+    with patch.object(
+        VectorMemoryService, "trade_count", new_callable=PropertyMock, return_value=8
+    ), patch.object(service, "retrieve_similar_experiences", return_value=[insight]):
+        prompt = service.get_context_for_prompt("BEARISH", include_rules=False)
+    assert "(3) Watch 60694 break toward 58600." in prompt
+    assert "EV:" not in prompt
+    assert "+EV" not in prompt
+    assert " EV " not in prompt
+    assert "threshold" not in prompt

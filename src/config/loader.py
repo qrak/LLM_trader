@@ -88,7 +88,10 @@ class Config:
                         raise ValueError(f"Duplicate option {key} in [{section_name}]")
                     converted_value = self._convert_value(value)
                     if section_name == "dashboard" and key == "cors_origins":
-                        converted_value = ["*"] if value.strip() == "*" else [origin.strip() for origin in value.split(",") if origin.strip()]
+                        converted_value = (
+                            ["*"] if value.strip() == "*"
+                            else [origin.strip() for origin in value.split(",") if origin.strip()]
+                        )
                     elif section_name == "rag" and key == "news_sources":
                         converted_value = [source.strip() for source in value.split(",") if source.strip()]
                     elif section_name == "rag" and key == "news_source_weights":

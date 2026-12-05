@@ -1,5 +1,5 @@
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from src.logger.logger import Logger
@@ -16,6 +16,18 @@ class MarketOverviewFormatter:
             raise ValueError("format_utils is required for MarketOverviewFormatter")
         self.format_utils = format_utils
 
+    @staticmethod
+    def _age_suffix(source_updated_at: str) -> str:
+
+        try:
+            updated = datetime.fromisoformat(str(source_updated_at))
+        except ValueError:
+            return ""
+        if updated.tzinfo is None:
+            updated = updated.replace(tzinfo=timezone.utc)
+        hours = (datetime.now(timezone.utc) - updated).total_seconds() / 3600
+        return f" ({hours:.1f} h old)"
+
     def format_market_overview(self, market_overview: dict, analyzed_symbol: str | None = None) -> str:
 
         if not market_overview:
@@ -29,7 +41,7 @@ class MarketOverviewFormatter:
 
         source_updated_at = market_overview.get("source_updated_at")
         if source_updated_at:
-            sections.append(f"Market data source updated: {source_updated_at}")
+            sections.append(f"Market data source updated: {source_updated_at}{self._age_suffix(source_updated_at)}")
 
         market_cap_data = market_overview.get("market_cap", {})
         if "total_usd" in market_cap_data:

@@ -10,7 +10,8 @@ class MarketOverviewBuilder:
         self.logger = logger
         self.processor = processor
 
-    def build_overview_structure(self, price_data: dict | None, coingecko_data: dict | None, top_coins: list | None = None) -> dict[str, Any]:
+    def build_overview_structure(self, price_data: dict | None, coingecko_data: dict | None,
+                                 top_coins: list | None = None) -> dict[str, Any]:
 
         overview: dict[str, Any] = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -88,7 +89,8 @@ class MarketOverviewBuilder:
             self.logger.exception("Traceback:")
             return overview
 
-    def build_overview(self, coingecko_data: dict | None, price_data: dict | None, top_coins: list | None = None) -> dict[str, Any]:
+    def build_overview(self, coingecko_data: dict | None, price_data: dict | None,
+                       top_coins: list | None = None) -> dict[str, Any]:
 
         return self.build_overview_structure(price_data, coingecko_data, top_coins)
 

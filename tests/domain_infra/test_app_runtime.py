@@ -276,7 +276,7 @@ async def test_local_exit_recommendation_is_forwarded_never_closed_locally() -> 
     executor_handler.handle.assert_awaited_once()
     assert executor_handler.handle.await_args.args == ({"signal": "CLOSE"}, decision, "BTC/USDC")
     harness.trading_strategy.resolve_position_intents_after_forward.assert_awaited_once_with(
-        order_id="close-1", delivered=True, symbol="BTC/USDC"
+        order_id="close-1", delivered=True
     )
 
 
@@ -706,6 +706,70 @@ async def test_failed_forward_rolls_back_every_entry_signal(signal: str):
     assert checkpoint.detail == "forward_failed"
 
 
+@pytest.mark.parametrize("signal", ["BUY", "SELL", "LONG", "SHORT"])
+async def test_every_entry_signal_starts_the_position_monitor(signal: str):
+    harness = trading_check_bot()
+    decision = TradeDecision(
+        timestamp=datetime.now(timezone.utc), symbol="BTC/USDC", action=signal, confidence="HIGH", price=100.0
+    )
+
+    await harness.bot._handle_new_position(decision, 100.0)
+
+    harness.position_monitor.handle_new_position.assert_awaited_once_with(100.0)
+
+
+@pytest.mark.parametrize("signal", ["BUY", "SELL", "LONG", "SHORT"])
+def test_every_rejected_entry_signal_is_patched_to_hold(signal: str):
+    harness = trading_check_bot()
+    result = {"raw_response": '```json\n{"analysis": {"signal": "%s"}}\n```' % signal, "analysis": {"signal": signal}}
+    decision = TradeDecision(
+        timestamp=datetime.now(timezone.utc), symbol="BTC/USDC", action="HOLD", confidence="HIGH",
+        price=100.0, reasoning="R/R below floor",
+    )
+
+    harness.bot._patch_rejected_signal_in_response(result, decision)
+
+    assert '"signal": "HOLD"' in result["raw_response"]
+    assert "REJECTED: R/R below floor" in result["raw_response"]
+
+
+class _NoTty:
+    def fileno(self) -> int:
+        raise OSError("not a tty")
+
+
+class _ScriptedKeyboard(KeyboardHandler):
+    def __init__(self, keys: list[str]):
+        super().__init__(logger=MagicMock())
+        self._keys = keys
+
+    def _has_input(self) -> bool:
+        return bool(self._keys)
+
+    def _read_key(self) -> str | None:
+        return self._keys.pop(0) if self._keys else None
+
+
+async def test_quit_key_runs_every_shutdown_callback(monkeypatch):
+    monkeypatch.setattr("src.utils.keyboard_handler.sys.stdin", _NoTty())
+    manager = GracefulShutdownManager(
+        loop=asyncio.get_running_loop(), logger=MagicMock(), confirmation_callback=lambda: True
+    )
+    bot = trading_check_bot(
+        shutdown_manager=manager, keyboard_handler=_ScriptedKeyboard(["q"]), discord_notifier=None
+    ).bot
+    bot.model_manager.close = AsyncMock()
+    bot.http_session.close = AsyncMock()
+
+    await bot.initialize()
+    keyboard_task = next(task for task in bot.tasks if task.get_name() == "Keyboard-Handler")
+    await asyncio.wait({keyboard_task}, timeout=10)
+
+    bot.model_manager.close.assert_awaited_once()
+    bot.http_session.close.assert_awaited_once()
+    assert bot.running is False
+
+
 def test_lifecycle_snapshot_reports_flat_unverified_and_disabled_executor():
     harness = trading_check_bot()
     harness.trading_strategy.current_position = None
@@ -927,7 +991,7 @@ async def test_forwarded_command_is_resolved_through_the_strategy_hook() -> None
 
     assert state == "unknown"
     harness.trading_strategy.resolve_position_intents_after_forward.assert_awaited_once_with(
-        order_id="close-1", delivered=True, symbol="BTC/USDC"
+        order_id="close-1", delivered=True
     )
 
 
@@ -1005,7 +1069,7 @@ async def test_analysis_context_shares_one_ev_snapshot() -> None:
     assert context["ev_inputs"].capital == 9000.0
     assert context["ev_inputs"].inference_cost_usd == pytest.approx(0.20)
     assert "Current Capital: $9,000.00" in context["ev_context"]
-    assert "Inference cost (rolling average per analysis): $0.2000" in context["ev_context"]
+    assert "Inference cost" not in context["ev_context"]
 
 
 def test_ev_diagnostics_are_computed_from_the_prompt_cost_snapshot() -> None:

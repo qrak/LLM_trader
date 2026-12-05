@@ -298,6 +298,7 @@ def monitor_context(
     reference_exits_enabled: Callable[[], bool] | None = None,
     reference_exit_check_seconds: float = 10.0,
     forward_local_close: Any = None,
+    fetch_reference_take_profit: Any = None,
 ) -> SimpleNamespace:
 
     config = exit_config()
@@ -320,6 +321,7 @@ def monitor_context(
         reference_exits_enabled=reference_exits_enabled,
         reference_exit_check_seconds=reference_exit_check_seconds,
         forward_local_close=forward_local_close,
+        reference_take_profit_price=fetch_reference_take_profit,
     )
     return SimpleNamespace(
         config=config,
@@ -1438,6 +1440,22 @@ class TestRealMarketExitCheck:
         ctx = monitor_context(reference_exit_check_seconds=0.0)
         assert math.isinf(ctx.position_monitor.seconds_until_next_reference_check(NOW))
 
+    async def test_a_zero_interval_disables_the_check_even_when_the_loop_wakes_elsewhere(self) -> None:
+        strategy = exit_strategy(executor_api_enabled=True)
+        strategy.current_position = long_position(stop_loss=83_100.0, take_profit=86_000.0)
+        strategy.check_reference_exit = AsyncMock()
+        provider = AsyncMock(return_value=86_010.0)
+        ctx = self._monitor(
+            strategy=strategy,
+            reference_exit_check_seconds=0.0,
+            fetch_reference_take_profit=provider,
+        )
+
+        await ctx.position_monitor.check_reference_exits(86_010.0)
+
+        strategy.check_reference_exit.assert_not_awaited()
+        provider.assert_not_awaited()
+
     def test_the_cadence_is_infinite_without_a_live_executor(self) -> None:
         ctx = monitor_context(reference_exits_enabled=lambda: False)
         monitor = ctx.position_monitor
@@ -1604,6 +1622,93 @@ class TestRealMarketExitCheck:
         assert forward.await_count == 1
         assert strategy.current_position is not None
         assert strategy.close_position.await_count == 0
+
+    async def test_virtual_take_profit_uses_the_strict_print_not_the_ticker(self) -> None:
+        strategy = exit_strategy(executor_api_enabled=True)
+        strategy.current_position = long_position(stop_loss=83_100.0, take_profit=86_000.0)
+        forward = AsyncMock(return_value="pending")
+        provider = AsyncMock(return_value=86_010.0)
+        ctx = self._monitor(
+            strategy=strategy,
+            forward_local_close=forward,
+            fetch_reference_take_profit=provider,
+        )
+
+        await ctx.position_monitor.check_reference_exits(84_000.0, virtual_take_profit=True)
+
+        provider.assert_awaited_once_with()
+        assert forward.await_count == 1
+        recommendation = strategy.take_pending_local_close_decision()
+        assert recommendation is not None and recommendation.action == "CLOSE"
+
+    async def test_virtual_take_profit_without_a_fresh_print_skips_the_target(self) -> None:
+        strategy = exit_strategy(executor_api_enabled=True)
+        strategy.current_position = long_position(stop_loss=83_100.0, take_profit=86_000.0)
+        forward = AsyncMock(return_value="pending")
+        provider = AsyncMock(return_value=None)
+        ctx = self._monitor(
+            strategy=strategy,
+            forward_local_close=forward,
+            fetch_reference_take_profit=provider,
+        )
+
+        await ctx.position_monitor.check_reference_exits(86_010.0, virtual_take_profit=True)
+        assert forward.await_count == 0
+        assert strategy.current_position is not None
+
+        await ctx.position_monitor.check_reference_exits(83_050.0, virtual_take_profit=True)
+        assert forward.await_count == 1
+
+    async def test_legacy_reference_check_does_not_probe_the_strict_source(self) -> None:
+        strategy = exit_strategy(executor_api_enabled=True)
+        strategy.current_position = long_position(stop_loss=83_100.0, take_profit=86_000.0)
+        forward = AsyncMock(return_value="pending")
+        provider = AsyncMock(return_value=86_010.0)
+        ctx = self._monitor(
+            strategy=strategy,
+            forward_local_close=forward,
+            fetch_reference_take_profit=provider,
+        )
+
+        await ctx.position_monitor.check_reference_exits(86_010.0)
+
+        provider.assert_not_awaited()
+        assert forward.await_count == 1
+
+    async def test_an_unknown_protection_mode_never_uses_the_legacy_ticker_target(self) -> None:
+        strategy = exit_strategy(executor_api_enabled=True)
+        strategy.current_position = long_position(stop_loss=83_100.0, take_profit=86_000.0)
+        forward = AsyncMock(return_value="pending")
+        provider = AsyncMock(return_value=86_010.0)
+        ctx = self._monitor(
+            strategy=strategy,
+            forward_local_close=forward,
+            fetch_reference_take_profit=provider,
+        )
+
+        await ctx.position_monitor.check_reference_exits(86_010.0, virtual_take_profit=None)
+
+        provider.assert_not_awaited()
+        assert forward.await_count == 0
+        assert strategy.current_position is not None
+
+    def test_a_known_mode_survives_a_failed_sync_for_the_same_position(self) -> None:
+        strategy = exit_strategy(executor_api_enabled=True)
+        strategy.current_position = long_position(stop_loss=83_100.0, take_profit=86_000.0)
+        monitor = self._monitor(strategy=strategy).position_monitor
+        outcome = SimpleNamespace(
+            snapshot_token=strategy.position_snapshot_token(),
+            virtual_take_profit=True,
+        )
+
+        assert monitor._resolved_virtual_mode(outcome) is True
+        assert monitor._resolved_virtual_mode(None) is True
+
+        strategy.current_position = make_position(
+            entry_price=100.0, stop_loss=95.0, take_profit=115.0, direction="LONG",
+            entry_time=datetime(2026, 10, 1, tzinfo=timezone.utc),
+        )
+        assert monitor._resolved_virtual_mode(None) is None
 
 
 class TestUnconfirmedIntentAlertLifetime:

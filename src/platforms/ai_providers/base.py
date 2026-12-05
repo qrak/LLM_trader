@@ -62,7 +62,7 @@ class BaseAIClient(ABC):
 
         return messages
 
-    async def _resolve_model(self, client: Any, model: str) -> str:
+    async def _resolve_model(self, client: Any, model: str) -> str:  # noqa: ARG002
 
         return model
 

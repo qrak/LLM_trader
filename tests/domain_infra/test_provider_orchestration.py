@@ -88,6 +88,26 @@ def test_whole_request_reduction_preserves_core_and_does_not_mutate_original():
     assert "Current news evidence." not in combined
 
 
+def test_earlier_cycles_are_the_first_block_cut_and_the_last_cycle_stays():
+    earlier = [{"timestamp": "2026-12-04T08:00:00+00:00",
+                "response": "```json\n" + json.dumps({"analysis": {"signal": "HOLD", "confidence": 70,
+                                                                   "key_levels": {"support": [1.0] * 2}}}) + "\n```"}]
+    latest = "```json\n" + json.dumps({"analysis": {"signal": "HOLD", "confidence": 72, "reasoning": "LAST_THESIS"}}) + "\n```"
+    system = TemplateManager(make_config(), null_logger()).build_system_prompt(
+        "BTC/USDC", previous_response=latest, earlier_responses=earlier * 400,
+    )
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": "## Raw OHLCV\nrows\n## Technical (4h)\nx"}]
+    counter = TokenCounter()
+    policy = PromptBudgetPolicy(
+        counter, null_logger(), context_windows={"deepseek/small": 1_000_000},
+        request_max_tokens=PromptBudgetPolicy(counter, null_logger()).count_messages(messages) - 1,
+    )
+    reduced = policy.prepare_messages(messages, "deepseek", "small", {"max_tokens": 128})
+    assert "[Prompt budget: optional earlier cycles omitted.]" in reduced[0]["content"]
+    assert "### EARLIER CYCLES" not in reduced[0]["content"]
+    assert "LAST_THESIS" in reduced[0]["content"] and "## Raw OHLCV" in reduced[1]["content"]
+
+
 def test_forged_or_duplicate_headers_cannot_delete_protected_context():
     policy = PromptBudgetPolicy(TokenCounter(), null_logger(), context_windows={"deepseek/small": 3000})
     messages = budget_request()

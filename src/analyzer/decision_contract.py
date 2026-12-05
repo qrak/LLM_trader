@@ -29,10 +29,9 @@ def validate_decision_payload(payload: Any) -> list[str]:
     if signal not in SIGNALS:
         problems.append(f"analysis.signal {signal!r} is not one of {sorted(SIGNALS)}")
 
-    if "confidence" in analysis:
-        confidence = analysis.get("confidence")
-        if not (isinstance(confidence, int) and not isinstance(confidence, bool) and 0 <= confidence <= 100):
-            problems.append("analysis.confidence must be an integer 0..100")
+    confidence = analysis.get("confidence")
+    if not (isinstance(confidence, int) and not isinstance(confidence, bool) and 0 <= confidence <= 100):
+        problems.append("analysis.confidence must be an integer 0..100")
 
     if signal in ("BUY", "SELL"):
         entry = _positive(analysis.get("entry_price"))

@@ -54,10 +54,22 @@ def test_unknown_signal_is_named():
     assert any("analysis.signal" in problem for problem in problems)
 
 
-def test_missing_confidence_is_not_an_execution_contract_violation():
-    problems = validate_decision_payload({"analysis": {"signal": "HOLD"}})
+@pytest.mark.parametrize("confidence", [None, -1, 101, 55.5], ids=["missing", "negative", "above-100", "float"])
+def test_confidence_outside_the_schema_is_named(confidence):
+    analysis = {"signal": "HOLD"} if confidence is None else {"signal": "HOLD", "confidence": confidence}
 
-    assert problems == []
+    assert validate_decision_payload({"analysis": analysis}) == ["analysis.confidence must be an integer 0..100"]
+
+
+@pytest.mark.parametrize("confidence", [0, 55, 100])
+def test_confidence_inside_the_schema_passes(confidence):
+    assert validate_decision_payload({"analysis": {"signal": "HOLD", "confidence": confidence}}) == []
+
+
+def test_update_without_new_levels_is_named():
+    problems = validate_decision_payload({"analysis": {"signal": "UPDATE", "confidence": 60}})
+
+    assert problems == ["UPDATE requires a new stop_loss or take_profit"]
 
 
 def test_bool_confidence_is_refused():

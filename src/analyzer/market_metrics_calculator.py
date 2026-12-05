@@ -57,7 +57,9 @@ class MarketMetricsCalculator:
         try:
             for period_name, required_candles in periods.items():
                 if n >= required_candles:
-                    period_metrics[period_name] = self._calculate_period_metrics(ohlcv[-required_candles:], period_name, context)
+                    period_metrics[period_name] = self._calculate_period_metrics(
+                        ohlcv[-required_candles:], period_name, context
+                    )
                 elif period_name in ["24h", "2d", "3d"]:
                     self.logger.warning("Insufficient data for %s analysis. Need %s, have %s candles", period_name, required_candles, n)
                     period_metrics[period_name] = self._calculate_period_metrics(ohlcv, f"{period_name} (Partial)", context)

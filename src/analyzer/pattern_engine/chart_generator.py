@@ -18,7 +18,8 @@ from src.utils.profiler import profile_performance
 
 
 class ChartGenerator:
-    def __init__(self, logger: Logger | None = None, config: Any | None = None, formatter: Callable | None = None, format_utils=None):
+    def __init__(self, logger: Logger | None = None, config: Any | None = None,
+                 formatter: Callable | None = None, format_utils=None):
 
         self.logger = logger
         self.config = config
@@ -93,7 +94,8 @@ class ChartGenerator:
 
         return result["img_bytes"]  # type: ignore[return-type]
 
-    async def _retry_image_export(self, fig: go.Figure, width: int, height: int, scale: int, max_retries: int = 3, timeout: int = 30) -> bytes:
+    async def _retry_image_export(self, fig: go.Figure, width: int, height: int, scale: int,
+                                  max_retries: int = 3, timeout: int = 30) -> bytes:
 
         import asyncio
         last_exception = None
@@ -224,10 +226,10 @@ class ChartGenerator:
             ]
         )
 
-        self._add_price_and_indicator_traces(fig, series, width)
+        self._add_price_and_indicator_traces(fig, series)
         self._apply_chart_layout(fig, series, pair_symbol, timeframe, height, width)
-        self._add_swing_annotations(fig, series, width)
-        self._add_price_grid_lines(fig, series, width)
+        self._add_swing_annotations(fig, series)
+        self._add_price_grid_lines(fig, series)
         self._add_ohlc_and_volume_labels(fig, series)
         self._add_legends(fig, series)
 
@@ -286,7 +288,7 @@ class ChartGenerator:
             obv_data=obv_data,
         )
 
-    def _add_price_and_indicator_traces(self, fig: go.Figure, series: "ChartSeries", width: int) -> None:
+    def _add_price_and_indicator_traces(self, fig: go.Figure, series: "ChartSeries") -> None:
 
         candle = go.Candlestick(
             x=series.timestamps_py,
@@ -336,7 +338,11 @@ class ChartGenerator:
             fig.add_hline(y=30, row=2, col=1, line={"color": self.ai_colors["rsi_oversold"], "width": 1, "dash": "dash"})  # type: ignore[arg-type]
             fig.add_hline(y=50, row=2, col=1, line={"color": "#666666", "width": 0.5, "dash": "dot"})  # type: ignore[arg-type]
 
-        volume_colors = [self.ai_colors["volume_up"] if series.closes[i] >= series.opens[i] else self.ai_colors["volume_down"] for i in range(len(series.closes))]
+        volume_colors = [
+            self.ai_colors["volume_up"] if series.closes[i] >= series.opens[i]
+            else self.ai_colors["volume_down"]
+            for i in range(len(series.closes))
+        ]
         fig.add_trace(go.Bar(
             x=series.timestamps_py,
             y=series.volumes,
@@ -368,7 +374,8 @@ class ChartGenerator:
                 hoverinfo="name+y"
             ), row=4, col=1, secondary_y=True)
 
-    def _apply_chart_layout(self, fig: go.Figure, series: "ChartSeries", pair_symbol: str, timeframe: str, height: int, width: int) -> None:
+    def _apply_chart_layout(self, fig: go.Figure, series: "ChartSeries", pair_symbol: str,
+                            timeframe: str, height: int, width: int) -> None:
 
         current_price = float(series.closes[-1])
         current_price_formatted = self.formatter(current_price)
@@ -465,7 +472,7 @@ class ChartGenerator:
 
         fig.add_hline(y=float(series.closes[-1]), row=1, col=1, line={"color": "#666666", "width": 1, "dash": "dot"})  # type: ignore[arg-type]
 
-    def _add_swing_annotations(self, fig: go.Figure, series: "ChartSeries", width: int) -> None:
+    def _add_swing_annotations(self, fig: go.Figure, series: "ChartSeries") -> None:
 
         if len(series.timestamps_py) > 1:
             for i in range(1, len(series.timestamps_py)):
@@ -518,7 +525,7 @@ class ChartGenerator:
             row=1, col=1
         )
 
-    def _add_price_grid_lines(self, fig: go.Figure, series: "ChartSeries", width: int) -> None:
+    def _add_price_grid_lines(self, fig: go.Figure, series: "ChartSeries") -> None:
 
         price_min, price_max = float(np.min(series.lows)), float(np.max(series.highs))
         if price_max > 10000:

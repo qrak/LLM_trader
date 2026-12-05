@@ -22,7 +22,7 @@ SITE_CLAIMS = Path("public") / "claims.json"
 SITE_PROJECT = Path("public") / "project.json"
 BLOCK_TEMPLATE = """{start}
 **Window:** {window_start} → {window_end} ({window_days} days), {pair}, {timeframe} candles, {capital} USDC simulated capital.
-**Source:** the bot's own ledger, frozen at [`results/{snapshot_at}/`](results/{snapshot_at}); `python scripts/results_report.py --data-dir results/{snapshot_at}` reprints every number below.
+**Source:** the bot's own ledger, frozen at [`results/{snapshot_at}/`](results/{snapshot_at}); `python scripts/results_report.py --data-dir results/{snapshot_at}` reprints every bot number below; the buy & hold column is fetched live from Binance klines.
 
 | metric | bot | buy & hold |
 |---|---|---|
@@ -42,7 +42,7 @@ BLOCK_TEMPLATE = """{start}
 Over those {window_days} days the bot returned {return_pct} while the underlying fell {hold_fall}. That is
 {gap_points} percentage points on {counted_words} counted trades — not evidence of an edge.
 The return does not deduct trading fees. The statistics exclude {excluded_words} pairs whose fill could not
-be verified against the real market or whose entry never executed. The numbers above come from that frozen snapshot,
+be verified against the real market or whose entry never executed. The bot numbers above come from that frozen snapshot,
 not from the live ledger, so they do not move with every cycle the bot runs.
 Method, per-trade table and the reproduction command:
 `python scripts/results_report.py --data-dir results/{snapshot_at}`.
@@ -246,7 +246,10 @@ class PublicNumbersPublisher:
             ["npx", "--yes", "wrangler@4", "pages", "deploy", "dist",
              "--project-name", "semantic-signal-landing", "--branch", "main"],
         ):
-            completed = subprocess.run(command, cwd=str(self.site), shell=True, capture_output=True, text=True, check=False)
+            completed = subprocess.run(
+                command, cwd=str(self.site), shell=True, capture_output=True,
+                text=True, check=False,
+            )
             if completed.returncode != 0:
                 raise RuntimeError(f"{' '.join(command)} failed:\n{completed.stdout[-1500:]}{completed.stderr[-1500:]}")
 

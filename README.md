@@ -1,7 +1,7 @@
 # Semantic Signal — an LLM trading agent that reads the market as text and keeps memory of its closed trades
 
 [![Python 3.13](https://img.shields.io/badge/python-3.13-blue?logo=python&logoColor=white)](https://www.python.org)
-[![Tests](https://img.shields.io/badge/tests-3%2C179-brightgreen)](tests)
+[![Tests](https://img.shields.io/badge/tests-3%2C287-brightgreen)](tests)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE.md)
 [![tests](https://github.com/qrak/LLM_trader/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/qrak/LLM_trader/actions/workflows/tests.yml)
 [![CodeQL](https://github.com/qrak/LLM_trader/actions/workflows/codeql.yml/badge.svg?branch=master)](https://github.com/qrak/LLM_trader/actions/workflows/codeql.yml)
@@ -18,7 +18,7 @@
 
 <!-- numbers:start -->
 **Window:** 2026-09-20 → 2026-11-25 (67 days), BTC/USDC, 4h candles, 10 000 USDC simulated capital.
-**Source:** the bot's own ledger, frozen at [`results/2026-11-27/`](results/2026-11-27); `python scripts/results_report.py --data-dir results/2026-11-27` reprints every number below.
+**Source:** the bot's own ledger, frozen at [`results/2026-11-27/`](results/2026-11-27); `python scripts/results_report.py --data-dir results/2026-11-27` reprints every bot number below; the buy & hold column is fetched live from Binance klines.
 
 | metric | bot | buy & hold |
 |---|---|---|
@@ -38,7 +38,7 @@
 Over those 67 days the bot returned +0.71% while the underlying fell 25.67%. That is
 26.4 percentage points on 23 counted trades — not evidence of an edge.
 The return does not deduct trading fees. The statistics exclude eight pairs whose fill could not
-be verified against the real market or whose entry never executed. The numbers above come from that frozen snapshot,
+be verified against the real market or whose entry never executed. The bot numbers above come from that frozen snapshot,
 not from the live ledger, so they do not move with every cycle the bot runs.
 Method, per-trade table and the reproduction command:
 `python scripts/results_report.py --data-dir results/2026-11-27`.
@@ -62,8 +62,11 @@ Windows quirks and the full secret table: [docs/SETUP.md](docs/SETUP.md).
 
 - [Features and implementation](docs/FEATURES.md) · [Configuration](docs/CONFIGURATION.md) · [Local settings panel](docs/SETTINGS_PANEL.md)
 - [Contributing](CONTRIBUTING.md) · [Agent instructions](AGENTS.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
+
+Test suite: 3,287 collected.
+
 ```bash
-python -m pytest tests -q  # 3,179 tests, ~48 s
+python -m pytest tests -q  # 3,287 tests, ~49 s
 ```
 
 ## License

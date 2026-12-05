@@ -42,7 +42,8 @@ class RiskManager:
         )
         return self.config.POSITION_SIZE_FALLBACK_MEDIUM
 
-    def _resolve_position_size_pct(self, position_size: float | None, confidence: str, profile_cap: float | None = None) -> float:
+    def _resolve_position_size_pct(self, position_size: float | None, confidence: str,
+                                   profile_cap: float | None = None) -> float:
 
         config_cap = self.config.MAX_POSITION_SIZE
         if not math.isfinite(config_cap) or config_cap <= 0:

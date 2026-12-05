@@ -92,7 +92,29 @@ class SettingsEditor:
     REQUIRED = Config.REQUIRED_CONFIG_KEYS
 
     STRINGS = frozenset({("model_config", "commandcode_reasoning_effort")})
-    NUMBERS = frozenset({("executor_api", "max_position_usdc")})
+    NUMBERS = frozenset({
+        ("executor_api", "max_position_usdc"),
+        ("demo_trading", "demo_quote_capital"),
+        ("demo_trading", "transaction_fee_percent"),
+        ("risk_management", "max_position_size"),
+        ("risk_management", "min_rr_entry"),
+        ("risk_management", "position_size_fallback_low"),
+        ("risk_management", "position_size_fallback_medium"),
+        ("risk_management", "position_size_fallback_high"),
+        ("risk_management", "sl_tightening_scalping"),
+        ("risk_management", "sl_tightening_intraday"),
+        ("risk_management", "sl_tightening_swing"),
+        ("risk_management", "sl_tightening_position"),
+        ("risk_management", "sl_tightening_floor"),
+        ("risk_management", "sl_tightening_ceiling"),
+        ("risk_management", "sl_breakeven_progress"),
+        ("risk_management", "reference_exit_check_seconds"),
+        ("rag", "defillama_update_interval_hours"),
+        ("rag", "density_penalty_multiplier"),
+        ("rag", "density_boost_multiplier"),
+        ("decisions_gate", "min_confidence_pct"),
+        ("decisions_gate", "timeout_seconds"),
+    })
 
     def __init__(
         self,

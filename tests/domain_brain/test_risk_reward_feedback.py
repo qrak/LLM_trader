@@ -71,6 +71,32 @@ async def test_bad_hold_ratio_is_corrected_and_reaches_only_next_prompt(tmp_path
     assert "PYTHON R/R FEEDBACK" not in following
 
 
+def test_previous_response_keeps_the_five_earlier_responses_oldest_first(tmp_path):
+    persistence = PersistenceManager(MagicMock(), data_dir=str(tmp_path / "trading"))
+    assert persistence.load_previous_response() is None
+    for cycle in range(8):
+        persistence.save_previous_response(f"response {cycle}")
+    loaded = persistence.load_previous_response()
+    assert loaded is not None
+    assert loaded["response"] == "response 7"
+    assert [entry["response"] for entry in loaded["earlier_responses"]] == [f"response {n}" for n in range(2, 7)]
+    assert all(entry["timestamp"] for entry in loaded["earlier_responses"])
+
+
+def test_pre_history_file_loads_with_no_earlier_responses(tmp_path):
+    persistence = PersistenceManager(MagicMock(), data_dir=str(tmp_path / "trading"))
+    persistence.previous_response_file.write_text(
+        json.dumps({"response": {"text_analysis": "old"}, "timestamp": "2026-12-04T16:00:00+00:00",
+                    "earlier_responses": [{"response": 5}, "junk"]}), encoding="utf-8")
+    loaded = persistence.load_previous_response()
+    assert loaded is not None
+    assert loaded["earlier_responses"] == []
+    persistence.save_previous_response("new")
+    after = persistence.load_previous_response()
+    assert after is not None
+    assert [entry["response"] for entry in after["earlier_responses"]] == ["old"]
+
+
 @pytest.mark.parametrize("quoted", [0.62, float("nan")])
 def test_wrong_trade_ratio_is_corrected_without_changing_the_trade(quoted):
     response = {"analysis": {"signal": "SELL", "entry_price": 84380.0,
@@ -158,7 +184,7 @@ async def test_rr_feedback_survives_both_response_contracts(tmp_path, reply_shap
         f"12) DECISION: {signal}\n13) EXECUTION NOTE: model recommendation"
     )
     analysis = {
-        "signal": signal, "entry_price": 84380.0, "stop_loss": 84750.0,
+        "signal": signal, "confidence": 64, "entry_price": 84380.0, "stop_loss": 84750.0,
         "take_profit": 83726.0, "risk_reward_ratio": 0.62,
         "quantity": 0.01, "position_size": 0.08, "order_type": "market",
     }

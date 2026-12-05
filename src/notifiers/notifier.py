@@ -34,7 +34,9 @@ class DiscordNotifier(BaseNotifier):
     _DISCORD_SEND_MAX_ATTEMPTS = 3
     _DISCORD_SEND_INITIAL_BACKOFF_SECONDS = 1.0
 
-    def __init__(self, logger, config: "Config", unified_parser: "UnifiedParser", formatter: "FormatUtils", bot: discord.Client, file_handler: DiscordFileHandler) -> None:
+    def __init__(self, logger, config: "Config", unified_parser: "UnifiedParser",
+                 formatter: "FormatUtils", bot: discord.Client,
+                 file_handler: DiscordFileHandler) -> None:
 
 
 

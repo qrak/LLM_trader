@@ -585,7 +585,7 @@ class VectorMemoryAnalyticsMixin:
                 drawdown = float(raw_drawdown)
             except (TypeError, ValueError, OverflowError):
                 continue
-            if math.isfinite(drawdown) and drawdown <= 0:
+            if math.isfinite(drawdown) and drawdown < 0:
                 drawdowns.append(-drawdown / 100)
         if drawdowns and len(drawdowns) >= min_sample_size:
             thresholds["safe_mae_pct"] = max(drawdowns)

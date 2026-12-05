@@ -137,18 +137,18 @@ def pivot_points_numba(high, low, close):
     s3 = np.full(n, np.nan)
     s4 = np.full(n, np.nan)
 
-    for i in range(1, n):
-        pivot_point[i] = (high[i - 1] + low[i - 1] + close[i - 1]) / 3
+    for i in range(n):
+        pivot_point[i] = (high[i] + low[i] + close[i]) / 3
 
-        r1[i] = (2 * pivot_point[i]) - low[i - 1]
-        r2[i] = pivot_point[i] + (high[i - 1] - low[i - 1])
-        r3[i] = pivot_point[i] + 2.0 * (high[i - 1] - low[i - 1])
-        r4[i] = pivot_point[i] + 3.0 * (high[i - 1] - low[i - 1])
+        r1[i] = (2 * pivot_point[i]) - low[i]
+        r2[i] = pivot_point[i] + (high[i] - low[i])
+        r3[i] = pivot_point[i] + 2.0 * (high[i] - low[i])
+        r4[i] = pivot_point[i] + 3.0 * (high[i] - low[i])
 
-        s1[i] = (2 * pivot_point[i]) - high[i - 1]
-        s2[i] = pivot_point[i] - (high[i - 1] - low[i - 1])
-        s3[i] = pivot_point[i] - 2.0 * (high[i - 1] - low[i - 1])
-        s4[i] = pivot_point[i] - 3.0 * (high[i - 1] - low[i - 1])
+        s1[i] = (2 * pivot_point[i]) - high[i]
+        s2[i] = pivot_point[i] - (high[i] - low[i])
+        s3[i] = pivot_point[i] - 2.0 * (high[i] - low[i])
+        s4[i] = pivot_point[i] - 3.0 * (high[i] - low[i])
 
     return pivot_point, r1, r2, r3, r4, s1, s2, s3, s4
 
@@ -164,10 +164,10 @@ def fibonacci_pivot_points_numba(high, low, close):
     s2 = np.full(n, np.nan)
     s3 = np.full(n, np.nan)
 
-    for i in range(1, n):
-        pivot_point[i] = (high[i - 1] + low[i - 1] + close[i - 1]) / 3
+    for i in range(n):
+        pivot_point[i] = (high[i] + low[i] + close[i]) / 3
 
-        range_val = high[i - 1] - low[i - 1]
+        range_val = high[i] - low[i]
 
         r1[i] = pivot_point[i] + (0.382 * range_val)
         r2[i] = pivot_point[i] + (0.618 * range_val)

@@ -244,11 +244,11 @@ class TechnicalFormatter:
                 f"Retested S/R ({TechnicalCalculator.RETEST_WINDOW} bars)",
                 (("Support", "retested_support"), ("Resistance", "retested_resistance")),
             ),
-            ("Classic pivot (previous closed bar)", (
+            ("Classic pivot (from the last closed candle)", (
                 ("P", "pivot_point"), ("S1", "pivot_s1"), ("S2", "pivot_s2"), ("S3", "pivot_s3"),
                 ("R1", "pivot_r1"), ("R2", "pivot_r2"), ("R3", "pivot_r3"),
             )),
-            ("Fibonacci pivot (previous closed bar)", (
+            ("Fibonacci pivot (from the last closed candle)", (
                 ("P", "fib_pivot_point"), ("S1", "fib_pivot_s1"), ("S2", "fib_pivot_s2"),
                 ("R1", "fib_pivot_r1"), ("R2", "fib_pivot_r2"),
             )),
@@ -404,7 +404,10 @@ class TechnicalFormatter:
             return ""
 
         cross_signal = ""
-        if sma_50_val is not None and sma_200_val is not None and 0 < sma_50_val < math.inf and 0 < sma_200_val < math.inf:
+        if (
+            sma_50_val is not None and sma_200_val is not None
+            and 0 < sma_50_val < math.inf and 0 < sma_200_val < math.inf
+        ):
             pct_diff = ((sma_50_val - sma_200_val) / sma_200_val) * 100
             if sma_50_val > sma_200_val:
                 cross_signal = f" | 50>200 (+{pct_diff:.1f}%)"

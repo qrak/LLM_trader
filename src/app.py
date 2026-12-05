@@ -58,6 +58,8 @@ ERROR_WAIT_SHORT = 60
 ERROR_WAIT_LONG = 300
 EXCHANGE_WAIT_INITIAL_SECONDS = 30
 EXCHANGE_WAIT_MAX_SECONDS = 300
+REFERENCE_TARGET_MAX_AGE_SECONDS = 60.0
+REFERENCE_TARGET_FUTURE_SKEW_SECONDS = 5.0
 SOCIAL_REFRESH_SECONDS = 1800
 SOCIAL_FIRST_SAMPLE_TIMEOUT = 180
 
@@ -151,6 +153,8 @@ class CryptoTradingBot:
 
         self.current_symbol: str | None = None
         self.current_timeframe: str | None = None
+        self.current_exchange: Any | None = None
+        self.current_exchange_id: str | None = None
         self._social_evidence_messages: tuple[str, ...] = ()
         self._social_posts: dict[str, Any] | None = None
         self._social_refresh_task: asyncio.Task | None = None
@@ -427,7 +431,7 @@ class CryptoTradingBot:
         self.logger.info("Signaling trading loops to stop...")
         self.running = False
 
-        pending_tasks = list(self._active_tasks)
+        pending_tasks = [task for task in self._active_tasks if task is not asyncio.current_task()]
         if pending_tasks:
             self.logger.info("Cancelling %s bot-specific tasks...", len(pending_tasks))
             for task in pending_tasks:
@@ -476,6 +480,7 @@ class CryptoTradingBot:
             return
 
         self.current_exchange = exchange
+        self.current_exchange_id = exchange_id
         self.logger.info("Starting trading for %s on %s", symbol, exchange_id)
         self.logger.info("Timeframe: %s", self.current_timeframe)
 
@@ -511,7 +516,9 @@ class CryptoTradingBot:
         while self.running:
             try:
                 check_count += 1
-                await self._execute_trading_check(check_count, force_news_update=is_regular_run, is_candle_close=is_regular_run)
+                await self._execute_trading_check(
+                    check_count, force_news_update=is_regular_run, is_candle_close=is_regular_run
+                )
 
                 if not self.running:
                     break
@@ -559,7 +566,8 @@ class CryptoTradingBot:
         self.logger.info("Trading loop stopped before the exchange became reachable")
         return None, None
 
-    async def _execute_trading_check(self, check_count: int, force_news_update: bool = True, is_candle_close: bool = True):
+    async def _execute_trading_check(self, check_count: int, force_news_update: bool = True,
+                                     is_candle_close: bool = True):
 
         try:
             await self._run_trading_check(check_count, force_news_update, is_candle_close)
@@ -841,7 +849,7 @@ class CryptoTradingBot:
                 "intent_state": intent_state,
                 "latency_ms": round(latency_ms, 1),
                 "stale": bool(stale),
-                "guarded": signal in ("BUY", "SELL") and action is None and not error,
+                "guarded": signal in ENTRY_SIGNALS and action is None and not error,
                 "error": error,
             }
             if stages:
@@ -945,7 +953,6 @@ class CryptoTradingBot:
             return await self.trading_strategy.resolve_position_intents_after_forward(
                 order_id=decision.order_id,
                 delivered=delivered,
-                symbol=self.current_symbol,
             )
         except Exception as e:  # noqa: BLE001
             self.logger.warning("Failed to resolve the forwarded position intent: %s", e)
@@ -1245,6 +1252,7 @@ class CryptoTradingBot:
         previous_data = await self.persistence.async_load_previous_response()
         previous_response = previous_data.get("response") if previous_data else None
         previous_indicators = previous_data.get("technical_indicators") if previous_data else None
+        earlier_responses = (previous_data or {}).get("earlier_responses") or []
 
         last_analysis_time_str = self._get_formatted_last_analysis_time()
         dynamic_thresholds = self.brain_service.get_dynamic_thresholds()
@@ -1266,6 +1274,7 @@ class CryptoTradingBot:
         ev_inputs = self._ev_inputs()
         return {
             "previous_response": previous_response,
+            "earlier_responses": earlier_responses,
             "previous_indicators": previous_indicators,
             "position_context": position_context,
             "performance_context": memory_context,
@@ -1330,7 +1339,7 @@ class CryptoTradingBot:
 
     async def _handle_new_position(self, decision: TradeDecision, current_price: float | None):
 
-        if decision.action not in ("BUY", "SELL"):
+        if decision.action not in ENTRY_SIGNALS:
             self.logger.debug(
                 "_handle_new_position skipped for non-entry action: %s", decision.action
             )
@@ -1386,7 +1395,7 @@ class CryptoTradingBot:
             return
         analysis = result.get("analysis") or {}
         signal = str(analysis.get("signal") or "")
-        if signal not in ("BUY", "SELL"):
+        if signal.upper() not in ENTRY_SIGNALS:
             return
         reason = decision.reasoning or "Blocked by trading strategy guard"
         raw = re.sub(
@@ -1417,6 +1426,39 @@ class CryptoTradingBot:
     async def fetch_current_ticker(self) -> dict[str, Any] | None:
 
         return await self._fetch_current_ticker()
+
+    async def reference_take_profit_price(self) -> float | None:
+
+        if self.current_exchange is None or self.current_symbol is None:
+            return None
+        if self.current_exchange_id != "binance" or self.config.EXCHANGE_SANDBOX:
+            return None
+        if self.current_symbol != self.config.CRYPTO_PAIR:
+            return None
+        try:
+            trades = await self.current_exchange.fetch_trades(self.current_symbol, limit=1)
+        except Exception as e:  # noqa: BLE001
+            self.logger.debug("Production Binance reference trade unavailable: %s", e)
+            return None
+        if not trades:
+            return None
+        trade = trades[-1]
+        if not isinstance(trade, dict) or trade.get("symbol") != self.current_symbol:
+            return None
+        raw_price = trade.get("price")
+        raw_stamp = trade.get("timestamp")
+        if isinstance(raw_price, bool) or isinstance(raw_stamp, bool):
+            return None
+        if not isinstance(raw_price, (int, float)) or not isinstance(raw_stamp, (int, float)):
+            return None
+        price = float(raw_price)
+        stamp = float(raw_stamp)
+        if not math.isfinite(price) or price <= 0 or not math.isfinite(stamp):
+            return None
+        age = datetime.now(timezone.utc).timestamp() - stamp / 1000.0
+        if age > REFERENCE_TARGET_MAX_AGE_SECONDS or age < -REFERENCE_TARGET_FUTURE_SKEW_SECONDS:
+            return None
+        return price
 
     def _calculate_next_check(self, source_time_ms: int) -> tuple[float, datetime]:
 

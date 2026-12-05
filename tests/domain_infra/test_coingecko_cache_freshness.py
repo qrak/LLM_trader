@@ -1,4 +1,5 @@
 
+import re
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -167,7 +168,8 @@ def test_market_overview_block_shows_the_source_timestamp(format_utils):
         {"source_updated_at": _STALE_SOURCE_TS, "market_cap": {"total_usd": _TOTAL_MARKET_CAP}}
     )
 
-    assert f"- Market data source updated: {_STALE_SOURCE_TS}" in text
+    assert f"- Market data source updated: {_STALE_SOURCE_TS} (" in text
+    assert re.search(r"Market data source updated: \S+ \(\d+\.\d h old\)", text)
     assert "- Total Market Cap: $" in text
 
 

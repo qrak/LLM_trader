@@ -42,19 +42,16 @@ class EVFrameworkFormatter:
         round_trip_pct = side_fee_pct * 2
         lines = [
             "",
-            "## EXPECTED VALUE FRAMEWORK",
-            "",
-            "Maximize expected value (EV) over a series of trades, not win rate.",
+            "## TRADING COSTS",
             "",
             "### Portfolio Status",
             f"- Starting Capital: ${starting_capital:,.2f}",
             f"- Current Capital: ${inputs.capital:,.2f}",
             f"- Realized P&L: ${pnl:+,.2f} ({pnl_pct:+.2f}%)",
             f"- Round-trip trading fee: {round_trip_pct:.3f}% of position notional ({side_fee_pct:.3f}% per side)",
-            f"- Inference cost (rolling average per analysis): ${inputs.inference_cost_usd:,.4f}",
             "",
-            "### Scenario Diagnostics",
-            "- Python computes EV after the response from ev_scenarios; a scenario is not an order.",
+            "### Scenario Inputs",
+            "- ev_scenarios records the sides you evaluated; a scenario is not an order.",
             (
                 "- Put the scenario win estimate in ev_scenarios.p_win: the chance of reaching TP before SL. "
                 "Base it on confluences, regime and structure. Brain's historical win rate and sample size are not p_win."

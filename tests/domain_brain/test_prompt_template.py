@@ -231,9 +231,7 @@ def render(
         manager.build_system_prompt(symbol, timeframe, dynamic_thresholds=dynamic_thresholds),
         manager.build_decision_rules(dynamic_thresholds=dynamic_thresholds),
         manager.build_analysis_steps(symbol),
-        manager.build_response_template(
-            dynamic_thresholds=dynamic_thresholds, timeframe=timeframe
-        ),
+        manager.build_response_template(timeframe=timeframe),
     ])
 
 
@@ -253,7 +251,7 @@ def test_prompt_metadata_is_backend_only():
 
     manager = make_manager()
     assert manager.build_prompt_metadata() == {
-        "prompt_version": "trading-analysis-prompt-v2.13",
+        "prompt_version": "trading-analysis-prompt-v2.17",
         "response_contract_version": "trading-analysis-response-v1",
         "prompt_variant": "decision-gated",
         "model_verbosity": "high",
@@ -290,8 +288,8 @@ def test_system_prompt_renders_mandated_sections():
         "- RANGING (Choppiness > 61.8): DO NOT treat as a no-trade zone.",
         "Apply the R/R rule in Decision Rules in every regime.",
         "When price is in range middle: HOLD (no edge).",
-        ("- In ALL regimes: HOLD only when invalidation is genuinely unclear or the "
-        "setup has no identifiable edge."),
+        ("- In ALL regimes: HOLD means no setup passes the Decision Gate: no identifiable edge, "
+        "no falsifiable invalidation, or a failed gate in Decision Rules."),
         ("- Closed-candle structure > sentiment > stale analysis. Resolve conflicts "
         "explicitly."),
         ("- CLOSE when original thesis is invalidated at candle close — don't wait for "
@@ -372,8 +370,8 @@ def test_system_prompt_renders_mandated_sections():
         "start of the loaded window, so only each one's CHANGE carries information — never "
         "read the absolute level; negative but rising OBV is not bearish because of its sign. Variance is measured in price^2 over the last 20 candles, so "
         "judge price extremes with the Z-score instead of the variance; Pivot and FibPivot are "
-        "computed from the PREVIOUS closed bar, i.e. they are the levels of the current "
-        "(still forming) candle, not levels of the last closed candle."),
+        "computed from the last closed candle, i.e. they are the levels of the current "
+        "(still forming) candle."),
         "## Profit Maximization Strategy",
         "- LET TRADES BREATHE: Do NOT tighten stops prematurely.",
         ("- UPDATE sparingly: tighten SL only after the hybrid tightening policy "
@@ -526,8 +524,12 @@ def test_indicator_delta_alert_needs_previous_context():
 def test_temporal_context_rendered_only_with_last_analysis_time():
     manager = make_manager()
     assert_fragments(
-        manager.build_system_prompt(SYMBOL, last_analysis_time="2025-12-26 14:30:00"),
+        manager.build_system_prompt(SYMBOL, last_analysis_time="2025-12-26 14:30:00 UTC"),
         ["## Temporal Context", "Last analysis: 2025-12-26 14:30:00 UTC"],
+    )
+    assert_absent(
+        manager.build_system_prompt(SYMBOL, last_analysis_time="2025-12-26 14:30:00 UTC"),
+        ["UTC UTC"],
     )
     assert_absent(manager.build_system_prompt(SYMBOL), ["Temporal Context"])
 
@@ -557,7 +559,7 @@ def test_bull_bear_debate_section_tracks_research_flag(research_team, expected, 
     ],
     ids=["both-soft", "both-hard", "hard-stop-soft-tp"],
 )
-def test_exit_execution_guidance_tracks_config(
+def test_exit_execution_guidance_tracks_config_without_executor(
     stop_type, stop_interval, tp_type, tp_interval, timeframe
 ):
 
@@ -582,6 +584,22 @@ def test_exit_execution_guidance_tracks_config(
         + " | ".join([describe("Stop loss", stop_type, stop_interval),
                        describe("Take profit", tp_type, tp_interval)]),
     ])
+
+
+def test_exit_execution_guidance_describes_the_executor_mechanism():
+
+    manager = make_manager(make_config(
+        EXECUTOR_API_ENABLED=True, REFERENCE_EXIT_CHECK_SECONDS=10.0,
+        STOP_LOSS_TYPE="hard", STOP_LOSS_CHECK_INTERVAL="15m",
+        TAKE_PROFIT_TYPE="hard", TAKE_PROFIT_CHECK_INTERVAL="15m",
+    ))
+    prompt = manager.build_system_prompt(SYMBOL, timeframe="4h")
+    assert_fragments(prompt, [
+        ("- EXIT EXECUTION: the bot checks SL and TP against the live production market price every 10 s "
+         "and closes through the executor; protective orders on the exchange (a wider emergency stop) "
+         "are only a backstop."),
+    ])
+    assert_absent(prompt, ["HARD bot-side interval check", "every 15m"])
 
 
 @pytest.mark.parametrize(("timeframe", "style", "hold_window", "noise", "news"), [
@@ -679,7 +697,7 @@ def test_decision_rules_render_one_line_per_rule():
         "Override with exceptional conviction (3+ confluences). State reasoning.",
         "SIGNALS:",
         ("- BUY/SELL: 60+ conf, clear SL/TP, R/R >= 1.0 (sanity floor only)"),
-        "- HOLD: strong evidence against entry. CLOSE: thesis invalidated.",
+        "- HOLD: no setup passes the Decision Gate. CLOSE: thesis invalidated.",
         ("- UPDATE: tighten SL only after the hybrid tightening policy threshold is met "
         "(see SL Tightening Policy in position context)"),
         "POSITION SIZING:",
@@ -698,7 +716,7 @@ def test_decision_rules_render_one_line_per_rule():
         ("THRESHOLD ORIGIN: All thresholds use industry-standard defaults (no trade "
         "history)."),
     ])
-    assert "In line 11 (RISK/REWARD), show at most one informative hypothetical example" in rules
+    assert "For HOLD without a position, write N/A in line 11 (RISK/REWARD)." in rules
     assert "Use current levels, not prior prices, or write N/A." in rules
     assert "Only when the response format includes line 11" not in rules
     assert_absent(rules, [
@@ -715,19 +733,68 @@ def test_breakout_doctrine_forbids_staged_entries():
     assert_fragments(rules, CLOSED_CANDLE_DOCTRINE)
 
 
-def test_stop_loss_rule_permits_tighter_structural_stop():
+def test_stop_loss_rule_puts_the_stop_beyond_structure_with_the_profile_multiple_as_fallback():
 
     rules = make_manager().build_decision_rules()
     assert_fragments(rules, [
-        "is the NORM, not a floor on how far it may sit",
-        "place the SL just beyond THAT boundary instead",
-        "That structural exception stops at 1× ATR from entry",
+        "put the SL just beyond the level in ## Levels whose break invalidates the thesis",
+        "at least 1× ATR from entry",
+        ("The ACTIVE RISK PROFILE ATR multiple (AGGRESSIVE 1.5x / NEUTRAL 2x / CONSERVATIVE 2.5x) "
+         "is the fallback distance when no such level exists"),
         "quote that level's printed ATR distance; do not compute your own",
         "The 1× ATR floor line gives the closest allowed SL price",
-        ("Structural levels may be WIDER than the profile multiple, never arbitrarily "
-        "tighter"),
     ])
-    assert_absent(rules, ["Never tighten SL below the profile multiple"])
+    assert_absent(rules, [
+        "is the NORM", "Never tighten SL below the profile multiple",
+        "Structural levels may be WIDER than the profile multiple",
+    ])
+
+
+def test_hold_has_one_definition_across_the_prompt():
+
+    manager = make_manager(make_config(RESEARCH_TEAM_ENABLED=True))
+    prompt = "\n".join((
+        manager.build_system_prompt(SYMBOL), manager.build_decision_rules(), manager.build_analysis_steps(SYMBOL),
+    ))
+    assert DECISION_GATE in prompt
+    assert "Do NOT default to HOLD just because both cases exist" in prompt
+    assert "BIAS TO ACTION" in prompt
+    assert_absent(prompt, [
+        "HOLD: strong evidence against entry",
+        "HOLD only when invalidation is genuinely unclear",
+    ])
+
+
+@pytest.mark.parametrize("floor", [0.0, 1.2])
+def test_rr_targets_and_floor_conditions_follow_the_active_floor(floor):
+
+    manager = make_manager(make_config(MIN_RR_ENTRY=floor))
+    rules = manager.build_decision_rules(dynamic_thresholds={
+        "trade_count": 23, "learned_keys": ["min_rr_recommended", "adx_strong_threshold"],
+        "min_rr_recommended": 1.6, "adx_strong_threshold": 20,
+    })
+    system = manager.build_system_prompt(SYMBOL)
+    rr_texts = ("Preferred / exceptional setup", "Brain-recommended R/R target", "recommended_rr=")
+    if floor:
+        assert_fragments(rules, ["R/R >= 1.2 (sanity floor only)", "recommended_rr=1.6"])
+        assert "If a positive R/R floor is active" in system
+    else:
+        assert_absent(rules, rr_texts)
+        assert "THRESHOLD ORIGIN: adx_strong=20 are brain-learned from 23 closed trades." in rules
+        assert "positive R/R floor" not in system
+
+
+def test_model_visible_prompt_carries_no_ev_vocabulary():
+
+    manager = make_manager(make_config(MODEL_VERBOSITY="medium", MIN_RR_ENTRY=0.0))
+    text = "\n".join((
+        manager.build_system_prompt(SYMBOL), manager.build_decision_rules(),
+        manager.build_analysis_steps(SYMBOL), manager.build_response_template(),
+    ))
+    assert_absent(text, [
+        "Expected Value", "EXPECTED VALUE", "expected value", " EV ", "EV verdict", "calculate EV", "EV SCENARIOS",
+    ])
+    assert "ev_scenarios" in text
 
 
 @pytest.mark.parametrize(("config_overrides", "thresholds", "expected"), [
@@ -865,13 +932,13 @@ def test_threshold_origin_matrix(thresholds, expected):
 
 
 @pytest.mark.parametrize(("thresholds", "expected", "forbidden"), [
-    ({"safe_mae_pct": 0.02, "trade_count": 20, "learned_keys": []}, [
+    ({"safe_mae_pct": 0.02, "safe_mae_sample_count": 6, "trade_count": 20, "learned_keys": []}, [
         ("- **Safe Drawdown**: Historical winning trades survived up to 2.00% drawdown "
         "(brain-learned). Ensure stop isn't too tight."),
     ], []),
     ({"safe_mae_pct": 0, "trade_count": 5, "learned_keys": []}, [
-        ("- **Safe Drawdown**: Insufficient trade data for MAE baseline — rely on "
-        "ATR-based stops only."),
+        ("- **Safe Drawdown**: Insufficient trade data for MAE baseline; place the stop by the "
+        "SL placement rule."),
     ], []),
     ({"safe_mae_pct": 0, "trade_count": 0, "learned_keys": []}, [], ["Safe Drawdown"]),
 ], ids=["with-baseline", "insufficient-data", "no-trade-history"])
@@ -881,16 +948,13 @@ def test_safe_drawdown_line_matrix(thresholds, expected, forbidden):
     assert_absent(rules, forbidden)
 
 
-def test_zero_mae_baseline_is_not_misreported_as_insufficient_data():
+def test_unmeasured_mae_reports_insufficient_data():
     rules = make_manager().build_decision_rules(dynamic_thresholds={
-        "safe_mae_pct": 0.0, "safe_mae_sample_count": 5,
-        "trade_count": 5, "learned_keys": ["safe_mae_pct"],
+        "safe_mae_pct": 0.0, "safe_mae_sample_count": 0, "trade_count": 23, "learned_keys": [],
     })
-    assert "had no observed adverse move" in rules
-    assert "MAE evidence: 5 winning trades" in rules
-    assert "not a guaranteed safe limit or an SL floor" in rules
-    assert "safe_mae=0.00%" in rules
-    assert "Insufficient trade data for MAE baseline" not in rules
+    assert "Insufficient trade data for MAE baseline" in rules
+    assert "had no observed adverse move" not in rules
+    assert "MAE evidence" not in rules
 
 
 def test_response_template_json_example_is_parser_safe():
@@ -1034,6 +1098,16 @@ def test_reasoning_field_guidance_supports_continuity(verbosity):
     for keyword in ("thesis", "invalidation", "watch"):
         assert keyword in reasoning_context.lower()
     assert ("regime" in reasoning_context.lower()) == (verbosity != "low")
+
+
+@pytest.mark.parametrize("verbosity", ["low", "medium", "high", "full"])
+def test_narrative_omits_hypothetical_ratios_on_flat_hold(verbosity):
+
+    template = make_manager(make_config(MODEL_VERBOSITY=verbosity)).build_response_template()
+    assert "omit hypothetical numeric R/R and stop-distance multiples of ATR throughout the narrative" in template
+    assert "keep actionable watch levels" in template
+    assert "Keep hypothetical scenario numbers in ev_scenarios and analysis.reasoning" in template
+    assert "only when tied to the same entry, SL and TP; otherwise omit the ratios" in template
 
 
 @pytest.mark.parametrize("verbosity", ["low", "medium", "high"])
@@ -1359,6 +1433,47 @@ def test_previous_response_continuation_contract(previous_response, expected, fo
     assert_absent(prompt, forbidden)
 
 
+def _earlier(hours_ago: int, signal: str, confidence: int, **analysis: Any) -> dict[str, Any]:
+    from datetime import datetime, timedelta, timezone
+    stamp = (datetime.now(timezone.utc) - timedelta(hours=hours_ago, minutes=1)).isoformat()
+    body = {"signal": signal, "confidence": confidence, **analysis}
+    return {"timestamp": stamp, "response": "```json\n" + json.dumps({"analysis": body}) + "\n```"}
+
+
+def test_earlier_cycles_render_oldest_first_with_python_streak():
+
+    earlier = [
+        _earlier(24, "SELL", 62, entry_price=200.0, stop_loss=210.0, take_profit=170.0),
+        _earlier(20, "HOLD", 70, key_levels={"support": [90.0, 85.0, 80.0], "resistance": [110.0]},
+                 trend={"direction": "BEARISH"}),
+        {"timestamp": "not a date", "response": "plain narrative, no json"},
+        _earlier(16, "HOLD", 68),
+    ]
+    latest = "```json\n" + json.dumps({"analysis": {"signal": "HOLD", "confidence": 72}}) + "\n```"
+    prompt = make_manager().build_system_prompt(
+        SYMBOL, timeframe="4h", previous_response=latest, earlier_responses=earlier
+    )
+    section = prompt[prompt.index("## PREVIOUS ANALYSIS CONTEXT"):prompt.index("### DETERMINISTIC TIME CHECK")]
+    lines = section.splitlines()
+    assert lines[1] == "### EARLIER CYCLES (oldest first)"
+    assert lines[2].endswith("(6 candles ago): SELL 62 | Entry 200.0 SL 210.0 TP 170.0")
+    assert lines[3].endswith("(5 candles ago): HOLD 70 | trend BEARISH | S: 90.0, 85.0 | R: 110.0")
+    assert lines[4].endswith("(4 candles ago): HOLD 68")
+    assert "- Streak: HOLD x3 in the last 4 cycles, conf 68-72 (computed by Python)." in section
+    assert "Levels from earlier cycles are historical" in section
+    assert section.index("### LAST CYCLE") < section.index("- Signal: HOLD (confidence: 72)")
+    assert "plain narrative, no json" not in section and "80.0" not in section
+
+
+def test_earlier_cycles_absent_without_history_or_parseable_entries():
+
+    latest = "```json\n" + json.dumps({"analysis": {"signal": "HOLD", "confidence": 72}}) + "\n```"
+    manager = make_manager()
+    for earlier in (None, [], [{"timestamp": None, "response": "no json"}]):
+        prompt = manager.build_system_prompt(SYMBOL, previous_response=latest, earlier_responses=earlier)
+        assert_absent(prompt, ["### EARLIER CYCLES", "### LAST CYCLE", "Streak:"])
+
+
 @pytest.mark.parametrize(("symbol", "config_overrides", "kwargs", "expected", "forbidden"), [
     ("ETH/USDT", {"AI_CHART_CANDLE_LIMIT": 300},
      {"windows": "24h, 2d, 3d, 7d, 30d of 4h candles and 180d of daily candles"}, [
@@ -1373,22 +1488,20 @@ def test_previous_response_continuation_contract(previous_response, expected, fo
          "9. DEBATE & DECISION:",
          "   - Compare performance relative to BTC (correlation/divergence)",
      ], ["Section 2.5", "Section 3.5", "\n | Fear & Greed",
-         "- Compare performance relative to ETH if relevant", "RETESTED S/R:", "8. CHART"]),
+         "relative to ETH", "RETESTED S/R:", "8. CHART"]),
     ("BTC/USDT", {}, {}, [
         DECISION_GATE,
         ("Analyze the supplied multiple-period price summary "
         "(windows follow your analysis timeframe)"),
         "Z-Score beyond ±2 = stretched, Hurst > 0.5 = trending, < 0.5 = mean-reverting.",
         "9. DEBATE & DECISION:",
-        "   - Compare performance relative to ETH if relevant",
-    ], ["8. CHART", "- Compare performance relative to BTC", "RETESTED S/R:"]),
+    ], ["8. CHART", "- Compare performance relative to BTC", "RETESTED S/R:", "relative to ETH"]),
     ("SOL/USDT", {}, {"has_retested_support_resistance": True}, [
         DECISION_GATE,
         ("RETESTED S/R: Confirmed swing lows/highs with at least 3 touches within +/-0.5% "
          "of a level over the last 120 candles. A level is not guaranteed to hold; use only the available side(s)."),
         "   - Compare performance relative to BTC (correlation/divergence)",
-        "   - Compare performance relative to ETH if relevant",
-    ], ["8. CHART"]),
+    ], ["8. CHART", "relative to ETH"]),
 ], ids=["eth-with-periods", "btc-default", "sol-retested-sr"])
 def test_analysis_steps_matrix(symbol, config_overrides, kwargs, expected, forbidden):
 
@@ -1495,7 +1608,7 @@ def test_one_reasoning_flow_reaches_every_data_section():
     for section in (
         "## Raw OHLCV", "### Levels", "## Indicator Changes", "## Market Overview",
         "Social sentiment", "EXTERNAL MARKET CONTEXT", "Live Order Book", "## Trading Brain",
-        "Trade Journal", "PREVIOUS ANALYSIS CONTEXT", "EXPECTED VALUE FRAMEWORK", "Decision Rules",
+        "Trade Journal", "PREVIOUS ANALYSIS CONTEXT", "TRADING COSTS", "Decision Rules",
     ):
         assert section in steps, section
     assert "CONFLUENCE COUNT: a confluence is one independent indicator family" in rules
@@ -1511,8 +1624,22 @@ def test_transitional_regime_covers_weak_adx_with_dominance():
     assert "(c) ADX < 20 with one DI leading the other by more than 5 points" in prompt
 
 
-@pytest.mark.parametrize(("market_type", "expected"), [("spot", False), ("futures", True)])
-def test_funding_guidance_only_for_futures(market_type, expected):
+@pytest.mark.parametrize("market_type", ["spot", "futures"])
+def test_btc_funding_is_context_not_a_trade_trigger(market_type):
 
-    prompt = make_manager(make_config(MARKET_TYPE=market_type)).build_system_prompt(SYMBOL)
-    assert ("Funding rate extremes" in prompt) is expected
+    prompt = make_manager(make_config(MARKET_TYPE=market_type)).build_system_prompt("ETH/USDC")
+    assert "this cycle's Binance BTCUSDC perpetual funding snapshot" in prompt
+    assert "do not carry it over from prior analysis" in prompt
+    assert "Do not infer a squeeze or trigger an entry from funding alone" in prompt
+
+
+def test_previous_thesis_drops_ev_statements():
+    previous = (
+        '```json\n{"analysis": {"signal": "HOLD", "confidence": 66, "reasoning": '
+        '"(7) PAYOFF: R/R 1.55; p_win ~0.42, so EV is only marginally positive before the fee. '
+        '(8) WATCH: a close below 41742.19."}}\n```'
+    )
+    prompt = make_manager().build_system_prompt(SYMBOL, previous_response=previous)
+    assert "(7) PAYOFF: R/R 1.55;" in prompt
+    assert "(8) WATCH: a close below 41742.19." in prompt
+    assert "EV is only marginally positive" not in prompt

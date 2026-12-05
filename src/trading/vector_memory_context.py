@@ -11,7 +11,7 @@ from src.utils.indicator_classifier import (
     format_exit_execution_context,
 )
 
-from .data_models import ExitExecutionContext, VectorSearchResult
+from .data_models import ExitExecutionContext, RetiredEvText, VectorSearchResult
 
 
 class VectorMemoryContextMixin:
@@ -414,7 +414,7 @@ class VectorMemoryContextMixin:
             if match_factors:
                 lines.append(f"   - Match Factors: {match_factors}")
 
-            raw_reasoning = self._sanitize_prompt_text(meta.get("reasoning", ""))
+            raw_reasoning = RetiredEvText.strip(self._sanitize_prompt_text(meta.get("reasoning", "")))
             if raw_reasoning and raw_reasoning != "N/A":
                 lines.append(f'   - Key Insight: "{raw_reasoning}"')
             else:

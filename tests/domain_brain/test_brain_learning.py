@@ -613,7 +613,8 @@ def test_closed_experience_preserves_entry_trend_separately_from_exit(entry_tren
 @pytest.mark.parametrize(("drawdowns", "expected"), [
     ([-1.0, -2.0, -3.0, -4.0], None),
     ([-1.0, -2.0, -3.0, -4.0, -5.0], 0.05),
-    ([0.0, 0.0, 0.0, 0.0, 0.0], 0.0),
+    ([0.0, 0.0, 0.0, 0.0, 0.0], None),
+    ([0.0, 0.0, 0.0, 0.0, -0.05], None),
 ])
 def test_closed_trades_round_trip_through_chroma_to_dashboard_and_prompt(tmp_path, direction, drawdowns, expected):
     logger = MagicMock()
@@ -2061,6 +2062,21 @@ def test_blocked_trade_feedback_reports_the_tightening_gate_not_a_fake_rr():
     assert "Your R/R" not in feedback
     assert "Your thesis" not in feedback
     assert "breakeven" not in feedback.lower()
+
+
+def test_blocked_trade_feedback_without_an_rr_floor_drops_floor_text():
+    memory = MagicMock()
+    memory.get_recent_blocked_trades.return_value = [
+        {"guard_type": "sl_distance_max", "direction": "SHORT", "confidence": "LOW", "volatility_level": "MEDIUM",
+         "suggested_rr": 0.67, "required_rr": 0.0, "rr_delta": 0.67, "suggested_sl_pct": 0.15},
+    ]
+
+    feedback = VectorMemoryService.get_blocked_trade_feedback(memory, n=5, max_age_hours=168)
+
+    assert "- Your R/R: 0.67" in feedback
+    assert "Required" not in feedback
+    assert "positive R/R floor" not in feedback
+    assert count_checklist_items(feedback) == 2
 
 
 def test_blocked_trade_feedback_skips_missing_tightening_metadata():

@@ -1,7 +1,10 @@
 
+import math
 import time
-from typing import Any
+from collections.abc import Awaitable
+from typing import Any, cast
 
+import ccxt.async_support as ccxt
 import numpy as np
 from numpy.typing import NDArray
 
@@ -438,46 +441,25 @@ class DataFetcher:
 
         return result
 
-    async def fetch_funding_rate(self, pair: str) -> dict[str, Any] | None:
+    async def fetch_funding_rate(self) -> dict[str, Any] | None:
 
         try:
-            if not self.exchange.has.get("fetchFundingRate", False):
-                self.logger.debug("Exchange %s does not support fetchFundingRate", self.exchange.id)
+            async with ccxt.binance({"timeout": 4000}) as client:
+                funding = await cast(Awaitable[object], client.fapiPublicGetPremiumIndex({"symbol": "BTCUSDC"}))
+            if not isinstance(funding, dict) or funding.get("symbol") != "BTCUSDC":
                 return None
-
-            funding = await self.exchange.fetch_funding_rate(pair)
-
-            if not funding or "fundingRate" not in funding:
-                self.logger.debug("No funding rate available for %s", pair)
+            timestamp = funding.get("time")
+            raw_rate = funding.get("lastFundingRate")
+            if type(timestamp) is not int or not isinstance(raw_rate, str):
                 return None
-
-            rate = float(funding.get("fundingRate", 0))
-            annualized_rate = rate * 3 * 365 * 100
-
-            if rate > 0.01:
-                sentiment = "Strong Bullish"
-            elif rate > 0.0001:
-                sentiment = "Bullish"
-            elif rate < -0.01:
-                sentiment = "Strong Bearish"
-            elif rate < -0.0001:
-                sentiment = "Bearish"
-            else:
-                sentiment = "Neutral"
-
-            result = {
-                "funding_rate": rate,
-                "funding_rate_percent": rate * 100,
-                "funding_timestamp": funding.get("fundingTime"),
-                "annualized_rate": annualized_rate,
-                "sentiment": sentiment
-            }
-
-
-            return result
-
-        except Exception as e:  # noqa: BLE001
-            self.logger.debug("Funding rate not available for %s: %s", pair, e)
+            if not -5_000 <= time.time() * 1000 - timestamp <= 120_000:
+                return None
+            rate_percent = float(raw_rate) * 100
+            if not math.isfinite(rate_percent):
+                return None
+            return {"funding_rate_percent": rate_percent, "funding_timestamp": timestamp}
+        except (ccxt.BaseError, ValueError) as error:
+            self.logger.debug("Binance BTCUSDC perpetual funding unavailable: %s", error)
             return None
 
     async def fetch_market_microstructure(self, pair: str, cached_ticker: dict | None = None) -> dict[str, Any]:
@@ -526,13 +508,10 @@ class DataFetcher:
         except Exception as e:  # noqa: BLE001
             self.logger.warning("Could not fetch recent trades for %s: %s", pair, e)
 
-        try:
-            funding = await self.fetch_funding_rate(pair)
-            if funding:
-                result["funding_rate"] = funding
-                result["available_data"].append("funding_rate")
-        except Exception as e:  # noqa: BLE001
-            self.logger.debug("Funding rate not available for %s: %s", pair, e)
+        funding = await self.fetch_funding_rate()
+        if funding is not None:
+            result["funding_rate"] = funding
+            result["available_data"].append("funding_rate")
 
 
         return result

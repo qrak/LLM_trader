@@ -280,7 +280,8 @@ class MarketFormatter:
         quote_currency = symbol.split("/")[1] if "/" in symbol else ""
 
         lines = [f"## {symbol} Live Order Book Snapshot:"]
-        lines.append(f"  • Snapshot Timestamp: {self._format_snapshot_timestamp(order_book.get('timestamp'))}")
+        if order_book.get("timestamp"):
+            lines.append(f"  • Snapshot Timestamp: {self._format_snapshot_timestamp(order_book.get('timestamp'))}")
         levels_analyzed = order_book.get("levels_analyzed")
         if levels_analyzed:
             lines.append(
@@ -384,30 +385,13 @@ class MarketFormatter:
 
         return "\n".join(lines)
 
-    def format_funding_rate(self, funding: dict, symbol: str) -> str:
+    def format_funding_rate(self, funding: dict[str, Any] | None) -> str:
 
-        if not funding or "error" in funding:
-            return f"## {symbol} Funding Rate (Futures):\n  • Status: Not Available (Spot Market or Data Unavailable)"
+        header = "## BTC Funding — Binance BTCUSDC Perpetual (BTC market context only)"
+        if funding is None:
+            return f"{header}\n- Unavailable this cycle. Do not reuse funding from a previous thesis."
 
-        lines = [f"## {symbol} Funding Rate (Futures):"]
-
-        rate_pct = funding.get("funding_rate_percent")
-        if rate_pct is not None:
-            lines.append(f"  • Current Funding Rate: {rate_pct:.4f}%")
-
-        annualized = funding.get("annualized_rate")
-        if annualized is not None:
-            lines.append(f"  • Annualized Rate: {annualized:.2f}%")
-
-        sentiment = funding.get("sentiment", "Unknown")
-        lines.append(f"  • Market Sentiment: {sentiment}")
-
-        if rate_pct is not None:
-            if rate_pct > 0.01:
-                lines.append("  • Interpretation: Longs pay shorts (bullish positioning)")
-            elif rate_pct < -0.01:
-                lines.append("  • Interpretation: Shorts pay longs (bearish positioning)")
-            else:
-                lines.append("  • Interpretation: Neutral positioning")
-
-        return "\n".join(lines)
+        rate_pct = funding["funding_rate_percent"]
+        timestamp = datetime.fromtimestamp(funding["funding_timestamp"] / 1000, tz=timezone.utc)
+        payer = "longs pay shorts" if rate_pct > 0 else "shorts pay longs" if rate_pct < 0 else "no payment at zero"
+        return f"{header}\n- Reported funding rate: {rate_pct:+.6f}% ({payer}); snapshot {timestamp:%Y-%m-%d %H:%M:%S} UTC."

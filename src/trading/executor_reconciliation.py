@@ -638,7 +638,10 @@ class ExitRecords:
             return False, f"unrecognized evidence object ({type(evidence).__name__})"
         if ExitRecords.fill_is_divergent(evidence.fill_verification):
             return False, ExitRecords.divergence_reason(evidence)
-        if evidence.fill_verification != FILL_VERIFICATION_VERIFIED or not market_verification_is_verified(evidence.market_verification):
+        if (
+            evidence.fill_verification != FILL_VERIFICATION_VERIFIED
+            or not market_verification_is_verified(evidence.market_verification)
+        ):
             return False, ExitRecords.verification_gap_reason({
                 **(evidence.market_verification or {}),
                 "fill_verification": evidence.fill_verification,
@@ -856,6 +859,7 @@ class LocalPositionReconciliation:
     exchange_verified_at: datetime | None = None
     venue_stop_price: float | None = None
     bot_protection_levels: tuple[float | None, float | None] | None = None
+    virtual_take_profit: bool | None = None
 
 
 
@@ -1009,7 +1013,8 @@ class ExecutorReconciliationMixin:
 
         return self._resolve_intent(key, INTENT_REFUSED, source=source, detail=detail)
 
-    def mark_position_intent_unknown(self, key: str, *, source: str, detail: str | None = None) -> PositionIntent | None:
+    def mark_position_intent_unknown(self, key: str, *, source: str,
+                                     detail: str | None = None) -> PositionIntent | None:
 
         if not self._assert_confirmation_source(source):
             return None
@@ -1164,20 +1169,33 @@ class ExecutorReconciliationMixin:
             return None
 
     @staticmethod
+    def _executor_reported_position(payload: dict | None, symbol: str) -> dict | None:
+
+        if not isinstance(payload, dict):
+            return None
+        positions = payload.get("positions")
+        if payload.get("symbol") == symbol:
+            return payload
+        reported = positions.get(symbol) if isinstance(positions, dict) else None
+        return reported if isinstance(reported, dict) else None
+
+    @staticmethod
+    def _virtual_take_profit_mode(reported: dict | None) -> bool | None:
+
+        confirmation = reported.get("confirmation") if isinstance(reported, dict) else None
+        if not isinstance(confirmation, dict):
+            return None
+        return confirmation.get("virtual_take_profit") is True
+
+    @staticmethod
     def _executor_exchange_verified(
         payload: dict | None,
         symbol: str,
         position: Position,
     ) -> bool:
 
-        if not isinstance(payload, dict):
-            return False
-        positions = payload.get("positions")
-        if payload.get("symbol") == symbol:
-            reported = payload
-        else:
-            reported = positions.get(symbol) if isinstance(positions, dict) else None
-        if not isinstance(reported, dict):
+        reported = ExecutorReconciliationMixin._executor_reported_position(payload, symbol)
+        if reported is None:
             return False
         confirmation = reported.get("confirmation")
         if not isinstance(confirmation, dict):
@@ -1193,13 +1211,19 @@ class ExecutorReconciliationMixin:
             rel_tol=1e-6,
             abs_tol=1e-8,
         )
+        virtual_take_profit = ExecutorReconciliationMixin._virtual_take_profit_mode(reported) is True
+        target_leg_verified = (
+            virtual_take_profit and not bool(reported.get("tp_order_id"))
+        ) or (
+            not virtual_take_profit and bool(reported.get("tp_order_id"))
+        )
         return (
             reported.get("symbol") == symbol
             and str(reported.get("side") or "").lower() == position.direction.lower()
             and quantity_matches
             and entry_matches
             and bool(reported.get("sl_order_id"))
-            and bool(reported.get("tp_order_id"))
+            and target_leg_verified
             and confirmation.get("state") == "confirmed"
             and confirmation.get("confirmed") is True
             and confirmation.get("reconcile_status") == "verified"
@@ -1432,7 +1456,6 @@ class ExecutorReconciliationMixin:
         self,
         order_id: str | None,
         delivered: bool,
-        symbol: str | None = None,
     ) -> str | None:
 
         ledger = self.position_intents()
@@ -1702,7 +1725,7 @@ class ExecutorReconciliationMixin:
                     intent.symbol, receipt_rejection,
                 )
             booked = await self.book_executor_side_exit(
-                position, position.entry_price, conditions,
+                position, conditions,
                 "CLOSE confirmed by executor",
                 receipt_record=receipt_record,
             )
@@ -1827,7 +1850,6 @@ class ExecutorReconciliationMixin:
     async def book_executor_side_exit(
         self,
         position: Position,
-        current_price: float,
         market_conditions: Any,
         reason_label: str,
         *,
@@ -2062,7 +2084,11 @@ class ExecutorReconciliationMixin:
         source: str = "periodic",
     ) -> LocalPositionReconciliation:
 
-        await self._reconcile_entry_fill()
+        try:
+            await self._reconcile_entry_fill()
+        except RuntimeError as error:
+            self.logger.critical("ENTRY FILL NOT SETTLED: %s — continuing with the exit check", error)
+            self._state_divergence = f"the entry fill could not be settled ({error}); the exit check still runs"
         await self._reconcile_late_updates()
         now = datetime.now(timezone.utc)
         position = self.current_position
@@ -2113,6 +2139,9 @@ class ExecutorReconciliationMixin:
             return outcome
 
         if executor_state is True:
+            reported = self._executor_reported_position(
+                self._last_executor_position_payload, symbol
+            )
             exchange_verified = self._executor_exchange_verified(
                 self._last_executor_position_payload,
                 symbol,
@@ -2141,6 +2170,7 @@ class ExecutorReconciliationMixin:
                     if exchange_verified and self.current_position is position else None
                 ),
                 bot_protection_levels=protection_levels,
+                virtual_take_profit=self._virtual_take_profit_mode(reported),
             )
             self._last_reconciliation = outcome
             return outcome
@@ -2185,7 +2215,7 @@ class ExecutorReconciliationMixin:
             self.logger.warning("Could not rebuild entry conditions for the exit booking: %s", e)
 
         booked = await self.book_executor_side_exit(
-            position, position.entry_price, market_conditions, "Executor confirmed flat"
+            position, market_conditions, "Executor confirmed flat"
         )
 
         if booked or self.current_position is None:

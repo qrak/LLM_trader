@@ -365,6 +365,7 @@ class CompositionRoot(ProvisioningMixin):
                 reference_exits_enabled=dependencies["trading_strategy"].executor_query_available,
                 reference_exit_check_seconds=self.config.REFERENCE_EXIT_CHECK_SECONDS,
                 forward_local_close=bot.forward_local_exit_request,
+                reference_take_profit_price=bot.reference_take_profit_price,
             )
 
         bot = CryptoTradingBot(

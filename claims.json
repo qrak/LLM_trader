@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated": "2026-12-03",
+  "generated": "2026-12-04",
   "repo": {
     "full_name": "qrak/LLM_trader",
     "url": "https://github.com/qrak/LLM_trader",
@@ -9,19 +9,19 @@
     "stars": 143,
     "forks": 48,
     "open_issues": 0,
-    "commits": 681,
+    "commits": 683,
     "releases": 14,
-    "measured_at": "2026-12-03",
+    "measured_at": "2026-12-04",
     "source": "gh"
   },
   "tests": {
-    "collected": 3179,
-    "runnable": 3179,
+    "collected": 3287,
+    "runnable": 3287,
     "deselected": 0,
-    "suite_seconds": 48,
+    "suite_seconds": 49,
     "command_full": "python -m pytest tests -q",
     "command_ci": "python -m pytest tests -q -m \"not integration\"",
-    "measured_at": "2026-12-03"
+    "measured_at": "2026-12-05"
   },
   "ledger": {
     "available": true,
@@ -640,6 +640,26 @@
     {
       "field": "runnable_tests",
       "value": 3124
+    },
+    {
+      "field": "inference_usd",
+      "value": 7.7718
+    },
+    {
+      "field": "net_after_inference_usd",
+      "value": 63.01
+    },
+    {
+      "field": "cycles",
+      "value": 235
+    },
+    {
+      "field": "collected_tests",
+      "value": 3193
+    },
+    {
+      "field": "runnable_tests",
+      "value": 3193
     }
   ],
   "sources": {

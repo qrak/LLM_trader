@@ -158,6 +158,7 @@ class AnalysisEngine:
         position_context: str | None = None,
         performance_context: str | None = None,
         brain_service = None,
+        earlier_responses: list[dict[str, Any]] | None = None,
         last_analysis_time: str | None = None,
         current_ticker: dict[str, Any] | None = None,
         dynamic_thresholds: dict[str, Any] | None = None,
@@ -231,6 +232,7 @@ class AnalysisEngine:
                     previous_indicators, position_context, performance_context,
                     brain_context, last_analysis_time, dynamic_thresholds,
                     ev_context=ev_context,
+                    earlier_responses=earlier_responses,
                 )
             finally:
                 await asyncio.gather(chart_task, return_exceptions=True)
@@ -446,6 +448,7 @@ class AnalysisEngine:
         last_analysis_time: str | None = None,
         dynamic_thresholds: dict[str, Any] | None = None,
         ev_context: str | None = None,
+        earlier_responses: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
 
         assert self.prompt_builder is not None
@@ -464,6 +467,7 @@ class AnalysisEngine:
             ev_context=ev_context,
             pattern_quality=pattern_quality,
             timeframe_alignment=timeframe_alignment,
+            earlier_responses=earlier_responses,
         )
         prompt = self.prompt_builder.build_prompt(
             context=self.context,
@@ -672,7 +676,9 @@ class AnalysisEngine:
             self.context.weekly_macro_indicators = None  # type: ignore[reportOptionalMemberAccess]
 
     @profile_performance
-    async def _generate_brain_context_from_current_indicators(self, brain_service, technical_data: dict[str, Any]) -> str:
+    async def _generate_brain_context_from_current_indicators(
+        self, brain_service, technical_data: dict[str, Any],
+    ) -> str:
 
         # pylint: disable=too-many-branches, too-many-statements, too-many-locals
         trend_direction = classify_trend_direction(technical_data)

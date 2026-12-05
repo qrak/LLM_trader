@@ -232,7 +232,10 @@ class DeadSymbolChecker:
             if not node.body:
                 continue
             first = node.body[0]
-            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+            if (
+                isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)
+            ):
                 identifiers.add(id(first.value))
         return identifiers
 
@@ -282,7 +285,10 @@ class DeadSymbolChecker:
                         events.append(ReferenceEvent(bucket, alias.name, path, node.lineno, "import"))
                 elif isinstance(node, ast.Import) and not is_init:
                     for alias in node.names:
-                        events.append(ReferenceEvent(bucket, alias.asname or alias.name.split(".")[0], path, node.lineno, "import"))
+                        events.append(ReferenceEvent(
+                            bucket, alias.asname or alias.name.split(".")[0],
+                            path, node.lineno, "import",
+                        ))
             if bucket == "runtime":
                 for event in self._string_references(tree):
                     events.append(ReferenceEvent(bucket, event.name, path, event.lineno, event.kind))
@@ -334,7 +340,10 @@ class DeadSymbolChecker:
                                 "warnings.warn",
                             )
                         )
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and "deprecated" in self._decorator_names(node):
+                if (
+                    isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                    and "deprecated" in self._decorator_names(node)
+                ):
                     violations.append(
                         Violation(
                             "COMPATIBILITY",

@@ -183,7 +183,13 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
 
         return None
 
-    async def check_reference_exit(self, current_price: float) -> str | None:
+    async def check_reference_exit(
+        self,
+        current_price: float,
+        *,
+        target_price: float | None = None,
+        evaluate_target: bool = True,
+    ) -> str | None:
 
         position = self.current_position
         if position is None:
@@ -191,8 +197,9 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         position.update_metrics(current_price)
         if position.is_stop_hit(current_price):
             return await self._close_on_exit("stop_loss", current_price)
-        if position.is_target_hit(current_price):
-            return await self._close_on_exit("take_profit", current_price)
+        effective_target = target_price if target_price is not None else current_price
+        if evaluate_target and position.is_target_hit(effective_target):
+            return await self._close_on_exit("take_profit", effective_target)
         return None
 
     def executor_query_available(self) -> bool:
@@ -367,10 +374,16 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         fee_text = self._commission_text(exit_fee, fee_source)
         learnable, refusal_reason = ExitRecords.is_learnable(evidence)
         entry_quality = closed_position.entry_execution_quality
-        if (entry_quality is not None or self.config.EXECUTOR_API_ENABLED) and not market_verification_is_verified(entry_quality):
+        if (
+            (entry_quality is not None or self.config.EXECUTOR_API_ENABLED)
+            and not market_verification_is_verified(entry_quality)
+        ):
             learnable = False
             refusal_reason = f"entry {ExitRecords.verification_gap_reason(entry_quality)}"
-        exit_quality = evidence.to_dict() if evidence is not None and not isinstance(evidence, dict) else dict(evidence or {})
+        exit_quality = (
+            evidence.to_dict()
+            if evidence is not None and not isinstance(evidence, dict) else dict(evidence or {})
+        )
         execution_quality = {"eligible": learnable, "entry": entry_quality, "exit": exit_quality, "reason": refusal_reason}
         divergent = ExitRecords.close_fill_is_divergent(entry_quality, evidence)
         if not learnable:
@@ -422,6 +435,9 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             self.logger.error("Error retrieving entry decision: %s", e)
 
         close_row_id = await self._record_trade_decision(decision)
+        booked_event = getattr(evidence, "event_id", None)
+        if booked_event:
+            self.position_intents().mark_event_booked(str(booked_event), position_identity(closed_position))
 
         post_mortem_result: Any | None = None
         if not learnable:

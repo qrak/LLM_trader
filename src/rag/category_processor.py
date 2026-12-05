@@ -6,7 +6,8 @@ from src.rag.collision_resolver import CategoryCollisionResolver
 
 
 class CategoryProcessor:
-    def __init__(self, logger: Logger, collision_resolver: CategoryCollisionResolver, unified_parser, file_handler=None):
+    def __init__(self, logger: Logger, collision_resolver: CategoryCollisionResolver,
+                 unified_parser, file_handler=None):
         self.logger = logger
         self.parser = unified_parser
         self.file_handler = file_handler

@@ -10,7 +10,7 @@ from . import GuardResult
 class MaxPositionSizeGuard:
     name = "max_position_size"
 
-    def check(self, intent, /, *, capital: float, config) -> GuardResult:
+    def check(self, intent, /, *, capital: float, config) -> GuardResult:  # noqa: ARG002
         try:
             max_size = float(config.MAX_POSITION_SIZE)
         except (TypeError, ValueError):

@@ -46,8 +46,8 @@ class ConsoleNotifier(BaseNotifier):
     async def send_message(
             self,
             message: str,
-            channel_id: int | None = None,
-            expire_after: int | None = None
+            channel_id: int | None = None,  # noqa: ARG002
+            expire_after: int | None = None  # noqa: ARG002
     ) -> None:
 
         print(f"\n{message}")
@@ -57,8 +57,8 @@ class ConsoleNotifier(BaseNotifier):
             result: dict,
             symbol: str,
             timeframe: str,
-            channel_id: int | None = None,
-            chart_image: io.BytesIO | None = None,
+            channel_id: int | None = None,  # noqa: ARG002
+            chart_image: io.BytesIO | None = None,  # noqa: ARG002
             execution_note: str | None = None
     ) -> None:
 
@@ -88,7 +88,7 @@ class ConsoleNotifier(BaseNotifier):
             self,
             position: Any,
             current_price: float,
-            channel_id: int | None = None,
+            channel_id: int | None = None,  # noqa: ARG002
             *,
             verification: str = VERIFICATION_UNVERIFIED,
             verified_at: Any = None,
@@ -149,7 +149,7 @@ class ConsoleNotifier(BaseNotifier):
             self,
             trade_history: list[dict[str, Any]],
             symbol: str,
-            channel_id: int | None = None
+            channel_id: int | None = None  # noqa: ARG002
     ) -> None:
 
         try:

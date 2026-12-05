@@ -23,8 +23,8 @@ anchors for `master`, not supported versions.
 
 - **Losing a paper trade, or the strategy never becoming profitable.** The book is simulated and the
   README says the result is not evidence of an edge.
-- **A market-data or inference provider being down.** The bot degrades to the next provider and then
-  to `HOLD`, by design.
+- **A market-data or inference provider being down.** There is exactly one inference provider and no
+  fallback; a failed cycle becomes `HOLD`, by design.
 - **Reading published data.** The ledger, the prompts and the results page are intentionally public;
   they need no authentication.
 - **The absence of fees, slippage or a track record.** Documented, not a vulnerability.
@@ -41,5 +41,5 @@ This is a one-maintainer project: expect a first answer within a few days, not w
 ## What happens next
 
 The fix ships on `master` with a test and a `CHANGELOG.md` entry, and the advisory names the commit.
-The repository runs CodeQL and a dependency review on every push and pull request, so a report that
+The repository runs CodeQL on every push and pull request and a dependency review on every pull request, so a report that
 points at one of those findings is welcome as an ordinary issue instead.

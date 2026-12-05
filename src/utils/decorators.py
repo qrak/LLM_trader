@@ -93,7 +93,10 @@ class _RetryContext:
             return "Rate limit/DDoS. Retry {}"
         if isinstance(e, (ccxt.RequestTimeout, TimeoutError, asyncio.TimeoutError, httpx.TimeoutException)) or "timeout" in msg:
             return "Timeout. Retry {}"
-        if isinstance(e, (ccxt.NetworkError, aiohttp.ClientConnectorError, aiohttp.ClientOSError, socket.gaierror, ConnectionResetError)):
+        if isinstance(e, (
+            ccxt.NetworkError, aiohttp.ClientConnectorError, aiohttp.ClientOSError,
+            socket.gaierror, ConnectionResetError,
+        )):
             return "Network issue. Retry {}"
         if isinstance(e, OSError) and "network is unreachable" in msg:
             return "Network unreachable. Retry {}"

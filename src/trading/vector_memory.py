@@ -337,7 +337,10 @@ class VectorMemoryService(
                 self.logger.warning("Blocked trades collection missing after initialization.")
                 return False
 
-            rr_delta = suggested_rr - required_rr if (math.isfinite(suggested_rr) and math.isfinite(required_rr)) else 0.0
+            rr_delta = (
+                suggested_rr - required_rr
+                if (math.isfinite(suggested_rr) and math.isfinite(required_rr)) else 0.0
+            )
 
             document_parts = [
                 f"BLOCKED {direction} trade by {guard_type} guard.",
@@ -520,11 +523,13 @@ class VectorMemoryService(
                 rr_delta = ev.get("rr_delta", 0)
                 sl_pct = ev.get("suggested_sl_pct", 0)
                 tp_pct = ev.get("suggested_tp_pct", 0)
-                if math.isfinite(suggested_rr) and math.isfinite(required_rr):
+                if math.isfinite(suggested_rr) and math.isfinite(required_rr) and required_rr > 0:
                     lines.append(
                         f"     - Your R/R: {suggested_rr:.2f} | Required: {required_rr:.2f} "
                         f"(gap: {rr_delta:+.2f})"
                     )
+                elif math.isfinite(suggested_rr):
+                    lines.append(f"     - Your R/R: {suggested_rr:.2f}")
                 if sl_pct > 0:
                     lines.append(f"     - Your SL: {sl_pct*100:.2f}% from entry")
                 if tp_pct > 0:
@@ -537,7 +542,10 @@ class VectorMemoryService(
             "### PRE-FLIGHT CHECKLIST (MANDATORY):",
             "- Before outputting BUY/SELL, verify the setup against the current Decision Rules (R/R floor only when one is active, SL beyond a supplied level and the 1x ATR floor); historical values above are diagnostic only.",
             "- Compare your proposed SL/TP against the last rejection patterns above.",
-            "- If Decision Rules set a positive R/R floor and reasonable SL/TP cannot meet it, output HOLD.",
+            *(
+                ["- If Decision Rules set a positive R/R floor and reasonable SL/TP cannot meet it, output HOLD."]
+                if any(b.get("required_rr", 0) > 0 for b in blocked) else []
+            ),
             "",
         ])
 

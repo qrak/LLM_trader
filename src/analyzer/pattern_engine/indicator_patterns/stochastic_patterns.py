@@ -94,13 +94,17 @@ def _detect_stochastic_crossover_numba(stoch_k: np.ndarray, stoch_d: np.ndarray,
 
 
 @njit(cache=True)
-def detect_stoch_bullish_crossover_numba(stoch_k: np.ndarray, stoch_d: np.ndarray, oversold_threshold: float = 30.0) -> tuple:
+def detect_stoch_bullish_crossover_numba(
+    stoch_k: np.ndarray, stoch_d: np.ndarray, oversold_threshold: float = 30.0
+) -> tuple:
 
     return _detect_stochastic_crossover_numba(stoch_k, stoch_d, True, oversold_threshold)
 
 
 @njit(cache=True)
-def detect_stoch_bearish_crossover_numba(stoch_k: np.ndarray, stoch_d: np.ndarray, overbought_threshold: float = 70.0) -> tuple:
+def detect_stoch_bearish_crossover_numba(
+    stoch_k: np.ndarray, stoch_d: np.ndarray, overbought_threshold: float = 70.0
+) -> tuple:
 
     return _detect_stochastic_crossover_numba(stoch_k, stoch_d, False, overbought_threshold)
 
