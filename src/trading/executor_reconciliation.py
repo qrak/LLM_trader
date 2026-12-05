@@ -1185,7 +1185,8 @@ class ExecutorReconciliationMixin:
         confirmation = reported.get("confirmation") if isinstance(reported, dict) else None
         if not isinstance(confirmation, dict):
             return None
-        return confirmation.get("virtual_take_profit") is True
+        mode = confirmation.get("virtual_take_profit")
+        return mode if isinstance(mode, bool) else None
 
     @staticmethod
     def _executor_exchange_verified(
@@ -1387,8 +1388,12 @@ class ExecutorReconciliationMixin:
         if not self._executor_verdict_path().exists():
             return False
         order_id = intent.order_id or ""
-        if not order_id or self._read_executor_verdict_entry(order_id) is not None:
+        if not order_id:
             return False
+        verdict_entry = self._read_executor_verdict_entry(order_id)
+        if verdict_entry is not None:
+            return (str(verdict_entry.get("verdict") or "").lower() == "blocked"
+                    and not verdict_entry.get("exposure_possible"))
         try:
             created_at = datetime.fromisoformat(intent.created_at)
         except (TypeError, ValueError):

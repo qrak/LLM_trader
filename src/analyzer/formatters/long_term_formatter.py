@@ -237,7 +237,7 @@ class LongTermFormatter:
             return None
         return (sma_50 - sma_200) / sma_200 * 100
 
-    def _format_weekly_macro_section(self, weekly_macro: dict) -> str:
+    def _format_weekly_macro_section(self, weekly_macro: dict, current_price: float | None = None) -> str:
 
         if not weekly_macro:
             return ""
@@ -248,15 +248,24 @@ class LongTermFormatter:
         distance = weekly_macro.get("distance_from_200w_sma_pct")
 
         lines = ["## Weekly Macro Trend (200W SMA Analysis):"]
-        lines.append(f"  • Overall Trend: **{trend}** (Confidence: {confidence}%)")
+        lines.append(f"  • Weekly trend (closed weekly candles only): **{trend}** (Confidence: {confidence}%)")
 
         if cycle_phase:
             lines.append(f"  • Market Cycle Phase: {cycle_phase}")
-        if distance is not None:
-            lines.append(f"  • Distance from 200W SMA: {distance:+.1f}%")
-        if weekly_macro.get("price_above_200w_sma") is not None:
+        sma_200w = weekly_macro.get("sma_200w")
+        live_distance = (
+            (current_price - sma_200w) / sma_200w * 100 if current_price and sma_200w else None
+        )
+        if distance is not None and sma_200w:
+            readings = [f"last closed weekly close {distance:+.1f}%"]
+            if live_distance is not None:
+                readings.insert(0, f"live price {live_distance:+.1f}%")
+            lines.append(f"  • Distance from 200W SMA {self.format_utils.fmt(sma_200w)}: {'; '.join(readings)}")
+        if live_distance is not None:
+            lines.append(f"  • Live price vs 200W SMA: {'Above' if live_distance > 0 else 'Below'}")
+        elif weekly_macro.get("price_above_200w_sma") is not None:
             status = "Above" if weekly_macro["price_above_200w_sma"] else "Below"
-            lines.append(f"  • Price vs 200W SMA: {status}")
+            lines.append(f"  • Last closed weekly close vs 200W SMA: {status}")
 
         if weekly_macro.get("golden_cross"):
             weeks = weekly_macro.get("golden_cross_weeks_ago", 0)

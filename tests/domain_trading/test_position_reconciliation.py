@@ -643,6 +643,37 @@ class TestNeverExecutedEntry:
         assert instance.current_position is subject
         assert "booking is on hold" in (instance.take_state_divergence() or "")
 
+    @pytest.mark.parametrize(
+        ("verdict", "exposure_possible", "rolled_back"),
+        [
+            pytest.param("blocked", False, True, id="stale-file-decision-blocked"),
+            pytest.param("blocked", True, False, id="blocked-with-exposure-kept"),
+            pytest.param("error", False, False, id="error-may-have-placed-kept"),
+        ],
+    )
+    async def test_blocked_verdict_after_undelivered_forward_rolls_back(
+        self, tmp_path: Path, verdict: str, exposure_possible: bool, rolled_back: bool
+    ) -> None:
+
+        subject = position()
+        instance, _, _ = strategy(
+            subject,
+            EXECUTOR_API_ENABLED=True,
+            EXECUTOR_EXIT_PATH=str(exit_journal(tmp_path, [])),
+            EXECUTOR_VERDICT_PATH=str(verdict_journal(tmp_path, [{
+                "order_id": "order-phantom", "verdict": verdict,
+                "reason": "stale decision rejected (expired or older than configured TTL)",
+                "timestamp": "2026-09-21T16:05:00", "symbol": "BTC/USDC", "signal": "BUY",
+                "exposure_possible": exposure_possible,
+            }])),
+            BOT_INTENT_JOURNAL_PATH=str(pending_entry_journal(tmp_path, minutes_old=1)),
+        )
+
+        assert await instance.book_executor_side_exit(subject, MarketConditions(), "flat") is False
+
+        assert (instance.current_position is None) is rolled_back
+        assert (instance.take_state_divergence() is None) is rolled_back
+
     async def test_missing_verdict_journal_keeps_the_position(self, tmp_path: Path) -> None:
 
         subject = position()
@@ -722,7 +753,7 @@ class TestReconcileLocalPosition:
         assert result.state == RECONCILE_OPEN_EXECUTOR_REPORTED
         assert result.exchange_verified_at is not None
         assert result.evidence == EXECUTOR_VENUE_EVIDENCE
-        assert result.virtual_take_profit is False
+        assert result.virtual_take_profit is None
         assert "protection active" in (result.detail or "")
         assert instance.dashboard_venue_stop(view, 60) == 65300.0
         assert instance.dashboard_venue_stop(view, 0) is None

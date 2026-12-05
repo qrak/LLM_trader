@@ -280,6 +280,11 @@ def test_experience_document_embeds_adx_label(adx, label):
     assert f"ADX={adx:.1f} ({label})" in build_document(adx=adx)
 
 
+def test_experience_document_carries_the_stored_negative_mae():
+    assert "MFE=+6.0% | MAE=-1.0%" in build_document(max_drawdown_pct=-1.0)
+    assert "MAE=" not in build_document(max_drawdown_pct=0.0)
+
+
 def test_experience_document_embeds_previously_unread_entry_fields():
 
     document = build_document(

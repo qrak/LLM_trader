@@ -120,6 +120,8 @@ class ModelManager:
         usage = response.usage
         prompt_tokens = usage.prompt_tokens if usage else 0
         completion_tokens = usage.completion_tokens if usage else 0
+        cache_read_tokens = usage.cache_read_tokens if usage else 0
+        cache_write_tokens = usage.cache_write_tokens if usage else 0
         cost: float | None = None
         from_provider = False
         if result.provider == "openrouter" and self._clients.openrouter:
@@ -151,10 +153,19 @@ class ModelManager:
         if cost_note and result.provider == "opencode" and from_provider:
             cost_note = f"{cost_note}, from provider"
         self.token_counter.process_response_usage(
-            usage={"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens, "cost": cost},
+            usage={
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "cache_read_tokens": cache_read_tokens,
+                "cache_write_tokens": cache_write_tokens,
+                "cost": cost,
+            },
             logger=self.logger,
             fallback_text=content,
             cost_note=cost_note
         )
-        self.cost_storage.record_usage(result.provider, prompt_tokens, completion_tokens, cost)
+        self.cost_storage.record_usage(
+            result.provider, prompt_tokens, completion_tokens, cost,
+            cache_read_tokens, cache_write_tokens,
+        )
 

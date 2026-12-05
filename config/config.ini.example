@@ -254,9 +254,8 @@ cors_origins = *
 
 # === Exchanges ===
 [exchanges]
-# ccxt exchange ids in priority order. "gateio" is not a ccxt id (ccxt names it "gate"), so that
-# entry never loads - rename it if you want the venue.
-supported = binance,kucoin,gateio,mexc,hyperliquid
+# ccxt exchange ids in priority order (Gate.io is "gate" in ccxt)
+supported = binance,kucoin,mexc,hyperliquid
 # Hours between exchange market refreshes
 market_refresh_hours = 24
 # Market data source: false = the REAL exchange, true = the exchange's TESTNET.

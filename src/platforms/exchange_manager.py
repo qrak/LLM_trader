@@ -77,12 +77,12 @@ class ExchangeManager:
             return None
 
         self.logger.debug("Loading %s markets", exchange_id)
+        exchange_class = ccxt.__dict__.get(exchange_id)
+        if exchange_class is None:
+            self.logger.error("Exchange %s is not a ccxt id — skipped", exchange_id)
+            return None
         exchange = None
         try:
-            try:
-                exchange_class = ccxt.__dict__[exchange_id]
-            except KeyError:
-                raise LookupError("Not found in ccxt") from None
             exchange_config = self.exchange_config.copy()
 
             exchange = exchange_class(exchange_config)

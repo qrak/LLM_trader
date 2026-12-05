@@ -9,6 +9,7 @@ from src.logger.logger import Logger
 from src.utils.data_utils import last_or_scalar
 
 from ..analysis_context import AnalysisContext
+from ..ev_diagnostics import EVInputs
 from ..formatters import (
     EVFrameworkFormatter,
     LongTermFormatter,
@@ -86,7 +87,9 @@ class PromptBuilder:
         context: AnalysisContext,
         additional_context: str | None = None,
         previous_indicators: dict | None = None,
-        position_context: str | None = None
+        position_context: str | None = None,
+        *,
+        ev_inputs: EVInputs | None = None,
     ) -> str:
 
         self.context = context
@@ -176,7 +179,7 @@ class PromptBuilder:
 
         if context.weekly_macro_indicators and "weekly_macro_trend" in context.weekly_macro_indicators:
             weekly_section = self.long_term_formatter._format_weekly_macro_section(
-                context.weekly_macro_indicators["weekly_macro_trend"]
+                context.weekly_macro_indicators["weekly_macro_trend"], context.current_price
             )
             if weekly_section:
                 long_term_sections.append(weekly_section)
@@ -202,6 +205,11 @@ class PromptBuilder:
                     "Quarantined %d instruction-like line(s) in external context", quarantined
                 )
             sections.append(wrap_untrusted(clean_context, make_nonce()))
+
+        if self.ev_formatter is not None and ev_inputs is not None:
+            sections.append(self.ev_formatter.build_payoff_table(
+                ev_inputs, context.current_price, context.technical_data,
+            ))
 
         sections.append(
             "## TASK\n"

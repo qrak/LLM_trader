@@ -50,7 +50,7 @@ critical drivers, conflicting evidence and what to watch next. Do not quote nume
 Finish with these EXACT unheaded labels at column zero (not Markdown headings, bullets or code):
 11) RISK/REWARD: keep all numerical R/R discussion here, using the RR_CHECK contract in Decision Rules; otherwise N/A
 12) DECISION: exactly one current signal, consistent with analysis.signal, on ONE line
-13) EXECUTION NOTE: current execution or management action and technical rationale on ONE line
+13) EXECUTION NOTE: current execution or management action and technical rationale on ONE line; with no open position describe the payoff in words (for example 'the stop sits wider than the remaining move'), never as a ratio - no '1:1', '0.68 reward-to-risk' or '2.4:1'
 
 Use quantitative data first, then developed interpretive paragraphs (typically 4-8 sentences per
 major subsection when evidence supports it). Avoid repetition and padding. Mark missing inputs
@@ -169,17 +169,16 @@ ADVERSARIAL_AND_TERMINOLOGY_LINES: tuple[str, ...] = (
 
 DECISION_RULES = """## Decision Rules
 
-CONFLUENCE COUNT: a confluence is one independent indicator family agreeing with the trade direction on the latest closed candle — trend (ADX/DI, SMAs, Supertrend, cloud), momentum (RSI, MACD, Stochastic), volume/flow (CMF, OBV change, MFI, volume ratio), structure (a supplied level, swing structure, pattern) and higher timeframe (daily/weekly/365D). Count families, not indicators: three momentum oscillators agreeing are ONE confluence. The 0-100 confluence_factors scores are a separate rating, not this count. When a rule below asks for N+ confluences, list them by family in analysis.reasoning.
+CONFLUENCE COUNT: a confluence is one independent indicator family agreeing with the trade direction on the latest closed candle — trend (ADX/DI, SMAs, Supertrend, cloud), momentum (RSI, MACD, Stochastic), volume/flow (CMF, OBV change, MFI, volume ratio), structure (a supplied level, swing structure, pattern) and higher timeframe (daily/weekly/365D). Count families, not indicators: three momentum oscillators agreeing are ONE confluence. The 0-100 confluence_factors scores are a separate rating, not this count. Name the supporting and opposing families in analysis.reasoning; weigh their evidence rather than requiring a fixed count.
 
 === Trend Strength ===
-ADX < {adx_weak}: weak trend — needs {conf_weak}+ confluences
+ADX < {adx_weak}: weak trend
 {developing}ADX >= {adx_strong}: strong trend
 Choppiness > 61.8 = ranging, < 38.2 = trending, 38.2–61.8 = transitional
 
-Override with exceptional conviction ({conf_weak_override}+ confluences). State reasoning.
-
 SIGNALS:
 {entry_rr_rule}
+- Report confidence as your assessment of the evidence. The executor can independently reject entries below its own configured minimum.
 - HOLD: no setup passes the Decision Gate. CLOSE: thesis invalidated.
 - UPDATE: {update_sl_rule}; TP/thesis updates require material structure change and closed-candle confirmation
 
@@ -196,8 +195,8 @@ R/R: LONG/BUY reward = TP - entry, risk = entry - SL; SHORT/SELL reward = entry 
 {rr_check_rule}
 
 POSITION SIZING:
-- Max position: the ACTIVE RISK PROFILE cap ({profile_cap_text} — see ACTIVE RISK PROFILE section){cap_note}. If no profile is shown, fall back to {max_pos:.2f} ({max_pos_percent:.0f}%). Never exceed the profile cap — the system clamps to it.
-- Base = the active profile cap (the regime decides size; confidence is not a size multiplier).
+- Max position: the ACTIVE RISK PROFILE cap ({profile_cap_text} — see ACTIVE RISK PROFILE section){cap_note}. If no profile is shown, fall back to {max_pos:.2f} ({max_pos_percent:.0f}%). Never exceed the profile cap — the system clamps to it, and a size above {max_pos:.2f} is rejected.
+- The profile cap is a ceiling, not the size: choose position_size yourself anywhere from 0 up to that cap. Python clips anything larger to the cap and records the clip for the Brain.
 - MIXED alignment: −{mixed_reduction_percent:.0f}%. DIVERGENT: −{divergent_reduction_percent:.0f}%.
 - Weak trend (ADX < {adx_weak}): reduce size. Advisory size reference: min({min_pos_size:.3f}, active profile cap), never a minimum. Don't round up.
 
@@ -207,12 +206,12 @@ QUANTITY CALCULATION (for automated execution):
 - Round down to exchange precision. For HOLD: 0.0. For CLOSE: current position quantity.
 
 MACRO CONFLICT:
-If 365D trend conflicts with trade: need 3+ confluences. Both 365D+Weekly conflict: need 4+ or HOLD.
+The 365D and Weekly trends are shown above as data. When either conflicts with the side you consider, name that conflict in analysis.reasoning and weigh it; no fixed count of agreeing families outweighs it for you.
 For BUY/SELL against the 365D trend, write "365D MACRO CONFLICT: [direction]" in analysis.reasoning.
 
 STOP LOSS & TAKE PROFIT:{safe_mae_line}
-- SL placement: put the SL just beyond the level in ## Levels whose break invalidates the thesis (LONG: below the swing low / range support; SHORT: above the swing high / range resistance), at least 1× ATR from entry. A level closer than 1× ATR is noise, not a stop — put the SL beyond the next real level at least 1× ATR away and cut size to keep the dollar risk, or HOLD. For BUY/SELL, quote that level's printed ATR distance; do not compute your own. The 1× ATR floor line gives the closest allowed SL price. The ACTIVE RISK PROFILE ATR multiple ({sl_multiple_text}) is the fallback distance when no such level exists, not a target for every stop. Never place the SL inside noise or at an arbitrary round number. {sl_reference_text} TP at resistance/Fib levels (LONG) or support/Fib levels (SHORT) — EXCEPT in a TRENDING regime (ADX >= {adx_strong} with aligned +DI/-DI): there the nearest level is a WAYPOINT, not a cap. Set the TP by measured move (project the range/impulse height from the breakout point) or by the next higher-timeframe level, so the reward is not clipped at a level price is currently pushing through. In a trending regime a target that sits inside the momentum's path forces sub-1.0 R/R by construction and MUST NOT be used — extend the target instead of shrinking the trade.
-- Execution normalizes AI-proposed distances before opening: SL below 1% expands to 1%, SL above 10% clamps to 10%, and TP above 50% clamps to 50%. R/R is recomputed from those corrected levels, so propose structural levels inside these bounds.
+- SL placement: put the SL just beyond the level in ## Levels whose break invalidates the thesis (LONG: below the swing low / range support; SHORT: above the swing high / range resistance), at least 1× ATR from entry. A level closer than 1× ATR is noise, not a stop — put the SL beyond the next real level at least 1× ATR away and cut size to keep the dollar risk, or HOLD. For BUY/SELL, quote that level's printed ATR distance; do not compute your own. The 1× ATR floor line gives the closest allowed SL price. The ACTIVE RISK PROFILE ATR multiple ({sl_multiple_text}) sets the fallback distance when no such level exists, capped at 10% of entry. If the capped stop is inside the 1× ATR floor or cannot protect the thesis, HOLD. The fallback is not a target for every stop. Never place the SL inside noise or at an arbitrary round number. {sl_reference_text} TP at resistance/Fib levels (LONG) or support/Fib levels (SHORT) — EXCEPT in a TRENDING regime (ADX >= {adx_strong} with aligned +DI/-DI): there the nearest level is a WAYPOINT, not a cap. Set the TP by measured move (project the range/impulse height from the breakout point) or by the next higher-timeframe level, so the reward is not clipped at a level price is currently pushing through. In a trending regime a target that sits inside the momentum's path forces sub-1.0 R/R by construction and MUST NOT be used — extend the target instead of shrinking the trade.
+- Execution normalizes AI-proposed distances before opening: an SL below 1% is widened to 1%, an SL above 10% is clipped to 10%, and a TP above 50% is clipped to 50%; each clip is recorded as a friction and the Brain learns from it. R/R is recomputed from those levels.
 
 Mandatory: All trades require stops based on technical levels (not arbitrary %), accounting for ATR volatility, positioned to invalidate thesis if hit."""
 
@@ -304,9 +303,9 @@ ANALYSIS_STEPS_TAIL = """
 
 7. PAYOFF & COSTS (TRADING COSTS): weigh the payoff and trading costs alongside market evidence.
 
-8. GATES (Decision Rules): count confluences by family against the ADX and MACRO CONFLICT requirements, check the confidence threshold, the position-sizing cap and alignment reduction, the CRITICAL FEEDBACK rejections and the Profit Maximization rules for an open position.
+8. GATES (Decision Rules): weigh supporting and opposing families in the ADX and macro context, check the position-sizing cap and alignment reduction, the CRITICAL FEEDBACK rejections and the Profit Maximization rules for an open position.
 
-9. DEBATE & DECISION: argue the strongest bull case and the strongest bear case from steps 1-8, state "The bull case is STRONGER/WEAKER/EQUAL because ...", then choose ONE signal under the Decision Gate. Write steps 1-9 into the analysis.reasoning slots. After choosing the signal, record scenario inputs in ev_scenarios for offline diagnostics."""
+9. DEBATE & DECISION: argue the strongest bull case and the strongest bear case from steps 1-8, state "The bull case is STRONGER/WEAKER/EQUAL because ...", then choose ONE signal under the Decision Gate. Write the steps into the analysis.reasoning slots. After choosing the signal, record scenario inputs in ev_scenarios for offline diagnostics."""
 
 ANALYSIS_STEPS_RETESTED = """
 RETESTED S/R: Confirmed swing lows/highs with at least 3 touches within +/-0.5% of a level over the last 120 candles. A level is not guaranteed to hold; use only the available side(s)."""

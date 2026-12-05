@@ -313,6 +313,7 @@ class TechnicalCalculator:
 
         if 200 in weekly_sma_values:
             sma_200w = weekly_sma_values[200]
+            analysis["sma_200w"] = float(sma_200w)
             analysis["price_above_200w_sma"] = current_price > sma_200w
             distance = ((current_price - sma_200w) / sma_200w) * 100
             analysis["distance_from_200w_sma_pct"] = float(distance)

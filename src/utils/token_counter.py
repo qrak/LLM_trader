@@ -110,6 +110,8 @@ class TokenCounter:
         if usage:
             prompt_tokens = int(usage.get("prompt_tokens", 0))
             completion_tokens = int(usage.get("completion_tokens", 0))
+            cache_read_tokens = int(usage.get("cache_read_tokens", 0) or 0)
+            cache_write_tokens = int(usage.get("cache_write_tokens", 0) or 0)
             total_tokens = prompt_tokens + completion_tokens
             cost = usage.get("cost")
             self.session_tokens["prompt"] += prompt_tokens
@@ -118,10 +120,14 @@ class TokenCounter:
             if logger:
                 window = f" ({cost_note})" if cost_note else ""
                 cost_text = f", {self.format_cost(cost)}{window}" if cost is not None else ""
+                cache_text = (
+                    f", cache {cache_read_tokens:,} read / {cache_write_tokens:,} written"
+                    if cache_read_tokens or cache_write_tokens else ""
+                )
                 logger.info(
-                    "Model call: %s in + %s out = %s tokens%s",
+                    "Model call: %s in + %s out = %s tokens%s%s",
                     f"{prompt_tokens:,}", f"{completion_tokens:,}", f"{total_tokens:,}",
-                    cost_text,
+                    cost_text, cache_text,
                 )
         elif fallback_text:
             response_tokens = self.track_prompt_tokens(fallback_text, "completion")
@@ -181,7 +187,9 @@ class CostStorage:
                         self._providers[provider] = ProviderCostStats(
                             total_cost=p_data.get("total_cost", 0.0),
                             total_input_tokens=p_data.get("total_input_tokens", 0),
-                            total_output_tokens=p_data.get("total_output_tokens", 0)
+                            total_output_tokens=p_data.get("total_output_tokens", 0),
+                            total_cache_read_tokens=p_data.get("total_cache_read_tokens", 0),
+                            total_cache_write_tokens=p_data.get("total_cache_write_tokens", 0)
                         )
                     else:
                         self._providers[provider] = ProviderCostStats()
@@ -218,7 +226,9 @@ class CostStorage:
         provider: str,
         prompt_tokens: int,
         completion_tokens: int,
-        cost: float | None = None
+        cost: float | None = None,
+        cache_read_tokens: int = 0,
+        cache_write_tokens: int = 0
     ) -> None:
 
         with self._lock:
@@ -227,6 +237,8 @@ class CostStorage:
             stats = self._providers[provider]
             stats.total_input_tokens += prompt_tokens
             stats.total_output_tokens += completion_tokens
+            stats.total_cache_read_tokens += cache_read_tokens
+            stats.total_cache_write_tokens += cache_write_tokens
             if cost is not None:
                 stats.total_cost += cost
 
@@ -245,14 +257,20 @@ class CostStorage:
             total_cost = 0.0
             total_input_tokens = 0
             total_output_tokens = 0
+            total_cache_read_tokens = 0
+            total_cache_write_tokens = 0
             for stats in self._providers.values():
                 total_cost += stats.total_cost
                 total_input_tokens += stats.total_input_tokens
                 total_output_tokens += stats.total_output_tokens
+                total_cache_read_tokens += stats.total_cache_read_tokens
+                total_cache_write_tokens += stats.total_cache_write_tokens
             return {
                 "cost_usd": float(total_cost),
                 "input_tokens": float(total_input_tokens),
                 "output_tokens": float(total_output_tokens),
+                "cache_read_tokens": float(total_cache_read_tokens),
+                "cache_write_tokens": float(total_cache_write_tokens),
             }
 
     def total_cost(self) -> float:

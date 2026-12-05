@@ -87,6 +87,7 @@ class AnthropicCompatibleClient(BaseAIClient):
         usage = payload.get("usage") or {}
         prompt_tokens = usage.get("input_tokens") or 0
         completion_tokens = usage.get("output_tokens") or 0
+        cache_read_tokens, cache_write_tokens = self._cache_tokens(usage)
         stop_reason = str(payload.get("stop_reason") or "")
         return ChatResponseModel(
             choices=[ChoiceModel(
@@ -97,6 +98,8 @@ class AnthropicCompatibleClient(BaseAIClient):
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 total_tokens=prompt_tokens + completion_tokens,
+                cache_read_tokens=cache_read_tokens,
+                cache_write_tokens=cache_write_tokens,
             ),
             id=payload.get("id"),
             model=payload.get("model"),

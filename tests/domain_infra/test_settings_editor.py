@@ -288,6 +288,8 @@ def test_the_reasoning_effort_stays_a_string_while_a_real_flag_stays_a_bool(tmp_
         "\r\n"
         "[model_config]\r\n"
         "max_tokens = 1024\r\n"
+        "temperature = 1\r\n"
+        "frequency_penalty = 0\r\n"
         "commandcode_reasoning_effort = off\r\n"
         "\r\n"
         "[dashboard]\r\n"
@@ -313,6 +315,8 @@ def test_the_reasoning_effort_stays_a_string_while_a_real_flag_stays_a_bool(tmp_
 
     assert entry("commandcode_reasoning_effort")["type"] == "string"
     assert entry("enable_cors")["type"] == "bool"
+    assert entry("temperature")["type"] == "float"
+    assert entry("frequency_penalty")["type"] == "int"
 
     for value in ("high", "off", ""):
         snapshot = editor.read_config()

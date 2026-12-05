@@ -5,7 +5,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-from scripts.ledger_facts import ledger_facts
+from scripts.ledger_facts import ledger_facts, load_trades
 
 
 def frozen_ledger(tmp_path: Path) -> Path:
@@ -17,7 +17,8 @@ def frozen_ledger(tmp_path: Path) -> Path:
     connection.execute("insert into trade_history values ('2026-09-20T00:00:00+00:00')")
     connection.execute("insert into trade_history values ('2026-11-10T00:00:00+00:00')")
     connection.execute(
-        "create table trade_post_mortem (created_at text, direction text, pnl_pct real, close_reason text)"
+        "create table trade_post_mortem (trade_id integer, created_at text, direction text, pnl_pct real,"
+        " close_reason text)"
     )
     connection.commit()
     connection.close()
@@ -64,11 +65,27 @@ def ledger_with_dropped_pairs(tmp_path: Path) -> Path:
         ],
     )
     connection.execute(
-        "create table trade_post_mortem (created_at text, direction text, pnl_pct real, close_reason text)"
+        "create table trade_post_mortem (trade_id integer, created_at text, direction text, pnl_pct real,"
+        " close_reason text)"
     )
     connection.commit()
     connection.close()
     return data
+
+
+def test_a_trade_is_dated_by_its_close_not_its_post_mortem(tmp_path: Path) -> None:
+    data = ledger_with_dropped_pairs(tmp_path)
+    connection = sqlite3.connect(data / "trade_history.db")
+    connection.execute(
+        "insert into trade_post_mortem values (2, '2026-09-21 01:00:00', 'LONG', 10.0,"
+        " 'take_profit at 110 — RECONSTRUCTED')"
+    )
+    connection.commit()
+    connection.close()
+
+    assert load_trades(data) == [
+        {"when": "2026-09-20", "direction": "LONG", "pnl_pct": 10.0, "reason": "take profit"}
+    ]
 
 
 def test_excluded_trades_counts_the_pairs_the_statistics_dropped(tmp_path: Path) -> None:

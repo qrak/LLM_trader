@@ -1013,8 +1013,14 @@ def test_inference_usage_records_cost_delta_and_rolling_window() -> None:
 
     harness = trading_check_bot()
     bot = harness.bot
-    before = {"cost_usd": 1.0, "input_tokens": 100.0, "output_tokens": 50.0}
-    after = {"cost_usd": 1.25, "input_tokens": 160.0, "output_tokens": 70.0}
+    before = {
+        "cost_usd": 1.0, "input_tokens": 100.0, "output_tokens": 50.0,
+        "cache_read_tokens": 400.0, "cache_write_tokens": 10.0,
+    }
+    after = {
+        "cost_usd": 1.25, "input_tokens": 160.0, "output_tokens": 70.0,
+        "cache_read_tokens": 5_400.0, "cache_write_tokens": 60.0,
+    }
     bot.model_manager.cost_storage.snapshot = MagicMock(side_effect=[before, after])
 
     snapshot_before = bot._cost_snapshot()
@@ -1024,6 +1030,8 @@ def test_inference_usage_records_cost_delta_and_rolling_window() -> None:
         "inference_cost_usd": 0.25,
         "prompt_tokens": 60.0,
         "completion_tokens": 20.0,
+        "cache_read_tokens": 5_000.0,
+        "cache_write_tokens": 50.0,
     }
     assert bot._last_inference_cost == 0.25
     assert list(bot._recent_inference_costs) == [0.25]
@@ -1176,6 +1184,8 @@ def test_record_cycle_metric_writes_cost_and_token_fields() -> None:
                 "inference_cost_usd": 0.1234567,
                 "prompt_tokens": 100.0,
                 "completion_tokens": 50.0,
+                "cache_read_tokens": 4_000.0,
+                "cache_write_tokens": 120.0,
             },
         )
 
@@ -1183,6 +1193,8 @@ def test_record_cycle_metric_writes_cost_and_token_fields() -> None:
     assert record["inference_cost_usd"] == 0.123457
     assert record["prompt_tokens"] == 100
     assert record["completion_tokens"] == 50
+    assert record["cache_read_tokens"] == 4_000
+    assert record["cache_write_tokens"] == 120
     assert record["provider"] == "deepseek"
     assert record["model"] == "deepseek-flash"
 
@@ -1207,6 +1219,8 @@ def test_record_cycle_metric_without_usage_keeps_provider_but_no_cost() -> None:
     assert "inference_cost_usd" not in record
     assert "prompt_tokens" not in record
     assert "completion_tokens" not in record
+    assert "cache_read_tokens" not in record
+    assert "cache_write_tokens" not in record
     assert record["provider"] == "deepseek"
 
 

@@ -720,7 +720,7 @@ class Config:
     @property
     def SUPPORTED_EXCHANGES(self):
 
-        return self.get_config("exchanges", "supported", ["binance", "kucoin", "gateio"])
+        return self.get_config("exchanges", "supported", ["binance", "kucoin"])
 
     @property
     def MARKET_REFRESH_HOURS(self):

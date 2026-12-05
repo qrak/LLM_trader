@@ -337,7 +337,37 @@ def test_repository_round_trip_search_and_ordering(tmp_path):
     with pytest.raises(ValueError, match="Invalid search query"):
         repository.search_post_mortems("invalid^^^query!!!")
     assert repository.search_post_mortems("confirm*") != []
-    assert repository.search_post_mortems("breakout") == []
+    assert [row["id"] for row in repository.search_post_mortems("breakout")] == [1, 2]
+    assert [row["id"] for row in repository.search_post_mortems("verdict:second")] == [2]
+
+
+@pytest.mark.parametrize(
+    "legacy_fts",
+    [
+        "llm_analysis, lesson_learned, post_mortem_id UNINDEXED",
+        "llm_analysis, lesson_learned, verdict, expected_vs_actual, post_mortem_id UNINDEXED",
+    ],
+    ids=["three-column", "five-column-with-null-verdicts"],
+)
+def test_repository_rebuilds_an_fts_index_that_misses_verdict(tmp_path, legacy_fts):
+    repository = make_repository(tmp_path)
+    repository.insert_post_mortem(**POST_MORTEM_PAYLOAD)
+    connection = sqlite3.connect(str(tmp_path / "trade_history.db"))
+    try:
+        connection.executescript(f"""
+            DROP TABLE trade_post_mortem_fts;
+            CREATE VIRTUAL TABLE trade_post_mortem_fts USING fts5({legacy_fts});
+            INSERT INTO trade_post_mortem_fts (llm_analysis, lesson_learned, post_mortem_id)
+            SELECT llm_analysis, lesson_learned, id FROM trade_post_mortem;
+        """)
+    finally:
+        connection.close()
+
+    reopened = make_repository(tmp_path)
+
+    assert reopened.search_post_mortems("overestimated_breakout")[0]["id"] == 1
+    reopened.insert_post_mortem(**{**POST_MORTEM_PAYLOAD, "verdict": "plan_followed"})
+    assert [row["id"] for row in reopened.search_post_mortems("plan_followed")] == [2]
 
 
 def test_repository_orders_by_created_at_desc(tmp_path):

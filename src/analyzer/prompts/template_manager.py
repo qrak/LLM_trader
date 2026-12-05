@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 
 class TemplateManager:
-    PROMPT_VERSION = "trading-analysis-prompt-v2.17"
+    PROMPT_VERSION = "trading-analysis-prompt-v2.23"
     RESPONSE_CONTRACT_VERSION = "trading-analysis-response-v1"
     PROMPT_VARIANT = "decision-gated"
     NARRATIVE_TARGET_TOKENS = {  # noqa: RUF012
@@ -122,8 +122,14 @@ class TemplateManager:
 
     def _build_exit_execution_guidance(self, timeframe: str) -> str:
         if self.config.EXECUTOR_API_ENABLED:
+            if self.config.REFERENCE_EXIT_CHECK_SECONDS <= 0:
+                return (
+                    "- EXIT EXECUTION: the bot does not check SL and TP between cycles; only the protective "
+                    "orders on the exchange (a wider emergency stop) close the position before the next analysis."
+                )
+            market = "testnet" if self.config.EXCHANGE_SANDBOX else "production"
             return (
-                "- EXIT EXECUTION: the bot checks SL and TP against the live production market price every "
+                f"- EXIT EXECUTION: the bot checks SL and TP against the live {market} market price every "
                 f"{self.config.REFERENCE_EXIT_CHECK_SECONDS:g} s and closes through the executor; protective "
                 "orders on the exchange (a wider emergency stop) are only a backstop."
             )
@@ -522,7 +528,6 @@ class TemplateManager:
                 "- Only then proceed to the final signal decision.",
                 "",
                 "Run this debate inside Analysis Step 9 and record its verdict in analysis.reasoning. You are the analyst AND the skeptic.",
-                "Do NOT default to HOLD just because both cases exist — weigh the evidence.",
                 "",
             ])
 
@@ -608,7 +613,8 @@ class TemplateManager:
             header_lines.extend([
                 "",
                 "\n".join(
-                    line for line in brain_context.strip().splitlines()
+                    line.replace("Exit Execution: SL", "Exit profile label: SL")
+                    for line in brain_context.strip().splitlines()
                     if not ((insight := re.fullmatch(r'\s*- Key Insight: "(.+)"', line))
                             and insight.group(1) in (performance_context or ""))
                 ),
@@ -683,8 +689,6 @@ class TemplateManager:
         min_rr = thresholds["min_rr_recommended"]
         conf_threshold = thresholds["confidence_threshold"]
         adx_weak = thresholds["adx_weak_threshold"]
-        conf_weak = thresholds["min_confluences_weak"]
-        conf_std = thresholds["min_confluences_standard"]
         pos_reduce_mixed = thresholds["position_reduce_mixed"]
         pos_reduce_div = thresholds["position_reduce_divergent"]
         max_pos = self._configured_position_cap()
@@ -709,17 +713,14 @@ class TemplateManager:
         min_pos_size = min(thresholds["min_position_size"], max_pos)
         adx_weak = min(adx_weak, adx_strong)
         developing = (
-            f"{adx_weak} <= ADX < {adx_strong}: developing — {conf_std}+ confluences\n"
+            f"{adx_weak} <= ADX < {adx_strong}: developing\n"
             if adx_weak < adx_strong else ""
         )
         rr_floor = resolve_entry_rr_floor(self.config, thresholds)
         rr_floor_text = format_rr_floor(rr_floor)
         rr_strong = thresholds["rr_strong_setup"]
         if rr_floor > 0:
-            entry_rr_rule = (
-                f"- BUY/SELL: {conf_threshold}+ conf, clear SL/TP, "
-                f"R/R >= {rr_floor_text} (sanity floor only)"
-            )
+            entry_rr_rule = f"- BUY/SELL: clear SL/TP, R/R >= {rr_floor_text} (sanity floor only)"
             rr_gate_rules = (
                 f"- R/R < {rr_floor_text}: REJECTED — below the sanity floor (hard block)\n"
                 f"- R/R >= {rr_floor_text}: assess the payoff alongside market evidence and trading costs.\n"
@@ -728,7 +729,7 @@ class TemplateManager:
                 "do NOT reject a valid setup just to match it)"
             )
         else:
-            entry_rr_rule = f"- BUY/SELL: {conf_threshold}+ conf, clear SL/TP; no hard R/R floor"
+            entry_rr_rule = "- BUY/SELL: clear SL/TP; no hard R/R floor"
             rr_gate_rules = "- No hard R/R floor is active. Assess the payoff alongside market evidence and trading costs."
         trade_count = thresholds.get("trade_count", 0)
         learned_keys = set(thresholds.get("learned_keys", []))
@@ -780,14 +781,11 @@ class TemplateManager:
                 "entry; a misquoted ratio is corrected."
             )
 
-        conf_weak_override = conf_weak + 1
         max_pos_percent = max_pos * 100
         mixed_reduction_percent = pos_reduce_mixed * 100
         divergent_reduction_percent = pos_reduce_div * 100
         rules = DECISION_RULES.format(
             adx_weak=adx_weak,
-            conf_weak=conf_weak,
-            conf_weak_override=conf_weak_override,
             developing=developing,
             adx_strong=adx_strong,
             entry_rr_rule=entry_rr_rule,
@@ -889,7 +887,7 @@ class TemplateManager:
                 "10) POSITION & RISK: current entry, P&L%, SL/TP progress and hybrid tightening policy status\n"
                 "11) RISK/REWARD: no active ratio on flat HOLD; otherwise show entry, SL, TP, reward, risk and checked ratio\n"
                 "12) DECISION: signal with clear actionable directive (HOLD / BUY / SELL / CLOSE / UPDATE)\n"
-                "13) EXECUTION NOTE: specific entry conditions, SL/TP placement logic or position management action"
+                "13) EXECUTION NOTE: specific entry conditions, SL/TP placement logic or position management action; with no open position describe the payoff in words (for example 'the stop sits wider than the remaining move'), never as a ratio - no '1:1', '0.68 reward-to-risk' or '2.4:1'"
             )
             _reasoning_guidance = self.REASONING_SLOTS
         elif verbosity == "medium":
@@ -904,7 +902,7 @@ class TemplateManager:
                 "2) FOR THE TRADE: the strongest evidence supporting the decision\n"
                 "3) AGAINST THE TRADE: the strongest counter-evidence and why it does or does not win\n"
                 "4) POSITION: open position status (entry, P&L%, SL/TP progress) or 'flat'\n"
-                "5) ACTION & NEXT CHECK: same signal as analysis.signal, the reason, and the level that would change it"
+                "5) ACTION & NEXT CHECK: same signal as analysis.signal, the reason, and the level that would change it; with no open position describe the payoff in words (for example 'the stop sits wider than the remaining move'), never as a ratio - no '1:1', '0.68 reward-to-risk' or '2.4:1'"
             )
             _reasoning_guidance = (
                 "Machine memory for the next cycle (not shown as the narrative; exact numbers allowed): "
@@ -920,7 +918,7 @@ class TemplateManager:
             _narrative_section = (
                 "1) MARKET: what price is doing and why, in plain words\n"
                 "2) WATCH: the one level that changes the picture and what a break or hold would mean\n"
-                "3) ACTION: same signal as analysis.signal, the one-sentence reason and the main counter-argument"
+                "3) ACTION: same signal as analysis.signal, the one-sentence reason and the main counter-argument; with no open position describe the payoff in words (for example 'the stop sits wider than the remaining move'), never as a ratio - no '1:1', '0.68 reward-to-risk' or '2.4:1'"
             )
             _reasoning_guidance = (
                 "Machine memory for the next cycle (not shown as the narrative; exact numbers allowed): "

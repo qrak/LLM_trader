@@ -167,7 +167,7 @@ async def test_opencode_cost_prefers_the_allowance_the_provider_reported():
     await manager._track_cost(result, response, "content")
 
     manager.model_pricing.get_cost.assert_not_called()
-    manager.cost_storage.record_usage.assert_called_once_with("opencode", 19_397, 3_575, 0.0041)
+    manager.cost_storage.record_usage.assert_called_once_with("opencode", 19_397, 3_575, 0.0041, 0, 0)
     assert manager.token_counter.process_response_usage.call_args.kwargs["cost_note"] == "peak x2 @ 08:04 UTC, from provider"
 
 
@@ -183,7 +183,7 @@ async def test_opencode_cost_falls_back_to_the_estimate_when_nothing_is_reported
     await manager._track_cost(result, response, "content")
 
     manager.model_pricing.get_cost.assert_called_once_with("opencode", _OPENCODE_MODEL, 19_397, 3_575)
-    manager.cost_storage.record_usage.assert_called_once_with("opencode", 19_397, 3_575, 0.0101)
+    manager.cost_storage.record_usage.assert_called_once_with("opencode", 19_397, 3_575, 0.0101, 0, 0)
 
 
 async def test_commandcode_cost_comes_from_the_rate_table_with_the_window_label():
@@ -199,7 +199,7 @@ async def test_commandcode_cost_comes_from_the_rate_table_with_the_window_label(
     await manager._track_cost(result, response, "content")
 
     manager.model_pricing.get_cost.assert_called_once_with("commandcode", _COMMANDCODE_MODEL, 37, 14)
-    manager.cost_storage.record_usage.assert_called_once_with("commandcode", 37, 14, 0.0000139)
+    manager.cost_storage.record_usage.assert_called_once_with("commandcode", 37, 14, 0.0000139, 0, 0)
     assert manager.token_counter.process_response_usage.call_args.kwargs["cost_note"] == "off-peak x1 @ 10:28 UTC"
 
 

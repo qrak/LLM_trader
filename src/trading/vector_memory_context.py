@@ -198,8 +198,8 @@ class VectorMemoryContextMixin:
         post_parts: list[str] = []
         if max_profit_pct is not None and max_profit_pct > 0:
             post_parts.append(f"MFE=+{max_profit_pct:.1f}%")
-        if max_drawdown_pct is not None and max_drawdown_pct > 0:
-            post_parts.append(f"MAE=-{max_drawdown_pct:.1f}%")
+        if max_drawdown_pct is not None and max_drawdown_pct != 0:
+            post_parts.append(f"MAE=-{abs(max_drawdown_pct):.1f}%")
         post_str = " | ".join(post_parts)
 
         lines = [header]
@@ -474,8 +474,8 @@ class VectorMemoryContextMixin:
         max_dd = meta.get("max_drawdown_pct")
         if max_profit is not None and max_profit > 0:
             parts.append(f"MaxProfit: +{max_profit:.1f}%")
-        if max_dd is not None and max_dd > 0:
-            parts.append(f"MaxDD: -{max_dd:.1f}%")
+        if max_dd is not None and max_dd != 0:
+            parts.append(f"MaxDD: -{abs(max_dd):.1f}%")
 
         chop = meta.get("choppiness_at_entry")
         if chop is not None and chop > 0:

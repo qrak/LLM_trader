@@ -15,10 +15,10 @@
     "source": "gh"
   },
   "tests": {
-    "collected": 3287,
-    "runnable": 3287,
+    "collected": 3320,
+    "runnable": 3320,
     "deselected": 0,
-    "suite_seconds": 49,
+    "suite_seconds": 47,
     "command_full": "python -m pytest tests -q",
     "command_ci": "python -m pytest tests -q -m \"not integration\"",
     "measured_at": "2026-12-05"

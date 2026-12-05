@@ -127,6 +127,7 @@ from src.indicators.volume.volume_indicators import (
 )
 from src.trading.data_models import ExitExecutionContext, MarketSnapshot
 from src.utils.data_utils import get_last_valid_value
+from src.utils.format_utils import FormatUtils
 from src.utils.indicator_classifier import (
     build_context_string_from_classified_values,
     build_context_string_from_technical_data,
@@ -2787,3 +2788,15 @@ def test_stochastic_matches_smoothed_percent_k_and_d():
     np.testing.assert_allclose(k_values[6:], smoothed)
     np.testing.assert_allclose(d_values[8:], [np.mean(smoothed[j - 2:j + 1]) for j in range(2, len(smoothed))])
     assert np.isnan(k_values[:6]).all() and np.isnan(d_values[:8]).all()
+
+
+def test_weekly_macro_trend_exposes_the_200w_sma_it_measured_against():
+    closes = np.linspace(100.0, 300.0, 210)
+    weekly = np.column_stack([
+        np.arange(210, dtype=float) * 604_800_000, closes, closes + 1, closes - 1, closes, np.full(210, 10.0),
+    ])
+
+    trend = TechnicalCalculator(format_utils=FormatUtils()).get_weekly_macro_indicators(weekly)["weekly_macro_trend"]
+
+    assert trend["sma_200w"] == pytest.approx(closes[-200:].mean())
+    assert trend["distance_from_200w_sma_pct"] == pytest.approx((300.0 - closes[-200:].mean()) / closes[-200:].mean() * 100)
