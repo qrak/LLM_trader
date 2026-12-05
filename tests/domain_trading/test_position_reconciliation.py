@@ -13,7 +13,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from src.trading.data_models import MarketConditions
+from src.managers.persistence_manager import PersistenceManager
+from src.trading.data_models import MarketConditions, TradeDecision
 from src.trading.executor_reconciliation import (
     EXECUTOR_TRACKER_EVIDENCE,
     EXECUTOR_VENUE_EVIDENCE,
@@ -688,6 +689,69 @@ class TestNeverExecutedEntry:
         assert await instance.book_executor_side_exit(subject, MarketConditions(), "flat") is False
 
         assert instance.current_position is subject
+
+
+class TestEntryFillRiskMetrics:
+    @pytest.mark.parametrize(
+        ("direction", "signal", "stop", "target", "fill", "expected"),
+        [
+            ("LONG", "BUY", 90.0, 130.0, 105.0, (15.0 / 105, 25.0 / 105, 25.0 / 15)),
+            ("SHORT", "SELL", 110.0, 70.0, 105.0, (5.0 / 105, 35.0 / 105, 7.0)),
+            ("SHORT", "SELL", 110.0, 70.0, 110.0, (0.0, 40.0 / 110, 0.0)),
+            ("LONG", "BUY", 90.0, 130.0, 140.0, (50.0 / 140, 0.0, 0.0)),
+        ],
+    )
+    async def test_entry_fill_recalculates_risk_without_rewriting_levels_or_plan(
+        self, tmp_path: Path, direction: str, signal: str, stop: float, target: float,
+        fill: float, expected: tuple[float, float, float],
+    ) -> None:
+        subject = position(
+            direction=direction, entry_price=100.0, stop_loss=stop, take_profit=target,
+            sl_distance_pct=0.1, tp_distance_pct=0.3, rr_ratio_at_entry=3.0,
+        )
+        instance, logger, _ = strategy(subject, BOT_INTENT_JOURNAL_PATH=str(tmp_path / "intents.jsonl"))
+        persistence = PersistenceManager(logger, str(tmp_path / "data"))
+        instance.persistence = persistence
+        plan = {"sl_distance_pct": 0.1, "tp_distance_pct": 0.3, "rr_ratio_at_entry": 3.0}
+        row_id = persistence.save_trade_decision(TradeDecision(
+            timestamp=subject.entry_time, symbol=subject.symbol, action=signal, confidence="HIGH",
+            price=subject.entry_price, stop_loss=stop, take_profit=target, quantity=subject.size,
+            reasoning="prefill thesis", indicators_json=plan,
+        ))
+        intent = instance.register_position_intent(
+            INTENT_ACTION_ENTRY, subject.symbol, order_id="fill-risk", position_id=position_identity(subject),
+            payload={"entry_history_id": row_id},
+        )
+        receipt = {
+            "order_id": intent.order_id, "symbol": subject.symbol, "signal": signal,
+            "state": "filled", "position_id": "venue-position", "fill_evidence": "exchange_trade_fills",
+            "average_price": fill, "filled_quantity": subject.size,
+        }
+
+        assert await instance._settle_entry_fill(intent, receipt)
+        for settled in (instance.current_position, persistence.load_position()):
+            assert settled is not None
+            assert (settled.entry_price, settled.stop_loss, settled.take_profit) == (fill, stop, target)
+            assert (settled.sl_distance_pct, settled.tp_distance_pct, settled.rr_ratio_at_entry) == pytest.approx(expected)
+        [row] = persistence.load_trade_history()
+        assert (row["price"], row["stop_loss"], row["take_profit"]) == (fill, stop, target)
+        assert row["reasoning"] == "prefill thesis"
+        assert json.loads(row["indicators_json"]) == plan
+
+        active = instance.current_position
+        assert active is not None
+        active.stop_loss = 101.0
+        active.take_profit = 102.0
+        revised_fill = 103.0
+        receipt["average_price"] = revised_fill
+        assert await instance._settle_entry_fill(intent, receipt)
+        active = instance.current_position
+        assert active is not None
+        assert (active.entry_price, active.stop_loss, active.take_profit) == (revised_fill, 101.0, 102.0)
+        risk, reward = (13.0, 27.0) if direction == "LONG" else (7.0, 33.0)
+        assert (active.sl_distance_pct, active.tp_distance_pct, active.rr_ratio_at_entry) == pytest.approx(
+            (risk / revised_fill, reward / revised_fill, reward / risk),
+        )
 
 
 class TestReconcileLocalPosition:

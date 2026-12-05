@@ -92,6 +92,33 @@ repository's CI.
 | `scripts/check_claims.py --site-root <site>` | the site's copy of `claims.json`, its ledger JSON, test and commit counts in pages | local, before `wrangler pages deploy` |
 | site check-claims.mjs | every site page against the `public/claims.json` it ships | site build |
 | `scripts/snapshot_results.py --verify results/<date>` | the frozen ledger itself against its manifest | when a snapshot is quoted |
+| `scripts/replay_bench.py --check` | `results/bench/` and the README benchmark block against a rerun | CI, every push |
+
+## The benchmark block
+
+The replay benchmark is a second block in `README.md`, between `<!-- bench:start -->` and
+`<!-- bench:end -->`, and it is not part of the publication chain: it moves only when someone runs
+`python scripts/replay_bench.py --write`, and CI fails when the committed table differs from a rerun
+of that command on the committed snapshot. That is deliberate — the table compares the booked result
+against mechanical rules on frozen candles, so it must not change when a new cycle lands.
+
+```
+results/<date>/ (frozen ledger)     results/bench/BTCUSDC-4h.json (frozen candles, sha256 in bench.json)
+        │                                   │
+        └────────► python scripts/replay_bench.py --write ◄──┘
+                          │
+                          ├──► results/bench/bench.json
+                          ├──► results/bench/report.md
+                          └──► README.md block between the bench markers
+```
+
+`--check` reads the same three outputs, rebuilds them from the snapshot and the candles, and exits 1
+on any difference, including a candle file whose sha256 no longer matches `bench.json`. No step in
+this chain reaches the network.
+
+How to run it, read the table, refresh a snapshot and repair a failed check:
+[results/bench/README.md](../results/bench/README.md).
+
 
 ## What this does not cover
 

@@ -630,11 +630,11 @@ class IndicatorPatternEngine:
         is_oversold, periods_ago, stoch_value = detect_stoch_oversold_numba(stoch_k)
         if is_oversold:
             pattern_index = len(stoch_k) - 1 - periods_ago
-            timestamp_str = self._format_pattern_time(periods_ago, pattern_index, timestamps)
+            bars = periods_ago + 1
             confidence = min(100, int(50 + (20 - stoch_value) * 2.5))
             patterns.append({
                 "type": "stoch_oversold",
-                "description": f"Stochastic oversold at {stoch_value:.2f} {timestamp_str}",
+                "description": f"Stochastic oversold for {bars} {self._bar_label(bars)} (current %K: {stoch_value:.2f}) now",
                 "index": pattern_index,
                 "confidence": confidence,
                 "details": {
@@ -647,11 +647,11 @@ class IndicatorPatternEngine:
         is_overbought, periods_ago, stoch_value = detect_stoch_overbought_numba(stoch_k)
         if is_overbought:
             pattern_index = len(stoch_k) - 1 - periods_ago
-            timestamp_str = self._format_pattern_time(periods_ago, pattern_index, timestamps)
+            bars = periods_ago + 1
             confidence = min(100, int(50 + (stoch_value - 80) * 2.5))
             patterns.append({
                 "type": "stoch_overbought",
-                "description": f"Stochastic overbought at {stoch_value:.2f} {timestamp_str}",
+                "description": f"Stochastic overbought for {bars} {self._bar_label(bars)} (current %K: {stoch_value:.2f}) now",
                 "index": pattern_index,
                 "confidence": confidence,
                 "details": {

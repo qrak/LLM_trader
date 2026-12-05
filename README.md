@@ -1,7 +1,7 @@
 # Semantic Signal — an LLM trading agent that reads the market as text and keeps memory of its closed trades
 
 [![Python 3.13](https://img.shields.io/badge/python-3.13-blue?logo=python&logoColor=white)](https://www.python.org)
-[![Tests](https://img.shields.io/badge/tests-3%2C320-brightgreen)](tests)
+[![Tests](https://img.shields.io/badge/tests-3%2C344-brightgreen)](tests)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE.md)
 [![tests](https://github.com/qrak/LLM_trader/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/qrak/LLM_trader/actions/workflows/tests.yml)
 [![CodeQL](https://github.com/qrak/LLM_trader/actions/workflows/codeql.yml/badge.svg?branch=master)](https://github.com/qrak/LLM_trader/actions/workflows/codeql.yml)
@@ -44,6 +44,25 @@ Method, per-trade table and the reproduction command:
 `python scripts/results_report.py --data-dir results/2026-11-27`.
 <!-- numbers:end -->
 
+<!-- bench:start -->
+## Reproducible benchmark
+
+`python scripts/replay_bench.py --data-dir results/2026-11-27` replays the frozen ledger against 5 mechanical exit and entry rules on the same 4h candles. No network, no API key.
+
+| arm | trades | win rate | return | net of fees | profit factor | max drawdown |
+|---|---|---|---|---|---|---|
+| As booked (model exits) | 23 | 52.17% | +0.71% | +0.46% | 1.91 | -0.25% |
+| Initial stop and target held to the booked exit | 23 | 56.52% | +0.66% | +0.41% | 1.94 | -0.30% |
+| Close after 6 bars without a new extreme | 23 | 56.52% | +0.40% | +0.15% | 1.46 | -0.40% |
+| Trail 2 x ATR(14) from the initial stop, no target | 23 | 56.52% | +0.84% | +0.59% | 2.30 | -0.30% |
+| Donchian 20/10 breakout with a 2 x ATR(14) stop | 14 | 7.14% | -0.54% | -0.69% | 0.61 | -0.98% |
+| Buy and hold over the same window | 1 | 0.00% | -25.67% | -25.92% | 0.00 | -25.67% |
+
+Random entries with the same geometry reach p5 -0.44%, p50 +0.08%, p95 +0.61%.
+
+Method, per-trade table and limits: [`results/bench/report.md`](results/bench/report.md).
+<!-- bench:end -->
+
 ## Quick start
 
 ```bash
@@ -63,10 +82,10 @@ Windows quirks and the full secret table: [docs/SETUP.md](docs/SETUP.md).
 - [Features and implementation](docs/FEATURES.md) · [Configuration](docs/CONFIGURATION.md) · [Local settings panel](docs/SETTINGS_PANEL.md)
 - [Contributing](CONTRIBUTING.md) · [Agent instructions](AGENTS.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
-Test suite: 3,320 collected.
+Test suite: 3,344 collected.
 
 ```bash
-python -m pytest tests -q  # 3,320 tests, ~47 s
+python -m pytest tests -q  # 3,344 tests, ~52 s
 ```
 
 ## License

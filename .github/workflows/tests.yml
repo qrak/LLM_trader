@@ -47,6 +47,7 @@ jobs:
           python scripts/check_comment_policy.py
           python scripts/check_line_length.py
           python scripts/check_claims.py --pytest
+          python scripts/replay_bench.py --check
       - name: Lint
         run: ruff check src scripts start.py
       - name: Type check

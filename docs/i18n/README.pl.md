@@ -14,6 +14,8 @@
 
 [Panel na żywo](https://semanticsignal.qrak.org) · [Rejestr transakcji](https://qrak.org/results/) · [Jak działa cykl](https://qrak.org/story/) · [Dokumentacja](../README.md)
 
+**Powtarzalny benchmark:** `python scripts/replay_bench.py --data-dir results/2026-11-27` odtwarza zamrożony rejestr transakcji wobec mechanicznych reguł wejścia i wyjścia na tych samych świecach 4h, bez sieci i bez klucza API. Tabelę i metodę podaje [results/bench/report.md](../../results/bench/report.md).
+
 ## Wyniki
 
 Poniżej migawka z dnia 2026-11-25. Najnowsze opublikowane zestawienie jest w [angielskiej wersji README](../../README.md).

@@ -1733,6 +1733,30 @@ class TestCheckPosition:
 
 
 class TestTradingMemoryContext:
+    @pytest.mark.parametrize("rebooked", [True, False])
+    def test_confirmed_close_prompt_reports_structured_provenance(self, rebooked: bool, tmp_path: Path) -> None:
+        strategy, _, _, _, _ = _strategy(
+            config=make_config(BOT_INTENT_JOURNAL_PATH=str(tmp_path / "bot_position_intents.jsonl")),
+        )
+        strategy.position_intents().record(
+            "CLOSE", "BTC/USDC", key="close:test", state="confirmed",
+            evidence="executor_exit_journal", detail="Close booked.", payload={"rebooked": rebooked},
+        )
+
+        context = strategy.get_position_context()
+
+        assert "state: confirmed" in context
+        assert "- outcome detail: Close booked." in context
+        if rebooked:
+            assert "provenance: operator reconstruction" in context
+            assert "not an executor-confirmed fill" in context
+            assert "Executor evidence confirms this command" not in context
+            assert "evidence: executor_exit_journal" not in context
+        else:
+            assert "evidence: executor_exit_journal" in context
+            assert "Executor evidence confirms this command" in context
+            assert "operator reconstruction" not in context
+
     @pytest.mark.parametrize(
         ("entry", "close", "expected_label", "expected_line", "expected_total", "win_rate"),
         [

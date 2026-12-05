@@ -1511,6 +1511,23 @@ def test_pattern_engine_reports_state_durations_without_absolute_claims():
     assert "low volatility" not in descriptions["bb_squeeze"]
 
 
+@pytest.mark.parametrize(
+    ("zone", "values", "duration", "current"),
+    [
+        ("oversold", (21.0, 18.0, 13.0, 11.78), "3 bars", "11.78"),
+        ("overbought", (79.0, 82.0, 87.0, 88.22), "3 bars", "88.22"),
+        ("oversold", (21.0, 11.78), "1 bar", "11.78"),
+        ("overbought", (79.0, 88.22), "1 bar", "88.22"),
+    ],
+)
+def test_stochastic_state_description_uses_current_k_and_duration(zone, values, duration, current):
+    stoch_k = candles(*values)
+    patterns = IndicatorPatternEngine().detect_patterns({"stoch_k": stoch_k, "stoch_d": stoch_k})["stochastic"]
+    state = next(pattern for pattern in patterns if pattern["type"] == f"stoch_{zone}")
+
+    assert state["description"] == f"Stochastic {zone} for {duration} (current %K: {current}) now"
+
+
 def test_stochastic_crossover_descriptions_label_the_zone_before_the_event():
     stoch_k = candles(12.0, 15.0, 18.0, 41.0, 45.0)
     stoch_d = candles(20.0, 19.0, 18.0, 33.0, 38.0)

@@ -14,6 +14,8 @@
 
 [ライブダッシュボード](https://semanticsignal.qrak.org) · [取引台帳](https://qrak.org/results/) · [1 サイクルの流れ](https://qrak.org/story/) · [ドキュメント](../README.md)
 
+**再現可能なベンチマーク:** `python scripts/replay_bench.py --data-dir results/2026-11-27` は凍結した台帳を同じ 4 時間足の上で機械的な売買ルールと比較します。ネットワークも API キーも不要です。表と手法: [results/bench/report.md](../../results/bench/report.md)。
+
 ## 結果
 
 **対象期間：** 2026-09-20 → 2026-11-25（67 日間）、BTC/USDC、4 時間足、シミュレーション資本 10 000 USDC。
