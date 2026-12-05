@@ -2366,3 +2366,13 @@ def test_a_closed_trade_whose_experience_was_not_stored_learns_nothing():
 
     assert learned is False
     brain.vector_memory.update_rule_validation_feedback.assert_not_called()
+
+
+def test_apply_insights_says_exit_profile_labels_are_not_the_live_mechanism():
+    brain = learning_brain(trade_count=5)
+    brain.vector_memory.get_context_for_prompt.return_value = "RELEVANT PAST EXPERIENCES (Context: x):\n1. trade"
+
+    context = brain.get_context(MarketSnapshot(adx=25, trend_direction="BULLISH"))
+
+    assert "Exit profile labels are matching keys recorded with each trade" in context
+    assert "EXIT EXECUTION in Core Principles is how exits run now" in context

@@ -122,7 +122,8 @@ class BrainContextProvider:
                 (
                     "- REGIME / EXIT MISMATCH: Treat a retrieved experience as informational only when its regime "
                     "(ADX/volatility marked ⚠️) or its hard/soft SL/TP exit profile differs from current conditions; "
-                    "do not use it as a confidence prior without explaining the mismatch."
+                    "do not use it as a confidence prior without explaining the mismatch. Exit profile labels are "
+                    "matching keys recorded with each trade; EXIT EXECUTION in Core Principles is how exits run now."
                 ),
                 (
                     "- CHOPPINESS MISMATCH: If a stored trade had low choppiness (Trending) but the current market "

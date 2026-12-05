@@ -109,9 +109,12 @@ BrainAgent.update_from_closed_trade()
 
 Per cycle the bot snapshots `CostStorage` before and after the LLM work (text,
 contract retry and any awaited post-mortem) and appends the delta to
-`data/trading/metrics/cycles.jsonl`. The last 20 measured costs feed the offline EV
+`data/trading/metrics/cycles.jsonl`: `inference_cost_usd`, `prompt_tokens`,
+`completion_tokens` and the prompt-cache counters `cache_read_tokens` /
+`cache_write_tokens`. The last 20 measured costs feed the offline EV
 diagnostic, whose 1.5× threshold covers the round-trip fee plus inference cost; the
-prompt shows only the fee.
+prompt shows only the fee. The cache counters are measurement only and feed no
+decision.
 
 ### 3.3 Shutdown
 
@@ -188,7 +191,7 @@ Operator's local `config/config.ini` (gitignored; the tracked template is `confi
 | **Candles** | 999 (125 for the dashboard chart) |
 | **Capital** | $10,000 simulated (`demo_quote_capital`) |
 | **Fee** | 0.075% (`transaction_fee_percent`) |
-| **Inference cost** | `CostStorage` delta per cycle; rolling 20-analysis average in the EV prompt; no config key |
+| **Inference cost** | `CostStorage` delta per cycle; rolling 20-analysis average feeds the post-decision EV diagnostic, not the prompt; no config key |
 | **Max Position** | 10% of portfolio (`max_position_size`) |
 | **Fallback sizes** | 1% / 2% / 3% (LOW/MEDIUM/HIGH confidence) |
 | **R:R entry floor** | `min_rr_entry = 0.0` (gate inert until set) |
@@ -263,7 +266,7 @@ LLM_trader/
 
 ## 7. Active Platform Integrations
 
-- **Exchanges:** Binance, KuCoin, MEXC, Hyperliquid via CCXT (`gateio` is not a valid CCXT id — the ccxt name is `gate`, so that entry never loads)
+- **Exchanges:** Binance, KuCoin, MEXC, Hyperliquid via CCXT (an id ccxt does not know is logged and skipped, never reported as an outage)
 - **Market Data:** CoinGecko, Alternative.me, DeFiLlama, CCXT exchange market data
 - **AI Providers:** exactly one per deployment, no fallback: Command Code (active `provider`, GOAT subscription, OpenAI-compatible), OpenCode Go (subscription, OpenAI-compatible), DeepSeek, OpenRouter, Google AI, and `custom` (any OpenAI- or Anthropic-compatible endpoint)
 - **Decision gate:** OpenRouter's alpha Decisions endpoint (`/api/alpha/decisions`, `openai/gpt-6-luna-decisions`) over the same `OPENROUTER_API_KEY`; it scores a decision and may only shrink the size (`[decisions_gate] mode = off|shadow|size`), never veto an entry

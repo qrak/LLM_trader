@@ -5,7 +5,10 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
-from src.analyzer.ev_diagnostics import EVInputs
+from src.analyzer.ev_diagnostics import EVCalculator, EVInputs, EVScenario
+from src.trading.regime_risk_profile import RegimeRiskProfileSelector
+from src.utils.data_utils import get_indicator_value
+from src.utils.indicator_classifier import resolve_scalar
 
 if TYPE_CHECKING:
     from src.config.loader import Config
@@ -59,3 +62,56 @@ class EVFrameworkFormatter:
             "",
         ]
         return "\n".join(lines)
+
+    def build_payoff_table(self, inputs: EVInputs, price: float | None, indicators: dict) -> str:
+
+        atr = get_indicator_value(indicators, "atr")
+        if price is None or not math.isfinite(price) or price <= 0 or inputs.capital <= 0:
+            return ""
+        if not isinstance(atr, float) or not math.isfinite(atr) or atr <= 0:
+            return ""
+        selector = RegimeRiskProfileSelector()
+        profile = selector.select_profile(
+            choppiness=resolve_scalar(indicators.get("choppiness")),
+            atr_percentage=resolve_scalar(indicators.get("atr_percent")) or selector.UNMEASURED_ATR_PCT,
+        )
+        size = selector.effective_caps(self._config.MAX_POSITION_SIZE)[profile]
+        support = get_indicator_value(indicators, "pivot_s1")
+        resistance = get_indicator_value(indicators, "pivot_r1")
+        rows = []
+        calculator = EVCalculator()
+        for side, direction, stop_pivot, target in (
+            ("LONG", 1, support, resistance),
+            ("SHORT", -1, resistance, support),
+        ):
+            if not isinstance(target, float) or not math.isfinite(target) or (target - price) * direction <= 0:
+                continue
+            distance = max(atr, (price - stop_pivot) * direction) if isinstance(stop_pivot, float) else atr
+            stop = price - direction * distance
+            if not math.isfinite(stop) or stop <= 0 or target <= 0 or (stop - price) * direction >= 0:
+                continue
+            scenario = EVScenario(side, price, stop, target, size, 0.35)
+            result = calculator.evaluate(inputs, scenario)
+            span = result.gross_win + result.gross_loss
+            if not math.isfinite(span) or span <= 0:
+                continue
+            break_even = (result.gross_loss + result.cost) / span
+            evs = " | ".join(f"{result.net_ev + (p - scenario.p_win) * span:+.2f}" for p in (0.35, 0.45, 0.55))
+            rows.append(
+                f"| {side} | {price:.8g} | {stop:.8g} | {target:.8g} | {scenario.risk_reward:.2f} "
+                f"| {size * 100:g}% | {evs} | {break_even:.2%} |"
+            )
+        if not rows:
+            return ""
+        return "\n".join((
+            "## PAYOFF TABLE (Python)",
+            "Reference scenarios only: live entry, classic S1/R1 pivots, SL at least 1 ATR away, size at profile cap.",
+            "Net EV in quote currency includes round-trip fees and estimated inference cost. Break-even p is for net EV=0.",
+            (
+                "The probabilities are examples, not estimates. These numbers apply only to these levels and size; "
+                "use them as context, not an entry rule. Do not recompute or reuse them for different scenarios."
+            ),
+            "| Side | Entry | SL | TP | R/R | Size | EV at 35% | EV at 45% | EV at 55% | Break-even p |",
+            "|---|---|---|---|---|---|---|---|---|---|",
+            *rows,
+        ))

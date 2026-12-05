@@ -60,12 +60,12 @@ class MarketOverviewFormatter:
         volume_data = market_overview.get("volume", {})
         total_volume = volume_data.get("total_usd", 0)
         if total_volume:
-            sections.append(f"Total Market 24h Volume: ${self.format_utils.fmt(total_volume)}")
+            sections.append(f"Total Market Volume (24h at source snapshot): ${self.format_utils.fmt(total_volume)}")
 
         if "change_24h" in market_cap_data:
             change = market_cap_data["change_24h"]
             direction = "UP" if change >= 0 else "DOWN"
-            sections.append(f"Total Market Cap Change 24h ({direction}): {self.format_utils.fmt(change)}%")
+            sections.append(f"Total Market Cap Change (24h at source snapshot, {direction}): {self.format_utils.fmt(change)}%")
 
         top_coins = market_overview.get("top_coins", [])
         analyzed_coin_data = None

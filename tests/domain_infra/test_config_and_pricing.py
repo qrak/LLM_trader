@@ -332,7 +332,6 @@ def test_shipped_example_config_loads_without_comment_text(monkeypatch):
     assert config._config_data["exchanges"]["supported"] == [
         "binance",
         "kucoin",
-        "gateio",
         "mexc",
         "hyperliquid",
     ]

@@ -398,6 +398,14 @@ async def test_exchange_load_failure_closes_the_client_and_keeps_the_reason(monk
     assert manager._load_failures["binance"] == 1
 
 
+async def test_unknown_ccxt_id_is_skipped_without_masking_a_missing_pair(monkeypatch):
+    manager = make_exchange_manager()
+    monkeypatch.setattr(exchange_manager_module, "ccxt", types.SimpleNamespace())
+
+    assert await manager._load_exchange("gateio") is None
+    assert manager.unavailable_summary() == ""
+
+
 async def test_exchange_load_success_clears_the_failure_state(monkeypatch):
     outcomes = [ConnectionError("Could not contact DNS servers"), None]
     created = []

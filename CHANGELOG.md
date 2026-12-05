@@ -1,5 +1,59 @@
 # Changelog
 
+## 2026-12-05 - Prompt v2.23: reference payoff in one model call
+
+- Carry forward the v2.22 wording changes; remove remaining fixed confluence counts and distinguish the executor confidence setting from Brain history.
+- Send Python-computed reference LONG/SHORT payoff with 35%, 45% and 55% example probabilities and net break-even, using closed-candle pivots, ATR, profile cap and cycle costs. The table is not an entry rule; no change to Brain, the executor or post-response diagnostics.
+
+## 2026-12-05 — Prompt v2.22: numbers instead of pre-made decisions
+
+- `ADX < 20` / `20 <= ADX < 25` no longer demand "2+ confluences", and the macro block no longer demands 3 or 4 agreeing families: both trends are shown as data and the model weighs the conflict itself.
+- Position size: the profile cap is stated as a ceiling; the model chooses the size inside it instead of being told to take the cap. Python still clips an oversized value and records the friction for the Brain.
+- The confidence rule no longer reads as a model instruction: it states the number and the consequence (the executor rejects entries below the configured minimum).
+- The SL/TP normalisation describes what the code does and records, instead of ordering the model to stay inside the bounds.
+- Removed "Do NOT default to HOLD just because both cases exist", the only rule that pushed the model against the evidence.
+- Verified: 3,319 passed, 0 failed, 0 skipped; ruff, pyright (0 errors) and the repository gates green. No threshold, guard or execution change.
+
+## 2026-12-05 — Prompt-cache counters from every provider reach the cycle journal
+
+- Every provider the bot talks to reports prompt-cache usage, in five different shapes: `usage.opencode.tokens.cache_read` / `cache_write_5m` / `cache_write_1h` (OpenCode, the live provider), `prompt_cache_hit_tokens` (DeepSeek), `prompt_tokens_details.cached_tokens` / `cache_write_tokens` (OpenAI-shaped routes such as Command Code and OpenRouter), `cache_read_input_tokens` / `cache_creation_input_tokens` (Anthropic-compatible `custom`) and `cached_content_token_count` (Gemini). `UsageModel` had no field for any of them, so cache hits were invisible in the logs, the cycle journal and the cost ledger.
+- `UsageModel` gains `cache_read_tokens` / `cache_write_tokens`, and one static `BaseAIClient._cache_tokens` maps all five shapes for the OpenAI-compatible conversion and for the Anthropic and Google clients. `ProviderCostStats` and `CostStorage.record_usage` carry the counters, so the existing before/after snapshot appends `cache_read_tokens` / `cache_write_tokens` to `data/trading/metrics/cycles.jsonl` beside the cost and token fields, and the `Model call:` line adds `cache N read / N written` when either is non-zero.
+- Measurement only: no threshold, no veto and no change to the prompt, the decision path or the price the provider reports.
+- Verified: 3,319 passed, 0 failed, 0 skipped; `ruff check src scripts start.py`, pyright (0 errors) and the repository gates green. The eight new tests pin each provider shape, the accumulated counters across a reload, a cost file written before the new keys existed, and the public snapshot dropping the two new fields.
+
+## 2026-12-05 — Prompt v2.21: the narrative no longer quotes a hypothetical R/R
+
+- 94 logged cycles replayed through the real API showed 13 of 82 HOLD answers breaking the existing rule "do not quote a hypothetical ratio in the narrative" ("roughly 1:1", "0.68 reward-to-risk", "2.4:1"). The rule sat only in Decision Rules, far from the line that renders the narrative.
+- Every narrative section (low, medium, high, full) now carries the ban where the action line is written, with an example of describing a weak payoff in words. Decision Rules, the R/R maths and execution are unchanged.
+- Replayed the 12 violating cycles on the new prompt: narrative violations 12/12 → 1/12, contracts 12/12 valid, 125/125 audit quotes found verbatim in the prompt.
+- Verified: 3,311 passed, 0 failed, 0 skipped; ruff, pyright (0 errors) and the repository gates green. The new verbosity test was run red before the fix.
+
+## 2026-12-05 — Prompt v2.20: clarify price bases and entry rules
+
+- Label the weekly trend as a closed-candle classification, separate from the live 200W SMA distance. Label global 24h market figures as relative to the source snapshot.
+- State the 10% cap on the ATR stop fallback and use HOLD when the capped stop cannot satisfy the ATR floor or protect the thesis.
+- Distinguish the confidence score from the count of agreeing indicator families, and remove the undefined exceptional-conviction override. Trading code and thresholds are unchanged.
+
+## 2026-12-05 — Prompt v2.19: live 200W SMA distance, Brain exit profile labelled as history
+
+- Weekly macro: `Distance from 200W SMA` was computed from the last closed weekly close and printed as if it described the current price (05.12 05:00: −12.2% while the live price sat −35.5% below the 200W SMA of 68,277.14). The section now prints the SMA value and both readings, live price first, and `Live price vs 200W SMA`; without a live price it names the weekly close. The weekly trend score is unchanged.
+- Brain: `Exit Execution: SL hard/15m | TP hard/15m` in recalled experiences read as the current exit mechanism and contradicted EXIT EXECUTION in Core Principles (reference check every 10 s through the executor). In the prompt it is now `Exit profile label: …`, and Apply Insights says the labels are matching keys recorded with each trade. The stored profile and the Brain matching are unchanged.
+- Verified: 3,307 passed, 0 failed, 0 skipped; ruff, pyright (0 errors) and the repository gates green. The five new tests were run red before the fix.
+
+## 2026-12-05 — Prompt v2.18 and the verified findings of the 12-01..12-05 audit
+
+- Reconcile: an ENTRY whose executor verdict is `blocked` with no exposure (e.g. a file-fallback decision rejected by the executor's TTL after a 503) is rolled back as a phantom instead of holding a permanent STATE DIVERGENCE; `error` and `blocked` with exposure still keep the position.
+- `virtual_take_profit` missing from the executor confirmation (degraded executor, older executor) now reads as unknown (`None`), so the monitor skips the TP instead of falling back to the ticker.
+- Exchanges: an id ccxt does not know is logged and skipped without entering `unavailable_summary`, so a `crypto_pair` listed on no exchange stops startup instead of retrying forever; `gateio` removed from the example, the default and the live config.
+- News enricher SSRF guard: trailing-dot hosts, hex/numeric last labels and every non-global address (CGNAT included) are rejected, and each hop's DNS answer must be global before the request is made.
+- Settings desk: `0`/`1` is typed as a number, not a checkbox; `temperature` and `top_p` are floats.
+- Post-mortem FTS indexes `verdict` and `expected_vs_actual`; an index missing them (the live one had the columns but `NULL` in all rows) is rebuilt from `trade_post_mortem` on start.
+- Brain documents and synthetic insights print the stored negative MAE (`MAE=-0.6%`); before, the `> 0` check dropped it for every trade.
+- Prompt v2.18: EXIT EXECUTION says when the reference check is off (`reference_exit_check_seconds = 0`) and names the testnet market in sandbox mode; step 9 no longer asks for nine reasoning slots; AGGRESSIVE says low volatility as the selector does; the position-cap line says a size above `max_position_size` is rejected.
+- Public numbers date each trade by its CLOSE row, not by when its post-mortem was written, and label `take_profit at …` as take profit.
+- Docs: `safe_mae_pct` zeros, the EV text in FEATURES.md and AGENTS.md follow v2.17.
+- Verified: 3,302 passed, 0 failed, 0 skipped; ruff, pyright (0 errors) and the repository gates green. Each regression test was run red before the fix.
+
 ## 2026-12-05 — Prompt v2.17: one HOLD rule, structural stops, no EV vocabulary, true pivots
 
 - Pivots: `pivot_points_numba` and `fibonacci_pivot_points_numba` compute bar *i* from bar *i* itself, so `values[-1]` is the pivot set of the forming candle derived from the last closed candle. Before, the prompt showed the set derived from the candle before that (05.12 01:00: P 49,560.38 instead of 45,362.73, with S1/S2 above the price). No other consumer reads these arrays.

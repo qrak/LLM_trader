@@ -38,6 +38,13 @@ from src.rag.news_ingestion.schema_mapper import (
 )
 from src.rag.news_manager import NewsManager
 from src.utils.token_counter import TokenCounter
+
+_REAL_RESOLVES_TO_PUBLIC = ArticleBodyEnricher._resolves_to_public
+
+
+@pytest.fixture(autouse=True)
+def _offline_dns(monkeypatch):
+    monkeypatch.setattr(ArticleBodyEnricher, "_resolves_to_public", AsyncMock(return_value=True))
 from tests.conftest import make_config, null_logger
 
 GET_SOURCES = "src.rag.news_ingestion.rss_provider.get_sources"
@@ -810,6 +817,10 @@ def test_enricher_flags_unusable_bodies(body_text, expected):
         ("http://2130706433/decision", False),
         ("http://0x7f000001/decision", False),
         ("http://intranet/decision", False),
+        ("http://localhost./decision", False),
+        ("http://127.0.0.0x1/decision", False),
+        ("http://127.0x0.1/decision", False),
+        ("http://100.64.0.1/decision", False),
     ],
     ids=[
         "https",
@@ -829,6 +840,10 @@ def test_enricher_flags_unusable_bodies(body_text, expected):
         "decimal-loopback",
         "hex-loopback",
         "single-label",
+        "trailing-dot-localhost",
+        "hex-last-label",
+        "hex-middle-label",
+        "carrier-grade-nat",
     ],
 )
 def test_enricher_ssrf_guard_rejects_internal_and_non_http_targets(url, expected):
@@ -848,6 +863,20 @@ async def test_enricher_never_follows_a_redirect_to_an_internal_host():
     assert await enricher._fetch_body_aiohttp(session, "https://publisher.example/story") is None
     assert session.get.call_count == 1
     assert session.get.call_args.kwargs["allow_redirects"] is False
+
+
+async def test_enricher_refuses_a_public_name_that_resolves_to_loopback(monkeypatch):
+    async def loopback(host, port):
+        return [(2, 1, 6, "", ("127.0.0.1", 0))]
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", loopback)
+    assert await _REAL_RESOLVES_TO_PUBLIC("https://rebind.example/story") is False
+
+    monkeypatch.setattr(ArticleBodyEnricher, "_resolves_to_public", AsyncMock(return_value=False))
+    session = MagicMock()
+    enricher = ArticleBodyEnricher(logger=null_logger(), min_chars=100)
+    assert await enricher._fetch_body_aiohttp(session, "https://rebind.example/story") is None
+    session.get.assert_not_called()
 
 
 async def test_enricher_follows_a_redirect_between_public_pages():

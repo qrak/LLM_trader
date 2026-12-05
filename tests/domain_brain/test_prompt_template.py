@@ -251,7 +251,7 @@ def test_prompt_metadata_is_backend_only():
 
     manager = make_manager()
     assert manager.build_prompt_metadata() == {
-        "prompt_version": "trading-analysis-prompt-v2.17",
+        "prompt_version": "trading-analysis-prompt-v2.23",
         "response_contract_version": "trading-analysis-response-v1",
         "prompt_variant": "decision-gated",
         "model_verbosity": "high",
@@ -486,6 +486,21 @@ def test_the_update_rule_leaves_the_automatic_breakeven_to_the_bot():
     ])
 
 
+@pytest.mark.parametrize("verbosity", ["low", "medium", "high", "full"])
+def test_every_narrative_forbids_a_hypothetical_ratio_on_a_flat_hold(verbosity):
+    template = make_manager().build_response_template(model_verbosity=verbosity, timeframe="4h")
+    rules = make_manager().build_decision_rules(model_verbosity=verbosity)
+
+    assert_fragments(template, [
+        "with no open position describe the payoff in words",
+        "never as a ratio",
+    ])
+    if verbosity in ("low", "medium"):
+        assert_fragments(rules, ["do not quote a hypothetical ratio"])
+    else:
+        assert_fragments(rules, ["write N/A in line 11 (RISK/REWARD)"])
+
+
 def test_performance_and_brain_context_are_injected_verbatim():
 
     manager = make_manager()
@@ -540,7 +555,6 @@ def test_temporal_context_rendered_only_with_last_analysis_time():
         "### 🔺 BULL CASE (argue FOR entering a position)",
         "### 🔻 BEAR CASE (argue AGAINST entering / FOR exiting)",
         "### ⚖️ SYNTHESIS",
-        "Do NOT default to HOLD just because both cases exist — weigh the evidence.",
     ], []),
     (False, [], ["Bull vs Bear Debate Protocol", "SYNTHESIS"]),
 ], ids=["research-team-on", "research-team-off"])
@@ -600,6 +614,20 @@ def test_exit_execution_guidance_describes_the_executor_mechanism():
          "are only a backstop."),
     ])
     assert_absent(prompt, ["HARD bot-side interval check", "every 15m"])
+
+
+@pytest.mark.parametrize(("seconds", "sandbox", "expected", "absent"), [
+    (0.0, False, "the bot does not check SL and TP between cycles", "every 0 s"),
+    (10.0, True, "against the live testnet market price every 10 s", "production market"),
+])
+def test_exit_execution_guidance_follows_the_monitor_settings(seconds, sandbox, expected, absent):
+
+    manager = make_manager(make_config(
+        EXECUTOR_API_ENABLED=True, REFERENCE_EXIT_CHECK_SECONDS=seconds, EXCHANGE_SANDBOX=sandbox,
+    ))
+    prompt = manager.build_system_prompt(SYMBOL, timeframe="4h")
+    assert_fragments(prompt, [expected])
+    assert_absent(prompt, [absent, "steps 1-9"])
 
 
 @pytest.mark.parametrize(("timeframe", "style", "hold_window", "noise", "news"), [
@@ -690,26 +718,25 @@ def test_decision_rules_render_one_line_per_rule():
     assert_fragments(rules, [
         "## Decision Rules",
         "=== Trend Strength ===",
-        "ADX < 20: weak trend — needs 2+ confluences",
-        "20 <= ADX < 25: developing — 2+ confluences",
+        "ADX < 20: weak trend",
+        "20 <= ADX < 25: developing",
         "ADX >= 25: strong trend",
         "Choppiness > 61.8 = ranging, < 38.2 = trending, 38.2–61.8 = transitional",
-        "Override with exceptional conviction (3+ confluences). State reasoning.",
         "SIGNALS:",
-        ("- BUY/SELL: 60+ conf, clear SL/TP, R/R >= 1.0 (sanity floor only)"),
+        ("- BUY/SELL: clear SL/TP, R/R >= 1.0 (sanity floor only)"),
         "- HOLD: no setup passes the Decision Gate. CLOSE: thesis invalidated.",
         ("- UPDATE: tighten SL only after the hybrid tightening policy threshold is met "
         "(see SL Tightening Policy in position context)"),
         "POSITION SIZING:",
-        "- Base = the active profile cap (the regime decides size; confidence is not a size multiplier).",
+        "- The profile cap is a ceiling, not the size: choose position_size yourself anywhere from 0 up to that cap.",
         "- MIXED alignment: −20%. DIVERGENT: −35%.",
         ("- Weak trend (ADX < 20): reduce size. Advisory size reference: "
          "min(0.020, active profile cap), never a minimum. Don't round up."),
         "QUANTITY CALCULATION (for automated execution):",
         "- quantity = (available_capital × position_size) / entry_price",
         "MACRO CONFLICT:",
-        ("If 365D trend conflicts with trade: need 3+ confluences. Both 365D+Weekly "
-        "conflict: need 4+ or HOLD."),
+        "The 365D and Weekly trends are shown above as data. When either conflicts with the side you consider, "
+        "name that conflict in analysis.reasoning",
         'For BUY/SELL against the 365D trend, write "365D MACRO CONFLICT: [direction]" in analysis.reasoning.',
         ("R/R: LONG/BUY reward = TP - entry, risk = entry - SL; SHORT/SELL "
          "reward = entry - TP, risk = SL - entry."),
@@ -717,6 +744,8 @@ def test_decision_rules_render_one_line_per_rule():
         "history)."),
     ])
     assert "For HOLD without a position, write N/A in line 11 (RISK/REWARD)." in rules
+    assert "Override with exceptional conviction" not in rules
+    assert "capped at 10% of entry. If the capped stop is inside the 1× ATR floor" in rules
     assert "Use current levels, not prior prices, or write N/A." in rules
     assert "Only when the response format includes line 11" not in rules
     assert_absent(rules, [
@@ -740,7 +769,7 @@ def test_stop_loss_rule_puts_the_stop_beyond_structure_with_the_profile_multiple
         "put the SL just beyond the level in ## Levels whose break invalidates the thesis",
         "at least 1× ATR from entry",
         ("The ACTIVE RISK PROFILE ATR multiple (AGGRESSIVE 1.5x / NEUTRAL 2x / CONSERVATIVE 2.5x) "
-         "is the fallback distance when no such level exists"),
+         "sets the fallback distance when no such level exists, capped at 10% of entry."),
         "quote that level's printed ATR distance; do not compute your own",
         "The 1× ATR floor line gives the closest allowed SL price",
     ])
@@ -757,7 +786,6 @@ def test_hold_has_one_definition_across_the_prompt():
         manager.build_system_prompt(SYMBOL), manager.build_decision_rules(), manager.build_analysis_steps(SYMBOL),
     ))
     assert DECISION_GATE in prompt
-    assert "Do NOT default to HOLD just because both cases exist" in prompt
     assert "BIAS TO ACTION" in prompt
     assert_absent(prompt, [
         "HOLD: strong evidence against entry",
@@ -799,9 +827,9 @@ def test_model_visible_prompt_carries_no_ev_vocabulary():
 
 @pytest.mark.parametrize(("config_overrides", "thresholds", "expected"), [
     ({}, {}, [
-        "ADX < 20: weak trend — needs 2+ confluences",
+        "ADX < 20: weak trend",
         "ADX >= 25: strong trend",
-        ("- BUY/SELL: 60+ conf, clear SL/TP, R/R >= 1.0 (sanity floor only)"),
+        ("- BUY/SELL: clear SL/TP, R/R >= 1.0 (sanity floor only)"),
         "- R/R < 1.0: REJECTED — below the sanity floor (hard block)",
         "- R/R >= 1.0: assess the payoff alongside market evidence and trading costs.",
         ("- Brain-recommended R/R target: 2.0+ (aspirational — NOT enforced, NOT a "
@@ -810,7 +838,7 @@ def test_model_visible_prompt_carries_no_ev_vocabulary():
         "CONSERVATIVE 5% — see ACTIVE RISK PROFILE section). If no profile is shown, "
         "fall back to 0.10 (10%)."),
         "Default SL reference: 2.5% from entry — no closed-trade average yet (guidance, not a hard cap).",
-        "SL below 1% expands to 1%, SL above 10% clamps to 10%, and TP above 50% clamps to 50%.",
+        "an SL below 1% is widened to 1%, an SL above 10% is clipped to 10%, and a TP above 50% is clipped to 50%",
     ]),
     ({"MIN_RR_ENTRY": 2.9}, {
         "adx_strong_threshold": 30,
@@ -824,11 +852,10 @@ def test_model_visible_prompt_carries_no_ev_vocabulary():
         "trade_count": 0,
         "learned_keys": [],
     }, [
-        "ADX < 18: weak trend — needs 5+ confluences",
-        "18 <= ADX < 30: developing — 4+ confluences",
+        "ADX < 18: weak trend",
+        "18 <= ADX < 30: developing\n",
         "ADX >= 30: strong trend",
-        "Override with exceptional conviction (6+ confluences). State reasoning.",
-        ("- BUY/SELL: 75+ conf, clear SL/TP, R/R >= 2.9 (sanity floor only)"),
+        ("- BUY/SELL: clear SL/TP, R/R >= 2.9 (sanity floor only)"),
         "- R/R < 2.9: REJECTED — below the sanity floor (hard block)",
         "- R/R >= 2.9: assess the payoff alongside market evidence and trading costs.",
         "- R/R >= 2.5: Preferred / exceptional setup",
@@ -1157,7 +1184,7 @@ def test_model_verbosity_argument_overrides_config():
     ("spot", "market", [
         "emit BUY for a long or SELL for a short THIS cycle",
         "Allowed signals: BUY, SELL, HOLD, CLOSE, UPDATE.",
-        ("- BUY/SELL: 60+ conf, clear SL/TP, R/R >= 1.0 (sanity floor only)"),
+        ("- BUY/SELL: clear SL/TP, R/R >= 1.0 (sanity floor only)"),
         ("| BUY/SELL | number | number | number | > 0 and <= 1.0 | number > 0 | \"market\" | "
         "false | number |"),
         ("BUY/SELL: quantity = (available_capital × position_size) / entry_price, "
@@ -1175,7 +1202,7 @@ def test_model_verbosity_argument_overrides_config():
     ("futures", "market", [
         "emit BUY for a long or SELL for a short THIS cycle",
         "Allowed signals: BUY, SELL, HOLD, CLOSE, UPDATE.",
-        ("- BUY/SELL: 60+ conf, clear SL/TP, R/R >= 1.0 (sanity floor only)"),
+        ("- BUY/SELL: clear SL/TP, R/R >= 1.0 (sanity floor only)"),
         ("| BUY/SELL | number | number | number | > 0 and <= 1.0 | number > 0 | \"market\" | "
         "false | number |"),
         ("BUY/SELL: quantity = (available_capital × position_size) / entry_price, "
@@ -1643,3 +1670,15 @@ def test_previous_thesis_drops_ev_statements():
     assert "(7) PAYOFF: R/R 1.55;" in prompt
     assert "(8) WATCH: a close below 41742.19." in prompt
     assert "EV is only marginally positive" not in prompt
+
+
+def test_brain_exit_profile_is_labelled_as_a_matching_key_not_the_live_mechanism():
+    manager = make_manager(make_config(EXECUTOR_API_ENABLED=True, REFERENCE_EXIT_CHECK_SECONDS=10.0))
+    brain = (
+        "RELEVANT PAST EXPERIENCES (Context: BEARISH + Exit Execution: SL hard/15m | TP hard/15m):\n"
+        "   - Match Factors: ADX=39 | Exit Execution: SL hard/15m | TP hard/15m"
+    )
+    prompt = manager.build_system_prompt(SYMBOL, timeframe="4h", brain_context=brain)
+    assert "Exit profile label: SL hard/15m | TP hard/15m" in prompt
+    assert "Exit Execution: SL" not in prompt
+    assert "every 10 s" in prompt

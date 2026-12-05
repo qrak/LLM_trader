@@ -19,6 +19,7 @@ BINANCE_KLINES = "https://api.binance.com/api/v3/klines"
 SHORT_REASONS = {
     "stop_loss_filled": "stop loss",
     "take_profit_filled": "take profit",
+    "take_profit at": "take profit",
     "close_confirmed_by_executor": "closed",
     "EXIT FILL DIVERGENCE": "excluded (fill divergence)",
 }
@@ -52,7 +53,9 @@ def load_trades(data_dir: Path) -> list[dict]:
         return []
     try:
         rows = con.execute(
-            "select created_at, direction, pnl_pct, close_reason from trade_post_mortem order by created_at"
+            "select coalesce(th.timestamp, pm.created_at) as closed_at, pm.direction, pm.pnl_pct,"
+            " pm.close_reason from trade_post_mortem pm"
+            " left join trade_history th on th.id = pm.trade_id order by closed_at"
         ).fetchall()
     finally:
         con.close()

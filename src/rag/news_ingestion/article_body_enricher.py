@@ -67,16 +67,25 @@ class ArticleBodyEnricher:
         parsed = urlparse(url)
         if parsed.scheme not in ("http", "https"):
             return False
-        hostname = parsed.hostname
-        if not hostname:
-            return False
-        if hostname.lower() in ("localhost", "127.0.0.1", "::1"):
+        hostname = (parsed.hostname or "").rstrip(".").lower()
+        if not hostname or hostname == "localhost" or hostname.endswith(".localhost"):
             return False
         try:
-            ip = ipaddress.ip_address(hostname)
+            return ipaddress.ip_address(hostname).is_global
         except ValueError:
-            return "." in hostname and not hostname.replace(".", "").isdigit() and not hostname.lower().startswith("0x")
-        return not (ip.is_private or ip.is_loopback or ip.is_link_local)
+            pass
+        top_label = hostname.rsplit(".", 1)[-1]
+        return "." in hostname and not top_label.isdigit() and not top_label.startswith("0x")
+
+    @staticmethod
+    async def _resolves_to_public(url: str) -> bool:
+
+        host = urlparse(url).hostname or ""
+        try:
+            infos = await asyncio.get_running_loop().getaddrinfo(host, None)
+        except OSError:
+            return True
+        return all(ipaddress.ip_address(str(info[4][0]).split("%")[0]).is_global for info in infos)
 
     @classmethod
     def _is_unusable_body(cls, text: str) -> bool:
@@ -109,6 +118,8 @@ class ArticleBodyEnricher:
 
         try:
             for _ in range(self.MAX_REDIRECTS + 1):
+                if not await self._resolves_to_public(url):
+                    return None
                 async with session.get(
                     url,
                     headers={"User-Agent": self.USER_AGENT},

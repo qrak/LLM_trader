@@ -93,6 +93,8 @@ class SettingsEditor:
 
     STRINGS = frozenset({("model_config", "commandcode_reasoning_effort")})
     NUMBERS = frozenset({
+        ("model_config", "temperature"),
+        ("model_config", "top_p"),
         ("executor_api", "max_position_usdc"),
         ("demo_trading", "demo_quote_capital"),
         ("demo_trading", "transaction_fee_percent"),
@@ -337,11 +339,11 @@ class SettingsEditor:
 
     @staticmethod
     def _value_type(value: str) -> str:
+        if re.fullmatch(r"[+-]?\d+", value):
+            return "int"
         lowered = value.lower()
         if lowered in TRUE_VALUES or lowered in FALSE_VALUES:
             return "bool"
-        if re.fullmatch(r"[+-]?\d+", value):
-            return "int"
         try:
             number = float(value)
         except ValueError:

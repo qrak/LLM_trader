@@ -132,9 +132,9 @@ one.
 Model claims are cross-checked against computed indicators: reported trend strength is compared
 with the actual ADX, and pattern quality is replaced by a deterministic scorer — the corrected
 score is written both into the returned analysis and into the `confluence_factors` entry the
-closed trade teaches the brain. An **expected-value framework** — fees, the position cap, current
-capital and the rolling inference cost — is injected into every prompt as a decision rule, next to
-the closed-trade performance statistics already in the context, and the entry gate enforces the
+closed trade teaches the brain. A **TRADING COSTS** section — current capital, realized P&L and
+the round-trip fee — sits next to the closed-trade performance statistics; expected value is not a
+prompt rule but is measured after the decision from `ev_scenarios` (`ev_diagnostics`), and the entry gate enforces the
 stricter of the configured R/R floor and the brain's learned threshold.
 
 `resolve_entry_rr_floor(config, thresholds)` in `rr_policy.py` is the single policy for that

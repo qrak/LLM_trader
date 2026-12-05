@@ -110,12 +110,13 @@ def _sdk_response(
     return SimpleNamespace(choices=[choice], usage=usage, id=response_id, model=model)
 
 
-def _google_sdk_response(text: str = "ok") -> SimpleNamespace:
+def _google_sdk_response(text: str = "ok", cached_tokens: int = 0) -> SimpleNamespace:
 
     content = SimpleNamespace(parts=[SimpleNamespace(text=text)])
     candidate = SimpleNamespace(content=content)
     usage = SimpleNamespace(
-        prompt_token_count=1, candidates_token_count=2, total_token_count=3
+        prompt_token_count=1, candidates_token_count=2, total_token_count=3,
+        cached_content_token_count=cached_tokens,
     )
     return SimpleNamespace(candidates=[candidate], usage_metadata=usage)
 
@@ -1096,3 +1097,95 @@ class TestReportedCost:
         assert response is not None
         assert response.usage is not None
         assert response.usage.reported_cost is None
+
+
+class TestCacheUsage:
+    async def test_opencode_gateway_cache_counters_reach_the_usage_model(self) -> None:
+
+        client = _opencode_client()
+        create = AsyncMock(return_value=_sdk_response(usage_extra={
+            "cost": 0.00412,
+            "opencode": SimpleNamespace(tokens=SimpleNamespace(
+                cache_read=8000, cache_write_5m=100, cache_write_1h=40,
+            )),
+        }))
+        client._client = _openai_sdk(create)
+
+        response = await client.chat_completion(
+            model="deepseek-v4.1-flash",
+            messages=[{"role": "user", "content": "hi"}],
+            model_config={"max_tokens": 32},
+        )
+
+        assert response is not None
+        assert response.usage is not None
+        assert (response.usage.cache_read_tokens, response.usage.cache_write_tokens) == (8000, 140)
+
+    async def test_commandcode_openai_style_details_fill_both_counters(self) -> None:
+
+        client = _commandcode_client()
+        create = AsyncMock(return_value=_sdk_response(usage_extra={
+            "prompt_tokens_details": SimpleNamespace(cached_tokens=1234, cache_write_tokens=56),
+        }))
+        client._client = _openai_sdk(create)
+
+        response = await client.chat_completion(
+            model="deepseek/deepseek-v4.1-flash",
+            messages=[{"role": "user", "content": "hi"}],
+            model_config={"max_tokens": 32},
+        )
+
+        assert response is not None
+        assert response.usage is not None
+        assert (response.usage.cache_read_tokens, response.usage.cache_write_tokens) == (1234, 56)
+
+    async def test_deepseek_native_cache_hit_tokens_fill_only_the_read_counter(self) -> None:
+
+        client = _deepseek_client()
+        create = AsyncMock(return_value=_sdk_response(usage_extra=_DEEPSEEK_USAGE_EXTRA))
+        client._client = _openai_sdk(create)
+
+        response = await client.chat_completion(
+            model="deepseek-chat",
+            messages=[{"role": "user", "content": "hi"}],
+            model_config={"max_tokens": 32},
+        )
+
+        assert response is not None
+        assert response.usage is not None
+        assert (response.usage.cache_read_tokens, response.usage.cache_write_tokens) == (7, 0)
+
+    def test_anthropic_cache_fields_are_mapped(self) -> None:
+
+        client = _custom_client("anthropic")
+
+        response = client._to_response({
+            "id": "msg_1",
+            "model": "claude-x",
+            "content": [{"type": "text", "text": "ok"}],
+            "usage": {
+                "input_tokens": 11, "output_tokens": 22,
+                "cache_read_input_tokens": 900, "cache_creation_input_tokens": 300,
+            },
+        })
+
+        assert response.usage is not None
+        assert (response.usage.cache_read_tokens, response.usage.cache_write_tokens) == (900, 300)
+
+    async def test_google_cached_content_tokens_are_mapped(self) -> None:
+
+        client = _google_client()
+        client.client = SimpleNamespace(
+            aio=SimpleNamespace(models=SimpleNamespace(
+                generate_content=AsyncMock(return_value=_google_sdk_response(cached_tokens=64)),
+            ))
+        )
+
+        response = await client.chat_completion(
+            model="gemini-test",
+            messages=[{"role": "user", "content": "hello"}],
+            model_config={"max_tokens": 123},
+        )
+
+        assert response.usage is not None
+        assert (response.usage.cache_read_tokens, response.usage.cache_write_tokens) == (64, 0)

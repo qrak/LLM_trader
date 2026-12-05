@@ -108,6 +108,21 @@ def technical_formatter(format_utils):
     return TechnicalFormatter(technical_calculator=MagicMock(), format_utils=format_utils)
 
 
+def test_reference_payoff_prices_and_break_even_include_costs(ev_formatter):
+    inputs = ev_formatter.ev_inputs(10000.0, 0.50)
+    levels = {"atr": 4.0, "atr_percent": 4.0, "pivot_s1": 98.0, "pivot_r1": 110.0}
+
+    table = ev_formatter.build_payoff_table(inputs, 100.0, levels)
+
+    assert "| LONG | 100 | 96 | 110 | 2.50 | 5% | +3.25 | +10.25 | +17.25 | 30.36% |" in table
+    assert "| SHORT | 100 | 110 | 98 | 0.20 | 5% | -30.25 | -24.25 | -18.25 | 85.42% |" in table
+    assert "not an entry rule" in table
+    assert ev_formatter.build_payoff_table(inputs, 100.0, {"atr": 4.0}) == ""
+    assert ev_formatter.build_payoff_table(inputs, float("nan"), levels) == ""
+    assert ev_formatter.build_payoff_table(inputs, 100.0, {**levels, "pivot_s1": 101.0}).count("| LONG |") == 1
+    assert "| SHORT |" not in ev_formatter.build_payoff_table(inputs, 100.0, {**levels, "pivot_s1": 101.0})
+
+
 def test_ev_formatter_captures_capital_fee_and_inference_cost(ev_formatter):
     inputs = ev_formatter.ev_inputs(10070.78, 0.011935)
 
@@ -746,3 +761,26 @@ def test_the_trading_costs_section_is_protected_from_budget_trimming(ev_formatte
     header = next(line for line in section.splitlines() if line.startswith("## "))
 
     assert header in PromptBudgetPolicy.PROTECTED_HEADERS
+
+
+def test_weekly_200w_distance_uses_the_live_price_and_labels_the_weekly_close(format_utils):
+    section = LongTermFormatter(format_utils=format_utils)._format_weekly_macro_section(
+        {"trend_direction": "Neutral", "confidence_score": 50, "sma_200w": 68277.14,
+         "distance_from_200w_sma_pct": -12.19, "price_above_200w_sma": False},
+        current_price=44045.38,
+    )
+
+    assert "Distance from 200W SMA 68277.14: live price -35.5%; last closed weekly close -12.2%" in section
+    assert "Weekly trend (closed weekly candles only): **Neutral** (Confidence: 50%)" in section
+    assert "Live price vs 200W SMA: Below" in section
+    assert "Distance from 200W SMA: -12.2%" not in section
+
+
+def test_weekly_200w_section_without_a_live_price_names_the_weekly_close(format_utils):
+    section = LongTermFormatter(format_utils=format_utils)._format_weekly_macro_section(
+        {"trend_direction": "Neutral", "confidence_score": 50, "sma_200w": 68277.14,
+         "distance_from_200w_sma_pct": -12.19, "price_above_200w_sma": False},
+    )
+
+    assert "Distance from 200W SMA 68277.14: last closed weekly close -12.2%" in section
+    assert "Last closed weekly close vs 200W SMA: Below" in section

@@ -27,6 +27,7 @@ from src.utils.profiler import profile_performance
 from src.utils.timeframe_validator import TimeframeValidator
 
 from .analysis_context import AnalysisContext
+from .ev_diagnostics import EVInputs
 
 if TYPE_CHECKING:
     from src.config.loader import Config
@@ -163,6 +164,7 @@ class AnalysisEngine:
         current_ticker: dict[str, Any] | None = None,
         dynamic_thresholds: dict[str, Any] | None = None,
         ev_context: str | None = None,
+        ev_inputs: EVInputs | None = None,
     ) -> dict[str, Any]:
 
         try:
@@ -232,6 +234,7 @@ class AnalysisEngine:
                     previous_indicators, position_context, performance_context,
                     brain_context, last_analysis_time, dynamic_thresholds,
                     ev_context=ev_context,
+                    ev_inputs=ev_inputs,
                     earlier_responses=earlier_responses,
                 )
             finally:
@@ -448,6 +451,7 @@ class AnalysisEngine:
         last_analysis_time: str | None = None,
         dynamic_thresholds: dict[str, Any] | None = None,
         ev_context: str | None = None,
+        ev_inputs: EVInputs | None = None,
         earlier_responses: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
 
@@ -473,7 +477,8 @@ class AnalysisEngine:
             context=self.context,
             additional_context=additional_context,
             previous_indicators=previous_indicators,
-            position_context=position_context
+            position_context=position_context,
+            ev_inputs=ev_inputs,
         )
         assert self.prompt_builder is not None
         prompt_metadata = self.prompt_builder.get_prompt_metadata()

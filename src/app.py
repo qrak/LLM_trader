@@ -324,7 +324,9 @@ class CryptoTradingBot:
             return None
         return {
             key: self._finite_non_negative(raw.get(key)) or 0.0
-            for key in ("cost_usd", "input_tokens", "output_tokens")
+            for key in (
+                "cost_usd", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens",
+            )
         }
 
     def _inference_usage(self, before: dict[str, float] | None) -> dict[str, float] | None:
@@ -338,16 +340,27 @@ class CryptoTradingBot:
         cost_delta_raw = after["cost_usd"] - before["cost_usd"]
         prompt_delta_raw = after["input_tokens"] - before["input_tokens"]
         completion_delta_raw = after["output_tokens"] - before["output_tokens"]
-        if cost_delta_raw < 0 or prompt_delta_raw < 0 or completion_delta_raw < 0:
+        cache_read_delta_raw = after["cache_read_tokens"] - before["cache_read_tokens"]
+        cache_write_delta_raw = after["cache_write_tokens"] - before["cache_write_tokens"]
+        if (
+            cost_delta_raw < 0 or prompt_delta_raw < 0 or completion_delta_raw < 0
+            or cache_read_delta_raw < 0 or cache_write_delta_raw < 0
+        ):
             self.logger.debug(
-                "Inference counters moved backwards (cost %.6f, prompt %.0f, completion %.0f); "
-                "clamping deltas to zero",
+                "Inference counters moved backwards (cost %.6f, prompt %.0f, completion %.0f, "
+                "cache read %.0f, cache write %.0f); clamping deltas to zero",
                 cost_delta_raw, prompt_delta_raw, completion_delta_raw,
+                cache_read_delta_raw, cache_write_delta_raw,
             )
         cost_delta = max(0.0, cost_delta_raw)
         prompt_delta = max(0, round(prompt_delta_raw))
         completion_delta = max(0, round(completion_delta_raw))
-        if cost_delta == 0.0 and prompt_delta == 0 and completion_delta == 0:
+        cache_read_delta = max(0, round(cache_read_delta_raw))
+        cache_write_delta = max(0, round(cache_write_delta_raw))
+        if (
+            cost_delta == 0.0 and prompt_delta == 0 and completion_delta == 0
+            and cache_read_delta == 0 and cache_write_delta == 0
+        ):
             return None
 
         self._last_inference_cost = cost_delta
@@ -360,6 +373,8 @@ class CryptoTradingBot:
             "inference_cost_usd": cost_delta,
             "prompt_tokens": float(prompt_delta),
             "completion_tokens": float(completion_delta),
+            "cache_read_tokens": float(cache_read_delta),
+            "cache_write_tokens": float(cache_write_delta),
         }
 
     def _average_inference_cost(self) -> float:
@@ -543,10 +558,11 @@ class CryptoTradingBot:
             attempt += 1
             exchange, exchange_id = await self.exchange_manager.find_symbol_exchange(symbol)
             if exchange:
-                self.logger.info(
-                    "Exchange connectivity restored after %.0fs (%d attempt(s)): %s on %s",
-                    time.monotonic() - started, attempt, symbol, exchange_id,
-                )
+                if attempt > 1:
+                    self.logger.info(
+                        "Exchange connectivity restored after %.0fs (%d attempts): %s on %s",
+                        time.monotonic() - started, attempt, symbol, exchange_id,
+                    )
                 return exchange, exchange_id
             reason = self.exchange_manager.unavailable_summary()
             if not reason:
@@ -601,7 +617,7 @@ class CryptoTradingBot:
 
         self.logger.info("Running market analysis...")
         context_data = await self._build_analysis_context(current_price, current_ticker)
-        ev_inputs = context_data.pop("ev_inputs", None)
+        ev_inputs = context_data.get("ev_inputs")
         stage_marks["context"] = time.perf_counter()
         result = await self.market_analyzer.analyze_market(**context_data)
         stage_marks["analysis"] = time.perf_counter()
@@ -866,6 +882,8 @@ class CryptoTradingBot:
                 )
                 record["prompt_tokens"] = int(inference_usage["prompt_tokens"])
                 record["completion_tokens"] = int(inference_usage["completion_tokens"])
+                record["cache_read_tokens"] = int(inference_usage.get("cache_read_tokens", 0.0))
+                record["cache_write_tokens"] = int(inference_usage.get("cache_write_tokens", 0.0))
             confidence = analysis.get("confidence")
             if isinstance(confidence, int) and not isinstance(confidence, bool) and 0 <= confidence <= 100:
                 record["confidence"] = confidence

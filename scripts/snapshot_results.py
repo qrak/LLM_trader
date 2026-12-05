@@ -11,7 +11,10 @@ from pathlib import Path
 
 LEDGER_FILES = ("statistics.json", "api_costs.json", "metrics/cycles.jsonl")
 PRIVATE_CYCLE_JOURNAL = "metrics/cycles.jsonl"
-PRIVATE_CYCLE_FIELDS = ("confidence", "confluence_factors", "ev_diagnostics")
+PRIVATE_CYCLE_FIELDS = (
+    "confidence", "confluence_factors", "ev_diagnostics",
+    "cache_read_tokens", "cache_write_tokens",
+)
 DATABASE = "trade_history.db"
 
 

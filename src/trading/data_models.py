@@ -461,6 +461,8 @@ class ProviderCostStats(SerializableMixin):
     total_cost: float = 0.0
     total_input_tokens: int = 0
     total_output_tokens: int = 0
+    total_cache_read_tokens: int = 0
+    total_cache_write_tokens: int = 0
 
 @dataclass(slots=True, frozen=True)
 class MarketSnapshot:

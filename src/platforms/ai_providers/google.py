@@ -100,6 +100,7 @@ class GoogleAIClient(BaseAIClient):
             thoughts = getattr(metadata, "thoughts_token_count", 0) or 0
 
             output_tokens = completion + thoughts
+            cache_read_tokens, _ = self._cache_tokens(metadata)
 
             total = getattr(metadata, "total_token_count", 0) or 0
             return UsageModel(
@@ -107,6 +108,7 @@ class GoogleAIClient(BaseAIClient):
                 completion_tokens=output_tokens,
                 total_tokens=total or prompt + output_tokens,
                 thoughts_token_count=thoughts,
+                cache_read_tokens=cache_read_tokens,
             )
         except AttributeError:
             pass

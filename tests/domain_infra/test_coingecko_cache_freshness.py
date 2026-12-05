@@ -165,12 +165,16 @@ def test_market_overview_block_shows_the_source_timestamp(format_utils):
     formatter = MarketOverviewFormatter(logger=null_logger(), format_utils=format_utils)
 
     text = formatter.format_market_overview(
-        {"source_updated_at": _STALE_SOURCE_TS, "market_cap": {"total_usd": _TOTAL_MARKET_CAP}}
+        {"source_updated_at": _STALE_SOURCE_TS,
+         "market_cap": {"total_usd": _TOTAL_MARKET_CAP, "change_24h": -3.2},
+         "volume": {"total_usd": 100}}
     )
 
     assert f"- Market data source updated: {_STALE_SOURCE_TS} (" in text
     assert re.search(r"Market data source updated: \S+ \(\d+\.\d h old\)", text)
     assert "- Total Market Cap: $" in text
+    assert "Total Market Cap Change (24h at source snapshot, DOWN): -3.20000000%" in text
+    assert "Total Market Volume (24h at source snapshot): $100.00" in text
 
 
 def test_market_overview_block_omits_the_source_timestamp_when_absent(format_utils):
