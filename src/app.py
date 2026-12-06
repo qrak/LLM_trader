@@ -28,7 +28,7 @@ from src.trading.cycle_state import (
     hash_decision,
     is_duplicate_intent,
 )
-from src.trading.data_models import ENTRY_SIGNALS, TradeDecision
+from src.trading.data_models import ENTRY_SIGNALS, EXIT_SIGNALS, TradeDecision
 from src.trading.executor_reconciliation import (
     NON_BOOKED_INTENT_STATES,
     LocalPositionReconciliation,
@@ -726,7 +726,16 @@ class CryptoTradingBot:
             decision = None
             duplicate_suppressed = True
 
-        if decision is not None:
+        paper_close_requested = signal in EXIT_SIGNALS and not self.config.EXECUTOR_API_ENABLED
+        paper_exit_reason = (
+            self.trading_strategy.take_paper_analysis_exit_reason()
+            if paper_close_requested and not stale_recommendation else None
+        )
+        missing_paper_quote = paper_close_requested and decision_price is None and not stale_recommendation
+        if paper_exit_reason:
+            cycle_state = CycleState.DECIDED
+            cycle_detail = "paper_close"
+        elif decision is not None:
             cycle_state = CycleState.DECIDED
             cycle_detail = "hold" if decision.action == "HOLD" else None
         elif duplicate_suppressed:
@@ -738,6 +747,9 @@ class CryptoTradingBot:
         elif protection_guard_note or protection_version_note:
             cycle_state = CycleState.SKIPPED
             cycle_detail = "protection_changed"
+        elif missing_paper_quote:
+            cycle_state = CycleState.SKIPPED
+            cycle_detail = "paper_quote_unavailable"
         elif signal == "HOLD":
             cycle_state = CycleState.DECIDED
             cycle_detail = "hold"
@@ -745,14 +757,19 @@ class CryptoTradingBot:
             cycle_state = CycleState.SKIPPED
             cycle_detail = "no_decision"
 
-        if decision:
+        if paper_exit_reason:
+            try:
+                await self._require_position_monitor().handle_position_closed(paper_exit_reason)
+            except Exception as e:  # noqa: BLE001
+                self.logger.warning("Failed to report paper close: %s", e)
+        elif decision:
             await self._handle_new_position(decision, current_price)
         else:
             self.logger.info("No trading action taken")
         await self._report_executor_side_exit()
         await self._report_state_divergence()
 
-        intent_state: str | None = None
+        intent_state: str | None = "paper_close" if paper_exit_reason else None
 
         if decision is not None and decision.action == "HOLD" and result.get("analysis"):
             self._patch_rejected_signal_in_response(result, decision)
@@ -802,13 +819,18 @@ class CryptoTradingBot:
         )
         self._analyzing_since = None
 
-        execution_note = self._build_execution_note(
-            result, decision, stale_recommendation, reconcile_outcome,
-            protection_guard_note=protection_guard_note,
-            protection_version_note=protection_version_note,
-            intent_state=intent_state,
-            duplicate_suppressed=duplicate_suppressed,
-        )
+        if paper_exit_reason:
+            execution_note = "CLOSE simulated locally at the fresh market price (paper mode)."
+        elif missing_paper_quote:
+            execution_note = "Paper CLOSE skipped: no fresh valid market price was available."
+        else:
+            execution_note = self._build_execution_note(
+                result, decision, stale_recommendation, reconcile_outcome,
+                protection_guard_note=protection_guard_note,
+                protection_version_note=protection_version_note,
+                intent_state=intent_state,
+                duplicate_suppressed=duplicate_suppressed,
+            )
         await self._send_discord_notification(result, execution_note=execution_note)
         await self._report_unconfirmed_intent()
         await self._report_rejected_intent()
@@ -857,7 +879,7 @@ class CryptoTradingBot:
             result_data = result or {}
             analysis = result_data.get("analysis") or {}
             signal = str(analysis.get("signal") or "UNKNOWN").upper()
-            action = decision.action.upper() if decision is not None else None
+            action = decision.action.upper() if decision is not None else "CLOSE" if intent_state == "paper_close" else None
             record: dict[str, Any] = {
                 "symbol": self.current_symbol,
                 "signal": signal,
@@ -1152,8 +1174,7 @@ class CryptoTradingBot:
         try:
             current_ticker = await self._fetch_current_ticker()
             if current_ticker:
-                current_price = float(current_ticker.get("last", current_ticker.get("close", 0)))
-                return current_ticker, current_price
+                return current_ticker, ExitMonitor.ticker_price(current_ticker)
         except Exception as e:  # noqa: BLE001
             self.logger.warning("Could not fetch current ticker: %s", e)
         return None, None
@@ -1436,8 +1457,8 @@ class CryptoTradingBot:
             return None
         ticker = await self.current_exchange.fetch_ticker(self.current_symbol)
         if ticker and self.dashboard_state:
-            price = float(ticker.get("last", ticker.get("close", 0)))
-            if price > 0:
+            price = ExitMonitor.ticker_price(ticker)
+            if price is not None:
                 await self.dashboard_state.update_price(price)
         return ticker
 

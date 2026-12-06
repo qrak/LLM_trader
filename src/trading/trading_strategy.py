@@ -18,7 +18,6 @@ from .data_models import (
     Position,
     TradeDecision,
     UnconfirmedIntentAlert,
-    market_verification_is_verified,
 )
 from .executor_reconciliation import (
     LESSON_SKIPPED_ALREADY_LEARNED,
@@ -29,6 +28,7 @@ from .executor_reconciliation import (
     ExecutorReconciliationMixin,
     ExitRecords,
     LocalPositionReconciliation,
+    PaperExitEvidence,
     PositionIntentLedger,
     position_identity,
 )
@@ -96,6 +96,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         self._last_executor_position_payload: dict | None = None
 
         self.current_position: Position | None = self.persistence.load_position()
+        self._apply_paper_mode(self.current_position)
 
         self._executor_side_exit_reason: str | None = self.persistence.load_pending_exit_report()
         self._state_divergence: str | None = None
@@ -121,6 +122,8 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         self._last_sl_tightening_evaluation: TighteningEvaluation | None = None
         self._last_floor_override: str | None = None
 
+        if self.current_position is not None and self.current_position.paper:
+            self._recover_paper_close(self.current_position)
         if self.current_position:
             self.logger.info("Loaded existing position: %s %s @ $%s", self.current_position.direction, self.current_position.symbol, f"{self.current_position.entry_price:,.2f}")
 
@@ -144,11 +147,19 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
 
     async def _update_live_metrics(self, current_price: float) -> bool:
 
-        if not self.current_position:
+        if not self._usable_exit_price(current_price):
             return False
-        self.current_position.update_metrics(current_price)
-        await self.persistence.async_save_position(self.current_position)
-        return True
+        async with self._position_lock():
+            if not self.current_position:
+                return False
+            self.current_position.update_metrics(current_price)
+            await self.persistence.async_save_position(self.current_position)
+            return True
+
+    @staticmethod
+    def _usable_exit_price(price: float | None) -> bool:
+
+        return price is not None and not isinstance(price, bool) and math.isfinite(price) and price > 0
 
     async def check_position(self, current_price: float) -> str | None:
 
@@ -271,28 +282,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                 f"book an exit)"
             )
         else:
-            ledger.record(
-                INTENT_ACTION_CLOSE,
-                symbol,
-                key=intent_key,
-                position_id=position_key,
-                state=INTENT_UNKNOWN,
-                evidence="local_monitor",
-                detail=(
-                    "no executor integration — the local exit condition cannot "
-                    "book a close; there is no fill evidence at all"
-                ),
-                payload={"local_exit_reason": reason, "observed_price": current_price},
-            )
-            order_id = None
-            state = INTENT_UNKNOWN
-            note = (
-                f"the local exit condition {reason} triggered at price {current_price:,.2f}, but "
-                f"executor integration is DISABLED — there is no fill evidence, so the exit was NOT "
-                f"booked (state: {INTENT_UNKNOWN}/unresolved); the local position "
-                f"STAYS without clearing and without zeroing — check the exchange state"
-            )
-            self._state_divergence = note
+            return await self._book_paper_exit(reason, current_price)
 
         self._local_exit_request = LocalExitRequest(
             reason=reason,
@@ -305,6 +295,95 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         self._log_local_exit_condition(reason, current_price, state)
         self._raise_unconfirmed_intent_alert(note, intent_key)
         return None
+
+    async def _book_paper_exit(self, reason: str, current_price: float) -> str | None:
+        async with self._position_lock():
+            position = self.current_position
+            if position is None:
+                return None
+            recovered_reason = await asyncio.to_thread(self._recover_paper_close, position)
+            if recovered_reason is not None:
+                return recovered_reason
+            if not self._usable_exit_price(current_price):
+                self.logger.warning("Paper close skipped: invalid market price %r", current_price)
+                return None
+            try:
+                conditions = self._conditions.build_conditions_from_position(position)
+            except Exception:  # noqa: BLE001
+                conditions = None
+            if conditions is None:
+                conditions = position.conditions_at_entry
+            fee = abs(position.size) * current_price * getattr(
+                self.config, "TRANSACTION_FEE_PERCENT", 0.0
+            )
+            evidence = PaperExitEvidence(
+                price=current_price,
+                quantity=position.size,
+                event_id=f"paper-{position_identity(position)}",
+                fee=fee,
+                fee_currency=position.symbol.split("/")[-1],
+            )
+            await self.close_position(
+                reason,
+                current_price,
+                conditions,
+                exit_fee=fee,
+                fee_source="paper fee (simulated)",
+                filled_quantity=position.size,
+                evidence=evidence,
+            )
+            return reason
+
+    def _confirm_paper_close(self, position: Position, reason: str, price: float) -> None:
+        self.register_position_intent(
+            INTENT_ACTION_CLOSE,
+            position.symbol,
+            position_id=position_identity(position),
+            state=INTENT_CONFIRMED,
+            detail=f"paper mode: the {reason} exit was booked at the real-market price {price:,.2f}",
+            payload={"local_exit_reason": reason, "observed_price": price, "source": "paper_simulation"},
+        )
+
+    def _recover_paper_close(self, position: Position) -> str | None:
+        row = self.persistence.sqlite_history.get_paper_close(f"paper-{position_identity(position)}")
+        if not isinstance(row, dict):
+            return None
+        reason = row["execution_quality"]["paper_close_reason"]
+        self._confirm_paper_close(position, reason, row["price"])
+        self.statistics_service.recalculate(self.config.DEMO_QUOTE_CAPITAL)
+        self.persistence.save_position(None, strict=True)
+        self.current_position = None
+        self.logger.info("Recovered already booked paper %s exit for %s", reason, position.symbol)
+        return reason
+
+    def _apply_paper_mode(self, position: Position | None) -> None:
+
+        if getattr(self.config, "PAPER_MODE", False):
+            self.logger.warning(
+                "⚠️  PAPER MODE — the executor is disabled: exits are simulated at production "
+                "prices (SL %s, TP %s). Nothing is sent to the exchange.",
+                self.config.STOP_LOSS_CHECK_INTERVAL,
+                self.config.TAKE_PROFIT_CHECK_INTERVAL,
+            )
+            if position is None:
+                return
+            if not position.paper:
+                position.paper = True
+                self.persistence.save_position(position, strict=True)
+                self.logger.warning(
+                    "PAPER MODE: adopting the open %s %s (entry %.2f, SL %.2f, TP %.2f). Any "
+                    "protection order still resting on the venue is NOT cancelled here — cancel "
+                    "it manually; its fill can no longer reach this book.",
+                    position.direction, position.symbol, position.entry_price,
+                    position.stop_loss, position.take_profit,
+                )
+            return
+        if position is not None and position.paper:
+            raise RuntimeError(
+                "Refusing to start: EXECUTOR_API_ENABLED is true but positions.json holds a "
+                "paper-created position. Close it in paper mode (or clear the position) first — "
+                "the executor has no matching venue position."
+            )
 
     def _log_local_exit_condition(self, reason: str, current_price: float, state: str) -> None:
 
@@ -369,14 +448,17 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             return
 
         closed_position = self.current_position
-        pnl = closed_position.calculate_pnl(current_price)
+        pnl = (
+            closed_position.calculate_paper_pnl(current_price, exit_fee)
+            if isinstance(evidence, PaperExitEvidence) else closed_position.calculate_pnl(current_price)
+        )
 
         fee_text = self._commission_text(exit_fee, fee_source)
         learnable, refusal_reason = ExitRecords.is_learnable(evidence)
         entry_quality = closed_position.entry_execution_quality
         if (
             (entry_quality is not None or self.config.EXECUTOR_API_ENABLED)
-            and not market_verification_is_verified(entry_quality)
+            and not ExitRecords.entry_is_learnable(closed_position, evidence)
         ):
             learnable = False
             refusal_reason = f"entry {ExitRecords.verification_gap_reason(entry_quality)}"
@@ -385,6 +467,10 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             if evidence is not None and not isinstance(evidence, dict) else dict(evidence or {})
         )
         execution_quality = {"eligible": learnable, "entry": entry_quality, "exit": exit_quality, "reason": refusal_reason}
+        paper_close = isinstance(evidence, PaperExitEvidence)
+        paper_reason = reason
+        if paper_close:
+            execution_quality.update(paper=True, paper_close_id=evidence.event_id, paper_close_reason=paper_reason)
         divergent = ExitRecords.close_fill_is_divergent(entry_quality, evidence)
         if not learnable:
             marker = FILL_DIVERGENCE_MARKER if divergent else "EXECUTION UNVERIFIED"
@@ -435,6 +521,8 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             self.logger.error("Error retrieving entry decision: %s", e)
 
         close_row_id = await self._record_trade_decision(decision)
+        if paper_close:
+            self._confirm_paper_close(closed_position, paper_reason, current_price)
         booked_event = getattr(evidence, "event_id", None)
         if booked_event:
             self.position_intents().mark_event_booked(str(booked_event), position_identity(closed_position))
@@ -484,7 +572,10 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             self.statistics_service.recalculate(self.config.DEMO_QUOTE_CAPITAL)
         except Exception as e:  # noqa: BLE001
             self.logger.error("Error recalculating statistics: %s", e)
-        await self.persistence.async_save_position(None)
+        if paper_close:
+            await self.persistence.async_save_position(None, strict=True)
+        else:
+            await self.persistence.async_save_position(None)
         self.current_position = None
 
         learn_key = str(getattr(evidence, "event_id", None) or "")
@@ -642,20 +733,23 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             return []
         stamp = (intent.created_at or intent.updated_at or "")[:16].replace("T", " ")
         payload = intent.payload or {}
+        paper = bool(getattr(self.config, "PAPER_MODE", False))
         rebooked_close = intent.action == "CLOSE" and intent.state == INTENT_CONFIRMED and payload.get("rebooked") is True
         if rebooked_close:
             provenance = " (provenance: operator reconstruction)"
         else:
             provenance = f" (evidence: {intent.evidence})" if intent.evidence else ""
-        lines = [
-            "",
-            "### Last Action Outcome",
-            f"- {intent.action} {intent.symbol} at {stamp} UTC — state: {intent.state}{provenance}",
-        ]
+        lines = ["", "### Last Action Outcome"]
+        if paper:
+            label = position.direction if position is not None and intent.action == "ENTRY" else intent.action
+            refused = " — refused" if intent.state == INTENT_REFUSED else ""
+            lines.append(f"- {label} {intent.symbol} at {stamp} UTC{refused}")
+        else:
+            lines.append(f"- {intent.action} {intent.symbol} at {stamp} UTC — state: {intent.state}{provenance}")
         override = payload.get("bot_override")
         if isinstance(override, str) and override:
             lines.append(f"- Bot override — {override}.")
-        if intent.detail:
+        if intent.detail and not (paper and intent.action != "CLOSE" and intent.state != INTENT_REFUSED):
             lines.append(f"- outcome detail: {intent.detail}")
         proposed_sl = payload.get("requested_stop_loss")
         if isinstance(proposed_sl, (int, float)):
@@ -666,10 +760,12 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             )
         if rebooked_close:
             lines.append("- This close was rebooked from an operator reconstruction, not an executor-confirmed fill.")
-        elif intent.state == INTENT_CONFIRMED:
-            lines.append("- Executor evidence confirms this command. This outcome supersedes earlier missing-confirmation alerts.")
         elif intent.state == INTENT_REFUSED:
             lines.append("- This command was refused; do not treat its requested levels as executed.")
+        elif paper:
+            pass
+        elif intent.state == INTENT_CONFIRMED:
+            lines.append("- Executor evidence confirms this command. This outcome supersedes earlier missing-confirmation alerts.")
         else:
             lines.append("- Execution is not confirmed. Local SL/TP values are a mirror, not proof of exchange protection.")
         return lines
@@ -786,10 +882,11 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             proof_suffix = " — NOT exchange-verified"
         else:
             proof_suffix = " — do not assume exchange protection"
-        lines.append(
-            f"- Execution proof: {LifecycleProjection.verification_label(proof_state)}"
-            f"{age_text}{proof_suffix}"
-        )
+        if not getattr(self.config, "PAPER_MODE", False):
+            lines.append(
+                f"- Execution proof: {LifecycleProjection.verification_label(proof_state)}"
+                f"{age_text}{proof_suffix}"
+            )
 
         brain_thresholds = self.brain_service.get_dynamic_thresholds()
         sentinel_sl = pos.stop_loss - 1e-8 if pos.direction == "SHORT" else pos.stop_loss + 1e-8

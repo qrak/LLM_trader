@@ -86,6 +86,29 @@ def execution_quality_is_eligible(value: Any) -> bool:
     return isinstance(value, dict) and value.get("eligible") is True
 
 
+def is_paper_execution(quality: Any) -> bool:
+
+    if isinstance(quality, str):
+        try:
+            quality = json.loads(quality)
+        except ValueError:
+            return False
+    return isinstance(quality, dict) and quality.get("paper") is True
+
+
+def recorded_fees(*fees: Any) -> float:
+
+    return sum(
+        float(fee) for fee in fees
+        if isinstance(fee, (int, float)) and not isinstance(fee, bool) and math.isfinite(fee) and fee > 0
+    )
+
+
+def paper_pnl_after_fees(pnl_pct: float, pnl_quote: float, notional: float, fees: float) -> tuple[float, float]:
+
+    return (pnl_pct - fees / notional * 100 if notional > 0 else pnl_pct), pnl_quote - fees
+
+
 def closed_trade_is_eligible(entry_quality: Any, exit_quality: Any, exit_reasoning: str) -> bool:
 
     if not execution_quality_is_eligible(entry_quality) or not execution_quality_is_eligible(exit_quality):
@@ -191,12 +214,20 @@ class Position(SerializableMixin):
     max_drawdown_pct: float = 0.0
     max_profit_pct: float = 0.0
     regime_profile: str = "NEUTRAL"
+    paper: bool = False
 
     def calculate_pnl(self, current_price: float) -> float:
 
         if self.direction == "LONG":
             return ((current_price - self.entry_price) / self.entry_price) * 100
         return ((self.entry_price - current_price) / self.entry_price) * 100
+
+    def calculate_paper_pnl(self, exit_price: float, exit_fee: float | None) -> float:
+
+        pnl_pct = self.calculate_pnl(exit_price)
+        notional = abs(self.size) * self.entry_price
+        return paper_pnl_after_fees(pnl_pct, pnl_pct / 100 * notional, notional,
+                                    recorded_fees(self.entry_fee, exit_fee))[0]
 
     def update_metrics(self, current_price: float) -> None:
 
@@ -337,6 +368,12 @@ class TradingMemory(SerializableMixin):
                     pnl_pct = ((open_position.price - decision.price) / open_position.price) * 100
                     pnl_quote = (open_position.price - decision.price) * open_position.quantity
 
+                if is_paper_execution(decision.execution_quality):
+                    quantity = decision.quantity or open_position.quantity
+                    notional = quantity * open_position.price or open_position.quote_amount
+                    pnl_pct, pnl_quote = paper_pnl_after_fees(
+                        pnl_pct, pnl_pct / 100 * notional, notional, recorded_fees(open_position.fee, decision.fee),
+                    )
                 total_pnl_quote += pnl_quote
                 sum_trade_pnl_pct += pnl_pct
                 total_entry_quote += open_position.quote_amount or (open_position.price * open_position.quantity)

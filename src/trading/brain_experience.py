@@ -73,9 +73,11 @@ class BrainExperienceRecorder:
         market_conditions: MarketConditions,
         entry_decision: TradeDecision | None = None,
         timeframe_minutes: int | None = None,
+        pnl_pct: float | None = None,
     ) -> float | None:
 
-        pnl_pct = position.calculate_pnl(close_price)
+        if pnl_pct is None:
+            pnl_pct = position.calculate_pnl(close_price)
         is_win = pnl_pct > 0
         expected_pnl_pct = position.tp_distance_pct * 100
         surprise_ratio = round(

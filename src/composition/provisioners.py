@@ -574,7 +574,7 @@ class ProvisioningMixin:
             initial_capital=self.config.DEMO_QUOTE_CAPITAL,
         )
         statistics_service = TradingStatisticsService(self.logger, persistence)
-        exit_monitor = ExitMonitor(self.config, timeframe, POSITION_UPDATE_INTERVAL)
+        exit_monitor = ExitMonitor(self.config, timeframe, POSITION_UPDATE_INTERVAL, logger=self.logger)
         exit_monitor.validate()
         guard_pipeline = GuardPipeline(
             [

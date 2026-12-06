@@ -23,6 +23,8 @@ VALID_EXIT_TYPES = {"soft", "hard"}
 VALID_MODEL_VERBOSITIES = {"low", "medium", "high", "full"}
 MIN_REFERENCE_EXIT_CHECK_SECONDS = 2.0
 MAX_REFERENCE_EXIT_CHECK_SECONDS = 120.0
+MIN_HARD_EXIT_INTERVAL_SECONDS = 5
+MAX_EXIT_CONFIRM_SECONDS = 3600.0
 DEFAULT_NEWS_SOURCE_WEIGHTS = "coindesk:1.0,cointelegraph:1.0,decrypt:0.9,cryptoslate:0.8"
 
 class Config:
@@ -181,7 +183,7 @@ class Config:
     def _validate_exit_monitoring(self):
 
         timeframe = self.TIMEFRAME
-        timeframe_minutes = self.TIMEFRAME_MINUTES
+        timeframe_seconds = self.TIMEFRAME_MINUTES * 60
 
         for label, type_key, interval_key in (
             ("stop loss", "stop_loss_type", "stop_loss_check_interval"),
@@ -189,13 +191,15 @@ class Config:
         ):
             self._normalize_exit_type(self.get_config("risk_management", type_key, "soft"), type_key)
             interval = self.get_config("risk_management", interval_key, timeframe)
-            interval_minutes = self._parse_exit_interval_minutes(interval, interval_key)
-            if interval_minutes > timeframe_minutes:
+            interval_seconds = self._parse_exit_interval_seconds(interval, interval_key)
+            if interval_seconds > timeframe_seconds:
                 error_msg = (
                     f"Invalid {label} check interval '{interval}' in config.ini. "
                     f"It must not be greater than timeframe '{timeframe}'."
                 )
                 raise ValueError(error_msg)
+
+        _ = (self.STOP_LOSS_CONFIRM_SECONDS, self.TAKE_PROFIT_CONFIRM_SECONDS)
 
     @staticmethod
     def _normalize_exit_type(value: Any, key: str) -> str:
@@ -223,15 +227,34 @@ class Config:
         )
 
     @staticmethod
-    def _parse_exit_interval_minutes(value: Any, key: str) -> int:
+    def _parse_exit_interval_seconds(value: Any, key: str) -> int:
 
         try:
-            minutes = TimeframeValidator.parse_period_to_minutes(str(value).strip().lower())
+            seconds = TimeframeValidator.parse_period_to_seconds(str(value).strip().lower())
         except ValueError as exc:
             raise ValueError(f"Invalid {key} '{value}' in config.ini: {exc}") from exc
-        if minutes <= 0:
-            raise ValueError(f"Invalid {key} '{value}' in config.ini. Interval must be positive.")
-        return minutes
+        if seconds < MIN_HARD_EXIT_INTERVAL_SECONDS:
+            raise ValueError(
+                f"Invalid {key} '{value}' in config.ini. The shortest allowed interval is "
+                f"{MIN_HARD_EXIT_INTERVAL_SECONDS}s — a faster poll only burns the public "
+                f"ticker rate limit."
+            )
+        return seconds
+
+    def _parse_confirm_seconds(self, key: str) -> float:
+
+        raw = self.get_config("risk_management", key, 0)
+        if isinstance(raw, bool):
+            raw = float(raw)
+        try:
+            value = float(raw)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"{key} must be a number of seconds") from exc
+        if not math.isfinite(value) or value < 0 or value > MAX_EXIT_CONFIRM_SECONDS:
+            raise ValueError(
+                f"{key} must be 0 (off) or between 0 and {MAX_EXIT_CONFIRM_SECONDS:g} seconds"
+            )
+        return value
 
     @staticmethod
     def _convert_value(value: str) -> Any:
@@ -821,14 +844,9 @@ class Config:
         return str(self.get_config("risk_management", "stop_loss_check_interval", self.TIMEFRAME)).strip().lower()
 
     @property
-    def STOP_LOSS_CHECK_INTERVAL_MINUTES(self) -> int:
-
-        return self._parse_exit_interval_minutes(self.STOP_LOSS_CHECK_INTERVAL, "stop_loss_check_interval")
-
-    @property
     def STOP_LOSS_CHECK_INTERVAL_SECONDS(self) -> int:
 
-        return self.STOP_LOSS_CHECK_INTERVAL_MINUTES * 60
+        return self._parse_exit_interval_seconds(self.STOP_LOSS_CHECK_INTERVAL, "stop_loss_check_interval")
 
     @property
     def TAKE_PROFIT_TYPE(self) -> str:
@@ -841,14 +859,24 @@ class Config:
         return str(self.get_config("risk_management", "take_profit_check_interval", self.TIMEFRAME)).strip().lower()
 
     @property
-    def TAKE_PROFIT_CHECK_INTERVAL_MINUTES(self) -> int:
-
-        return self._parse_exit_interval_minutes(self.TAKE_PROFIT_CHECK_INTERVAL, "take_profit_check_interval")
-
-    @property
     def TAKE_PROFIT_CHECK_INTERVAL_SECONDS(self) -> int:
 
-        return self.TAKE_PROFIT_CHECK_INTERVAL_MINUTES * 60
+        return self._parse_exit_interval_seconds(self.TAKE_PROFIT_CHECK_INTERVAL, "take_profit_check_interval")
+
+    @property
+    def STOP_LOSS_CONFIRM_SECONDS(self) -> float:
+
+        return self._parse_confirm_seconds("stop_loss_confirm_seconds")
+
+    @property
+    def TAKE_PROFIT_CONFIRM_SECONDS(self) -> float:
+
+        return self._parse_confirm_seconds("take_profit_confirm_seconds")
+
+    @property
+    def PAPER_MODE(self) -> bool:
+
+        return not self.EXECUTOR_API_ENABLED
 
     @property
     def REFERENCE_EXIT_CHECK_SECONDS(self) -> float:

@@ -72,13 +72,12 @@ class PersistenceManager:
 
         try:
             if position is None:
+                try:
+                    self.positions_file.unlink(missing_ok=True)
+                except PermissionError:
+                    atomic_write_json(self.positions_file, None, fsync=True)
                 self._position_cache = None
                 self._position_cache_valid = True
-                if self.positions_file.exists():
-                    try:
-                        self.positions_file.unlink()
-                    except PermissionError:
-                        atomic_write_json(self.positions_file, None, fsync=True)
                 return
 
             data = {
@@ -117,6 +116,7 @@ class PersistenceManager:
                 "max_drawdown_pct": position.max_drawdown_pct,
                 "max_profit_pct": position.max_profit_pct,
                 "regime_profile": position.regime_profile,
+                "paper": position.paper,
             }
 
             data = serialize_for_json(data)
@@ -132,9 +132,9 @@ class PersistenceManager:
             if strict:
                 raise
 
-    async def async_save_position(self, position: Position | None) -> None:
+    async def async_save_position(self, position: Position | None, *, strict: bool = False) -> None:
 
-        await asyncio.to_thread(self.save_position, position)
+        await asyncio.to_thread(self.save_position, position, strict=strict)
 
     def load_position(self) -> Position | None:
 
@@ -191,6 +191,7 @@ class PersistenceManager:
                     max_drawdown_pct=data.get("max_drawdown_pct", 0.0),
                     max_profit_pct=data.get("max_profit_pct", 0.0),
                     regime_profile=data.get("regime_profile", "NEUTRAL"),
+                    paper=data.get("paper") is True,
                 )
 
                 self._position_cache = position
@@ -240,7 +241,7 @@ class PersistenceManager:
             "market_sentiment_at_entry", "order_book_bias_at_entry",
             "stop_loss_type_at_entry", "stop_loss_check_interval_at_entry",
             "take_profit_type_at_entry", "take_profit_check_interval_at_entry",
-            "max_drawdown_pct", "max_profit_pct", "entry_execution_quality", "regime_profile",
+            "max_drawdown_pct", "max_profit_pct", "entry_execution_quality", "regime_profile", "paper",
         }]
         if unknown_keys:
             warnings.append(

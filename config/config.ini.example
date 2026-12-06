@@ -166,10 +166,16 @@ custom_reasoning_effort =
 # SL/TP execution mode: soft (candle-close only) | hard (intra-candle polling)
 stop_loss_type = hard
 take_profit_type = hard
-# How often "hard" mode polls the price for an exit. Format: number + m/h/d/w
-# (1m, 15m, 1h, 4h); must not exceed the timeframe. Unused in "soft" mode.
+# How often "hard" mode polls the price for an exit. Format: number + s/m/h/d/w
+# (5s, 30s, 15m, 1h, 4h); must not exceed the timeframe; the shortest is 5s.
+# Unused in "soft" mode.
 stop_loss_check_interval = 15m
 take_profit_check_interval = 15m
+# Anti-wick guard: how long the level must stay breached before the exit fires
+# (seconds; 0 = fire on the first breach). A 10 s poll with 60 s here ignores a
+# 10 s spike but closes a real break one minute later.
+stop_loss_confirm_seconds = 0
+take_profit_confirm_seconds = 0
 # How often the position's SL/TP is evaluated against the REAL market while the
 # executor is live (seconds; 0 disables). This is the stop that actually runs: the
 # exchange's own stop-loss leg is only a catastrophe backstop, placed beyond the
@@ -211,6 +217,8 @@ sl_breakeven_progress = 0.50
 # and NO latest_decision.json file fallback is written (a live executor would
 # poll that file and execute decisions despite the disable).
 [executor_api]
+# false = PAPER MODE: no orders are placed; SL/TP exits are simulated at the real
+# production price with the configured fee. true = the executor places orders.
 enabled = true
 url = http://127.0.0.1:9199/decision
 # Verdict journal: JSONL file the executor appends one outcome line per

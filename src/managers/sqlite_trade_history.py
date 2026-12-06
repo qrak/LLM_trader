@@ -34,6 +34,11 @@ CREATE TABLE IF NOT EXISTS trade_history (
 CREATE INDEX IF NOT EXISTS idx_th_timestamp ON trade_history(timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_th_symbol ON trade_history(symbol);
 CREATE INDEX IF NOT EXISTS idx_th_action ON trade_history(action);
+
+CREATE TABLE IF NOT EXISTS paper_closes (
+    event_id TEXT PRIMARY KEY,
+    trade_id INTEGER NOT NULL REFERENCES trade_history(id)
+);
 """
 
 _INSERT_COLS = [
@@ -93,20 +98,47 @@ class SQLiteTradeHistory:
 
     def insert(self, decision_dict: dict[str, Any]) -> int:
 
+        quality = decision_dict.get("execution_quality")
+        event_id = quality.get("paper_close_id") if isinstance(quality, dict) else None
         with self._lock:
             conn = self._get_conn()
             try:
+                if event_id:
+                    conn.execute("PRAGMA synchronous=FULL")
+                    conn.execute("BEGIN IMMEDIATE")
+                    existing = conn.execute(
+                        "SELECT trade_id FROM paper_closes WHERE event_id = ?", (event_id,)
+                    ).fetchone()
+                    if existing is not None:
+                        return int(existing["trade_id"])
                 row = tuple(
                     self._coerce_col(col, decision_dict.get(col))
                     for col in _INSERT_COLS
                 )
                 cursor = conn.execute(_INSERT_SQL, row)
+                if event_id:
+                    conn.execute(
+                        "INSERT INTO paper_closes(event_id, trade_id) VALUES (?, ?)",
+                        (event_id, cursor.lastrowid),
+                    )
                 conn.commit()
                 return cursor.lastrowid or 0
             except Exception as e:  # noqa: BLE001
                 self._logger.error("Failed to insert trade decision: %s", e)
                 conn.rollback()
                 return 0
+            finally:
+                conn.close()
+
+    def get_paper_close(self, event_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            conn = self._get_conn()
+            try:
+                row = conn.execute(
+                    "SELECT t.* FROM paper_closes p JOIN trade_history t ON t.id = p.trade_id WHERE p.event_id = ?",
+                    (event_id,),
+                ).fetchone()
+                return self._decode_row(row) if row is not None else None
             finally:
                 conn.close()
 
