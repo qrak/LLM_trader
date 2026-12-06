@@ -9,7 +9,6 @@ from typing import Any
 from src.utils.indicator_classifier import build_exit_execution_context_from_config
 
 from .data_models import (
-    LocalExitRequest,
     MarketConditions,
     Position,
     TradeDecision,
@@ -20,6 +19,7 @@ from .executor_reconciliation import (
     PositionIntent,
     position_identity,
 )
+from .exit_monitor import ExitMonitor
 from .lifecycle import (
     INTENT_ACTION_CLOSE,
     INTENT_ACTION_ENTRY,
@@ -27,7 +27,6 @@ from .lifecycle import (
     INTENT_LOCAL_ONLY,
     INTENT_PENDING,
     INTENT_REFUSED,
-    INTENT_UNKNOWN,
 )
 from .order_lifecycle import OrderIntent, OrderLifecycle
 from .rr_policy import format_rr_floor, resolve_entry_rr_floor
@@ -51,6 +50,8 @@ class PositionManagementMixin:
     intent_identity: Any
     close_position: Any
     book_executor_side_exit: Any
+    _book_paper_exit: Any
+    _paper_analysis_exit_reason: str | None = None
     _state_divergence: str | None
     _executor_side_exit_reason: str | None
     _rejected_intent_alert: str | None
@@ -67,6 +68,11 @@ class PositionManagementMixin:
             return "Fee: unknown (no fill/order fee data — no rate was assumed)"
         origin = f" from {fee_source}" if fee_source else ""
         return f"Fee: ${fee:.4f}{origin}"
+
+    def take_paper_analysis_exit_reason(self) -> str | None:
+        reason = self._paper_analysis_exit_reason
+        self._paper_analysis_exit_reason = None
+        return reason
 
     async def _handle_existing_position(
         self,
@@ -136,45 +142,11 @@ class PositionManagementMixin:
                     reasoning=reasoning,
                     order_id=close_order_id,
                 )
-            position_key = position_identity(self.current_position)
-            intent_key = self.intent_identity(
-                INTENT_ACTION_CLOSE, symbol, position_id=position_key
-            )
-            self.position_intents().record(
-                INTENT_ACTION_CLOSE,
-                symbol,
-                key=intent_key,
-                position_id=position_key,
-                state=INTENT_UNKNOWN,
-                evidence="analysis_signal",
-                detail=(
-                    "CLOSE signal from the analysis with executor integration DISABLED — "
-                    "no fill evidence at all, nothing was booked"
-                ),
-                payload={"observed_price": current_price, "source": "analysis_signal"},
-            )
-            note = (
-                f"the CLOSE signal from the analysis triggered at price {current_price:,.2f}, but "
-                f"executor integration is DISABLED — the bot places no orders on the exchange "
-                f"and has no execution confirmation, so the exit was NOT "
-                f"booked (state: {INTENT_UNKNOWN}/unresolved); the local position "
-                f"STAYS, history and statistics unchanged — verify the state and the balance on the exchange"
-            )
-            self._state_divergence = note
-            self._local_exit_request = LocalExitRequest(
-                reason="analysis_signal",
-                observed_price=current_price,
-                state=INTENT_UNKNOWN,
-                intent_key=intent_key,
-                order_id=None,
-                detail=note,
-            )
-            self.logger.critical(
-                "ANALYSIS CLOSE signal for %s @ %s — NOTHING booked locally (state=%s, "
-                "position kept, no statistics entry)",
-                symbol, current_price, INTENT_UNKNOWN,
-            )
-            self._raise_unconfirmed_intent_alert(note, intent_key)
+            if not self.config.EXECUTOR_API_ENABLED:
+                if not ExitMonitor.valid_price(market_price):
+                    self.logger.warning("Paper CLOSE for %s skipped — no fresh valid ticker price", symbol)
+                    return None
+                self._paper_analysis_exit_reason = await self._book_paper_exit("analysis_signal", market_price)
             return None
 
         old_sl = self.current_position.stop_loss
@@ -451,7 +423,8 @@ class PositionManagementMixin:
         quantity = risk.quantity
         size_pct = risk.size_pct
         quote_amount = risk.quote_amount
-        entry_fee: float | None = None
+        paper_mode = bool(getattr(self.config, "PAPER_MODE", False))
+        entry_quality = {"source": "paper_simulation", "paper": True, "eligible": True} if paper_mode else None
 
         executor_max = float(self.config.EXECUTOR_MAX_POSITION_USDC or 0.0)
         notional = quantity * current_price
@@ -467,6 +440,7 @@ class PositionManagementMixin:
             size_pct *= scale
             quote_amount *= scale
 
+        entry_fee = quote_amount * self.config.TRANSACTION_FEE_PERCENT if paper_mode else None
         self.logger.info(
             "Position sizing: Capital=$%s, Size=%.2f%%, Allocation=$%s, Quantity=%.6f",
             f"{capital:,.2f}", size_pct * 100, f"{quote_amount:,.2f}", quantity,
@@ -489,6 +463,7 @@ class PositionManagementMixin:
             symbol=symbol,
             confluence_factors=confluence_factors,
             entry_fee=entry_fee,
+            entry_execution_quality=entry_quality,
             quote_amount=quote_amount,
             size_pct=size_pct,
             atr_at_entry=mc.atr,
@@ -513,6 +488,7 @@ class PositionManagementMixin:
             max_drawdown_pct=0.0,
             max_profit_pct=0.0,
             regime_profile=risk.regime_profile,
+            paper=paper_mode,
         )
 
         await self.persistence.async_save_position(self.current_position)
@@ -538,6 +514,7 @@ class PositionManagementMixin:
             quote_amount=quote_amount,
             quantity=quantity,
             fee=entry_fee,
+            execution_quality=entry_quality,
             reasoning=reasoning,
             indicators_json={
                 "adx_at_entry": mc.adx,

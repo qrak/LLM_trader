@@ -142,6 +142,7 @@ async def _close_signal(strategy: TradingStrategy) -> Any:
         symbol="BTC/USDT",
         reasoning="Take profit reached, closing.",
         market_conditions=MarketConditions(),
+        market_price=84500.0,
     )
 
 
@@ -463,30 +464,30 @@ class TestLocalExitNeverBooksWithoutFillEvidence:
         assert strategy.take_pending_local_close_decision() is None, "one-shot read"
         assert strategy.take_unconfirmed_intent_alert() is not None
 
-    async def test_local_condition_without_integration_is_unknown_and_alarms(
+    async def test_local_condition_without_integration_books_the_paper_exit(
         self, tmp_path: Path
     ) -> None:
 
         position = _position()
-        strategy, _, persistence = _strategy(
+        strategy, logger, persistence = _strategy(
             tmp_path, position, EXECUTOR_API_ENABLED=False, EXECUTOR_API_URL=""
         )
 
         reason = await strategy.check_stop_loss(78000.0)
 
-        assert reason is None
-        assert strategy.current_position is position
-        persistence.async_save_trade_decision.assert_not_awaited()
-        strategy.statistics_service.recalculate.assert_not_called()
-
-        request = strategy.take_local_exit_request()
-        assert request is not None
-        assert request.reason == "stop_loss"
-        assert request.state == INTENT_UNKNOWN
-        assert request.order_id is None
-        assert strategy.position_intents().get(request.intent_key).state == INTENT_UNKNOWN
-        assert strategy.take_state_divergence() is not None, "operator divergence alarm"
-        assert strategy.take_unconfirmed_intent_alert() is not None
+        assert reason == "stop_loss", "paper mode books the exit and reports the reason"
+        assert strategy.current_position is None
+        assert persistence.async_save_trade_decision.await_count == 1
+        booked = persistence.async_save_trade_decision.await_args.args[0]
+        assert booked.action == "CLOSE_LONG"
+        assert booked.price == pytest.approx(78000.0)
+        assert booked.execution_quality["paper"] is True
+        assert booked.fee is not None and booked.fee > 0
+        assert persistence.async_save_position.await_args_list[-1].args == (None,)
+        strategy.statistics_service.recalculate.assert_called_once()
+        assert strategy.take_local_exit_request() is None
+        assert strategy.take_state_divergence() is None
+        assert not any("NOTHING booked locally" in str(c) for c in logger.critical.call_args_list)
 
     async def test_repeated_local_condition_keeps_one_intent_per_trade(self, tmp_path: Path) -> None:
 
@@ -737,8 +738,8 @@ class TestPendingExitReportSurvivesRestart:
         assert PersistenceManager(null_logger(), str(data_dir)).load_pending_exit_report() is None
 
 
-class TestAnalysisCloseIsNotAnExecution:
-    async def test_close_signal_without_integration_books_nothing(self, tmp_path: Path) -> None:
+class TestAnalysisCloseBooksInPaperMode:
+    async def test_close_signal_without_integration_books_the_paper_exit(self, tmp_path: Path) -> None:
 
         position = _position()
         strategy, logger, persistence = _strategy(
@@ -747,48 +748,29 @@ class TestAnalysisCloseIsNotAnExecution:
 
         decision = await _close_signal(strategy)
 
-        assert decision is None, "nothing may be forwarded or booked as an execution"
-        assert strategy.current_position is position, "an unproven CLOSE must keep the position"
-        persistence.async_save_position.assert_not_awaited()
-        persistence.async_save_trade_decision.assert_not_awaited()
-        strategy.statistics_service.recalculate.assert_not_called()
-        strategy.statistics_service.get_statistics.assert_not_called()
+        assert decision is None, "nothing is forwarded to a non-existent executor"
+        assert strategy.current_position is None
+        assert persistence.async_save_trade_decision.await_count == 1
+        booked = persistence.async_save_trade_decision.await_args.args[0]
+        assert booked.action == "CLOSE_LONG"
+        assert booked.price == pytest.approx(84500.0)
+        assert booked.execution_quality["paper"] is True
+        strategy.statistics_service.recalculate.assert_called_once()
+        assert strategy.take_local_exit_request() is None
+        assert strategy.take_state_divergence() is None
+        assert not any("NOTHING booked locally" in str(c) for c in logger.critical.call_args_list)
 
-        request = strategy.take_local_exit_request()
-        assert request is not None
-        assert (request.reason, request.state) == ("analysis_signal", INTENT_UNKNOWN)
-        assert request.order_id is None
-        intent = strategy.position_intents().get(request.intent_key)
-        assert intent is not None and intent.action == INTENT_ACTION_CLOSE
-        assert intent.state == INTENT_UNKNOWN
-        assert intent.evidence == "analysis_signal"
-        assert strategy.take_state_divergence() is not None, "operator divergence alarm"
-        assert strategy.take_unconfirmed_intent_alert() is not None
-        assert any("NOTHING booked locally" in str(call) for call in logger.critical.call_args_list)
-
-    async def test_repeated_close_signal_keeps_one_intent_and_books_nothing(
-        self, tmp_path: Path
-    ) -> None:
-
+    async def test_repeated_close_signal_books_once(self, tmp_path: Path) -> None:
         position = _position()
         strategy, _, persistence = _strategy(
             tmp_path, position, EXECUTOR_API_ENABLED=False, EXECUTOR_API_URL=""
         )
 
         await _close_signal(strategy)
-        first = strategy.take_local_exit_request()
         await _close_signal(strategy)
-        second = strategy.take_local_exit_request()
 
-        assert first is not None and second is not None
-        assert first.intent_key == second.intent_key
-        assert strategy.current_position is position
-        assert persistence.async_save_trade_decision.await_count == 0
-        assert strategy.statistics_service.recalculate.call_count == 0
-        assert len(strategy.position_intents().pending()) == 1
-        assert first.intent_key == strategy.intent_identity(
-            INTENT_ACTION_CLOSE, position.symbol, position_id=position_identity(position)
-        ), "the analysis CLOSE shares the monitor's per-trade key"
+        assert persistence.async_save_trade_decision.await_count == 1
+        assert strategy.statistics_service.recalculate.call_count == 1
 
     async def test_close_signal_with_integration_is_a_command_only(self, tmp_path: Path) -> None:
 
@@ -839,24 +821,24 @@ class TestAnalysisCloseIsNotAnExecution:
         assert strategy.statistics_service.recalculate.call_count == 1
         assert booked.fee == 0.0
 
-    async def test_unconfirmed_close_signal_survives_a_restart(self, tmp_path: Path) -> None:
+    async def test_a_paper_close_intent_survives_a_restart(self, tmp_path: Path) -> None:
 
         position = _position()
         strategy, _, _ = _strategy(
             tmp_path, position, EXECUTOR_API_ENABLED=False, EXECUTOR_API_URL=""
         )
         await _close_signal(strategy)
-        intent_key = strategy.take_local_exit_request().intent_key
-
-        restarted, _, restarted_persistence = _strategy(
-            tmp_path, _position(), EXECUTOR_API_ENABLED=False, EXECUTOR_API_URL=""
+        intent_key = strategy.intent_identity(
+            INTENT_ACTION_CLOSE, position.symbol, position_id=position_identity(position)
         )
-        await _close_signal(restarted)
+
+        restarted, _, _ = _strategy(
+            tmp_path, None, EXECUTOR_API_ENABLED=False, EXECUTOR_API_URL=""
+        )
 
         recalled = restarted.position_intents().get(intent_key)
-        assert recalled is not None and recalled.state == INTENT_UNKNOWN
-        assert restarted_persistence.async_save_trade_decision.await_count == 0
-        assert restarted.current_position is not None
+        assert recalled is not None and recalled.state == INTENT_CONFIRMED
+        assert recalled.payload["source"] == "paper_simulation"
 
 
 class TestCommissionIsEvidenceOnly:

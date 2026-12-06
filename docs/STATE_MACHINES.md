@@ -105,6 +105,13 @@ Registering a new command for the same key (a repeated CLOSE for the same positi
 at CRITICAL. An illegal evidence transition is logged at CRITICAL and the ledger is **not**
 rewritten.
 
+Paper mode (`[executor_api] enabled = false`) books a simulated CLOSE using a valid
+market observation; an analysis CLOSE needs a fresh post-analysis quote. SQLite records
+the CLOSE and its stable position identity together. The intent becomes `confirmed` only
+once the CLOSE exists; recovery clears an already-closed position without recording a
+second fill. Paper evidence does not confirm executor commands. Paper entry and UPDATE
+intents remain local-only.
+
 ### 1.4 Brain rebuild — `BrainLifecycle`
 
 Owner: `src/dashboard/dashboard_state.py`; in memory and broadcast over the websocket.

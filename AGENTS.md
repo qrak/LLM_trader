@@ -2,7 +2,7 @@
 
 > **Repository:** [https://github.com/qrak/LLM_trader.git](https://github.com/qrak/LLM_trader.git)
 > **Python:** 3.13, `.venv/`, `python start.py`
-> **Execution:** with `[executor_api] enabled = true` decisions are forwarded to a separate executor service (not in this repository); with `enabled = false` nothing leaves the process and no close is ever booked, because only executor fill evidence closes a trade
+> **Execution:** with `[executor_api] enabled = true` decisions are forwarded to a separate executor service (not in this repository), and only its fill evidence closes a trade; with `enabled = false` the bot is in **paper mode** — nothing leaves the process and every SL/TP/CLOSE exit is simulated at the real production price it read, booked with `[demo_trading] transaction_fee_percent` into history, statistics and the Brain
 > **Live Dashboard:** [https://semanticsignal.qrak.org](https://semanticsignal.qrak.org)
 
 ---

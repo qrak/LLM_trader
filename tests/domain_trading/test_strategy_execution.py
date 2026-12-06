@@ -1590,8 +1590,8 @@ class TestExecutorHandshake:
     @pytest.mark.parametrize(
         ("signal", "position_overrides", "stop_loss", "take_profit", "probe", "expected_action", "expected_sl", "expected_tp", "expected_save", "executor_enabled"),
         [
-            pytest.param("CLOSE", {"stop_loss": 40000.0, "take_profit": 60000.0}, None, None, "real", None, 40000.0, 60000.0, "unknown_close", False, id="close_signal_without_executor_books_nothing"),
-            pytest.param("CLOSE_LONG", {"stop_loss": 40000.0, "take_profit": 60000.0}, None, None, "real", None, 40000.0, 60000.0, "unknown_close", False, id="close_long_signal_without_executor_books_nothing"),
+            pytest.param("CLOSE", {"stop_loss": 40000.0, "take_profit": 60000.0}, None, None, "real", None, None, None, "paper_close", False, id="close_signal_without_executor_books_the_paper_exit"),
+            pytest.param("CLOSE_LONG", {"stop_loss": 40000.0, "take_profit": 60000.0}, None, None, "real", None, None, None, "paper_close", False, id="close_long_signal_without_executor_books_the_paper_exit"),
             pytest.param("CLOSE", {"stop_loss": 40000.0, "take_profit": 60000.0}, None, None, True, "CLOSE", 40000.0, 60000.0, "pending_close", True, id="close_signal_with_executor_requests_only"),
             pytest.param("UPDATE", {"stop_loss": 40000.0, "take_profit": 60000.0}, 39000.0, 60000.0, "real", "UPDATE", 39000.0, 60000.0, "position", False, id="update_has_no_time_gate"),
             pytest.param("UPDATE", {"stop_loss": 40000.0, "take_profit": 60000.0}, 39000.0, 60000.0, "real", "UPDATE", 39000.0, 60000.0, "position", False, id="update_sl_applied"),
@@ -1635,6 +1635,7 @@ class TestExecutorHandshake:
             symbol="BTC/USDC",
             reasoning="Signal reasoning",
             market_conditions=MarketConditions(),
+            market_price=50600.0 if expected_save == "paper_close" else None,
         )
 
         if expected_action is None:
@@ -1658,17 +1659,18 @@ class TestExecutorHandshake:
         elif expected_save == "position":
             assert persistence.async_save_position.await_count == 1
             assert persistence.async_save_position.await_args.args[0].stop_loss == stop_loss
-        elif expected_save == "unknown_close":
-            assert persistence.async_save_position.await_count == 0
-            assert persistence.async_save_trade_decision.await_count == 0
-            assert strategy.statistics_service.recalculate.call_count == 0
-            assert strategy.take_state_divergence() is not None
-            request = strategy.take_local_exit_request()
-            assert request is not None
-            assert (request.reason, request.state) == ("analysis_signal", INTENT_UNKNOWN)
-            assert request.order_id is None
-            assert strategy.position_intents().get(request.intent_key).state == INTENT_UNKNOWN
-            assert strategy.take_unconfirmed_intent_alert() is not None
+        elif expected_save == "paper_close":
+            assert persistence.async_save_position.await_args_list[-1].args == (None,)
+            assert persistence.async_save_trade_decision.await_count == 1
+            booked = persistence.async_save_trade_decision.await_args.args[0]
+            assert booked.action == "CLOSE_LONG"
+            assert booked.price == 50600.0
+            assert booked.execution_quality["paper"] is True
+            assert strategy.take_paper_analysis_exit_reason() == "analysis_signal"
+            assert strategy.take_paper_analysis_exit_reason() is None
+            assert strategy.statistics_service.recalculate.call_count == 1
+            assert strategy.take_state_divergence() is None
+            assert strategy.take_local_exit_request() is None
         elif expected_save == "pending_close":
             assert persistence.async_save_position.await_count == 0
             assert persistence.async_save_trade_decision.await_count == 0
@@ -1679,6 +1681,19 @@ class TestExecutorHandshake:
             assert strategy.take_local_exit_request() is None
         else:
             assert persistence.async_save_position.await_count == 0
+
+    async def test_paper_close_never_falls_back_to_the_analysis_price(self) -> None:
+        position = make_position()
+        strategy, _, persistence = _strategy(position, EXECUTOR_API_ENABLED=False)
+
+        for invalid_quote in (None, float("nan"), float("inf"), 0.0, True):
+            decision = await strategy._handle_existing_position(
+                "CLOSE", "HIGH", None, None, 50500.0, position.symbol, "close", MarketConditions(), invalid_quote,
+            )
+            assert decision is None
+            assert strategy.current_position is position
+            assert strategy.take_paper_analysis_exit_reason() is None
+        persistence.async_save_trade_decision.assert_not_awaited()
 
     def test_position_context_reports_progress_and_empty_state(self) -> None:
 

@@ -372,8 +372,8 @@ class PositionStatusMonitor:
             )
             return
 
-        if not (self.trading_strategy.current_position and current_price is not None):
-            if self.trading_strategy.current_position and current_price is None:
+        if not (self.trading_strategy.current_position and ExitMonitor.valid_price(current_price)):
+            if self.trading_strategy.current_position:
                 self.logger.warning(
                     "Soft exit check SKIPPED: open %s position but current price unavailable",
                     self.trading_strategy.current_position.direction,
@@ -437,9 +437,9 @@ class PositionStatusMonitor:
     async def handle_position_closed(self, close_reason: str) -> None:
 
         self.logger.info("Position closed: %s", close_reason)
-        await self.exit_monitor.clear_state(self.persistence)
         if asyncio.current_task() is not self._task:
             await self.stop()
+        await self.exit_monitor.clear_state(self.persistence)
 
         symbol = self.get_symbol()
         if self.notifier and symbol:
@@ -509,7 +509,7 @@ class PositionStatusMonitor:
             state,
             self._position_close_lock,
         )
-        if current_price is None and due_hard_exits:
+        if not ExitMonitor.valid_price(current_price) and due_hard_exits:
             self.logger.warning("Skipping hard exit checks because current ticker price is unavailable")
 
         if timestamps:
@@ -554,10 +554,14 @@ class PositionStatusMonitor:
                     break
 
                 try:
-                    now = datetime.now(timezone.utc)
                     state = await self.exit_monitor.load_state(self.persistence)
-                    ticker = await self.fetch_current_ticker()
-                    current_price = float(ticker.get("last", ticker.get("close", 0))) if ticker else None
+                    try:
+                        ticker = await self.fetch_current_ticker()
+                    except Exception as e:  # noqa: BLE001
+                        self.logger.warning("Position ticker fetch failed: %s", e)
+                        ticker = None
+                    now = datetime.now(timezone.utc)
+                    current_price = ExitMonitor.ticker_price(ticker)
 
                     close_reason = await self.run_hard_exit_checks(current_price, now, state)
                     if close_reason:

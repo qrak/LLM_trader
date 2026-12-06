@@ -1250,6 +1250,38 @@ class TestOpenNewPosition:
             assert position.size == pytest.approx(5.0)
             brain.vector_memory.store_blocked_trade.assert_not_called()
 
+    async def test_paper_mode_charges_the_entry_fee_and_marks_the_position(self) -> None:
+
+        strategy, _, _, _, _ = _strategy(
+            config=make_config(
+                PAPER_MODE=True, EXECUTOR_API_ENABLED=False, EXECUTOR_API_URL="", EXECUTOR_MAX_POSITION_USDC=100.0,
+            ),
+        )
+        strategy.risk_manager.calculate_entry_parameters.return_value = _risk()
+
+        decision = await strategy._open_new_position(
+            signal="BUY",
+            confidence="HIGH",
+            stop_loss=95.0,
+            take_profit=109.0,
+            position_size=0.05,
+            current_price=100.0,
+            symbol="BTC/USDC",
+            reasoning="Breakout continuation",
+            market_conditions=make_market_conditions(adx=30.0),
+        )
+
+        assert decision.action == "BUY"
+        position = strategy.current_position
+        assert position is not None and position.paper is True
+        assert decision.quote_amount == pytest.approx(100.0)
+        expected_fee = 100.0 * strategy.config.TRANSACTION_FEE_PERCENT
+        assert position.entry_fee == pytest.approx(expected_fee)
+        assert decision.fee == pytest.approx(expected_fee)
+        assert position.entry_execution_quality == decision.execution_quality == {
+            "source": "paper_simulation", "paper": True, "eligible": True,
+        }
+
     async def test_records_the_entry_in_persistence_and_memory(self) -> None:
 
         strategy, _, persistence, _, _ = _strategy()
@@ -1707,22 +1739,24 @@ class TestCheckPosition:
 
         reason = await strategy.check_position(price)
 
-        assert reason is None, "a local exit condition never books a close"
-        assert persistence.async_save_position.await_count == 1
-        assert persistence.async_save_trade_decision.await_count == 0
-        current = strategy.current_position
-        assert current is not None, "the local position must survive the condition"
-
-        request = strategy.take_local_exit_request()
         if expected_reason is None:
-            assert request is None
+            assert reason is None
+            assert persistence.async_save_position.await_count == 1
+            assert persistence.async_save_trade_decision.await_count == 0
+            current = strategy.current_position
+            assert current is not None
             assert current.max_profit_pct == pytest.approx(expected_profit)
             assert current.max_drawdown_pct == pytest.approx(expected_drawdown)
+            assert strategy.take_local_exit_request() is None
             return
-        assert request.reason == expected_reason
-        assert request.observed_price == price
-        assert request.state == "unknown"
-        assert strategy.take_state_divergence() is not None
+
+        assert reason == expected_reason
+        assert strategy.current_position is None, "paper mode books the exit and clears the position"
+        assert persistence.async_save_trade_decision.await_count == 1
+        booked = persistence.async_save_trade_decision.await_args.args[0]
+        assert booked.price == pytest.approx(price)
+        assert booked.execution_quality["paper"] is True
+        assert strategy.take_local_exit_request() is None
 
     async def test_without_a_position_it_returns_none(self) -> None:
 

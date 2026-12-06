@@ -9,6 +9,9 @@ from src.trading.data_models import (
     EXIT_SIGNALS,
     LONG_ENTRY_SIGNALS,
     closed_trade_is_eligible,
+    is_paper_execution,
+    paper_pnl_after_fees,
+    recorded_fees,
 )
 
 if TYPE_CHECKING:
@@ -210,6 +213,7 @@ class BaseNotifier(ABC):
         total_pnl_quote = 0.0
         sum_trade_pnl_pct = 0.0
         total_fees = 0.0
+        net_fees = 0.0
         fees_unknown_trades = 0
         closed_trades = 0
         winning_trades = 0
@@ -245,10 +249,16 @@ class BaseNotifier(ABC):
 
                 entry_fee = open_position.get("fee")
                 exit_fee = decision_dict.get("fee")
+                paper = is_paper_execution(decision_dict.get("execution_quality"))
+                fees = recorded_fees(entry_fee, exit_fee)
                 if entry_fee is None or exit_fee is None:
                     fees_unknown_trades += 1
-                else:
-                    total_fees += entry_fee + exit_fee
+                if paper or (entry_fee is not None and exit_fee is not None):
+                    total_fees += fees
+                if paper:
+                    pnl_pct, pnl_quote = paper_pnl_after_fees(pnl_pct, pnl_quote, open_price * open_quantity, fees)
+                elif entry_fee is not None and exit_fee is not None:
+                    net_fees += fees
 
                 total_pnl_quote += pnl_quote
                 sum_trade_pnl_pct += pnl_pct
@@ -284,7 +294,7 @@ class BaseNotifier(ABC):
             "winning_trades": winning_trades,
             "avg_pnl_pct": sum_trade_pnl_pct / closed_trades,
             "win_rate": (winning_trades / closed_trades) * 100,
-            "net_pnl": total_pnl_quote - total_fees,
+            "net_pnl": total_pnl_quote - net_fees,
             "last_closed_trade": last_closed_trade,
         }
 

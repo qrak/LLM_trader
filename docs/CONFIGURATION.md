@@ -29,7 +29,11 @@ log stream stay at INFO and above. Set the flag to `false` and restart to stop r
 | `max_position_size` | 0.10 | Hard ceiling for a position as a fraction of capital; a regime profile may only tighten it, and the prompt renders the resulting effective caps |
 | `min_rr_entry` | 0.0 | Baseline R/R floor for the entry gate (0 = no fixed floor; the brain can raise it) |
 | `stop_loss_type` | `soft` | `hard` (interval polling) or `soft` (candle close). The template uses `hard` |
-| `stop_loss_check_interval` | configured timeframe (template: 15m) | Hard-exit polling interval; must not exceed the timeframe |
+| `stop_loss_check_interval` | configured timeframe (template: 15m) | Hard-exit polling interval, `s`/`m`/`h`/`d`/`w` (`30s`, `15m`); must not exceed the timeframe, the shortest is `5s` |
+| `take_profit_check_interval` | configured timeframe (template: 15m) | Same as `stop_loss_check_interval`, for the take-profit leg |
+| `stop_loss_confirm_seconds` | 0 | Anti-wick guard for hard stops: require consecutive valid observations beyond the stop spanning this many seconds (`0` = first breach). A missing or invalid quote, a gap of at least two polling intervals, or a changed level resets confirmation. Polling does not prove what happened between samples |
+| `take_profit_confirm_seconds` | 0 | Same as `stop_loss_confirm_seconds`, for the take-profit level |
+| `enabled` (`[executor_api]`) | `true` | `false` = **paper mode**: no orders leave the bot, SL/TP/CLOSE exits are simulated at the real production price with `transaction_fee_percent` and booked into history, statistics and the Brain |
 | `sl_breakeven_progress` | 0.5 | Fraction of the entry-to-TP distance required to move the SL to entry; the price must also be at least one entry buffer away. The bot does not widen the stop back (`0` disables that automatic move). It is evaluated only during a successful analysis cycle and only against a freshly fetched ticker price, and the bot applies it whichever decision the model sends: a worse proposal is clamped to the floor, a proposal the tightening policy rejects still leaves the floor in force. `0` does not permit widening a stop that already sits at or beyond the entry |
 | `reference_exit_check_seconds` | 10 | How often the SL/TP is checked against the REAL market while a position is open and the executor is live (`0` = off). This is the stop that runs; the exchange leg is only a catastrophe backstop |
 

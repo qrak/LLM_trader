@@ -26,6 +26,7 @@ from .data_models import (
     Position,
     TradeDecision,
     UnconfirmedIntentAlert,
+    is_paper_execution,
     market_verification_is_verified,
 )
 from .lifecycle import (
@@ -453,6 +454,27 @@ class ExitEvidence:
         }
 
 
+@dataclass(frozen=True)
+class PaperExitEvidence:
+    price: float
+    quantity: float
+    event_id: str
+    fee: float | None = None
+    fee_currency: str | None = None
+    source: str = "paper_simulation"
+
+    def to_dict(self) -> dict[str, Any]:
+
+        return {
+            "source": self.source,
+            "price": self.price,
+            "quantity": self.quantity,
+            "event_id": self.event_id,
+            "fee": self.fee,
+            "fee_currency": self.fee_currency,
+        }
+
+
 class ExitRecords:
     @staticmethod
     def verify(record: Any) -> tuple[VerifiedExit | None, str | None]:
@@ -616,8 +638,21 @@ class ExitRecords:
         return "compat:" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
 
     @staticmethod
+    def entry_is_learnable(position: Position, evidence: Any) -> bool:
+
+        quality = position.entry_execution_quality
+        if (
+            isinstance(evidence, PaperExitEvidence) and position.paper and isinstance(quality, dict)
+            and is_paper_execution(quality) and quality.get("source") == evidence.source
+        ):
+            return quality.get("eligible") is True
+        return market_verification_is_verified(quality)
+
+    @staticmethod
     def is_learnable(evidence: Any) -> tuple[bool, str]:
 
+        if isinstance(evidence, PaperExitEvidence):
+            return True, ""
         if evidence is None:
             return False, "no exit evidence was recorded for this close"
         if isinstance(evidence, dict):

@@ -1360,23 +1360,16 @@ async def test_stop_loss_and_take_profit_checks_are_side_specific(
 
     reason = await method(strategy, price)
 
-    assert reason is None, "a local SL/TP hit is a request, never a booked close"
-    assert strategy.persistence.async_save_position.await_count == 1
-    strategy.close_position.assert_not_awaited()
-    strategy.statistics_service.recalculate.assert_not_called()
-    assert strategy.persistence.async_save_trade_decision.await_count == 0
-    assert strategy.current_position is not None
-
-    request = strategy.take_local_exit_request()
     if expected_reason is None:
-        assert request is None, "a bracket that was not reached must not request a close"
+        assert reason is None, "a bracket that was not reached must not request a close"
+        assert strategy.close_position.await_count == 0
+        assert strategy.persistence.async_save_position.await_count == 1
+        assert strategy.take_local_exit_request() is None
         return
 
-    assert request is not None
-    assert request.reason == expected_reason
-    assert request.observed_price == price
-    assert request.state == "unknown"
-    assert strategy.take_state_divergence() is not None
+    assert reason == expected_reason
+    assert strategy.close_position.await_count == 1, "paper mode books the exit"
+    assert strategy.take_local_exit_request() is None
 
 
 @pytest.mark.parametrize(

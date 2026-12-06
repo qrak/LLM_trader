@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-06 — Paper trading audit fixes
+
+- Persist paper positions and recover an interrupted CLOSE without booking it again. Confirm the intent only after its SQLite write succeeds.
+- Require fresh, valid prices for analysis CLOSE and reset hard-exit confirmation after missed observations. Report paper CLOSE through the position monitor.
+- Charge simulated entry commission after sizing, consistently use net paper P&L, and admit explicitly simulated entry/exit pairs to Brain without weakening venue verification.
+- In paper mode the position context drops the executor-only `Execution proof` line and renders `### Last Action Outcome` as `SHORT BTC/USDC at <time> UTC` without executor-confirmation text.
+- Verified: 3,374 tests passed, 0 failed, 0 skipped in 57 s; Ruff, Pyright and all repository gates green.
+
+## 2026-12-05 — Paper trading when the executor is off
+
+- `[executor_api] enabled = false` is now a real paper mode instead of a frozen bot: `TradingStrategy._book_paper_exit()` books the SL, TP and analysis-CLOSE exit at the production price the bot read, charges `[demo_trading] transaction_fee_percent` on entry and exit, writes the trade row, recalculates statistics, runs the post-mortem and updates the Brain. Before this the same paths recorded an `unknown` intent, logged `NOTHING booked locally` and kept the position open forever; the only `close_position()` call sat inside executor reconciliation.
+- The booked row carries `execution_quality.paper = true`, and `StatisticsCalculator` nets the recorded entry+exit fees for those rows only, so the historical fee-less book keeps its numbers. `Position.paper` marks the mode per trade: an open executor position is adopted (and saved) at startup in paper mode, and starting with `enabled = true` while `positions.json` holds a paper position now raises instead of stranding the trade.
+- Hard-exit cadence accepts seconds: `stop_loss_check_interval` / `take_profit_check_interval` take `s`/`m`/`h`/`d`/`w` (shortest `5s`, never longer than the timeframe). `stop_loss_confirm_seconds` / `take_profit_confirm_seconds` (default `0`) require the level to hold that long before the exit fires, so a `10s` poll can ignore a wick without waiting 15 minutes for a real break.
+- Paper mode is named in the startup log; the prompt stays at v2.24 and says nothing about the executor.
+- Verified: 3,366 tests passed, 0 failed, 0 skipped; Ruff, Pyright and all seven repository gates green.
+
 ## 2026-12-05 — Prompt v2.24: distinguish evidence from later observations
 
 - Use levels that existed before a candle to confirm its rejection or breakout; pivots derived from that candle guide the forming candle instead.

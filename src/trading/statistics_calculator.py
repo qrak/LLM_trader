@@ -14,6 +14,9 @@ from src.trading.data_models import (
     LONG_ENTRY_SIGNALS,
     ClosedTradeResult,
     closed_trade_is_eligible,
+    is_paper_execution,
+    paper_pnl_after_fees,
+    recorded_fees,
 )
 from src.utils.data_utils import SerializableMixin
 
@@ -157,6 +160,11 @@ class StatisticsCalculator:
                 price_move = exit_price - entry_price if is_long else entry_price - exit_price
                 pnl_pct = (price_move / entry_price) * 100
                 pnl_quote = price_move * quantity if quantity > 0 else pnl_pct / 100 * quote_amount
+                if is_paper_execution(trade.get("execution_quality")):
+                    notional = quantity * entry_price if quantity > 0 else quote_amount
+                    pnl_pct, pnl_quote = paper_pnl_after_fees(
+                        pnl_pct, pnl_quote, notional, recorded_fees(open_position.get("fee"), trade.get("fee")),
+                    )
                 scan.trades.append(ClosedTradeResult(
                     entry_price=entry_price,
                     exit_price=exit_price,

@@ -15,12 +15,12 @@ from .data_models import (
     MarketSnapshot,
     Position,
     TradeDecision,
-    market_verification_is_verified,
 )
 from .executor_reconciliation import (
     LESSON_SKIPPED_FILL_DIVERGENCE,
     LESSON_SKIPPED_NO_EVIDENCE,
     ExitRecords,
+    PaperExitEvidence,
 )
 from .stop_loss_tightening_policy import StopLossTighteningPolicy, TighteningEvaluation
 from .vector_memory import VectorMemoryService
@@ -126,7 +126,7 @@ class TradingBrainService:
     ) -> bool:
 
         learnable, reason = ExitRecords.is_learnable(evidence)
-        if not market_verification_is_verified(position.entry_execution_quality):
+        if not ExitRecords.entry_is_learnable(position, evidence):
             learnable, reason = False, f"entry {ExitRecords.verification_gap_reason(position.entry_execution_quality)}"
         if not learnable:
             self.logger.warning(
@@ -145,6 +145,8 @@ class TradingBrainService:
             entry_decision=entry_decision,
             market_conditions=market_conditions,
             timeframe_minutes=self._timeframe_minutes,
+            pnl_pct=(position.calculate_paper_pnl(close_price, evidence.fee)
+                     if isinstance(evidence, PaperExitEvidence) else None),
         )
         if recorded is None:
             return False

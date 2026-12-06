@@ -62,6 +62,20 @@ class TimeframeValidator:
         raise ValueError(f"Invalid period unit: {unit}")
 
     @classmethod
+    def parse_period_to_seconds(cls, period: str) -> int:
+
+        match = re.match(r"^(\d+)([smhdw])$", period.lower())
+        if not match:
+            raise ValueError(f"Invalid period format: {period}")
+
+        value = int(match.group(1))
+        unit = match.group(2)
+
+        if unit == "s":
+            return value
+        return value * cls.parse_period_to_minutes(f"1{unit}") * 60
+
+    @classmethod
     def calculate_period_candles(cls, base_timeframe: str, target_period: str) -> int:
 
         base_mins = cls.to_minutes(base_timeframe)

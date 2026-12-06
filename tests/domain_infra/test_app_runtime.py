@@ -149,6 +149,7 @@ def trading_check_bot(**overrides: Any) -> SimpleNamespace:
     trading_strategy.protection_snapshot = MagicMock(return_value=None)
     trading_strategy.protection_loosening_reason = MagicMock(return_value=None)
     trading_strategy.take_executor_side_exit_reason = MagicMock(return_value=None)
+    trading_strategy.take_paper_analysis_exit_reason = MagicMock(return_value=None)
     trading_strategy.take_state_divergence = MagicMock(return_value=None)
     trading_strategy.take_unconfirmed_intent_alert = MagicMock(return_value=None)
     trading_strategy.take_rejected_intent_alert = MagicMock(return_value=None)
@@ -556,6 +557,28 @@ async def test_hold_records_a_decided_cycle_with_the_hold_reason():
     assert checkpoint is not None
     assert checkpoint.state == "decided"
     assert checkpoint.detail == "hold"
+
+
+async def test_paper_close_reports_the_booked_exit_without_forwarding():
+    executor = MagicMock()
+    executor.handle = AsyncMock()
+    harness = trading_check_bot(executor_handler=executor)
+    harness.bot.config.EXECUTOR_API_ENABLED = False
+    harness.market_analyzer.analyze_market = AsyncMock(return_value={"analysis": {"signal": "CLOSE"}})
+    harness.trading_strategy.process_analysis = AsyncMock(return_value=None)
+    harness.trading_strategy.take_paper_analysis_exit_reason.return_value = "analysis_signal"
+    harness.position_monitor.handle_position_closed = AsyncMock()
+    harness.bot._send_discord_notification = AsyncMock()
+    harness.bot._record_cycle_metric = MagicMock()
+
+    await harness.bot._execute_trading_check(check_count=1)
+
+    harness.position_monitor.handle_position_closed.assert_awaited_once_with("analysis_signal")
+    executor.handle.assert_not_awaited()
+    checkpoint = harness.bot._cycle_checkpoints.load()
+    assert checkpoint is not None and (checkpoint.state, checkpoint.detail) == ("decided", "paper_close")
+    assert harness.bot._record_cycle_metric.call_args.kwargs["intent_state"] == "paper_close"
+    assert "simulated locally" in harness.bot._send_discord_notification.await_args.kwargs["execution_note"]
 
 
 def entry_signal_harness(

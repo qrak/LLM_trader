@@ -4,7 +4,7 @@ Scope: `src/managers/`. Root [`AGENTS.md`](../../AGENTS.md) is canonical. Servic
 
 ## Risk Manager
 
-Signal safety layer: raw LLM signal → validated `RiskAssessment`. Execution is delegated: when `[executor_api] enabled = true` the bot forwards the decision to the separate executor service, which is not part of this repository and runs against an exchange testnet in the public deployment. With `enabled = false` nothing leaves the process and no close is booked: only executor fill evidence closes a trade. Describe the mode from the config value, not from this file.
+Signal safety layer: raw LLM signal → validated `RiskAssessment`. Execution is delegated: when `[executor_api] enabled = true` the bot forwards the decision to the separate executor service, which is not part of this repository and runs against an exchange testnet in the public deployment. With `enabled = false` nothing leaves the process and the bot runs as paper trading: a local SL/TP/CLOSE books the exit at the real-market price it read, with the configured fee, and only executor fill evidence closes a trade when the executor is live. Describe the mode from the config value, not from this file.
 
 In: `TradingAnalysisModel` (signal, confidence, `entry_price`, `stop_loss`, `take_profit`, `position_size`), `MarketConditions` (price, ATR, volatility), the existing `Position` for UPDATE/CLOSE, brain thresholds from `get_dynamic_thresholds()`. Out: `RiskAssessment` carrying the validated signal, `entry_price`, `stop_loss`, `take_profit`, `position_size` (0–1 portfolio fraction), `risk_reward_ratio`, `confidence`, `reasoning` and `frictions` (blocking reasons when rejected).
 
