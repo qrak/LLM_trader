@@ -68,6 +68,7 @@ def closed_position(**overrides) -> MagicMock:
         "rr_ratio_at_entry": 1.9,
         "max_drawdown_pct": -2.8,
         "max_profit_pct": 1.5,
+        "paper": False,
         "entry_time": ENTRY_TIME,
     }
     values.update(overrides)
@@ -438,6 +439,32 @@ def test_the_prompt_separates_the_entry_plan_from_the_protection_in_force():
     assert "the venue's executed protection is not recorded here" in prompt
     assert "in Force at Exit" not in prompt
     assert "- Exit Fill Price: 65443.89" in prompt
+
+
+def test_the_prompt_names_a_paper_exit_as_observed_instead_of_a_fill():
+    position = closed_position(paper=True)
+    entry = decision("Short the breakdown.", 64758.79, ENTRY_TIME)
+    exit_record = decision("stop_loss hit", 65443.89, EXIT_TIME)
+
+    prompt = make_service()._build_prompt(position, entry, exit_record, -1.06, "stop_loss")
+
+    assert "- Exit Price (paper simulation, observed market price): 65443.89" in prompt
+    assert "- Exit Fill Price" not in prompt
+
+
+def test_the_prompt_separates_the_planned_ratio_from_the_executed_entry_ratio():
+    position = closed_position(
+        direction="SHORT", entry_price=43249.49, rr_ratio_at_entry=1.1538940707834027
+    )
+    entry = decision("Short the failed bounce.", 43159.88, ENTRY_TIME)
+    entry.stop_loss = 45600.0
+    entry.take_profit = 40344.24
+    exit_record = decision("stop_loss hit", 46966.37, EXIT_TIME)
+
+    prompt = make_service()._build_prompt(position, entry, exit_record, -8.68, "stop_loss")
+
+    assert "- R/R Planned at Entry (plan prices): 1.1538940707834027" in prompt
+    assert "- R/R From the Executed Entry Price: 1.24" in prompt
 
 
 def test_the_prompt_names_the_stop_changes_and_their_author():

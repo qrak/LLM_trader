@@ -96,16 +96,17 @@ class TechnicalFormatter:
         else:
             close_trend = f"↓FALLING ({green_candles}G/{red_candles}R, {close_delta_pct:+.1f}%)"
 
-        volume_baseline = float(np.mean(volumes[:-1]))
+        volume_bars = min(self.VOLUME_BASELINE_BARS, len(volumes) - 1)
+        volume_baseline = float(np.mean(volumes[-(volume_bars + 1):-1]))
         volume_delta = float(volumes[-1] - volume_baseline)
         volume_delta_pct = (volume_delta / volume_baseline * 100) if volume_baseline != 0 else 0
 
         if abs(volume_delta_pct) < 10.0:
-            volume_trend = f"→STABLE ({volume_delta_pct:+.0f}%)"
+            volume_trend = f"→AT {volume_bars}-bar average ({volume_delta_pct:+.0f}%)"
         elif volume_delta_pct > 0:
-            volume_trend = f"↑INCREASING ({volume_delta_pct:+.0f}%)"
+            volume_trend = f"↑ABOVE {volume_bars}-bar average ({volume_delta_pct:+.0f}%)"
         else:
-            volume_trend = f"↓DECLINING ({volume_delta_pct:+.0f}%)"
+            volume_trend = f"↓BELOW {volume_bars}-bar average ({volume_delta_pct:+.0f}%)"
 
         hl_ranges = highs - lows
         hl_range_current = float(hl_ranges[-1])
@@ -123,7 +124,7 @@ class TechnicalFormatter:
             "### Price Action:\n"
             f"- Price:{self.format_utils.fmt(context.current_price)} | Close Trend ({len(closes)} bars): {close_trend}\n"
             f"- Range: {self.format_utils.fmt(hl_range_current)} ({volatility_text}) | H:{self.format_utils.fmt(float(highs[-1]))} L:{self.format_utils.fmt(float(lows[-1]))}\n"
-            f"- Volume: {volume_trend} | VWAP:{vwap_token} TWAP:{self.format_utils.fmt_ta(td, 'twap', 8)} ({TechnicalCalculator.PRICE_AVERAGE_WINDOW} bars)"
+            f"- Volume (last closed candle): {volume_trend} | VWAP:{vwap_token} TWAP:{self.format_utils.fmt_ta(td, 'twap', 8)} ({TechnicalCalculator.PRICE_AVERAGE_WINDOW} bars)"
         )
 
         return price_action
@@ -172,10 +173,15 @@ class TechnicalFormatter:
         mfi_temporal = self._format_temporal_array(history, "mfi", 12, 1)
 
         closed_candle_ratio = self._format_closed_candle_volume(ohlcv_candles, timeframe)
+        obv = history.get("obv")
+        obv_line = ""
+        if isinstance(obv, np.ndarray) and len(obv) >= 2 and np.isfinite(obv[-2:]).all():
+            obv_line = f"- OBV change (last closed candle): {obv[-1] - obv[-2]:+.2f}\n"
 
         return (
             "### Volume:\n"
-            f"- MFI:{self.format_utils.fmt_ta(td, 'mfi', 1)}{mfi_temporal} | OBV:{self.format_utils.fmt_ta(td, 'obv', 0)}\n"
+            f"- MFI:{self.format_utils.fmt_ta(td, 'mfi', 1)}{mfi_temporal}\n"
+            f"{obv_line}"
             f"- Chaikin MF:{self.format_utils.fmt_ta(td, 'cmf', 4)}{cmf_interpretation} | Force Index:{self.format_utils.fmt_ta(td, 'force_index', 0)}\n"
             f"- PVT:{self.format_utils.fmt_ta(td, 'pvt', 0)} | AD Line:{self.format_utils.fmt_ta(td, 'ad_line', 0)}\n"
             f"{closed_candle_ratio}"
@@ -244,11 +250,11 @@ class TechnicalFormatter:
                 f"Retested S/R ({TechnicalCalculator.RETEST_WINDOW} bars)",
                 (("Support", "retested_support"), ("Resistance", "retested_resistance")),
             ),
-            ("Classic pivot (from the last closed candle)", (
+            ("Classic pivot (derived from the last closed candle's high, low and close, so they describe the next candle rather than the candle that produced them)", (
                 ("P", "pivot_point"), ("S1", "pivot_s1"), ("S2", "pivot_s2"), ("S3", "pivot_s3"),
                 ("R1", "pivot_r1"), ("R2", "pivot_r2"), ("R3", "pivot_r3"),
             )),
-            ("Fibonacci pivot (from the last closed candle)", (
+            ("Fibonacci pivot (derived from the last closed candle's high, low and close, so they describe the next candle rather than the candle that produced them)", (
                 ("P", "fib_pivot_point"), ("S1", "fib_pivot_s1"), ("S2", "fib_pivot_s2"),
                 ("R1", "fib_pivot_r1"), ("R2", "fib_pivot_r2"),
             )),
@@ -277,11 +283,20 @@ class TechnicalFormatter:
             return price
         delta = level - current_price
         sign = "+" if delta > 0 else "-" if delta < 0 else ""
-        signed = f"{sign}{self.format_utils.fmt(abs(delta), 8)}" if delta else "0.00"
+        signed = f"{sign}{self._two_decimals(self.format_utils.fmt(abs(delta), 8))}" if delta else "0.00"
         atr_distance = ""
         if atr is not None:
-            atr_distance = f"; {delta / atr:+.2f} ATR" if delta else "; 0.00 ATR"
+            atr_ratio = delta / atr
+            atr_distance = f"; {atr_ratio:+.2f} ATR" if abs(atr_ratio) >= 0.005 else "; 0.00 ATR"
         return f"{price} ({signed}; {delta / current_price * 100:+.2f}%{atr_distance})"
+
+    @staticmethod
+    def _two_decimals(text: str) -> str:
+
+        whole, dot, fraction = text.partition(".")
+        if not dot:
+            return text
+        return f"{whole}.{fraction.rstrip('0').ljust(2, '0')}"
 
     def format_advanced_indicators_section(self, td: dict, history: dict) -> str:
 

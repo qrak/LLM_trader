@@ -4,12 +4,22 @@ import { escapeHtml } from './html_utils.js?v=1.0';
 const LESSONS_ENDPOINT = '/api/brain/post-mortems';
 const RECENT_LIMIT = 5;
 const ARCHIVE_LIMIT = 100;
+const TAB_ID = 'tab-brain';
 
 let activeQuery = '';
 let showAll = false;
+let stale = true;
 
-export async function initLessonsPanel() {
-    window.updateLessonsPanel = updateLessonsPanel;
+export function initLessonsPanel() {
+    document.addEventListener('dashboard:invalidate', (event) => {
+        const channels = (event.detail && event.detail.channels) || [];
+        if (!channels.includes('post_mortems')) return;
+        stale = true;
+        refreshIfStale();
+    });
+    document.addEventListener('tab-activated', (event) => {
+        if (event.detail && event.detail.target === TAB_ID) refreshIfStale();
+    });
 
     const searchInput = document.getElementById('pm-search-input');
     const searchBtn = document.getElementById('pm-search-btn');
@@ -31,8 +41,17 @@ export async function initLessonsPanel() {
             updateLessonsPanel();
         });
     }
+}
 
-    await updateLessonsPanel();
+function isActive() {
+    const tab = document.getElementById(TAB_ID);
+    return Boolean(tab && tab.classList.contains('active'));
+}
+
+function refreshIfStale() {
+    if (!stale || !isActive()) return;
+    stale = false;
+    updateLessonsPanel();
 }
 
 export async function updateLessonsPanel() {

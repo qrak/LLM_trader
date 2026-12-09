@@ -41,11 +41,24 @@ class MonitorRouter:
                 self.logger.error("Error loading previous response", exc_info=True)  # noqa: G201
         return {}
 
+    def _load_system_prompt_sync(self) -> str | None:
+
+        path = Path(self.config.DATA_DIR) / "trading" / "system_prompt.json"
+        if path.exists():
+            try:
+                with open(path, encoding="utf-8") as file:
+                    return json.load(file).get("system_prompt") or None
+            except Exception:
+                self.logger.error("Error loading the system prompt", exc_info=True)  # noqa: G201
+        return None
+
     async def get_last_prompt(self) -> dict[str, Any]:
 
         if self.analysis_engine and self.analysis_engine.last_generated_prompt:
+            system_prompt = self.analysis_engine.last_generated_system_prompt
             return {
                 "prompt": truncate_ohlcv_section(self.analysis_engine.last_generated_prompt),
+                "system_prompt": system_prompt if isinstance(system_prompt, str) else None,
                 "source": "memory",
                 "timestamp": self.analysis_engine.last_prompt_timestamp,
                 "metadata": self.analysis_engine.last_prompt_metadata,
@@ -56,6 +69,7 @@ class MonitorRouter:
         if prompt:
             return {
                 "prompt": truncate_ohlcv_section(prompt),
+                "system_prompt": await asyncio.to_thread(self._load_system_prompt_sync),
                 "source": "disk",
                 "timestamp": data.get("timestamp", "unknown")
             }

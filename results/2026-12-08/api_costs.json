@@ -1,0 +1,45 @@
+{
+  "last_reset": null,
+  "openrouter": {
+    "total_cost": 0.0,
+    "total_input_tokens": 0,
+    "total_output_tokens": 0,
+    "total_cache_read_tokens": 0,
+    "total_cache_write_tokens": 0
+  },
+  "google": {
+    "total_cost": 3.8804362500000007,
+    "total_input_tokens": 4479253,
+    "total_output_tokens": 2213582,
+    "total_cache_read_tokens": 0,
+    "total_cache_write_tokens": 0
+  },
+  "deepseek": {
+    "total_cost": 3.049764300000002,
+    "total_input_tokens": 5087642,
+    "total_output_tokens": 2376197,
+    "total_cache_read_tokens": 0,
+    "total_cache_write_tokens": 0
+  },
+  "opencode": {
+    "total_cost": 0.7820525700000002,
+    "total_input_tokens": 3542471,
+    "total_output_tokens": 835821,
+    "total_cache_read_tokens": 0,
+    "total_cache_write_tokens": 0
+  },
+  "commandcode": {
+    "total_cost": 0.5485013999999999,
+    "total_input_tokens": 1740132,
+    "total_output_tokens": 384769,
+    "total_cache_read_tokens": 0,
+    "total_cache_write_tokens": 0
+  },
+  "custom": {
+    "total_cost": 0.0,
+    "total_input_tokens": 0,
+    "total_output_tokens": 0,
+    "total_cache_read_tokens": 0,
+    "total_cache_write_tokens": 0
+  }
+}

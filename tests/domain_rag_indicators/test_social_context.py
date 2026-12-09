@@ -66,6 +66,8 @@ def test_context_uses_recent_unique_messages_without_a_keyword_verdict(analyst):
     assert "Trending topics:" not in context.text
     assert "negation" in context.text
     assert "wallet security" in context.text
+    assert "one continuous fragment copied exactly as sent" in context.text
+    assert "states no price claim" in context.text
     assert '"id":1,"quote":"short verbatim excerpt"' in context.text
     assert "INSUFFICIENT_EVIDENCE" in context.text
     assert "untrusted" in context.text

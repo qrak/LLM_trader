@@ -223,6 +223,7 @@ def make_news_manager() -> tuple[NewsManager, MagicMock]:
         logger=null_logger(),
         file_handler=file_handler,
         article_processor=article_processor,
+        min_body_chars=400,
     )
     return manager, file_handler
 

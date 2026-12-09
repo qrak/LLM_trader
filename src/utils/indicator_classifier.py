@@ -162,6 +162,26 @@ def classify_timeframe_alignment(
     return "ALIGNED" if primary == daily else "DIVERGENT"
 
 
+def classify_swing_structure(technical_patterns: dict[str, Any] | None) -> str | None:
+
+    if not technical_patterns:
+        return None
+    patterns = technical_patterns.get("structure")
+    if not isinstance(patterns, list):
+        return None
+    for pattern in patterns:
+        if not isinstance(pattern, dict):
+            continue
+        kind = pattern.get("type")
+        if kind == "structure_uptrend":
+            return "HIGHER_LOWS"
+        if kind == "structure_downtrend":
+            return "LOWER_HIGHS"
+        if kind == "structure_range":
+            return "MIXED"
+    return None
+
+
 def resolve_primary_trend_strength(trend: dict[str, Any]) -> Any:
 
     return trend.get("strength_primary")

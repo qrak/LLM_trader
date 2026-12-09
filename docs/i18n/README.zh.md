@@ -52,7 +52,7 @@
 git clone https://github.com/qrak/LLM_trader.git && cd LLM_trader
 python -m venv .venv && source .venv/bin/activate  # Windows： .venv\Scripts\Activate.ps1
 pip install --no-compile -r requirements.txt -c constraints.txt
-cp config/config.ini.example config/config.ini  # 受版本管理的模板；如有需要请修改 provider
+for f in config/*.ini.example; do cp "$f" "${f%.example}"; done  # 受版本管理的模板；如有需要请修改 provider
 cp keys.env.example keys.env  # 或导出一个 provider 密钥；本地服务器上 `provider = custom` 不需要任何密钥
 python start.py               # 仪表盘位于 http://localhost:8000
 ```

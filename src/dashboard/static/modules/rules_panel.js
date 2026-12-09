@@ -7,25 +7,14 @@ const RULE_TYPES = {
     best_practice: { label: 'Best practice', className: 'rule-tag-practice' },
 };
 
-export async function initRulesPanel() {
-    window.updateRulesPanel = updateRulesPanel;
-    await updateRulesPanel();
+export function initRulesPanel() {
+    document.addEventListener('dashboard:rules', (event) => renderRules(event.detail));
 }
 
-export async function updateRulesPanel() {
+export function renderRules(rules) {
     const container = document.getElementById('rules-content');
     if (!container) return;
-    try {
-        const response = await fetch('/api/brain/rules');
-        const rules = response.ok ? await response.json() : [];
-        renderRules(container, Array.isArray(rules) ? rules : []);
-    } catch (error) {
-        console.error('Failed to load learned rules', error);
-        container.innerHTML = DOMPurify.sanitize(
-            `<p class="chain-empty">Learned rules could not be loaded right now.</p>`
-        );
-        setMeta('');
-    }
+    renderRuleCards(container, Array.isArray(rules) ? rules : []);
 }
 
 function setMeta(text) {
@@ -86,7 +75,7 @@ function ruleCard(rule) {
     `;
 }
 
-function renderRules(container, rules) {
+function renderRuleCards(container, rules) {
     if (!rules.length) {
         setMeta('0 active');
         container.innerHTML = DOMPurify.sanitize(`

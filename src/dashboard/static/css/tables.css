@@ -25,26 +25,25 @@
 
 .sortable-header {
     cursor: pointer;
-    transition: background-color 0.2s;
 }
 
 .sortable-header:hover {
-    background-color: rgba(255, 255, 255, 0.04);
+    color: var(--text-main);
 }
 
 .vector-table td {
     padding: 10px 14px;
     border-bottom: 1px solid var(--border-subtle);
-    color: var(--text-muted);
+    color: var(--text-nav);
     vertical-align: top;
 }
 
 .vector-table tr:hover {
-    background-color: rgba(255, 255, 255, 0.02);
+    background-color: var(--bg-dark-1);
 }
 
-.vector-table .win { color: var(--accent-success); font-weight: 600; }
-.vector-table .loss { color: var(--accent-danger); font-weight: 600; }
+.vector-table .win { color: var(--accent-success); font-weight: 500; }
+.vector-table .loss { color: var(--accent-danger); font-weight: 500; }
 .vector-table .positive { color: var(--accent-success); }
 .vector-table .negative { color: var(--accent-danger); }
 
@@ -58,7 +57,7 @@
     height: 1.5rem;
     padding: 0;
     border: 1px solid transparent;
-    border-radius: 4px;
+    border-radius: 3px;
     background: transparent;
     color: var(--text-muted);
     line-height: 1;
@@ -110,13 +109,13 @@
 .vector-table .context-metrics {
     margin-top: 4px;
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-muted);
 }
 
 .vector-table .sort-mark {
     margin-left: 4px;
-    font-size: 9px;
+    font-size: 11px;
     color: var(--text-muted);
 }
 
@@ -126,8 +125,8 @@
 
 .vector-table .sortable-header:hover::after {
     content: ' ↕';
-    font-size: 9px;
-    color: var(--text-dim);
+    font-size: 11px;
+    color: var(--text-muted);
 }
 
 .exp-detail.is-collapsed {
@@ -135,7 +134,7 @@
 }
 
 .exp-detail td {
-    background: rgba(255, 255, 255, 0.02);
+    background: var(--bg-dark-1);
     padding: 10px 14px 14px;
 }
 
@@ -147,9 +146,9 @@
 
 .exp-fact {
     display: grid;
-    grid-template-columns: 110px minmax(0, 1fr);
+    grid-template-columns: 120px minmax(0, 1fr);
     gap: 10px;
-    font-size: 12px;
+    font-size: 13px;
 }
 
 .exp-fact-label {
@@ -163,7 +162,7 @@
 
 .exp-document {
     margin-top: 10px;
-    font-size: 12px;
+    font-size: 13px;
 }
 
 .exp-document summary {
@@ -203,7 +202,7 @@
         margin-bottom: 8px;
         padding: 10px 12px;
         border: 1px solid var(--border-subtle);
-        border-radius: 8px;
+        border-radius: 4px;
         background: var(--bg-dark-1);
     }
 
@@ -255,7 +254,7 @@
         margin: -8px 0 12px;
         border: 1px solid var(--border-subtle);
         border-top: 0;
-        border-radius: 0 0 8px 8px;
+        border-radius: 0 0 4px 4px;
     }
 
     .vector-table tr.exp-detail td {

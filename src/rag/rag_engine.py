@@ -167,7 +167,9 @@ class RagEngine:
     async def _safe_update_market_overview(self) -> None:
 
         try:
-            await self.market_data_manager.update_market_overview_if_needed(max_age_hours=24)  # type: ignore[reportOptionalMemberAccess]
+            await self.market_data_manager.update_market_overview_if_needed(  # type: ignore[reportOptionalMemberAccess]
+                max_age_hours=self.config.RAG_MARKET_OVERVIEW_MAX_AGE_HOURS
+            )
         except Exception as e:  # noqa: BLE001
             self.logger.error("Error updating market overview: %s", e)
 
@@ -426,7 +428,9 @@ class RagEngine:
 
         try:
             if self.market_data_manager:
-                 await self.market_data_manager.update_market_overview_if_needed(max_age_hours=1)
+                 await self.market_data_manager.update_market_overview_if_needed(
+                     max_age_hours=self.config.RAG_MARKET_OVERVIEW_READ_MAX_AGE_HOURS
+                 )
                  return self.market_data_manager.get_current_overview()
 
             return None

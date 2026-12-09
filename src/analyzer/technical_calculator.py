@@ -13,6 +13,8 @@ from src.logger.logger import Logger
 from src.utils.data_utils import get_last_valid_value
 from src.utils.profiler import profile_performance
 
+SECONDS_PER_YEAR = 365.25 * 24 * 60 * 60
+
 
 class TechnicalCalculator:
     LEVEL_WINDOW = 20
@@ -299,9 +301,9 @@ class TechnicalCalculator:
         current_price = float(ti.close[-1])
 
         if available_weeks >= 2:
-            years = available_weeks / 52.0
             start_ts = ohlcv_data[0, 0] / 1000
             end_ts = ohlcv_data[-1, 0] / 1000
+            years = (end_ts - start_ts) / SECONDS_PER_YEAR
 
             analysis["multi_year_trend"] = {
                 "weeks_analyzed": available_weeks,
@@ -359,14 +361,14 @@ class TechnicalCalculator:
             analysis["sma_50w_vs_200w"] == "Bullish",
             analysis["golden_cross"],
             analysis["weekly_sma_alignment"] == "Bullish (Ascending)",
-            analysis.get("distance_from_200w_sma_pct", 0) > 20
+            (analysis.get("distance_from_200w_sma_pct") or 0) > 20
         ])
         bearish = sum([
             not analysis["price_above_200w_sma"],
             analysis["sma_50w_vs_200w"] == "Bearish",
             analysis["death_cross"],
             analysis["weekly_sma_alignment"] == "Bearish (Descending)",
-            analysis.get("distance_from_200w_sma_pct", 0) < -20
+            (analysis.get("distance_from_200w_sma_pct") or 0) < -20
         ])
 
         total = bullish + bearish

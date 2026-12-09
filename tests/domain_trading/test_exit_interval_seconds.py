@@ -38,7 +38,7 @@ def test_periods_parse_into_seconds(period, seconds) -> None:
 def _load(tmp_path: Path, timeframe: str, interval: str) -> loader.Config:
 
     ini = write_config(tmp_path, timeframe, interval=interval)
-    with patch.object(loader, "CONFIG_INI_PATH", ini), patch.object(
+    with patch.object(loader, "CONFIG_DIR", tmp_path), patch.object(loader, "CONFIG_FILES", ("config.ini",)), patch.object(
         loader, "KEYS_ENV_PATH", tmp_path / "missing.env"
     ), patch.dict(os.environ, {}, clear=True):
         return loader.Config()

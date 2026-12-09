@@ -127,8 +127,8 @@ They are values, not stored state.
 |---|---|---|
 | `ExecutorQueryState` | last reconciliation + `EXECUTOR_API_ENABLED` | `disabled`, `open`, `flat`, `unknown`. `disabled` is not `flat`. |
 | `ReconcileState` (`RECONCILE_*`) | `reconcile_local_position()` | `no_position`, `open_executor_reported`, `exit_booked`, `divergence_unproven`, `unverified` |
-| `VerificationState` (`VERIFICATION_*`) | last reconciliation + freshness | `exchange_verified`, `executor_reported`, `unverified`; stale evidence downgrades to `unverified` |
-| `PositionPhase` | position + latest intent + reconciliation + verification | `flat`, `entering`, `closing`, `divergence`, `open_verified`, `open_reported`, `open_unverified` |
+| `VerificationState` (`VERIFICATION_*`) | last reconciliation + freshness + `EXECUTOR_API_ENABLED` | `exchange_verified`, `executor_reported`, `paper`, `unverified`; stale evidence downgrades to `unverified`, paper mode is never `unverified` |
+| `PositionPhase` | position + latest intent + reconciliation + verification | `flat`, `entering`, `closing`, `divergence`, `open_verified`, `open_reported`, `open_paper`, `open_unverified` |
 
 Position phase precedence:
 
@@ -138,9 +138,10 @@ Position phase precedence:
 4. latest ENTRY intent `refused` -> `divergence` (local position without a proven entry)
 5. latest CLOSE intent `confirmed` but the position is still present -> `divergence`
 6. reconciliation `divergence_unproven` -> `divergence`
-7. verification `exchange_verified` -> `open_verified`
-8. verification `executor_reported` -> `open_reported`
-9. otherwise -> `open_unverified`
+7. verification `paper` -> `open_paper`
+8. verification `exchange_verified` -> `open_verified`
+9. verification `executor_reported` -> `open_reported`
+10. otherwise -> `open_unverified`
 
 Supporting classifications that are **not** position states:
 
@@ -181,6 +182,10 @@ Supporting classifications that are **not** position states:
 - The same object is embedded as `lifecycle` in `GET /api/brain/position`.
 - Severity is one of `neutral`, `info`, `warn`, `critical`, `ok` and drives the dashboard
   chip colour. Labels are the only human text; the UI does not invent its own.
+- In paper mode (`[executor_api] enabled = false`) the verification state is `paper` with
+  `neutral` severity and the phase is `open_paper`: the venue holds no order for a simulated
+  position, so neither the card nor the chip may read `unverified` (that state means
+  "evidence was expected and is missing").
 - The position card renders `verification.age_seconds` as `checked 12s ago`; when the age is
   missing it falls back to the raw `checked_at` timestamp.
 
@@ -215,7 +220,7 @@ Vocabulary identifiers as exported by `src/trading/lifecycle.py`:
 `INTENT_LOCAL_ONLY`, `INTENT_ACTION_ENTRY`, `INTENT_ACTION_UPDATE`, `INTENT_ACTION_CLOSE`,
 `RECONCILE_NO_POSITION`, `RECONCILE_OPEN_EXECUTOR_REPORTED`, `RECONCILE_EXIT_BOOKED`,
 `RECONCILE_DIVERGENCE`, `RECONCILE_UNVERIFIED`, `VERIFICATION_EXCHANGE_VERIFIED`,
-`VERIFICATION_EXECUTOR_REPORTED`, `VERIFICATION_UNVERIFIED`, `PositionPhase`,
+`VERIFICATION_EXECUTOR_REPORTED`, `VERIFICATION_PAPER`, `VERIFICATION_UNVERIFIED`, `PositionPhase`,
 `ExecutorQueryState`, `BrainLifecycle`.
 
 | Concern | File |

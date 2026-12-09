@@ -242,6 +242,7 @@ def test_state_machine_document_covers_the_vocabulary():
         "RECONCILE_UNVERIFIED",
         "VERIFICATION_EXCHANGE_VERIFIED",
         "VERIFICATION_EXECUTOR_REPORTED",
+        "VERIFICATION_PAPER",
         "VERIFICATION_UNVERIFIED",
         "PositionPhase",
         "ExecutorQueryState",

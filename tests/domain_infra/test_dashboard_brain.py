@@ -162,10 +162,14 @@ def brain_router(
     )
 
 
-def performance_router(config, state, persistence=None) -> PerformanceRouter:
+def performance_router(config, state, persistence=None, exchange_manager=None) -> PerformanceRouter:
 
     return PerformanceRouter(
-        config=config, logger=MagicMock(), dashboard_state=state, persistence=persistence
+        config=config,
+        logger=MagicMock(),
+        dashboard_state=state,
+        persistence=persistence,
+        exchange_manager=exchange_manager,
     )
 
 
@@ -237,6 +241,7 @@ def dashboard_server(tmp_path) -> DashboardServer:
         persistence=flat_persistence(),
         exchange_manager=MagicMock(),
         cost_storage=_FakeCostStorage(),
+        connection_manager=ConnectionManager(),
     )
 
 
@@ -248,7 +253,7 @@ def client(dashboard_server) -> TestClient:
 
 
 class _FakeCostStorage:
-    PROVIDERS = ("openrouter", "google", "deepseek", "opencode", "commandcode", "custom")
+    PROVIDERS = ("openrouter", "google", "deepseek", "opencode", "commandcode", "meta", "custom")
 
     def __init__(self) -> None:
         self._costs = {"commandcode": 0.004}
@@ -273,6 +278,73 @@ def test_costs_read_the_injected_storage_without_building_one(client, monkeypatc
     )
 
     assert client.get("/api/monitor/costs").status_code == 200
+
+
+async def test_last_prompt_carries_the_system_prompt_unchanged(tmp_path):
+    engine = MagicMock()
+    engine.last_generated_prompt = (
+        "## Trading Context\n- Symbol: BTC/USDC\n\n## Raw OHLCV\n\n### 4h OHLCV\ntime,open,high,low,close,volume\n"
+        "2026-12-06 00:00,1,2,0,1.5,10\n\n## Technical (4h)\n- ADX 51.3"
+    )
+    engine.last_generated_system_prompt = "## Trading Brain\n- learned rule"
+    engine.last_prompt_timestamp = "2026-12-07T01:00:00+00:00"
+    engine.last_prompt_metadata = {"prompt_version": "trading-analysis-prompt-v2.30"}
+    engine.last_prompt_lint = {"warnings": []}
+    router = MonitorRouter(
+        make_config(DATA_DIR=str(tmp_path)), MagicMock(), MagicMock(), engine, MagicMock(), None,
+    )
+
+    payload = await router.get_last_prompt()
+
+    assert payload["source"] == "memory"
+    assert payload["system_prompt"] == "## Trading Brain\n- learned rule"
+    assert "<truncated>" in payload["prompt"]
+    assert "time,open,high,low,close,volume" not in payload["prompt"]
+    assert "## Technical (4h)" in payload["prompt"]
+
+
+async def test_last_prompt_reads_both_halves_from_disk(tmp_path):
+    trading = tmp_path / "trading"
+    trading.mkdir()
+    (trading / "previous_response.json").write_text(
+        json.dumps({"response": {"text_analysis": "older"}, "timestamp": "2026-12-06T21:00:00+00:00",
+                    "prompt": "## Trading Context\n- Symbol: BTC/USDC"}),
+        encoding="utf-8",
+    )
+    (trading / "system_prompt.json").write_text(
+        json.dumps({"system_prompt": "## Analytical Framework\n- rules", "timestamp": "2026-12-06T21:00:00+00:00"}),
+        encoding="utf-8",
+    )
+    engine = MagicMock()
+    engine.last_generated_prompt = None
+    router = MonitorRouter(
+        make_config(DATA_DIR=str(tmp_path)), MagicMock(), MagicMock(), engine, MagicMock(), None,
+    )
+
+    payload = await router.get_last_prompt()
+
+    assert payload["source"] == "disk"
+    assert payload["prompt"] == "## Trading Context\n- Symbol: BTC/USDC"
+    assert payload["system_prompt"] == "## Analytical Framework\n- rules"
+
+
+async def test_last_prompt_survives_a_missing_system_prompt_file(tmp_path):
+    trading = tmp_path / "trading"
+    trading.mkdir()
+    (trading / "previous_response.json").write_text(
+        json.dumps({"response": {"text_analysis": "older"}, "prompt": "## Trading Context\n- Symbol: BTC/USDC"}),
+        encoding="utf-8",
+    )
+    engine = MagicMock()
+    engine.last_generated_prompt = None
+    router = MonitorRouter(
+        make_config(DATA_DIR=str(tmp_path)), MagicMock(), MagicMock(), engine, MagicMock(), None,
+    )
+
+    payload = await router.get_last_prompt()
+
+    assert payload["source"] == "disk"
+    assert payload["system_prompt"] is None
 
 
 async def test_an_empty_news_read_is_not_cached(dashboard_server):
@@ -882,44 +954,13 @@ async def test_brain_status_carries_the_uncapped_active_rule_count(tmp_path):
 async def test_overview_rule_count_is_read_from_the_status_not_the_capped_list():
 
     source = (REPO_ROOT / "src/dashboard/static/main.js").read_text(encoding="utf-8")
-    fetch_rules = source.split("async function fetchRules()", 1)[1].split("\n}", 1)[0]
 
     assert "data.rule_count" in source
-    assert "overview-rules-count" not in fetch_rules
-
-
-async def test_refresh_brain_state_invalidates_brain_bound_caches_only(tmp_path):
-    state = DashboardState()
-    for key in (
-        "brain_status",
-        "position",
-        "rules",
-        "decision_summary",
-        "vectors_50_date_desc",
-        "statistics",
-        "costs",
-    ):
-        state.set_cached(key, {"cached": True})
-    router = brain_router(hard_exit_config(tmp_path), state=state)
-
-    result = await router.refresh_brain_state()
-
-    assert result["success"] is True
-    assert datetime.fromisoformat(result["refreshed_at"]).tzinfo is timezone.utc
-    assert result["lifecycle"] == LIFECYCLE_IDLE
-    for key in (
-        "brain_status",
-        "position",
-        "rules",
-        "decision_summary",
-        "vectors_50_date_desc",
-        "statistics",
-    ):
-        assert state.get_cached(key) is None
-    assert state.get_cached("costs") == {"cached": True}
+    assert "/api/brain/rules" not in source
 
 
 async def test_get_blocked_trades_returns_friction_report_and_query_bounds(tmp_path):
+
     vector_memory = MagicMock()
     vector_memory.get_blocked_trade_count.return_value = 3
     blocked_trades = [
@@ -1156,151 +1197,6 @@ async def test_get_post_mortems_reports_absent_repository_or_failure(tmp_path):
     }
 
 
-async def test_refresh_current_price_reports_missing_or_failing_exchange(tmp_path):
-    config = make_config(DATA_DIR=str(tmp_path), CRYPTO_PAIR="BTC/USDT")
-
-    assert await brain_router(config).refresh_current_price() == {
-        "success": False,
-        "error": "Exchange manager not available",
-    }
-
-    unresolved = brain_router(config, exchange_manager=exchange_manager_for(None))
-
-    assert await unresolved.refresh_current_price() == {
-        "success": False,
-        "error": "No exchange found for BTC/USDT",
-    }
-
-    broken_manager = exchange_manager_for(exchange_double(error=RuntimeError("exploded")))
-    failing = brain_router(config, exchange_manager=broken_manager)
-
-    assert await failing.refresh_current_price() == {
-        "success": False,
-        "error": "Internal error during price refresh",
-    }
-
-
-async def test_refresh_current_price_updates_state_only_for_positive_price(tmp_path):
-    config = make_config(DATA_DIR=str(tmp_path), CRYPTO_PAIR="BTC/USDT")
-    state = DashboardState()
-    zero_ticker_manager = exchange_manager_for(exchange_double({"last": 0}))
-    zero = brain_router(config, state=state, exchange_manager=zero_ticker_manager)
-
-    assert await zero.refresh_current_price() == {
-        "success": True,
-        "current_price": 0.0,
-        "symbol": "BTC/USDT",
-    }
-    assert state.current_price is None
-
-    close_ticker_manager = exchange_manager_for(exchange_double({"close": 71000.5}))
-    positive = brain_router(config, state=state, exchange_manager=close_ticker_manager)
-
-    assert await positive.refresh_current_price() == {
-        "success": True,
-        "current_price": 71000.5,
-        "symbol": "BTC/USDT",
-    }
-    assert state.current_price == 71000.5
-
-
-async def test_refresh_current_price_reuses_result_for_all_callers(tmp_path):
-    config = make_config(DATA_DIR=str(tmp_path), CRYPTO_PAIR="BTC/USDT")
-    exchange = exchange_double({"last": 71000.5})
-    manager = exchange_manager_for(exchange)
-    router = brain_router(config, exchange_manager=manager)
-
-    first = await router.refresh_current_price()
-    second = await router.refresh_current_price()
-
-    assert first == second
-    exchange.fetch_ticker.assert_awaited_once_with("BTC/USDT")
-    manager.find_symbol_exchange.assert_awaited_once_with("BTC/USDT")
-
-
-async def test_refresh_current_price_expires_at_ten_seconds(tmp_path, monkeypatch):
-    clock = [100.0]
-    monkeypatch.setattr("src.dashboard.routers.brain.monotonic", lambda: clock[0])
-    config = make_config(DATA_DIR=str(tmp_path), CRYPTO_PAIR="BTC/USDT")
-    exchange = exchange_double()
-    exchange.fetch_ticker.side_effect = [{"last": 71000.0}, {"last": 72000.0}]
-    router = brain_router(config, exchange_manager=exchange_manager_for(exchange))
-
-    first = await router.refresh_current_price()
-    first["current_price"] = -1.0
-    clock[0] = 109.999
-    assert (await router.refresh_current_price())["current_price"] == 71000.0
-    exchange.fetch_ticker.assert_awaited_once()
-    clock[0] = 110.0
-    assert (await router.refresh_current_price())["current_price"] == 72000.0
-    assert exchange.fetch_ticker.await_count == 2
-
-
-async def test_refresh_current_price_shares_concurrent_fetch(tmp_path):
-    started = asyncio.Event()
-    release = asyncio.Event()
-    state = DashboardState()
-    state.update_price = AsyncMock()
-    config = make_config(DATA_DIR=str(tmp_path), CRYPTO_PAIR="BTC/USDT")
-    exchange = exchange_double()
-
-    async def fetch_ticker(symbol):
-        assert symbol == "BTC/USDT"
-        started.set()
-        await release.wait()
-        return {"last": 71000.0}
-
-    exchange.fetch_ticker.side_effect = fetch_ticker
-    manager = exchange_manager_for(exchange)
-    router = brain_router(config, state=state, exchange_manager=manager)
-    first = asyncio.create_task(router.refresh_current_price())
-    await asyncio.wait_for(started.wait(), timeout=2.0)
-    callers = [asyncio.create_task(router.refresh_current_price()) for _ in range(20)]
-    release.set()
-    results = await asyncio.wait_for(asyncio.gather(first, *callers), timeout=2.0)
-
-    assert all(result == results[0] for result in results)
-    assert results[0]["success"] is True
-    exchange.fetch_ticker.assert_awaited_once()
-    manager.find_symbol_exchange.assert_awaited_once()
-    state.update_price.assert_awaited_once_with(71000.0)
-
-
-@pytest.mark.parametrize("outcome", ["unresolved", "exception", "empty"])
-async def test_refresh_current_price_throttles_failures(tmp_path, monkeypatch, outcome):
-    clock = [100.0]
-    monkeypatch.setattr("src.dashboard.routers.brain.monotonic", lambda: clock[0])
-    config = make_config(DATA_DIR=str(tmp_path), CRYPTO_PAIR="BTC/USDT")
-    exchange = exchange_double(error=RuntimeError("exchange unavailable") if outcome == "exception" else None)
-    manager = exchange_manager_for(None if outcome == "unresolved" else exchange)
-    router = brain_router(config, exchange_manager=manager)
-
-    first = await router.refresh_current_price()
-    assert first["success"] is False
-    assert await router.refresh_current_price() == first
-    manager.find_symbol_exchange.assert_awaited_once()
-    clock[0] = 110.0
-    assert await router.refresh_current_price() == first
-    assert manager.find_symbol_exchange.await_count == 2
-
-
-async def test_refresh_price_http_callers_cannot_bypass_shared_cache(tmp_path):
-    config = make_config(DATA_DIR=str(tmp_path), CRYPTO_PAIR="BTC/USDT")
-    exchange = exchange_double({"last": 71000.0})
-    router = brain_router(config, exchange_manager=exchange_manager_for(exchange))
-    app = FastAPI()
-    app.include_router(router.router)
-
-    async def request_price(index):
-        transport = ASGITransport(app=app, client=(f"192.0.2.{index + 1}", 12345))
-        async with AsyncClient(transport=transport, base_url="http://test") as client:
-            return await client.get(f"/api/brain/refresh-price?cb={index}", headers={"Cache-Control": "no-cache"})
-
-    responses = await asyncio.gather(*(request_price(index) for index in range(20)))
-    assert all(response.status_code == 200 for response in responses)
-    assert all(response.json()["current_price"] == 71000.0 for response in responses)
-    exchange.fetch_ticker.assert_awaited_once_with("BTC/USDT")
-
 
 async def test_get_statistics_defaults_reads_file_and_serves_cache(tmp_path):
     config = make_config(DATA_DIR=str(tmp_path), DEMO_QUOTE_CAPITAL=10000.0)
@@ -1393,6 +1289,233 @@ async def test_get_performance_history_reports_persistence_failure(tmp_path):
     assert await router.get_performance_history() == {"error": "Failed to load trade history"}
 
 
+class _PriceExchange:
+    def __init__(self, rows=None, error=None):
+        self.rows = rows or []
+        self.error = error
+        self.calls = []
+
+    async def fetch_ohlcv(self, symbol, timeframe, limit=None):
+        self.calls.append((symbol, timeframe, limit))
+        if self.error is not None:
+            raise self.error
+        return self.rows
+
+
+class _PriceExchangeManager:
+    def __init__(self, exchange=None):
+        self.exchange = exchange
+
+    async def find_symbol_exchange(self, symbol):
+        return self.exchange, "binance"
+
+
+def price_candles(count=3):
+    start = 1764547200000
+    day = 86400000
+    return [[start + index * day, 100.0 + index, 110.0 + index, 90.0 + index, 105.0 + index, 1000.0 + index] for index in range(count)]
+
+
+def price_persistence(rows=None, side_effect=None):
+    persistence = MagicMock()
+    if side_effect is not None:
+        persistence.load_trade_history.side_effect = side_effect
+    else:
+        persistence.load_trade_history.return_value = rows or []
+    return persistence
+
+
+async def test_get_price_chart_maps_candles_and_trade_markers(tmp_path):
+    exchange = _PriceExchange(price_candles(3))
+    persistence = price_persistence([
+        {"timestamp": "2025-12-01T10:00:00+00:00", "action": "BUY", "price": 100.5},
+        {"timestamp": "2025-12-02T10:00:00+00:00", "action": "CLOSE_LONG", "price": 106.0},
+        {"timestamp": "2025-12-03T10:00:00+00:00", "action": "SHORT", "price": 107.0},
+    ])
+    router = performance_router(
+        make_config(DATA_DIR=str(tmp_path), CRYPTO_PAIR="BTC/USDC"),
+        DashboardState(),
+        persistence,
+        _PriceExchangeManager(exchange),
+    )
+
+    result = await router.get_price_chart("1d")
+
+    assert result["pair"] == "BTC/USDC"
+    assert result["timeframe"] == "1d"
+    assert result["timeframes"] == ["1h", "4h", "1d"]
+    assert result["days"] == 365
+    assert result["available"] is True
+    assert result["reason"] == ""
+    assert [candle["c"] for candle in result["candles"]] == [105.0, 106.0, 107.0]
+    assert exchange.calls == [("BTC/USDC", "1d", 365)]
+    entry, close, short = result["trades"]
+    assert entry == {
+        "t": 1764583200000, "side": "LONG", "action": "BUY", "price": 100.5, "kind": "entry",
+    }
+    assert close["t"] == 1764669600000
+    assert close["side"] == "LONG"
+    assert close["action"] == "CLOSE_LONG"
+    assert close["price"] == 106.0
+    assert close["pnl_pct"] == pytest.approx(5.472636815920398)
+    assert close["kind"] == "exit"
+    assert short == {
+        "t": 1764756000000, "side": "SHORT", "action": "SHORT", "price": 107.0, "kind": "entry",
+    }
+
+
+@pytest.mark.parametrize(
+    ("configured", "requested", "frame", "limit", "days"),
+    [
+        ("4h", None, "4h", 540, 90),
+        ("1h", None, "1h", 720, 30),
+        ("15m", None, "1d", 365, 365),
+        ("4h", "1h", "1h", 720, 30),
+        ("4h", "5m", "4h", 540, 90),
+    ],
+)
+async def test_get_price_chart_picks_the_candle_frame(tmp_path, configured, requested, frame, limit, days):
+    exchange = _PriceExchange(price_candles(2))
+    router = performance_router(
+        make_config(DATA_DIR=str(tmp_path), CRYPTO_PAIR="BTC/USDC", TIMEFRAME=configured),
+        DashboardState(),
+        price_persistence(),
+        _PriceExchangeManager(exchange),
+    )
+
+    result = await router.get_price_chart(requested)
+
+    assert result["timeframe"] == frame
+    assert result["days"] == days
+    assert exchange.calls == [("BTC/USDC", frame, limit)]
+
+
+async def test_get_price_chart_caches_each_frame_separately(tmp_path):
+    exchange = _PriceExchange(price_candles(2))
+    router = performance_router(
+        make_config(DATA_DIR=str(tmp_path)), DashboardState(), price_persistence(), _PriceExchangeManager(exchange)
+    )
+
+    await router.get_price_chart("1h")
+    await router.get_price_chart("1d")
+    await router.get_price_chart("1h")
+
+    assert [call[1] for call in exchange.calls] == ["1h", "1d"]
+
+
+async def test_get_price_chart_cache_lives_one_analysis_interval(tmp_path, monkeypatch):
+    exchange = _PriceExchange(price_candles(2))
+    state = DashboardState()
+    router = performance_router(
+        make_config(DATA_DIR=str(tmp_path), TIMEFRAME="4h"), state, price_persistence(), _PriceExchangeManager(exchange)
+    )
+    clock = [1_000_000.0]
+    monkeypatch.setattr("src.dashboard.dashboard_state.time.time", lambda: clock[0])
+
+    await router.get_price_chart("1h")
+    clock[0] += 4 * 3600 - 1
+    await router.get_price_chart("1h")
+    clock[0] += 2
+    await router.get_price_chart("1h")
+
+    assert len(exchange.calls) == 2
+
+
+async def test_scheduling_the_next_analysis_drops_every_cached_price_frame(tmp_path):
+    exchange = _PriceExchange(price_candles(2))
+    state = DashboardState()
+    router = performance_router(
+        make_config(DATA_DIR=str(tmp_path)), state, price_persistence(), _PriceExchangeManager(exchange)
+    )
+    await router.get_price_chart("1h")
+    await router.get_price_chart("1d")
+
+    await state.update_next_check(datetime(2026, 12, 6, 8, tzinfo=timezone.utc))
+    await router.get_price_chart("1h")
+    await router.get_price_chart("1d")
+
+    assert [call[1] for call in exchange.calls] == ["1h", "1d", "1h", "1d"]
+
+
+def test_price_chart_refreshes_on_the_price_invalidation():
+    socket_js = (STATIC_DIR / "modules" / "websocket.js").read_text(encoding="utf-8")
+    price_js = (STATIC_DIR / "modules" / "price_chart.js").read_text(encoding="utf-8")
+
+    assert "dashboard:invalidate" in socket_js
+    assert "dashboard:invalidate" in price_js
+    assert "channels.includes('price')" in price_js
+    assert "hoveredInfo" in price_js
+    assert "'series-marker'" in price_js
+
+
+async def test_get_price_chart_drops_trades_before_the_first_candle(tmp_path):
+    exchange = _PriceExchange(price_candles(2))
+    persistence = price_persistence([
+        {"timestamp": "2020-01-01T00:00:00+00:00", "action": "BUY", "price": 90.0},
+        {"timestamp": "2020-01-02T00:00:00+00:00", "action": "CLOSE_LONG", "price": 95.0},
+    ])
+    router = performance_router(
+        make_config(DATA_DIR=str(tmp_path)), DashboardState(), persistence, _PriceExchangeManager(exchange)
+    )
+
+    result = await router.get_price_chart()
+
+    assert result["trades"] == []
+
+
+async def test_get_price_chart_reports_an_unavailable_exchange(tmp_path):
+    router = performance_router(
+        make_config(DATA_DIR=str(tmp_path)),
+        DashboardState(),
+        price_persistence(),
+        _PriceExchangeManager(_PriceExchange(error=RuntimeError("binance down"))),
+    )
+
+    result = await router.get_price_chart()
+
+    assert result["available"] is False
+    assert result["reason"] == "Market data unavailable"
+    assert result["candles"] == []
+
+
+async def test_get_price_chart_without_an_exchange_manager(tmp_path):
+    router = performance_router(make_config(DATA_DIR=str(tmp_path)), DashboardState(), price_persistence())
+
+    result = await router.get_price_chart()
+
+    assert result["available"] is False
+    assert result["reason"] == "Exchange manager not available"
+
+
+async def test_get_price_chart_caches_a_successful_payload(tmp_path):
+    exchange = _PriceExchange(price_candles(2))
+    state = DashboardState()
+    router = performance_router(
+        make_config(DATA_DIR=str(tmp_path)), state, price_persistence(), _PriceExchangeManager(exchange)
+    )
+
+    first = await router.get_price_chart()
+    second = await router.get_price_chart()
+
+    assert second == first
+    assert len(exchange.calls) == 1
+
+
+async def test_get_price_chart_does_not_cache_a_failure(tmp_path):
+    failing = _PriceExchange(error=RuntimeError("binance down"))
+    router = performance_router(
+        make_config(DATA_DIR=str(tmp_path)),
+        DashboardState(),
+        price_persistence(),
+        _PriceExchangeManager(failing),
+    )
+
+    await router.get_price_chart()
+    await router.get_price_chart()
+
+    assert len(failing.calls) == 2
+
+
 def test_cache_policy_matrix_per_path_family(client):
     cases = (
         ("GET", "/main.js?v=5.0", 200, IMMUTABLE_BROWSER, IMMUTABLE_EDGE),
@@ -1401,10 +1524,12 @@ def test_cache_policy_matrix_per_path_family(client):
         ("GET", "/css/does-not-exist.css", 404, ASSET_BROWSER, ASSET_EDGE),
         ("GET", "/", 200, SHELL_BROWSER, SHELL_EDGE),
         ("GET", "/index.html", 200, SHELL_BROWSER, SHELL_EDGE),
+        ("GET", "/admin/", 200, NO_STORE_BROWSER, "no-store"),
         ("GET", "/api/does-not-exist", 404, API_BROWSER, API_EDGE),
         ("GET", "/api/brain/vectors", 200, API_BROWSER, API_EDGE),
         ("HEAD", "/api/brain/rules", 404, API_BROWSER, API_EDGE),
         ("GET", "/api/monitor/health", 200, API_BROWSER, API_EDGE),
+        ("GET", "/api/performance/price", 200, "public, max-age=300", "public, max-age=300, stale-while-revalidate=60, stale-if-error=600"),
     )
 
     for method, path, status, browser_policy, edge_policy in cases:
@@ -1415,9 +1540,7 @@ def test_cache_policy_matrix_per_path_family(client):
 
 def test_no_store_endpoints_bypass_cache_and_omit_etag(client):
     cases = (
-        ("GET", "/api/brain/refresh-price", 200),
         ("GET", "/api/brain/vectors?query=btc&limit=50", 200),
-        ("POST", "/api/brain/refresh", 200),
         ("GET", "/api/brain/status", 200),
         ("GET", "/api/brain/position", 200),
     )
@@ -1651,9 +1774,14 @@ def test_heavy_endpoint_timeout_cancels_a_slow_handler():
     assert heavy_requests["active"] == 0
 
 
+def test_the_settings_desk_page_is_never_cached():
+    assert DashboardServer._page_cache_policies("/admin/") == (NO_STORE_BROWSER, "no-store")
+    assert DashboardServer._page_cache_policies("/admin") == (NO_STORE_BROWSER, "no-store")
+    assert DashboardServer._page_cache_policies("/admin/index.html") == (NO_STORE_BROWSER, "no-store")
+    assert DashboardServer._page_cache_policies("/") == (SHELL_BROWSER, SHELL_EDGE)
+
+
 def test_api_cache_policy_matrix_maps_each_endpoint_family():
-    assert DashboardServer._api_cache_policies("/api/brain/refresh-price", {}) == (NO_STORE_BROWSER, "no-store")
-    assert DashboardServer._api_cache_policies("/api/brain/refresh", {}) == (NO_STORE_BROWSER, "no-store")
     assert DashboardServer._api_cache_policies("/api/brain/vectors", {"query": "btc"}) == (
         NO_STORE_BROWSER,
         "no-store",
@@ -1734,7 +1862,19 @@ def test_index_html_exposes_lifecycle_risk_and_decision_bindings():
         "rules-content",
         "panel-friction",
         "friction-content",
-        "panel-visuals",
+        "panel-price-chart",
+        "price-chart",
+        "price-chart-legend",
+        "price-chart-meta",
+        "stats-summary",
+        "decision-line",
+        "panel-position",
+        "position-content",
+        "performance-chart",
+        "performance-legend",
+        "tab-model",
+        "prompt-viewer",
+        "response-viewer",
     ):
         assert f'id="{element_id}"' in html
     for retired in (
@@ -1745,19 +1885,43 @@ def test_index_html_exposes_lifecycle_risk_and_decision_bindings():
         'id="nav-journal"',
         'id="tab-journal"',
         'id="panel-post-mortems"',
+        'id="panel-visuals"',
+        'id="analysis-chart"',
+        "Chart (for you",
+        "Hollow dot",
         "Trade Journal",
         "Memory Bank",
+        'id="tab-prompt"',
+        'id="tab-response"',
+        'id="tab-market"',
+        "adsbygoogle",
+        "apexcharts",
+        "NEURAL ENGINE",
+        "donation-block",
+        "supporter-banner",
+        "Live Dashboard",
     ):
         assert retired not in html
     assert "Last decision" in html
     assert "Lessons" in html
-    assert "Chart (for you" in html
-    assert "Current Position" in html
+    assert "Documentation" in html
+    assert "<h3>Position</h3>" in html
     assert "Market Data" not in html
     assert "Visual Cortex Input" not in html
     assert "vis-network" not in html
     assert "synapse-network" not in html
     assert "main.js?v=" in html
+
+
+def test_the_documentation_link_sits_above_the_dashboard_tabs():
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+
+    link = html.index('href="/admin/#docs/docs"')
+    overview = html.index('data-target="tab-overview"')
+
+    assert link < overview
+    assert 'class="tab-btn sidebar-docs"' in html
+    assert 'class="sidebar-docs-nav"' in html
 
 
 def test_dashboard_scripts_reference_the_new_bindings():
@@ -1770,19 +1934,20 @@ def test_dashboard_scripts_reference_the_new_bindings():
         "overview-tp-policy",
         "brain-lifecycle-badge",
         "decision_panel.js",
-        "updateDecisionPanel",
+        "initDecisionPanel",
         "lessons_panel.js",
-        "updateLessonsPanel",
+        "initLessonsPanel",
         "vector_panel.js",
-        "updateVectorData",
+        "initVectorPanel",
         "rules_panel.js",
-        "updateRulesPanel",
+        "initRulesPanel",
         "lifecycle_panel.js",
         "updateLifecyclePanel",
     ):
         assert reference in main_js
     assert "brain_rebuild_completed" in websocket_js
-    assert "trade-closed-detected" in position_js
+    assert "dashboard:position" in position_js
+    assert "updatePositionPrice" in position_js
     assert "age_seconds" in position_js
     assert "gauge-label gauge-label--" in position_js
     for marker in ("Bot SL", "Entry", "TP", "Current"):
@@ -1821,9 +1986,58 @@ def test_the_live_channel_owns_the_connection_badge_and_always_reconnects():
     assert "connection-status" not in main_js
     assert "connection-status" in socket_js
     assert "maxReconnectAttempts" not in socket_js
+    assert "/api/status/countdown" not in socket_js
     on_open = socket_js.split("ws.onopen = () => {", 1)[1].split("    };", 1)[0]
-    assert "fetchInitialCountdown()" in on_open
-    assert "triggerRefreshAll()" in on_open
+    assert "updateConnectionStatus('connected')" in on_open
+    assert "invalidateAll()" in on_open
+    assert "hasConnectedBefore" in on_open
+
+
+def test_public_shell_carries_no_decorative_emoji():
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+
+    assert not re.search("[\u2600-\u27bf\U0001f300-\U0001faff]", html)
+
+
+def test_only_the_price_chart_keeps_the_tradingview_logo():
+    performance_js = (STATIC_DIR / "modules" / "performance_chart.js").read_text(encoding="utf-8")
+    price_js = (STATIC_DIR / "modules" / "price_chart.js").read_text(encoding="utf-8")
+
+    assert "attributionLogo: false" in performance_js
+    assert "attributionLogo" not in price_js
+
+
+def test_price_chart_ships_the_measure_toolbar():
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    price_js = (STATIC_DIR / "modules" / "price_chart.js").read_text(encoding="utf-8")
+
+    for tool in ("measure", "level", "clear", "grid", "png"):
+        assert f'data-chart-tool="{tool}"' in html
+    for api in (
+        "createPriceLine",
+        "removePriceLine",
+        "takeScreenshot",
+        "coordinateToPrice",
+        "coordinateToLogical",
+        "coordinateToTime",
+        "handleScroll",
+        "localStorage",
+    ):
+        assert api in price_js
+    assert "semantic-signal-levels" in price_js
+
+
+def test_both_charts_use_lightweight_charts_and_apexcharts_is_gone():
+    performance_js = (STATIC_DIR / "modules" / "performance_chart.js").read_text(encoding="utf-8")
+    price_js = (STATIC_DIR / "modules" / "price_chart.js").read_text(encoding="utf-8")
+
+    for source in (performance_js, price_js):
+        assert "window.LightweightCharts" in source
+        assert "ApexCharts" not in source
+    assert "BaselineSeries" in performance_js
+    for asset in STATIC_DIR.rglob("*"):
+        if asset.suffix in (".js", ".html", ".css") and asset.name != "landing.html":
+            assert "apexcharts" not in asset.read_text(encoding="utf-8").lower()
 
 
 def test_main_js_binds_only_element_ids_present_in_the_html_shell():
@@ -1880,3 +2094,84 @@ async def test_get_vector_details_ranks_by_condition_match_when_available(tmp_pa
     assert [item["similarity"] for item in result["experiences"]] == [90.0, 20.0]
     assert [item["match_matched"] for item in result["experiences"]] == [7, 2]
     assert [item["match_comparable"] for item in result["experiences"]] == [8, 8]
+
+
+class _FakeSocket:
+    def __init__(self) -> None:
+        self.client = SimpleNamespace(host="198.51.100.7")
+        self.headers = {}
+        self.sent = []
+        self.closed = None
+
+    async def accept(self) -> None:
+        return None
+
+    async def close(self, code=None, reason=None) -> None:
+        self.closed = (code, reason)
+
+    async def send_text(self, text) -> None:
+        self.sent.append(json.loads(text))
+
+
+async def test_broadcast_reaches_every_connected_socket_and_drops_after_disconnect():
+    manager = ConnectionManager()
+    sockets = [_FakeSocket(), _FakeSocket()]
+    for socket in sockets:
+        assert await manager.connect(socket) is True
+
+    await manager.broadcast({"type": "status", "data": {}})
+    manager.disconnect(sockets[0])
+    await manager.broadcast({"type": "price", "data": {}})
+
+    assert [message["type"] for message in sockets[0].sent] == ["status"]
+    assert [message["type"] for message in sockets[1].sent] == ["status", "price"]
+
+
+async def test_concurrent_sends_share_one_per_connection_lock():
+    manager = ConnectionManager()
+    socket = _FakeSocket()
+    await manager.connect(socket)
+
+    await asyncio.gather(
+        manager.send(socket, {"n": 1}),
+        manager.send(socket, {"n": 2}),
+        manager.send(socket, {"n": 3}),
+    )
+
+    assert [message["n"] for message in socket.sent] == [1, 2, 3]
+
+
+def test_console_keeps_its_own_connection_manager(dashboard_server):
+    assert dashboard_server.console_connections is not dashboard_server.dashboard_state.connection_manager
+
+
+def test_removed_brain_endpoints_are_gone(client):
+    assert client.get("/api/brain/refresh-price").status_code == 404
+    assert client.post("/api/brain/refresh").status_code in (404, 405)
+
+
+def test_websocket_sends_a_snapshot_on_connect(client):
+    with client.websocket_connect("/ws") as socket:
+        message = socket.receive_json()
+
+    assert message["type"] == "snapshot"
+    assert "countdown" in message["data"]
+    assert isinstance(message["data"]["countdown"], dict)
+
+
+def test_websocket_replays_a_snapshot_on_request(client):
+    with client.websocket_connect("/ws") as socket:
+        assert socket.receive_json()["type"] == "snapshot"
+        socket.send_json({"type": "snapshot"})
+        replayed = socket.receive_json()
+
+    assert replayed["type"] == "snapshot"
+
+
+def test_websocket_ignores_unrelated_client_messages(client):
+    with client.websocket_connect("/ws") as socket:
+        assert socket.receive_json()["type"] == "snapshot"
+        socket.send_text("not-json")
+        socket.send_json({"type": "attack"})
+        socket.send_json({"type": "snapshot"})
+        assert socket.receive_json()["type"] == "snapshot"

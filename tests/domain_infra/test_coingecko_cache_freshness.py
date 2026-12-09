@@ -1,9 +1,13 @@
 
+import json
 import re
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
+from aiohttp_client_cache.cache_control import CacheActions
+from aiohttp_client_cache.session import CachedSession
 
 from src.analyzer.formatters.market_overview_formatter import MarketOverviewFormatter
 from src.platforms.coingecko import CoinGeckoAPI
@@ -173,7 +177,7 @@ def test_market_overview_block_shows_the_source_timestamp(format_utils):
     assert f"- Market data source updated: {_STALE_SOURCE_TS} (" in text
     assert re.search(r"Market data source updated: \S+ \(\d+\.\d h old\)", text)
     assert "- Total Market Cap: $" in text
-    assert "Total Market Cap Change (24h at source snapshot, DOWN): -3.20000000%" in text
+    assert "Total Market Cap Change (24h at source snapshot, DOWN): -3.20%" in text
     assert "Total Market Volume (24h at source snapshot): $100.00" in text
 
 
@@ -183,3 +187,119 @@ def test_market_overview_block_omits_the_source_timestamp_when_absent(format_uti
     text = formatter.format_market_overview({"market_cap": {"total_usd": _TOTAL_MARKET_CAP}})
 
     assert "Market data source updated" not in text
+
+
+def test_market_overview_block_marks_a_stale_source(format_utils):
+    formatter = MarketOverviewFormatter(logger=null_logger(), format_utils=format_utils)
+
+    text = formatter.format_market_overview({"source_updated_at": _STALE_SOURCE_TS})
+
+    assert "h old) — STALE, treat as historical, not current" in text
+
+
+def test_market_overview_block_keeps_a_fresh_source_unmarked(format_utils):
+    formatter = MarketOverviewFormatter(logger=null_logger(), format_utils=format_utils)
+    fresh_ts = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+
+    text = formatter.format_market_overview({"source_updated_at": fresh_ts})
+
+    assert "h old)" in text
+    assert "STALE" not in text
+
+
+def write_cache(client: CoinGeckoAPI, hours_old: float) -> None:
+    source_ts = (datetime.now(timezone.utc) - timedelta(hours=hours_old)).isoformat()
+    payload = {
+        "timestamp": source_ts,
+        "data": {"source_updated_at": source_ts, "market_cap": {"total_usd": _TOTAL_MARKET_CAP}},
+    }
+    with open(client.coingecko_cache_file, "w", encoding="utf-8") as f:
+        json.dump(payload, f)
+
+
+class _Response:
+    def __init__(self, payload):
+        self.status = 200
+        self._payload = payload
+
+    async def json(self):
+        return self._payload
+
+
+class _Context:
+    def __init__(self, payload):
+        self._payload = payload
+
+    async def __aenter__(self):
+        return _Response(self._payload)
+
+    async def __aexit__(self, *args):
+        return False
+
+
+class FakeSession:
+    def __init__(self, global_data: dict):
+        self.global_data = global_data
+        self.calls: list[tuple[str, dict]] = []
+
+    def get(self, url: str, **kwargs):
+        self.calls.append((url, kwargs))
+        if url == CoinGeckoAPI.COINS_MARKETS_URL:
+            return _Context([])
+        if url == CoinGeckoAPI.GLOBAL_DEFI_URL:
+            return _Context({"data": {}})
+        return _Context(self.global_data)
+
+
+async def test_cached_snapshot_within_the_source_cap_is_served_without_a_fetch(tmp_path):
+    client = make_client(tmp_path)
+    write_cache(client, 2)
+    client.last_update = datetime.now(timezone.utc) - timedelta(hours=2)
+    session = FakeSession(global_payload())
+    client.session = cast(CachedSession, session)
+
+    data = await client.get_global_market_data()
+
+    assert session.calls == []
+    assert data["market_cap"]["total_usd"] == _TOTAL_MARKET_CAP
+
+
+async def test_cached_snapshot_past_the_source_cap_is_refetched(tmp_path):
+    client = make_client(tmp_path)
+    write_cache(client, 20)
+    client.last_update = datetime.now(timezone.utc) - timedelta(hours=20)
+    fresh_epoch = int((datetime.now(timezone.utc) - timedelta(minutes=5)).timestamp())
+    session = FakeSession(global_payload(updated_at=fresh_epoch))
+    client.session = cast(CachedSession, session)
+
+    data = await client.get_global_market_data()
+
+    assert {kwargs["expire_after"] for _, kwargs in session.calls} == {0}
+    assert len(session.calls) == 3
+    assert data["market_cap"]["total_usd"] == _TOTAL_MARKET_CAP
+    with open(client.coingecko_cache_file, encoding="utf-8") as f:
+        assert client._source_age_hours(json.load(f)) < 1
+
+
+def test_a_zero_expiration_skips_reading_the_cached_response():
+    actions = CacheActions.from_settings(
+        key="https://api.coingecko.com/api/v3/global",
+        url="https://api.coingecko.com/api/v3/global",
+        request_expire_after=0,
+        session_expire_after=24 * 3600,
+    )
+
+    assert actions.skip_read is True
+
+
+async def test_outage_fallback_past_the_source_cap_reports_its_age(tmp_path):
+    logger = null_logger()
+    client = make_client(tmp_path, logger)
+    write_cache(client, 20)
+    client.last_update = datetime.now(timezone.utc) - timedelta(hours=20)
+    client.session = cast(CachedSession, FakeSession({}))
+
+    data = await client.get_global_market_data()
+
+    assert data["market_cap"]["total_usd"] == _TOTAL_MARKET_CAP
+    assert "as an outage fallback" in logger.warning.call_args.args[0]

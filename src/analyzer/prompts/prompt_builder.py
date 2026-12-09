@@ -262,7 +262,7 @@ class PromptBuilder:
             f"## Trading Context\n"
             f"- Symbol: {context.symbol}\n"
             f"- Current Day: {day_of_week} (UTC)\n"
-            f"- Current Price: {context.current_price}\n"
+            f"- Current Price: {context.current_price} (analysis reference: forming candle last price; basis for levels and payoff)\n"
             f"- Analysis Time: {current_time.strftime('%Y-%m-%d %H:%M:%S')} UTC{candle_status}{weekend_note}\n"
             f"- Primary Timeframe: {self.timeframe} ({timeframe_minutes} min/candle)\n"
             f"- Windows Supplied: {self._supplied_windows()}\n"
@@ -378,7 +378,6 @@ class PromptBuilder:
             ("trix", "TRIX"),
             ("vortex_plus", "Vortex VI+"),
             ("vortex_minus", "Vortex VI-"),
-            ("obv", "OBV"),
             ("net_flow_ratio", "Net Flow Ratio"),
             ("cci", "CCI"),
             ("cmf", "Chaikin MF"),
@@ -396,7 +395,6 @@ class PromptBuilder:
             "macd_line", "macd_hist", "macd_signal", "roc_14", "cci", "cmf",
             "trix", "tsi", "ppo", "linreg_slope", "coppock", "kst",
         }
-        delta_only_indicators = {"obv", "net_flow_ratio"}
 
         changes = []
         for key, label in key_indicators:
@@ -405,7 +403,7 @@ class PromptBuilder:
             if prev_val is None or curr_val is None:
                 continue
             line = self._format_indicator_change(
-                label, prev_val, curr_val, key in zero_cross_indicators, key in delta_only_indicators
+                label, prev_val, curr_val, key in zero_cross_indicators, key == "net_flow_ratio"
             )
             if line:
                 changes.append(line)

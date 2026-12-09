@@ -49,7 +49,7 @@ Metodę, tabelę poszczególnych transakcji i instrukcję odtworzenia wyników w
 git clone https://github.com/qrak/LLM_trader.git && cd LLM_trader
 python -m venv .venv && source .venv/bin/activate  # Windows: .venv\Scripts\Activate.ps1
 pip install --no-compile -r requirements.txt -c constraints.txt
-cp config/config.ini.example config/config.ini  # szablon z repozytorium; w razie potrzeby zmień dostawcę
+for f in config/*.ini.example; do cp "$f" "${f%.example}"; done  # szablon z repozytorium; w razie potrzeby zmień dostawcę
 cp keys.env.example keys.env  # albo ustaw klucz dostawcy w środowisku; lokalny serwer z `provider = custom` nie wymaga klucza
 python start.py               # panel pod http://localhost:8000
 ```

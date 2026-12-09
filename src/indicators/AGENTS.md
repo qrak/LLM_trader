@@ -1,8 +1,8 @@
-# AGENTS.md — Indicator Library
+# AGENTS.md — Indicator library
 
-Scope: `src/indicators/`. Root [`AGENTS.md`](../../AGENTS.md) is canonical.
+Scope `src/indicators/`. Root [`AGENTS.md`](../../AGENTS.md) is canonical.
 
-No TA-Lib, no pandas-ta: 65 `@njit(cache=True)` functions across 10 modules, pure Python + Numba. Never add an external TA dependency, never wrap these in a delegation layer — `TechnicalIndicators` exposes each indicator as a direct method, so a new indicator is one `@njit` function plus one method and one `__init__.py` export.
+No TA-Lib, no pandas-ta: 65 `@njit(cache=True)` functions across 10 modules, pure Python + Numba. Never add an external TA dependency and never wrap these in a delegation layer — `TechnicalIndicators` exposes each indicator as a direct method, so a new indicator is one `@njit` function plus one method and one `__init__.py` export.
 
 | Module | Dir | Content |
 |---|---|---|
@@ -19,29 +19,29 @@ No TA-Lib, no pandas-ta: 65 `@njit(cache=True)` functions across 10 modules, pur
 
 Facade in `base/technical_indicators.py`; data holder and timing/CSV wrapper in `base/indicator_base.py` (`calculate_indicator(func, *args, required_length=…)`, optional `save_to_csv`, `measure_time`).
 
-Donchian channels are the rolling-range kernel from `support_resistance_indicators.py` plus a midline: one copy of that loop, never a second. A cross-module import between indicator modules is allowed for a shared kernel (see also `overlap` and `statistical` used by `volatility`).
+Donchian channels are the rolling-range kernel from `support_resistance_indicators.py` plus a midline: one copy of that loop, never a second. A cross-module import between indicator modules is allowed for a shared kernel (see `overlap` and `statistical` used by `volatility`).
 
 ## Function contract
 
 - `@njit(cache=True)` on every indicator; input `np.ndarray` (float64 preferred, int auto-converted), output `np.ndarray` pre-filled with `np.full(n, np.nan)`.
-- No Python lists, dicts or object calls in hot loops; `math.nan` / `math.isnan` / `math.inf` are allowed. Return scalar, 1D array or tuple of arrays.
-- Single pass over the window — no `np.roll` accumulation, O(N) not O(N×L).
+- No Python lists, dicts or object calls in hot loops; `math.nan` / `math.isnan` / `math.inf` are allowed. Return a scalar, a 1D array or a tuple of arrays.
+- Single pass over the window: no `np.roll` accumulation, O(N) not O(N×L).
 
 ## NaN and first-valid index
 
-Uniform: output pre-filled NaN; `len(data) < length` → all NaN; division guarded (`avg_loss == 0` → RSI 100, CCI 0); input NaN is not handled — `DataFetcher` excludes the incomplete candle upstream; consumers slice to the visible candle count.
+Uniform: output pre-filled NaN; `len(data) < length` → all NaN; division guarded (`avg_loss == 0` → RSI 100, CCI 0); input NaN is not handled — `DataFetcher` excludes the incomplete candle upstream and consumers slice to the visible candle count.
 
-First valid bar: rolling windows `length - 1`; Wilder-seeded RSI `length`; RMI `length + momentum - 1`; MACD line `slow - 1`, signal/histogram `slow`; TRIX `length + drift`; Hurst `max_lag + 2`. MACD/TRIX warm-up differs from TA-Lib, mature values match.
+First valid bar: rolling windows `length - 1`; Wilder-seeded RSI `length`; RMI `length + momentum - 1`; MACD line `slow - 1`, signal/histogram `slow`; TRIX `length + drift`; Hurst `max_lag + 2`. MACD/TRIX warm-up differs from TA-Lib; mature values match.
 
-## Pitfalls (already fixed — do not regress)
+## Pitfalls already fixed — do not regress
 
 - CCI: single-pass sliding sum. `np.roll` per iteration gave O(N×L) plus drift.
-- Stochastic: NaN assignment before the first valid period, or the first %K is 0.0.
+- Stochastic: assign NaN before the first valid period, or the first %K is 0.0.
 - MACD histogram: explicit NaN pre-fill; 0.0 as "unset" leaked into output.
 - Bollinger %B: skip until a full window is available, or the first bar exceeds [0, 1].
 
 ## Isolation
 
-`TechnicalCalculator` uses a separate `TechnicalIndicators` instance for each available series: the configured analysis timeframe and candle limit, daily history (365 requested), and weekly history (300 requested). Each holds its own OHLCV arrays — never share an instance across timeframes. Instance arrays exist for both `get_data(ohlcv)` and, later, `calculate_indicator`; `get_data` normalizes to float64.
+`TechnicalCalculator` uses a separate `TechnicalIndicators` instance for each available series: the configured analysis timeframe and candle limit, daily history (365 requested), weekly history (300 requested). Each holds its own OHLCV arrays — never share an instance across timeframes. Instance arrays exist for both `get_data(ohlcv)` and the later `calculate_indicator`; `get_data` normalizes to float64.
 
 Edge behaviour: zero volume → `np.nan` with downstream fallback; flat price → RSI 100, ADX 0, volatility 0; single candle → all NaN; >1e10 values saturate with no clamp (irrelevant below 10⁶).

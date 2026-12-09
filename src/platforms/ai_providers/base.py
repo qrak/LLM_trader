@@ -19,7 +19,7 @@ class BaseAIClient(ABC):
         self.retry_timeframe = retry_timeframe
         self.api_key: str | None = None
         self._client: Any = None
-        self._known_unsupported_params = {"thinking_budget", "thinking_config", "top_k", "freq_penalty", "pres_penalty"}
+        self._known_unsupported_params = {"thinking_budget", "thinking_config", "freq_penalty", "pres_penalty"}
 
     async def __aenter__(self):
 
@@ -119,6 +119,18 @@ class BaseAIClient(ABC):
 
         error_message_sanitized = self._sanitize_error_message(error_message_raw)
 
+        if (
+            "context_length_exceeded" in error_message_lower
+            or "maximum context length" in error_message_lower
+            or "prompt is too long" in error_message_lower
+            or re.search(r"input token count.*exceeds", error_message_lower)
+            or re.search(r"context (?:length|window)|too many tokens", error_message_lower)
+        ):
+            self.logger.error(
+                "Prompt exceeds the model context: %s. Lower [prompt_budget] request_max_tokens or choose a model with a larger window.",
+                error_message_sanitized,
+            )
+            return ChatResponseModel.from_error(f"context_length: {error_message_sanitized}")
         if status == 429 or "quota" in error_message_lower or "rate limit" in error_message_lower or (
             "resource_exhausted" in error_message_lower
         ):
@@ -179,6 +191,8 @@ class BaseAIClient(ABC):
                 try:
                     content = choice.message.content
                 except AttributeError:
+                    content = ""
+                if content is None:
                     content = ""
 
                 try:

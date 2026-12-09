@@ -19,7 +19,7 @@ class MarketDataCache:
 
         return self.current_market_overview
 
-    def is_overview_stale(self, max_age_hours: int = 1, normalize_timestamp_func=None) -> bool:
+    def is_overview_stale(self, max_age_hours: float, normalize_timestamp_func=None) -> bool:
 
         if self.current_market_overview is None:
             return True

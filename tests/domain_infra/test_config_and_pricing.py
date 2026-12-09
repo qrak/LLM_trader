@@ -60,6 +60,7 @@ def config_with(config_data: dict[str, dict[str, Any]]) -> Config:
         ("deepseek", "DEEPSEEK_API_KEY"),
         ("opencode", "OPENCODE_API_KEY"),
         ("commandcode", "COMMANDCODE_API_KEY"),
+        ("meta", "META_AI_API_KEY"),
         ("openrouter", "OPENROUTER_API_KEY"),
         ("googleai", "GOOGLE_STUDIO_API_KEY"),
     ],
@@ -80,11 +81,12 @@ def test_only_selected_provider_key_is_needed(tmp_path, monkeypatch, provider, k
             "\n".join(f"{name}={value}" for name, value in credentials.items()),
             encoding="utf-8",
         )
-    monkeypatch.setattr(loader, "CONFIG_INI_PATH", ini)
+    monkeypatch.setattr(loader, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(loader, "CONFIG_FILES", ("config.ini",))
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", env_path)
     with patch.dict(os.environ, credentials if source == "system" else {}, clear=True):
         config = Config()
-    for name in ("DEEPSEEK_API_KEY", "OPENCODE_API_KEY", "COMMANDCODE_API_KEY", "OPENROUTER_API_KEY", "GOOGLE_STUDIO_API_KEY"):
+    for name in ("DEEPSEEK_API_KEY", "OPENCODE_API_KEY", "COMMANDCODE_API_KEY", "META_AI_API_KEY", "OPENROUTER_API_KEY", "GOOGLE_STUDIO_API_KEY"):
         assert config.get_env(name) == credentials.get(name)
 
 
@@ -105,7 +107,8 @@ def test_prompt_budget_defaults_and_exact_model_keys(tmp_path, monkeypatch):
         "[prompt_budget]\nbrain_max_tokens = 60000\nrequest_max_tokens = 120000\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr(loader, "CONFIG_INI_PATH", ini)
+    monkeypatch.setattr(loader, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(loader, "CONFIG_FILES", ("config.ini",))
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
     with patch.dict(os.environ, {}, clear=True):
         config = Config()
@@ -126,7 +129,8 @@ def test_prompt_budget_rejects_invalid_model_context_entries(key, value):
 def test_model_key_case_support_does_not_allow_duplicate_standard_options(tmp_path, monkeypatch):
     ini = tmp_path / "config.ini"
     ini.write_text("[ai_providers]\nprovider = custom\nPROVIDER = deepseek\n", encoding="utf-8")
-    monkeypatch.setattr(loader, "CONFIG_INI_PATH", ini)
+    monkeypatch.setattr(loader, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(loader, "CONFIG_FILES", ("config.ini",))
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
     with patch.dict(os.environ, {}, clear=True), pytest.raises(RuntimeError, match="Duplicate option provider"):
         Config()
@@ -163,7 +167,8 @@ def test_missing_selected_deepseek_key_still_fails(tmp_path, monkeypatch):
         REQUIRED_GENERAL + "[ai_providers]\nprovider = deepseek\n[model_config]\nmax_tokens = 1024\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr(loader, "CONFIG_INI_PATH", ini)
+    monkeypatch.setattr(loader, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(loader, "CONFIG_FILES", ("config.ini",))
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "absent.env")
     with patch.dict(os.environ, {}, clear=True), pytest.raises(RuntimeError, match="DEEPSEEK_API_KEY"):
         Config()
@@ -175,7 +180,8 @@ def test_missing_selected_opencode_key_still_fails(tmp_path, monkeypatch):
         REQUIRED_GENERAL + "[ai_providers]\nprovider = opencode\n[model_config]\nmax_tokens = 1024\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr(loader, "CONFIG_INI_PATH", ini)
+    monkeypatch.setattr(loader, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(loader, "CONFIG_FILES", ("config.ini",))
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "absent.env")
     with patch.dict(os.environ, {}, clear=True), pytest.raises(RuntimeError, match="OPENCODE_API_KEY"):
         Config()
@@ -187,7 +193,8 @@ def test_missing_selected_commandcode_key_still_fails(tmp_path, monkeypatch):
         REQUIRED_GENERAL + "[ai_providers]\nprovider = commandcode\n[model_config]\nmax_tokens = 1024\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr(loader, "CONFIG_INI_PATH", ini)
+    monkeypatch.setattr(loader, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(loader, "CONFIG_FILES", ("config.ini",))
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "absent.env")
     with patch.dict(os.environ, {}, clear=True), pytest.raises(RuntimeError, match="COMMANDCODE_API_KEY"):
         Config()
@@ -240,6 +247,64 @@ def test_commandcode_model_config_uses_only_its_own_keys():
         }
     )
     assert silent.get_model_config("deepseek/deepseek-v4.1-flash-fast") == {"max_tokens": 256}
+
+
+def test_provider_sampling_keys_are_sent_only_when_set():
+    config = config_with(
+        {
+            "ai_providers": {
+                "provider": "custom",
+                "custom_base_url": "http://localhost:1234/v1",
+                "opencode_model": "deepseek-v4.1-flash",
+            },
+            "model_config": {
+                "max_tokens": 256,
+                "opencode_max_tokens": 128,
+                "opencode_reasoning_effort": "high",
+                "opencode_temperature": 0.3,
+                "opencode_top_p": 0.8,
+                "opencode_top_k": 20,
+            },
+        }
+    )
+
+    assert config.get_model_config("deepseek-v4.1-flash") == {
+        "max_tokens": 128,
+        "reasoning_effort": "high",
+        "temperature": 0.3,
+        "top_p": 0.8,
+        "top_k": 20,
+    }
+
+    blank = config_with(
+        {
+            "ai_providers": {
+                "provider": "custom",
+                "custom_base_url": "http://localhost:1234/v1",
+                "opencode_model": "deepseek-v4.1-flash",
+            },
+            "model_config": {
+                "max_tokens": 256,
+                "opencode_max_tokens": 128,
+                "opencode_temperature": "",
+                "opencode_top_p": "",
+                "opencode_top_k": "",
+            },
+        }
+    )
+    assert blank.get_model_config("deepseek-v4.1-flash") == {"max_tokens": 128}
+
+    written_as_one = config_with(
+        {
+            "ai_providers": {
+                "provider": "custom",
+                "custom_base_url": "http://localhost:1234/v1",
+                "opencode_model": "deepseek-v4.1-flash",
+            },
+            "model_config": {"max_tokens": 256, "opencode_temperature": True},
+        }
+    )
+    assert written_as_one.get_model_config("deepseek-v4.1-flash")["temperature"] == 1.0
 
 
 def test_convert_value_coercion_matrix():
@@ -297,10 +362,11 @@ note = keep 20% buffer                  # literal percent in value is valid
 """.strip(),
         encoding="utf-8",
     )
-    monkeypatch.setattr(loader, "CONFIG_INI_PATH", config_path)
+    monkeypatch.setattr(loader, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(loader, "CONFIG_FILES", ("config.ini",))
     config = Config.__new__(Config)
     config._config_data = {}
-    config._config_path = config_path
+    config._config_paths = [config_path]
 
     config._load_ini_config()
 
@@ -312,10 +378,11 @@ note = keep 20% buffer                  # literal percent in value is valid
 
 
 def test_shipped_example_config_loads_without_comment_text(monkeypatch):
-    monkeypatch.setattr(loader, "CONFIG_INI_PATH", loader.CONFIG_DIR / "config.ini.example")
     config = Config.__new__(Config)
     config._config_data = {}
-    config._config_path = loader.CONFIG_INI_PATH
+    config._config_paths = [
+        loader.CONFIG_DIR / (name + ".example") for name in loader.CONFIG_FILES
+    ]
 
     config._load_ini_config()
 
@@ -871,6 +938,7 @@ def test_every_priced_model_states_a_rate_and_a_source():
         ("openrouter", "z-ai/glm-5.3-flash"),
         ("openrouter", "anthropic/claude-opus-5.5"),
         ("openrouter", "moonshotai/kimi-k3.1-pro"),
+        ("meta", "muse-ember-1.1"),
         ("google", "gemini-4-argon"),
     ],
 )
@@ -878,6 +946,14 @@ def test_the_models_people_switch_to_have_a_price(tmp_path, provider, model):
     pricing = ModelPricing(peak_rates=PeakRates(str(tmp_path / "missing.json")))
 
     assert pricing.get_cost(provider, model, 1_000_000, 1_000_000, at=SATURDAY_NIGHT) is not None
+
+
+def test_meta_pricing_is_flat_across_billing_windows(tmp_path):
+    pricing = ModelPricing(peak_rates=PeakRates(str(tmp_path / "missing.json")))
+
+    for moment in (WEDNESDAY_PEAK, WEDNESDAY_OFF_PEAK, SATURDAY_NIGHT):
+        assert pricing.get_cost("meta", "muse-ember-1.1", 1_000_000, 1_000_000, at=moment) == pytest.approx(0.42)
+        assert pricing.cost_note("meta", "muse-ember-1.1", moment) is None
 
 
 def test_cost_log_reports_the_billing_window():
@@ -905,7 +981,8 @@ def test_model_verbosity_full_default_and_normalization(tmp_path, monkeypatch, v
     ini = tmp_path / "config.ini"
     setting = f"model_verbosity = {value}\n" if value is not None else ""
     ini.write_text(REQUIRED_GENERAL + "[ai_providers]\nprovider = custom\ncustom_base_url = http://localhost:1234/v1\n[model_config]\nmax_tokens = 32768\n" + setting, encoding="utf-8")
-    monkeypatch.setattr(loader, "CONFIG_INI_PATH", ini)
+    monkeypatch.setattr(loader, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(loader, "CONFIG_FILES", ("config.ini",))
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
     with patch.dict(os.environ, {}, clear=True):
         assert Config().MODEL_VERBOSITY == expected
@@ -982,7 +1059,7 @@ def test_breakeven_progress_boundaries_survive_the_real_ini_parser(
     )
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
     with patch.dict(os.environ, {}, clear=True):
-        config = Config(config_path=ini)
+        config = Config(config_paths=[ini])
 
     assert config.SL_BREAKEVEN_PROGRESS == pytest.approx(expected)
 
@@ -994,7 +1071,7 @@ def test_an_invalid_breakeven_progress_stops_the_loader(tmp_path, monkeypatch, w
     )
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
     with patch.dict(os.environ, {}, clear=True), pytest.raises(RuntimeError):
-        Config(config_path=ini)
+        Config(config_paths=[ini])
 
 
 @pytest.mark.parametrize(
@@ -1015,7 +1092,7 @@ def test_commandcode_reasoning_effort_survives_the_real_ini_parser(
     )
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
     with patch.dict(os.environ, {}, clear=True):
-        config = Config(config_path=ini)
+        config = Config(config_paths=[ini])
 
     assert config.get_model_config("deepseek/deepseek-v4.1-flash").get("reasoning_effort") == expected
 
@@ -1029,8 +1106,70 @@ def test_config_reads_an_explicit_path_without_touching_the_default(tmp_path, mo
     )
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
     with patch.dict(os.environ, {}, clear=True):
-        config = Config(config_path=ini)
+        config = Config(config_paths=[ini])
 
     assert config.CRYPTO_PAIR == "BTC/USDC"
     assert config.PROVIDER == "custom"
     assert config.get_config("model_config", "max_tokens") == 2048
+
+
+def test_config_merges_sections_across_files(tmp_path, monkeypatch):
+    first = tmp_path / "first.ini"
+    second = tmp_path / "second.ini"
+    first.write_text(
+        "[general]\ncrypto_pair = BTC/USDC\ntimeframe = 4h\ncandle_limit = 999\n"
+        "ai_chart_candle_limit = 125\nmarket_type = spot\n",
+        encoding="utf-8",
+    )
+    second.write_text(
+        "[ai_providers]\nprovider = custom\ncustom_base_url = http://localhost:1234/v1\n"
+        "[model_config]\nmax_tokens = 2048\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
+    with patch.dict(os.environ, {}, clear=True):
+        config = Config(config_paths=[first, second])
+
+    assert config.CRYPTO_PAIR == "BTC/USDC"
+    assert config.PROVIDER == "custom"
+    assert config.get_config("model_config", "max_tokens") == 2048
+
+
+def test_config_names_a_missing_file(tmp_path, monkeypatch):
+    first = tmp_path / "first.ini"
+    first.write_text("[general]\ncrypto_pair = BTC/USDC\n", encoding="utf-8")
+    missing = tmp_path / "second.ini"
+    monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
+    with patch.dict(os.environ, {}, clear=True), pytest.raises(FileNotFoundError, match="second\\.ini"):
+        Config(config_paths=[first, missing])
+
+
+def test_config_rejects_a_section_in_two_files(tmp_path, monkeypatch):
+    first = tmp_path / "first.ini"
+    second = tmp_path / "second.ini"
+    first.write_text("[general]\ncrypto_pair = BTC/USDC\n", encoding="utf-8")
+    second.write_text("[general]\ncrypto_pair = ETH/USDC\n", encoding="utf-8")
+    monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
+    with patch.dict(os.environ, {}, clear=True), pytest.raises(RuntimeError, match="first\\.ini.*second\\.ini"):
+        Config(config_paths=[first, second])
+
+
+def test_config_finds_required_keys_in_a_later_file(tmp_path, monkeypatch):
+    first = tmp_path / "first.ini"
+    second = tmp_path / "second.ini"
+    first.write_text(
+        "[general]\ncrypto_pair = BTC/USDC\ntimeframe = 4h\ncandle_limit = 999\n"
+        "ai_chart_candle_limit = 125\nmarket_type = spot\n",
+        encoding="utf-8",
+    )
+    second.write_text(
+        "[ai_providers]\nprovider = custom\ncustom_base_url = http://localhost:1234/v1\n"
+        "[model_config]\nmax_tokens = 2048\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
+    with patch.dict(os.environ, {}, clear=True):
+        config = Config(config_paths=[first, second])
+
+    assert config.TIMEFRAME == "4h"
+    assert config.PROVIDER == "custom"

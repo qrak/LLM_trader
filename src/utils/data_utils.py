@@ -260,17 +260,26 @@ def serialize_for_json(obj: Any) -> Any:
     return str(obj)
 
 
-def atomic_write_json(
+def atomic_update_json(
     path: str | Path,
-    data: Any,
+    updater,
     *,
     ensure_ascii: bool = True,
     fsync: bool = False,
-) -> None:
+) -> Any:
 
     target = Path(os.path.abspath(path))
+    target.parent.mkdir(parents=True, exist_ok=True)
     temp_name = ""
     try:
+        current = None
+        if target.exists():
+            try:
+                with target.open(encoding="utf-8") as stream:
+                    current = json.load(stream)
+            except ValueError:
+                current = None
+        data = updater(current)
         with tempfile.NamedTemporaryFile(
             delete=False, mode="w", encoding="utf-8", dir=str(target.parent), suffix=".tmp"
         ) as stream:
@@ -288,6 +297,7 @@ def atomic_write_json(
                 if attempt == attempts - 1:
                     raise
                 time.sleep(_REPLACE_RETRY_DELAYS[attempt])
+        return data
     except Exception:
         if temp_name:
             try:
@@ -295,4 +305,15 @@ def atomic_write_json(
             except OSError:
                 pass
         raise
+
+
+def atomic_write_json(
+    path: str | Path,
+    data: Any,
+    *,
+    ensure_ascii: bool = True,
+    fsync: bool = False,
+) -> None:
+
+    atomic_update_json(path, lambda _current: data, ensure_ascii=ensure_ascii, fsync=fsync)
 

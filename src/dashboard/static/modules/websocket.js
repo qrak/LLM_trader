@@ -5,8 +5,17 @@ let hasConnectedBefore = false;
 const reconnectDelay = 3000;
 const maxReconnectDelay = 30000;
 
+const HEAVY_CHANNELS = [
+    'history', 'price', 'last_prompt', 'last_response', 'news', 'vectors', 'post_mortems'
+];
+
 export function initWebSocket() {
     connect();
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) return;
+        if (ws && ws.readyState === WebSocket.OPEN) requestSnapshot();
+        else connect();
+    });
 }
 
 function connect() {
@@ -17,10 +26,7 @@ function connect() {
         hasConnectedBefore = true;
         reconnectAttempts = 0;
         updateConnectionStatus('connected');
-        fetchInitialCountdown();
-        if (isReconnect) {
-            triggerRefreshAll();
-        }
+        if (isReconnect) invalidateAll();
         console.log('WebSocket connected');
     };
     ws.onmessage = (event) => {
@@ -35,9 +41,18 @@ function connect() {
         updateConnectionStatus('disconnected');
         scheduleReconnect();
     };
-    ws.onerror = (error) => {
-        console.error('WebSocket error:', error);
+    ws.onerror = () => {
+        console.error('WebSocket error');
     };
+}
+
+function requestSnapshot() {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ type: 'snapshot' }));
+}
+
+function invalidateAll() {
+    dispatchInvalidation(HEAVY_CHANNELS);
 }
 
 function scheduleReconnect() {
@@ -46,54 +61,56 @@ function scheduleReconnect() {
     setTimeout(connect, delay);
 }
 
+function dispatch(name, detail) {
+    document.dispatchEvent(new CustomEvent(name, { detail }));
+}
+
+function dispatchInvalidation(channels) {
+    dispatch('dashboard:invalidate', { channels });
+}
+
 function handleUpdate(data) {
     switch (data.type) {
+        case 'snapshot':
+            applySnapshot(data.data || {});
+            break;
         case 'countdown':
             updateCountdownFromWS(data);
             break;
+        case 'status':
         case 'position':
-            updatePositionFromWS(data);
+        case 'costs':
+        case 'stats':
+        case 'decision':
+        case 'rules':
+            dispatch(`dashboard:${data.type}`, data.data);
             break;
-        case 'analysis_complete':
-            triggerRefreshAll();
+        case 'price':
+            dispatch('dashboard:price', data.data || {});
+            break;
+        case 'invalidate':
+            dispatchInvalidation(Array.isArray(data.channels) ? data.channels : []);
             break;
         case 'brain_rebuild_started':
         case 'brain_rebuild_completed':
         case 'brain_rebuild_failed':
-            dispatchBrainLifecycle(data.data);
-            break;
-        case 'brain_state_updated':
-            dispatchBrainStateUpdated(data.data);
+            dispatch('brain-lifecycle-update', data.data);
             break;
         default:
             console.log('Unknown WS message type:', data.type);
     }
 }
 
+function applySnapshot(data) {
+    if (data.countdown) updateCountdownFromWS(data.countdown);
+    ['status', 'position', 'costs', 'stats', 'decision', 'rules'].forEach((kind) => {
+        if (data[kind] !== undefined) dispatch(`dashboard:${kind}`, data[kind]);
+    });
+}
+
 function updateCountdownFromWS(data) {
-    if (data.next_check_utc) {
-        window._nextCheckUTC = new Date(data.next_check_utc);
-    }
-}
-
-function updatePositionFromWS(data) {
-    const event = new CustomEvent('position-update', { detail: data.data });
-    document.dispatchEvent(event);
-}
-
-function triggerRefreshAll() {
-    const event = new CustomEvent('analysis-complete');
-    document.dispatchEvent(event);
-}
-
-function dispatchBrainLifecycle(lifecycle) {
-    const event = new CustomEvent('brain-lifecycle-update', { detail: lifecycle || {} });
-    document.dispatchEvent(event);
-}
-
-function dispatchBrainStateUpdated(data) {
-    const event = new CustomEvent('brain-state-updated', { detail: data || {} });
-    document.dispatchEvent(event);
+    if (!data.next_check_utc) return;
+    window._nextCheckUTC = new Date(data.next_check_utc);
 }
 
 function updateConnectionStatus(status) {
@@ -133,20 +150,7 @@ export function formatDuration(seconds) {
 }
 
 export function startCountdownLoop() {
-    fetchInitialCountdown();
     setInterval(updateCountdownDisplay, 1000);
-}
-
-async function fetchInitialCountdown() {
-    try {
-        const response = await fetch('/api/status/countdown');
-        const data = await response.json();
-        if (data.next_check_utc) {
-            window._nextCheckUTC = new Date(data.next_check_utc);
-        }
-    } catch (e) {
-        console.warn('Could not fetch initial countdown:', e);
-    }
 }
 
 function updateCountdownDisplay() {

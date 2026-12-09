@@ -926,6 +926,31 @@ def test_save_known_tickers_replaces_a_ticker_placeholder_with_the_catalog_name(
     assert data["symbol_name_map"] == {"BTC": "bitcoin", "XYZ": "xyz"}
 
 
+def test_save_known_tickers_never_erases_an_existing_mapping(tmp_path):
+    handler = make_file_handler(tmp_path)
+    (tmp_path / "known_tickers.json").write_text(
+        json.dumps({"symbol_name_map": {"BTC": "bitcoin", "OLD": "oldname"}}), encoding="utf-8"
+    )
+
+    handler.save_known_tickers([])
+
+    data = json.loads((tmp_path / "known_tickers.json").read_text(encoding="utf-8"))
+    assert data["symbol_name_map"] == {"BTC": "bitcoin", "OLD": "oldname"}
+    assert handler.load_symbol_name_map() == {"BTC": "bitcoin", "OLD": "oldname"}
+
+
+def test_save_known_tickers_merges_a_new_ticker_into_the_existing_mapping(tmp_path):
+    handler = make_file_handler(tmp_path)
+    (tmp_path / "known_tickers.json").write_text(
+        json.dumps({"symbol_name_map": {"BTC": "bitcoin"}}), encoding="utf-8"
+    )
+
+    handler.save_known_tickers(["XYZ"])
+
+    data = json.loads((tmp_path / "known_tickers.json").read_text(encoding="utf-8"))
+    assert data["symbol_name_map"] == {"BTC": "bitcoin", "XYZ": "xyz"}
+
+
 def test_save_known_tickers_keeps_a_hand_written_name_over_the_catalog(tmp_path):
     handler = make_file_handler(tmp_path, coin_names=lambda symbol: "Bitcoin")
     (tmp_path / "known_tickers.json").write_text(

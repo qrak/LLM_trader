@@ -3,8 +3,9 @@
 import asyncio
 import logging
 from collections import deque
-from typing import Any
 from uuid import uuid4
+
+from .log_redaction import LogRedactor
 
 
 class LogStreamHandler(logging.Handler):
@@ -23,7 +24,7 @@ class LogStreamHandler(logging.Handler):
         if display is not None:
             record = logging.makeLogRecord(dict(record.__dict__, msg=display, args=()))
         try:
-            msg = self.format(record)
+            msg = LogRedactor.apply(self.format(record))
             self._recent.append(msg)
             for queue in list(self._subscribers.values()):
                 try:
@@ -62,18 +63,6 @@ class LogStreamHandler(logging.Handler):
                 queue.put_nowait(None)
             except asyncio.QueueFull:
                 pass
-
-    async def stream_to(self, queue: asyncio.Queue[str | None], websocket: Any) -> None:
-
-        while True:
-            try:
-                line = await asyncio.wait_for(queue.get(), timeout=30.0)
-            except asyncio.TimeoutError:
-                await websocket.send_json({"type": "ping"})
-                continue
-            if line is None:
-                return
-            await websocket.send_json({"type": "log", "line": line})
 
 
 class LogStreamManager:

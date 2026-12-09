@@ -14,6 +14,7 @@ from src.analyzer.trend_validator import TrendValidator
 from src.logger.logger import Logger
 from src.utils.data_utils import get_indicator_value
 from src.utils.indicator_classifier import (
+    classify_swing_structure,
     classify_timeframe_alignment,
     format_adx_readings,
 )
@@ -101,7 +102,7 @@ class AnalysisResultProcessor:
             )
             correction = (
                 "\n\n## CONTRACT CORRECTION\n"
-                "Your previous response failed these Python checks:\n- "
+                "Your previous response failed these checks:\n- "
                 + "\n- ".join(problems[:5])
                 + "\nReturn the FULL response again, with one valid decision object and complete "
                 "execution fields. Do not repeat the violation.\n"
@@ -137,6 +138,7 @@ class AnalysisResultProcessor:
         if "narrative" not in parsed_response and "```json" in cleaned_response.lower():
             parsed_response["narrative"] = self.unified_parser.extract_text_before_json(cleaned_response)
         self._validate_llm_claims(parsed_response)
+        self._record_structure_check(parsed_response)
         rr_issues = self._risk_reward_validator.validate(parsed_response)
         if rr_issues and str((parsed_response.get("analysis") or {}).get("signal", "")).upper() in ("BUY", "SELL"):
             parsed_response["response_validation"] = self.unified_parser.validate_trading_response(parsed_response)
@@ -311,3 +313,32 @@ class AnalysisResultProcessor:
         else:
             self.logger.debug("SL %.2f ATR from entry", distance)
 
+    def _swing_structure_basis(self) -> str | None:
+
+        patterns = (self.context.technical_patterns or {}).get("structure") if self.context else None
+        for pattern in patterns or []:
+            if isinstance(pattern, dict) and str(pattern.get("type", "")).startswith("structure_"):
+                details = pattern.get("details")
+                return details.get("basis") if isinstance(details, dict) else None
+        return None
+
+    def _record_structure_check(self, parsed_response: dict[str, Any]) -> None:
+
+        analysis = parsed_response.get("analysis")
+        if not isinstance(analysis, dict) or self.context is None:
+            return
+        computed = classify_swing_structure(self.context.technical_patterns)
+        reported = analysis.get("structure")
+        reported_value = reported.strip().upper() if isinstance(reported, str) else None
+        match = None if computed is None or reported_value is None else reported_value == computed
+        analysis["structure_check"] = {
+            "model": reported_value,
+            "computed": computed,
+            "match": match,
+            "basis": self._swing_structure_basis(),
+        }
+        if match is False:
+            self.logger.info(
+                "Swing structure: model %s, supplied patterns %s (%s)",
+                reported_value, computed, analysis["structure_check"]["basis"],
+            )

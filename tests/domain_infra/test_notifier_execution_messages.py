@@ -244,6 +244,27 @@ class TestPositionStatusVerification:
         assert "UNVERIFIED" in (field_value(embed, "Position State") or "")
         assert format_utc_stamp(last_confirmed) in (field_value(embed, "Position State") or "")
 
+    async def test_paper_card_never_claims_unverified_or_turns_orange(self) -> None:
+        subject = notifier()
+        subject._send_embed = AsyncMock()
+
+        await subject.send_position_status(
+            position=make_position(symbol="BTC/USDC"),
+            current_price=81100.0,
+            channel_id=123,
+            verification="paper",
+        )
+
+        embed = sent_embed(subject)
+        state = field_value(embed, "Position State") or ""
+        assert "(paper)" in embed.title
+        assert "UNVERIFIED" not in embed.title
+        assert "UNVERIFIED" not in (embed.description or "")
+        assert "UNVERIFIED" not in state
+        assert "nothing to verify" in (embed.description or "")
+        assert "paper" in state
+        assert embed.color != discord.Color.orange()
+
     async def test_call_without_verification_defaults_to_unverified(self) -> None:
 
         subject = notifier()

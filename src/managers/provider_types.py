@@ -56,6 +56,7 @@ class ProviderClients:
     openrouter: OpenRouterClient | None = None
     opencode: BaseAIClient | None = None
     commandcode: BaseAIClient | None = None
+    meta: BaseAIClient | None = None
     custom: BaseAIClient | None = None
     deepseek: DeepSeekClient | None = None
 
@@ -63,6 +64,6 @@ class ProviderClients:
 
         return [
             client for client in (
-                self.google, self.openrouter, self.opencode, self.commandcode, self.custom, self.deepseek,
+                self.google, self.openrouter, self.opencode, self.commandcode, self.meta, self.custom, self.deepseek,
             ) if client is not None
         ]

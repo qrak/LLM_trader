@@ -1,142 +1,92 @@
-
 import { escapeHtml } from './html_utils.js?v=1.0';
-const STAT_ANNOTATIONS = {
-    total_trades: "Number of completed trades (entries that have been closed). Higher volume indicates more active trading.",
-    win_rate: "Percentage of trades that were profitable. Above 50% is generally good; above 60% is excellent.",
-    total_pnl_pct: "Cumulative change from initial capital before trading fees and inference costs.",
-    sharpe_ratio: "Risk-adjusted return calculated from individual trades, not annualized.",
-    sortino_ratio: "Downside risk-adjusted return calculated from individual trades, not annualized.",
-    profit_factor: "Gross profit divided by gross loss. Above 1.0 means profitable overall. Above 1.5 is considered good.",
-    max_drawdown_pct: "Largest peak-to-trough decline during the trading period. Lower is better; indicates risk exposure.",
-    avg_trade_pct: "Average return per trade. Shows typical trade performance.",
-    best_trade_pct: "Your best single trade return. Shows upside potential.",
-    worst_trade_pct: "Your worst single trade return. Shows maximum single-trade risk."
-};
 
-export async function initStatisticsPanel() {
-    await updateStatisticsData();
+const usd = new Intl.NumberFormat(navigator.language, {
+    style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2
+});
+
+function signedPct(value) {
+    const number = Number(value) || 0;
+    return `${number > 0 ? '+' : ''}${number.toFixed(2)}%`;
 }
 
-export async function updateStatisticsData() {
+function tone(value) {
+    const number = Number(value) || 0;
+    if (number > 0) return 'is-up';
+    if (number < 0) return 'is-down';
+    return '';
+}
+
+function formatCost(cost) {
+    const number = Number(cost) || 0;
+    if (number < 0.01) return `$${number.toFixed(4)}`;
+    return `$${number.toFixed(2)}`;
+}
+
+const TAB_ID = 'tab-stats';
+let latestStats = null;
+let latestCost = null;
+
+export function initStatisticsPanel() {
+    document.addEventListener('dashboard:stats', (event) => {
+        latestStats = event.detail;
+        renderIfActive();
+    });
+    document.addEventListener('dashboard:costs', (event) => {
+        latestCost = Number(event.detail.total_session_cost);
+        renderIfActive();
+    });
+    document.addEventListener('tab-activated', (event) => {
+        if (event.detail && event.detail.target === TAB_ID) renderIfActive();
+    });
+}
+
+function renderIfActive() {
+    if (!latestStats || typeof latestStats !== 'object') return;
     const container = document.getElementById('statistics-content');
     if (!container) return;
-    try {
-        const response = await fetch('/api/performance/stats');
-        const stats = await response.json();
-        if (!stats || Object.keys(stats).length === 0) {
-            container.innerHTML = `
-                <div class="empty-state">
-                    <div class="empty-state-icon" aria-hidden="true"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></div>
-                    <p class="empty-state-text">No statistics available yet</p>
-                    <p style="font-size: 0.85em; margin-top: 8px; color: var(--text-muted);">
-                        Start trading to see metrics.
-                    </p>
-                </div>
-            `;
-            return;
-        }
-        const statsHtml = renderStatistics(stats);
-        container.innerHTML = window.DOMPurify ? DOMPurify.sanitize(statsHtml) : statsHtml;
-    } catch (e) {
-        container.innerHTML = `
-            <div class="empty-state">
-                <div class="empty-state-icon" aria-hidden="true"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></div>
-                <p class="empty-state-text">Error loading statistics</p>
-                <p style="font-size: 0.85em; margin-top: 8px; color: var(--accent-danger);"></p>
-            </div>
-        `;
-        container.querySelector('p:last-child').textContent = e.message;
+    if (!Object.keys(latestStats).length) {
+        container.innerHTML = `<div class="empty-state"><p class="empty-state-text">No closed trades yet.</p></div>`;
+        return;
     }
+    const html = renderStatistics(latestStats, Number.isFinite(latestCost) ? latestCost : null);
+    container.innerHTML = window.DOMPurify ? DOMPurify.sanitize(html) : html;
 }
 
-function renderStatistics(stats) {
-    const cards = [
-        {
-            title: "Total Trades",
-            value: `${stats.total_trades || 0}`,
-            subValue: `${stats.winning_trades || 0}W / ${stats.losing_trades || 0}L`,
-            annotation: STAT_ANNOTATIONS.total_trades,
-            colorClass: "stat-neutral"
-        },
-        {
-            title: "Win Rate",
-            value: `${(stats.win_rate || 0).toFixed(1)}%`,
-            annotation: STAT_ANNOTATIONS.win_rate,
-            colorClass: (stats.win_rate || 0) >= 50 ? "stat-positive" : "stat-negative"
-        },
-        {
-            title: "Gross P&L",
-            value: `${(stats.total_pnl_pct || 0) >= 0 ? '+' : ''}${(stats.total_pnl_pct || 0).toFixed(2)}%`,
-            subValue: `$${(stats.total_pnl_quote || 0).toFixed(2)}`,
-            annotation: STAT_ANNOTATIONS.total_pnl_pct,
-            colorClass: (stats.total_pnl_quote || 0) >= 0 ? "stat-positive" : "stat-negative"
-        },
-        {
-            title: "Current Capital",
-            value: new Intl.NumberFormat(navigator.language, { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(stats.current_capital || 0),
-            subValue: `Started: ${new Intl.NumberFormat(navigator.language, { style: 'currency', currency: 'USD' }).format(stats.initial_capital || 0)}`,
-            annotation: "Your current trading capital after all gains and losses.",
-            colorClass: (stats.current_capital || 0) >= (stats.initial_capital || 0) ? "stat-positive" : "stat-negative"
-        },
-        {
-            title: "Sharpe (per trade)",
-            value: (stats.sharpe_ratio || 0).toFixed(2),
-            annotation: STAT_ANNOTATIONS.sharpe_ratio,
-            colorClass: (stats.sharpe_ratio || 0) >= 1 ? "stat-positive" : ((stats.sharpe_ratio || 0) >= 0 ? "stat-neutral" : "stat-negative")
-        },
-        {
-            title: "Sortino (per trade)",
-            value: (stats.sortino_ratio || 0).toFixed(2),
-            annotation: STAT_ANNOTATIONS.sortino_ratio,
-            colorClass: (stats.sortino_ratio || 0) >= 1 ? "stat-positive" : ((stats.sortino_ratio || 0) >= 0 ? "stat-neutral" : "stat-negative")
-        },
-        {
-            title: "Profit Factor",
-            value: (stats.profit_factor || 0).toFixed(2),
-            annotation: STAT_ANNOTATIONS.profit_factor,
-            colorClass: (stats.profit_factor || 0) >= 1.5 ? "stat-positive" : ((stats.profit_factor || 0) >= 1 ? "stat-neutral" : "stat-negative")
-        },
-        {
-            title: "Max Drawdown",
-            value: `${(stats.max_drawdown_pct || 0).toFixed(2)}%`,
-            annotation: STAT_ANNOTATIONS.max_drawdown_pct,
-            colorClass: "stat-negative"
-        },
-        {
-            title: "Avg Trade",
-            value: `${(stats.avg_trade_pct || 0) >= 0 ? '+' : ''}${(stats.avg_trade_pct || 0).toFixed(2)}%`,
-            annotation: STAT_ANNOTATIONS.avg_trade_pct,
-            colorClass: (stats.avg_trade_pct || 0) >= 0 ? "stat-positive" : "stat-negative"
-        },
-        {
-            title: "Best Trade",
-            value: `+${(stats.best_trade_pct || 0).toFixed(2)}%`,
-            annotation: STAT_ANNOTATIONS.best_trade_pct,
-            colorClass: "stat-positive"
-        },
-        {
-            title: "Worst Trade",
-            value: `${(stats.worst_trade_pct || 0).toFixed(2)}%`,
-            annotation: STAT_ANNOTATIONS.worst_trade_pct,
-            colorClass: "stat-negative"
-        }
+function rows(stats, cost) {
+    const pnlQuote = Number(stats.total_pnl_quote) || 0;
+    const list = [
+        ['Total trades', `${stats.total_trades || 0}`, '', `${stats.winning_trades || 0} won · ${stats.losing_trades || 0} lost`, 'Closed trades only.'],
+        ['Win rate', `${(Number(stats.win_rate) || 0).toFixed(1)}%`, '', '', 'Share of closed trades that made money.'],
+        ['Gross P&L', signedPct(stats.total_pnl_pct), tone(stats.total_pnl_pct), `${pnlQuote >= 0 ? '+' : ''}${usd.format(pnlQuote)}`, 'Before trading fees and model costs.'],
+        ['Current capital', usd.format(Number(stats.current_capital) || 0), '', `from ${usd.format(Number(stats.initial_capital) || 0)}`, 'Paper account after every closed trade.'],
+        ['Sharpe', (Number(stats.sharpe_ratio) || 0).toFixed(2), '', 'per trade', 'Return per unit of volatility, not annualised.'],
+        ['Sortino', (Number(stats.sortino_ratio) || 0).toFixed(2), '', 'per trade', 'Like Sharpe, counting only downside moves.'],
+        ['Profit factor', (Number(stats.profit_factor) || 0).toFixed(2), '', '', 'Gross profit ÷ gross loss; above 1 is profitable.'],
+        ['Max drawdown', `${(Number(stats.max_drawdown_pct) || 0).toFixed(2)}%`, tone(stats.max_drawdown_pct), '', 'Largest peak-to-trough fall of the account.'],
+        ['Average trade', signedPct(stats.avg_trade_pct), tone(stats.avg_trade_pct), '', 'Mean return per closed trade.'],
+        ['Best trade', signedPct(stats.best_trade_pct), tone(stats.best_trade_pct), '', ''],
+        ['Worst trade', signedPct(stats.worst_trade_pct), tone(stats.worst_trade_pct), '', ''],
     ];
-    const lastUpdated = stats.last_updated ? new Intl.DateTimeFormat(navigator.language, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(stats.last_updated)) : 'Unknown';
+    if (cost !== null) {
+        list.push(['Model spend', formatCost(cost), '', 'all providers', 'Every recorded model request since the ledger began.']);
+    }
+    return list;
+}
+
+function renderStatistics(stats, cost) {
+    const lastUpdated = stats.last_updated
+        ? new Intl.DateTimeFormat(navigator.language, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(stats.last_updated))
+        : 'unknown';
+    const body = rows(stats, cost).map(([name, value, valueTone, sub, note]) => `
+        <tr>
+            <td class="stats-metric" data-label="Metric">${escapeHtml(name)}${sub ? `<span class="stats-sub">${escapeHtml(sub)}</span>` : ''}</td>
+            <td class="num ${valueTone}" data-label="Value">${escapeHtml(value)}</td>
+            <td class="stats-note" data-label="Note">${escapeHtml(note)}</td>
+        </tr>`).join('');
     return `
-        <div style="font-size: 11px; color: var(--text-dim); padding: 0 20px; margin-bottom: 10px;">
-            Last updated: ${escapeHtml(lastUpdated)}
-        </div>
-        <div class="stats-grid">
-            ${cards.map(card => `
-                <div class="stat-card-lg">
-                    <div class="stat-header">
-                        <span class="stat-title">${escapeHtml(card.title)}</span>
-                    </div>
-                    <div class="stat-value-lg ${escapeHtml(card.colorClass)}">${escapeHtml(card.value)}</div>
-                    ${card.subValue ? `<div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">${escapeHtml(card.subValue)}</div>` : ''}
-                    <div class="stat-annotation">${escapeHtml(card.annotation)}</div>
-                </div>
-            `).join('')}
-        </div>
-    `;
+        <p class="stats-updated">Last trade closed ${escapeHtml(lastUpdated)}</p>
+        <table class="stats-table">
+            <thead><tr><th scope="col">Metric</th><th scope="col" class="num">Value</th><th scope="col">Note</th></tr></thead>
+            <tbody>${body}</tbody>
+        </table>`;
 }

@@ -151,6 +151,20 @@ class PostMortemService:
         return "not recorded" if value is None else f"{float(value):,.2f}"
 
     @staticmethod
+    def _executed_rr_text(position: Position, entry_decision: TradeDecision) -> str:
+
+        stop = entry_decision.stop_loss
+        target = entry_decision.take_profit
+        if not stop or not target:
+            return "N/A (plan levels missing)"
+        direction = 1 if position.direction == "LONG" else -1
+        risk = direction * (position.entry_price - float(stop))
+        reward = direction * (float(target) - position.entry_price)
+        if risk <= 0 or reward <= 0:
+            return "N/A (executed entry outside the plan levels)"
+        return f"{reward / risk:.2f}"
+
+    @staticmethod
     def _stop_update_line(update: dict[str, Any]) -> str:
 
         stamp = str(update.get("timestamp") or "")[:16].replace("T", " ")
@@ -188,7 +202,8 @@ class PostMortemService:
             f"- RSI at Entry: {closed_position.rsi_at_entry}",
             f"- Trend at Entry: {closed_position.trend_direction_at_entry}",
             f"- Volatility at Entry: {closed_position.volatility_level}",
-            f"- R/R Ratio at Entry: {closed_position.rr_ratio_at_entry}",
+            f"- R/R Planned at Entry (plan prices): {closed_position.rr_ratio_at_entry}",
+            f"- R/R From the Executed Entry Price: {self._executed_rr_text(closed_position, entry_decision)}",
             f"- Max Drawdown During Trade: {closed_position.max_drawdown_pct:.2f}%",
             f"- Max Profit During Trade: {closed_position.max_profit_pct:.2f}%",
         ]
@@ -216,7 +231,11 @@ class PostMortemService:
 
         lines.extend([
             "## Exit Data:",
-            f"- Exit Fill Price: {exit_decision.price}",
+            (
+                f"- Exit Price (paper simulation, observed market price): {exit_decision.price}"
+                if closed_position.paper
+                else f"- Exit Fill Price: {exit_decision.price}"
+            ),
             f"- Exit Reasoning: {exit_decision.reasoning}",
         ])
 

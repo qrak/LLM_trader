@@ -1,5 +1,4 @@
 
-let currentPanel = null;
 let originalParent = null;
 let originalNextSibling = null;
 let lastFocusedElement = null;
@@ -66,7 +65,6 @@ function attachPanelButtons() {
         if (!header) return;
         const panelId = panel.id || 'unknown';
         if (panelId === 'unknown') return;
-        if (panelId === 'panel-visuals') return;
         if (!getContentId(panelId)) return;
         if (header.querySelector('.panel-controls') || header.querySelector('.panel-toolbar')) return;
         const controls = document.createElement('div');
@@ -106,11 +104,7 @@ export function openFullscreen(panelId) {
     if (contentEl) {
         originalParent = contentEl.parentElement;
         originalNextSibling = contentEl.nextSibling;
-        currentPanel = panelId;
         body.appendChild(contentEl);
-        setTimeout(() => {
-            resizeContent(panelId, contentEl);
-        }, 50);
     } else {
         console.error('Content element not found for panel:', panelId, 'content ID:', contentId);
     }
@@ -126,37 +120,14 @@ export function openFullscreen(panelId) {
 
 function getContentId(panelId) {
     const mapping = {
+        'panel-price-chart': 'price-chart',
         'panel-performance': 'performance-chart',
         'panel-memory': 'vector-content',
         'panel-lessons': 'lessons-body',
         'panel-rules': 'rules-content',
-        'panel-visuals': 'visual-container',
         'panel-position': 'position-content'
     };
     return mapping[panelId] || null;
-}
-
-function resizeContent(panelId, contentEl) {
-    if (panelId === 'panel-performance') {
-        const chart = window.performanceChart;
-        if (chart && typeof chart.render === 'function') {
-            contentEl.style.width = '100%';
-            contentEl.style.height = '100%';
-            const newHeight = contentEl.offsetHeight || 500;
-            const newWidth = contentEl.offsetWidth || 800;
-            chart.updateOptions({
-                chart: {
-                    height: newHeight,
-                    width: newWidth
-                }
-            }, false, true);
-            setTimeout(() => {
-                if (typeof window.refreshPerformanceAnnotations === 'function') {
-                    window.refreshPerformanceAnnotations();
-                }
-            }, 100);
-        }
-    }
 }
 
 export function closeFullscreen() {
@@ -164,16 +135,12 @@ export function closeFullscreen() {
     if (!modal || !modal.classList.contains('active')) return;
     const body = document.getElementById('fullscreen-body');
     const contentEl = body.firstElementChild;
-    const panelId = currentPanel;
     if (contentEl && originalParent) {
         if (originalNextSibling) {
             originalParent.insertBefore(contentEl, originalNextSibling);
         } else {
             originalParent.appendChild(contentEl);
         }
-        setTimeout(() => {
-            restoreContent(panelId, contentEl);
-        }, 50);
     }
     modal.classList.remove('active');
     document.body.style.overflow = '';
@@ -186,28 +153,8 @@ export function closeFullscreen() {
         lastFocusedElement = null;
     }
 
-    currentPanel = null;
     originalParent = null;
     originalNextSibling = null;
-}
-
-function restoreContent(panelId, contentEl) {
-    if (panelId === 'panel-performance') {
-        const chart = window.performanceChart;
-        if (chart) {
-            contentEl.style.width = '';
-            contentEl.style.height = '';
-            setTimeout(() => {
-                if (typeof window.resetPerformanceChartSize === 'function') {
-                    window.resetPerformanceChartSize();
-                }
-                window.dispatchEvent(new Event('resize'));
-                if (typeof window.refreshPerformanceAnnotations === 'function') {
-                    window.refreshPerformanceAnnotations();
-                }
-            }, 150);
-        }
-    }
 }
 
 window.openFullscreen = openFullscreen;

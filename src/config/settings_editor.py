@@ -4,16 +4,17 @@ import io
 import math
 import os
 import re
+import shutil
 import stat
 import tempfile
 import threading
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from dotenv import dotenv_values
 
 from src.config.loader import (
-    CONFIG_INI_PATH,
     KEYS_ENV_PATH,
     ROOT_DIR,
     VALID_CUSTOM_PROTOCOLS,
@@ -91,8 +92,22 @@ class SettingsEditor:
 
     REQUIRED = Config.REQUIRED_CONFIG_KEYS
 
-    STRINGS = frozenset({("model_config", "commandcode_reasoning_effort")})
-    NUMBERS = frozenset({
+    STRINGS = frozenset({
+        ("model_config", "commandcode_reasoning_effort"),
+        ("model_config", "meta_reasoning_effort"),
+    })
+    SAMPLING = frozenset({
+        ("model_config", f"{provider}_{key}")
+        for provider in ("deepseek", "opencode", "commandcode")
+        for key in ("temperature", "top_p", "top_k")
+    })
+    DEFAULT_WHEN_EMPTY = SAMPLING | {
+        ("model_config", "opencode_reasoning_effort"),
+        ("model_config", "commandcode_reasoning_effort"),
+        ("model_config", "meta_reasoning_effort"),
+        ("model_config", "custom_reasoning_effort"),
+    }
+    NUMBERS = SAMPLING | frozenset({
         ("model_config", "temperature"),
         ("model_config", "top_p"),
         ("executor_api", "max_position_usdc"),
@@ -111,7 +126,11 @@ class SettingsEditor:
         ("risk_management", "sl_tightening_ceiling"),
         ("risk_management", "sl_breakeven_progress"),
         ("risk_management", "reference_exit_check_seconds"),
+        ("risk_management", "stop_loss_confirm_seconds"),
+        ("risk_management", "take_profit_confirm_seconds"),
         ("rag", "defillama_update_interval_hours"),
+        ("rag", "market_overview_max_age_hours"),
+        ("rag", "market_overview_read_max_age_hours"),
         ("rag", "density_penalty_multiplier"),
         ("rag", "density_boost_multiplier"),
         ("decisions_gate", "min_confidence_pct"),
@@ -120,12 +139,12 @@ class SettingsEditor:
 
     def __init__(
         self,
-        config_path: str | Path | None = None,
+        config_paths: str | Path | Sequence[str | Path] | None = None,
         keys_path: str | Path | None = None,
         keys_example_path: str | Path | None = None,
         logger: Any = None,
     ):
-        self.config_path = Path(config_path) if config_path is not None else CONFIG_INI_PATH
+        self.config_paths = Config.resolve_config_paths(config_paths)
         self.keys_path = Path(keys_path) if keys_path is not None else KEYS_ENV_PATH
         self.keys_example_path = (
             Path(keys_example_path)
@@ -136,42 +155,72 @@ class SettingsEditor:
         self._write_lock = threading.Lock()
 
     def read_config(self) -> dict[str, Any]:
-        text = self._read_text(self.config_path, "config/config.ini")
+        texts = {
+            path: self._read_text(path, f"config/{path.name}")
+            for path in self.config_paths
+        }
+        sections: list[dict[str, Any]] = []
+        owners: dict[str, Path] = {}
+        for path, text in texts.items():
+            for section in self._parse_config(text):
+                name = section["name"]
+                if name in owners:
+                    raise SettingsError(
+                        f"Duplicate section [{name}] in config/{owners[name].name} and config/{path.name}."
+                    )
+                owners[name] = path
+                section["file"] = path.name
+                sections.append(section)
         return {
             "exists": True,
-            "etag": self._etag(text),
-            "sections": self._parse_config(text),
+            "etag": self._combined_etag(texts),
+            "sections": sections,
         }
 
     def update_config(self, etag: str, updates: list[dict[str, str]]) -> dict[str, Any]:
         with self._write_lock:
-            text = self._read_text(self.config_path, "config/config.ini")
-            if self._etag(text) != etag:
+            texts = {
+                path: self._read_text(path, f"config/{path.name}")
+                for path in self.config_paths
+            }
+            if self._combined_etag(texts) != etag:
                 raise SettingsError(
-                    "config/config.ini changed on disk; reload before saving.",
+                    "The configuration changed on disk; reload before saving.",
                     status=409,
                 )
-            sections = self._parse_config(text)
-            index = {
-                (item["name"], entry["key"]): entry
-                for item in sections
-                for entry in item["keys"]
-            }
+            index: dict[tuple[str, str], tuple[Path, dict[str, Any]]] = {}
+            for path, text in texts.items():
+                for item in self._parse_config(text):
+                    for entry in item["keys"]:
+                        index[(item["name"], entry["key"])] = (path, entry)
             normalized: list[tuple[str, str, str, dict[str, Any]]] = []
+            owners: dict[tuple[str, str], Path] = {}
             for update in updates:
                 section = update["section"]
                 key = update["key"]
-                entry = index.get((section, key))
-                if entry is None:
+                found = index.get((section, key))
+                if found is None:
                     raise SettingsError(f"Unknown config key: [{section}] {key}", section, key)
+                path, entry = found
                 value = self._normalize_value(section, entry, update["value"])
                 normalized.append((section, key, value, entry))
-            staged, new_text = self._stage_config(text, normalized)
-            self._replace_file(self.config_path, staged, "config/config.ini")
+                owners[(section, key)] = path
+            candidates: dict[Path, str] = {}
+            for path in self.config_paths:
+                changes = [
+                    item for item in normalized
+                    if owners[(item[0], item[1])] == path
+                ]
+                if changes:
+                    candidates[path] = self._replace_values(texts[path], changes)
+            self._validate(texts, candidates, normalized)
+            self._commit(candidates)
             if self.logger:
-                self.logger.info("Settings desk: config.ini updated (%d keys)", len(normalized))
+                self.logger.info(
+                    "Settings desk: configuration updated (%d keys)", len(normalized)
+                )
             return {
-                "etag": self._etag(new_text),
+                "etag": self._combined_etag({**texts, **candidates}),
                 "updated": [
                     {"section": section, "key": key, "value": value}
                     for section, key, value, _entry in normalized
@@ -333,6 +382,7 @@ class SettingsEditor:
             "type": kind,
             "options": list(options) if options is not None else None,
             "required": key in self.REQUIRED.get(section, ()),
+            "default_when_empty": (section, key) in self.DEFAULT_WHEN_EMPTY,
             "help": "\n".join(help_lines).strip(),
             "inline_help": inline_help,
         }
@@ -412,47 +462,72 @@ class SettingsEditor:
             raise SettingsError("This setting is required.", section, key)
         return value
 
-    def _stage_config(
+    def _validate(
         self,
-        text: str,
+        texts: dict[Path, str],
+        candidates: dict[Path, str],
         normalized: list[tuple[str, str, str, dict[str, Any]]],
-    ) -> tuple[Path, str]:
-        new_text = self._replace_values(text, normalized)
-        descriptor, temp_name = tempfile.mkstemp(
-            dir=str(self.config_path.parent),
-            prefix=".config_",
-            suffix=".tmp",
-        )
-        temp_path = Path(temp_name)
+    ) -> None:
+        temp_dir = Path(tempfile.mkdtemp(prefix="llm_trader_config_"))
         try:
-            with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
-                handle.write(new_text)
-            parser = configparser.ConfigParser(
-                interpolation=None,
-                inline_comment_prefixes=("#", ";"),
-            )
-            parser.optionxform = lambda optionstr: optionstr
-            parser.read(temp_path, encoding="utf-8")
+            staged: dict[Path, Path] = {}
+            for path in self.config_paths:
+                text = candidates.get(path, texts[path])
+                temp_path = temp_dir / path.name
+                with temp_path.open("w", encoding="utf-8", newline="") as handle:
+                    handle.write(text)
+                staged[path] = temp_path
+            parsers: dict[Path, configparser.ConfigParser] = {}
             for section, key, value, _entry in normalized:
-                if not parser.has_option(section, key):
+                owner_path = None
+                for path in self.config_paths:
+                    if path not in parsers:
+                        parser = configparser.ConfigParser(
+                            interpolation=None,
+                            inline_comment_prefixes=("#", ";"),
+                        )
+                        parser.optionxform = lambda optionstr: optionstr
+                        parser.read(staged[path], encoding="utf-8")
+                        parsers[path] = parser
+                    if parsers[path].has_option(section, key):
+                        owner_path = path
+                        break
+                if owner_path is None:
                     raise SettingsError(
                         f"Unknown config key: [{section}] {key}", section, key
                     )
-                if parser.get(section, key).strip() != value:
+                if parsers[owner_path].get(section, key).strip() != value:
                     raise SettingsError(
                         "The value contains characters configparser reads as a comment.",
                         section,
                         key,
                     )
-            Config(config_path=temp_path)
+            Config(config_paths=[staged[path] for path in self.config_paths])
         except SettingsError:
-            temp_path.unlink(missing_ok=True)
             raise
         except Exception as exc:
-            temp_path.unlink(missing_ok=True)
-            message = str(exc).replace(str(temp_path), "config/config.ini")
+            message = str(exc)
+            for path in self.config_paths:
+                message = message.replace(str(temp_dir / path.name), f"config/{path.name}")
             raise SettingsError(message or "The configuration is invalid.") from exc
-        return temp_path, new_text
+        finally:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+
+    def _commit(self, candidates: dict[Path, str]) -> None:
+        saved: list[Path] = []
+        for path in self.config_paths:
+            if path not in candidates:
+                continue
+            try:
+                self._write_atomic(path, candidates[path], f"config/{path.name}")
+            except SettingsError as exc:
+                done = ", ".join(f"config/{item.name}" for item in saved)
+                prefix = f"Saved {done}; " if done else ""
+                raise SettingsError(
+                    f"{prefix}config/{path.name} failed: {exc}. Reload the page.",
+                    status=500,
+                ) from exc
+            saved.append(path)
 
     def _replace_values(
         self,
@@ -508,6 +583,16 @@ class SettingsEditor:
     @staticmethod
     def _etag(text: str) -> str:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    @classmethod
+    def _combined_etag(cls, texts: dict[Path, str]) -> str:
+        digest = hashlib.sha256()
+        for path, text in texts.items():
+            digest.update(str(path).encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(text.encode("utf-8"))
+            digest.update(b"\0")
+        return digest.hexdigest()
 
     @staticmethod
     def _dotenv(text: str) -> dict[str, str]:
@@ -643,16 +728,4 @@ class SettingsEditor:
             os.replace(temp_path, target)
         except OSError as exc:
             temp_path.unlink(missing_ok=True)
-            raise SettingsError(f"Could not write {label}: {exc}", status=500) from exc
-
-    def _replace_file(self, target: Path, staged: Path, label: str) -> None:
-        try:
-            if target.exists():
-                try:
-                    os.chmod(staged, stat.S_IMODE(target.stat().st_mode))
-                except OSError:
-                    pass
-            os.replace(staged, target)
-        except OSError as exc:
-            staged.unlink(missing_ok=True)
             raise SettingsError(f"Could not write {label}: {exc}", status=500) from exc

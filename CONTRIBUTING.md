@@ -127,7 +127,7 @@ context that never reports keeps the branch permanently unmergeable.
 - Describe what changed and why.
 - Link related issues.
 - Include test evidence (commands and results summary).
-- Change a loader key? Ship `config/config.ini.example`, `docs/CONFIGURATION.md` and the contract test in the same PR; `python scripts/check_config_contract.py` must pass.
+- Change a loader key? Ship the owning `config/<file>.ini.example`, `docs/CONFIGURATION.md` and the contract test in the same PR; `python scripts/check_config_contract.py` must pass.
 - Eight repository gates run in CI on every push and must pass locally too:
   `python scripts/check_agents_md.py` (every path quoted in the AGENTS.md files and in the
   reader-facing docs exists), `python scripts/check_config_contract.py`,

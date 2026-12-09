@@ -20,7 +20,6 @@ import pytest
 from sentence_transformers import SentenceTransformer
 
 from src.managers.persistence_manager import PersistenceManager
-from src.trading import executor_handler
 from src.trading.data_models import MarketConditions, Position, TradeDecision
 from src.trading.executor_handler import ACTIONABLE_SIGNALS, ExecutorHandler
 from src.trading.executor_reconciliation import LocalPositionReconciliation, position_identity
@@ -49,11 +48,21 @@ POSITION_URL = "http://127.0.0.1:9199/position"
 FORWARD_PAYLOAD: dict[str, Any] = {"timestamp": "2026-07-23T12:00:00.000000", "symbol": "BTC/USDC", "signal": "BUY"}
 
 
-def _handler(**config_overrides: Any) -> tuple[ExecutorHandler, MagicMock]:
+def _handler(
+    dead_letter_path: str | Path | None = None, **config_overrides: Any
+) -> tuple[ExecutorHandler, MagicMock]:
 
     config = make_config(**{"EXECUTOR_API_ENABLED": True, "EXECUTOR_API_URL": EXECUTOR_URL, **config_overrides})
     persistence = mock_persistence()
-    return ExecutorHandler(persistence=persistence, config=config, logger=null_logger()), persistence
+    return (
+        ExecutorHandler(
+            persistence=persistence,
+            config=config,
+            logger=null_logger(),
+            dead_letter_path=dead_letter_path,
+        ),
+        persistence,
+    )
 
 
 def _decision(**overrides: Any) -> TradeDecision:
@@ -1082,11 +1091,11 @@ class TestForwarding:
         expected_level: str | None,
         expected_log_args: tuple[Any, ...] | None,
         tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
 
-        monkeypatch.setattr(executor_handler, "DEAD_LETTER_PATH", tmp_path / "failed_forwards.jsonl")
-        handler, _ = _handler(**config_overrides)
+        handler, _ = _handler(
+            dead_letter_path=tmp_path / "failed_forwards.jsonl", **config_overrides
+        )
         client = _http_client(status_code)
         with patch("src.trading.executor_handler.httpx.AsyncClient", return_value=client):
             result = await handler._forward(dict(FORWARD_PAYLOAD))
@@ -1109,9 +1118,8 @@ class TestForwarding:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
 
-        monkeypatch.setattr(executor_handler, "DEAD_LETTER_PATH", tmp_path / "failed_forwards.jsonl")
         monkeypatch.setattr("src.utils.decorators.asyncio.sleep", AsyncMock())
-        handler, _ = _handler()
+        handler, _ = _handler(dead_letter_path=tmp_path / "failed_forwards.jsonl")
         client = MagicMock()
         client.post = AsyncMock(side_effect=httpx.ConnectError("executor down"))
 
@@ -1123,9 +1131,8 @@ class TestForwarding:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
 
-        monkeypatch.setattr(executor_handler, "DEAD_LETTER_PATH", tmp_path / "failed_forwards.jsonl")
         monkeypatch.setattr("src.utils.decorators.asyncio.sleep", AsyncMock())
-        handler, _ = _handler()
+        handler, _ = _handler(dead_letter_path=tmp_path / "failed_forwards.jsonl")
         client = MagicMock()
         client.post = AsyncMock(side_effect=httpx.ConnectError("executor down"))
 
@@ -1134,12 +1141,9 @@ class TestForwarding:
                 await handler._forward(dict(FORWARD_PAYLOAD))
 
         assert client.post.await_count == 4, "three retries after the first attempt"
-    async def test_forward_reuses_one_client_until_close(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    async def test_forward_reuses_one_client_until_close(self, tmp_path: Path) -> None:
 
-        monkeypatch.setattr(executor_handler, "DEAD_LETTER_PATH", tmp_path / "failed_forwards.jsonl")
-        handler, _ = _handler()
+        handler, _ = _handler(dead_letter_path=tmp_path / "failed_forwards.jsonl")
         client = _http_client(200)
 
         with patch("src.trading.executor_handler.httpx.AsyncClient", return_value=client) as client_class:
@@ -1153,13 +1157,10 @@ class TestForwarding:
         assert client.aclose.await_count == 1
         assert handler._http_client is None
 
-    async def test_dead_letter_appends_and_logs_write_failure(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    async def test_dead_letter_appends_and_logs_write_failure(self, tmp_path: Path) -> None:
 
         journal = tmp_path / "failed_forwards.jsonl"
-        monkeypatch.setattr(executor_handler, "DEAD_LETTER_PATH", journal)
-        handler, _ = _handler()
+        handler, _ = _handler(dead_letter_path=journal)
         first = {"timestamp": "2026-07-23T12:00:00.000000", "symbol": "BTC/USDC", "signal": "BUY"}
         second = {"timestamp": "2026-07-23T12:05:00.000000", "symbol": "ETH/USDC", "signal": "SELL"}
 
@@ -1169,29 +1170,32 @@ class TestForwarding:
 
         blocker = tmp_path / "blocker"
         blocker.write_text("not a directory", encoding="utf-8")
-        monkeypatch.setattr(executor_handler, "DEAD_LETTER_PATH", blocker / "sub" / "failed_forwards.jsonl")
+        handler._dead_letter_path = blocker / "sub" / "failed_forwards.jsonl"
         await handler._write_dead_letter(first)
 
         handler.logger.error.assert_called_once_with("Failed to write dead-letter entry", exc_info=True)
         assert not (blocker / "sub").exists()
 
-    async def test_dead_letter_replay_keeps_unacknowledged_entries(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_the_dead_letter_queue_follows_the_configured_data_dir(self) -> None:
+
+        handler, _ = _handler(DATA_DIR="mydata")
+
+        assert handler._dead_letter_path == Path("mydata") / "trading" / "failed_forwards.jsonl"
+
+    async def test_dead_letter_replay_keeps_unacknowledged_entries(self, tmp_path: Path) -> None:
 
         journal = tmp_path / "failed_forwards.jsonl"
-        monkeypatch.setattr(executor_handler, "DEAD_LETTER_PATH", journal)
         first = {"timestamp": _fresh_stamp(), "symbol": "BTC/USDC", "signal": "BUY"}
         second = {"timestamp": _fresh_stamp(), "symbol": "ETH/USDC", "signal": "SELL"}
         journal.write_text("".join(f"{json.dumps(entry)}\n" for entry in (first, second)), encoding="utf-8")
-        handler, _ = _handler()
+        handler, _ = _handler(dead_letter_path=journal)
         client = _http_client(200)
         client.post = AsyncMock(side_effect=[_response(200), _response(500), _response(200)])
         with patch("src.trading.executor_handler.httpx.AsyncClient", return_value=client):
             assert await handler._forward(dict(FORWARD_PAYLOAD)) is True
         assert [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()] == [first]
 
-        handler, _ = _handler()
+        handler, _ = _handler(dead_letter_path=journal)
         client = _http_client(200)
         with patch("src.trading.executor_handler.httpx.AsyncClient", return_value=client):
             assert await handler._forward(dict(FORWARD_PAYLOAD)) is True
@@ -1199,7 +1203,7 @@ class TestForwarding:
         assert client.post.await_count == 2
 
         journal.write_text("not json\n", encoding="utf-8")
-        handler, _ = _handler()
+        handler, _ = _handler(dead_letter_path=journal)
         client = _http_client(200)
         with patch("src.trading.executor_handler.httpx.AsyncClient", return_value=client):
             assert await handler._forward(dict(FORWARD_PAYLOAD)) is True
@@ -1207,17 +1211,16 @@ class TestForwarding:
         handler.logger.error.assert_called_once_with("Dead-letter replay failed", exc_info=True)
 
     async def test_dead_letter_replay_drops_entries_past_the_phantom_grace_window(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path
     ) -> None:
 
         journal = tmp_path / "failed_forwards.jsonl"
-        monkeypatch.setattr(executor_handler, "DEAD_LETTER_PATH", journal)
         stale = {"timestamp": _fresh_stamp(20 * 60), "symbol": "BTC/USDC", "signal": "BUY"}
         fresh = {"timestamp": _fresh_stamp(60), "symbol": "ETH/USDC", "signal": "SELL"}
         journal.write_text(
             "".join(f"{json.dumps(entry)}\n" for entry in (stale, fresh)), encoding="utf-8"
         )
-        handler, _ = _handler()
+        handler, _ = _handler(dead_letter_path=journal)
         client = _http_client(200)
 
         with patch("src.trading.executor_handler.httpx.AsyncClient", return_value=client):
@@ -1721,7 +1724,7 @@ class TestExecutorHandshake:
         assert "the bot rechecks both conditions using a fresh price before deciding" in eligible_context
         assert "- Stop Loss: $51,000.00" in eligible_context
         assert "- Execution proof: Unverified — do not assume exchange protection" in context
-        assert "- Current Price (live ticker): $49,500.00" in context
+        assert "- Position Snapshot Price (ticker; position metrics only): $49,500.00" in context
         assert "- Remaining to TP: -1,500.00 USDT price move; +15.00 USDT gross P&L change" in context
         assert "- To bot SL: +1,500.00 USDT price move; -15.00 USDT gross P&L change" in context
         for snapshot in (48000.0, 47000.0):
@@ -1733,7 +1736,7 @@ class TestExecutorHandshake:
 
         for snapshot in (None, 0.0, float("nan"), float("inf")):
             missing_context = strategy.get_position_context(snapshot)
-            assert "- Current Price (live ticker):" not in missing_context
+            assert "- Position Snapshot Price (ticker; position metrics only):" not in missing_context
             assert "- Remaining to TP:" not in missing_context
             assert "- To bot SL:" not in missing_context
         flat_strategy, _, _ = _strategy()

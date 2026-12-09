@@ -1,0 +1,19 @@
+{
+  "total_trades": 25,
+  "winning_trades": 13,
+  "losing_trades": 12,
+  "win_rate": 52.0,
+  "total_pnl_pct": 0.6501417502541692,
+  "total_pnl_quote": 65.01417502541692,
+  "initial_capital": 10000.0,
+  "current_capital": 10065.014175025417,
+  "avg_trade_pct": 0.7126112842178156,
+  "best_trade_pct": 7.289173662327555,
+  "worst_trade_pct": -8.675489069350887,
+  "max_drawdown_pct": -0.3477152001098275,
+  "avg_drawdown_pct": -0.13260850104308883,
+  "sharpe_ratio": 0.21,
+  "sortino_ratio": 0.35,
+  "profit_factor": 1.58,
+  "last_updated": "2026-12-06T12:41:10.945394+00:00"
+}

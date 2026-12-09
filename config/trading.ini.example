@@ -1,0 +1,159 @@
+# ==============================================================================
+# trading.ini.example - TEMPLATE. Sections live in config/trading.ini, models.ini, research.ini, app.ini.
+# Copy config/trading.ini.example to config/trading.ini and edit the copy.
+# Absent keys fall back to src/config/loader.py.
+# ==============================================================================
+
+# ==============================================================================
+# config.ini.example - TEMPLATE. Copy it to config/config.ini and edit the copy.
+# Secrets do NOT belong here: API keys, bot tokens and Discord channel IDs go
+# into OS/service environment variables (recommended) or optional keys.env.
+# See keys.env.example.
+# Only the keys marked REQUIRED have to be present; delete any other key and the
+# loader falls back to its own default in src/config/loader.py.
+# ==============================================================================
+
+# === General ===
+[general]
+# Trading pair and the candle data every analysis is based on.
+crypto_pair = BTC/USDC
+# ⚠ CRYPTO IS VOLATILE — timeframes below 4h (1h, 15m, 5m, 1m) produce unreliable
+# signals with high noise, frequent false breakouts, and reduced win rates.
+# The bot was designed and tested for 4h+ swing/positional trading. Smaller
+# timeframes will degrade performance significantly and increase costs due to
+# more frequent LLM calls. You have been warned.
+timeframe = 4h
+# Zone used to print timestamps for humans (log lines, notifications, operator
+# messages). Trading itself always runs on UTC candles. Leave empty to follow the OS
+# zone; an IANA name keeps the labels — including the DST switch — correct no matter
+# where the process runs.
+timezone = Europe/Warsaw
+# Candles fetched per timeframe. The chart image is rendered for the dashboard and Discord only;
+# it is never sent to the model. The prompt carries the last 183 closed candles of each frame as text.
+candle_limit = 999
+ai_chart_candle_limit = 125
+# Discord notifications (analysis posts + old-message cleanup); needs BOT_TOKEN_DISCORD and
+# MAIN_CHANNEL_ID from the environment.
+discord_bot = false
+# Adds the CoinGecko project description to the prompt (costs extra tokens)
+include_coin_description = false
+# spot = BUY/SELL signals, futures = LONG/SHORT signals with leverage
+market_type = spot
+# market = instant execution. limit = the model may also ask for a limit order; the bot forwards
+# the order type as-is and the conditional part is handled on the executor's side.
+entry_order_type = market
+# DeepSeek requests are sent with response_format=json_object, so while provider =
+# deepseek the prompt asks for ONE JSON object ({"narrative": ..., "analysis": {...}})
+# instead of narrative + fenced block. The wire format and the prompt are switched by
+# the `provider = deepseek` selection alone - there is no separate switch to keep in sync.
+
+# === Risk Management ===
+[risk_management]
+# SL/TP execution mode: soft (candle-close only) | hard (intra-candle polling)
+stop_loss_type = hard
+take_profit_type = hard
+# How often "hard" mode polls the price for an exit. Format: number + s/m/h/d/w
+# (5s, 30s, 15m, 1h, 4h); must not exceed the timeframe; the shortest is 5s.
+# Unused in "soft" mode.
+stop_loss_check_interval = 15m
+take_profit_check_interval = 15m
+# Anti-wick guard: how long the level must stay breached before the exit fires
+# (seconds; 0 = fire on the first breach). A 10 s poll with 60 s here ignores a
+# 10 s spike but closes a real break one minute later.
+stop_loss_confirm_seconds = 0
+take_profit_confirm_seconds = 0
+# How often the position's SL/TP is evaluated against the REAL market while the
+# executor is live (seconds; 0 disables). This is the stop that actually runs: the
+# exchange's own stop-loss leg is only a catastrophe backstop, placed beyond the
+# venue's price noise by the executor's PROTECTION_BACKSTOP_MULTIPLIER. Requires
+# [exchanges] sandbox = false — with testnet market data the check evaluates the
+# testnet book and protects nothing. Turning it off (0) is safe ONLY together with
+# PROTECTION_BACKSTOP_MULTIPLIER=1.0 and PROTECTION_BACKSTOP_MIN_PCT=0.
+reference_exit_check_seconds = 10
+# Hard ceiling on the position as a fraction of capital; the regime profile may only tighten it
+# (with 0.10: aggressive 0.10 / neutral 0.08 / conservative 0.05).
+max_position_size = 0.10
+# Baseline floor for the risk/reward gate, shared by the prompt and the bot's own entry gate:
+# entries below the effective R/R are rejected. 0 starts without a hard floor; the brain can add
+# one after enough losing low-R/R trades.
+min_rr_entry = 0.0
+# Fallback sizes when AI doesn't provide position_size (by confidence)
+position_size_fallback_low = 0.01
+position_size_fallback_medium = 0.02
+position_size_fallback_high = 0.03
+# SL tightening: minimum price progress toward TP before the stop can be tightened
+# (timeframe bands, then the range the brain may learn and the sample threshold for it).
+sl_tightening_scalping = 0.25          # < 1h timeframe
+sl_tightening_intraday = 0.20          # 1h–4h
+sl_tightening_swing = 0.15             # 4h–1d
+sl_tightening_position = 0.10          # 1d+
+sl_tightening_floor = 0.05             # brain can't push below this
+sl_tightening_ceiling = 0.40           # brain can't push above this
+sl_tightening_min_samples = 10         # min paired samples before brain override
+# Deterministic breakeven floor: once price covers this fraction of the entry-to-TP distance the bot
+# moves the SL to the entry itself and refuses to widen it back, whichever decision the model sends.
+# 0 disables it. The bot applies the floor itself, so no learned threshold can veto it. 0.5 is about
+# 1R only when the target sits roughly 2R from the entry.
+sl_breakeven_progress = 0.50
+
+# === Executor API ===
+# Forward trading decisions to the separate llm_trader_executor service
+# (https://github.com/qrak/llm_trader_executor) which executes real exchange
+# orders via CCXT. When disabled, the bot is pure paper/sim — NO HTTP forward
+# and NO latest_decision.json file fallback is written (a live executor would
+# poll that file and execute decisions despite the disable).
+[executor_api]
+# false = PAPER MODE: no orders are placed; SL/TP exits are simulated at the real
+# production price with the configured fee. true = the executor places orders.
+enabled = true
+url = http://127.0.0.1:9199/decision
+# Verdict journal: JSONL file the executor appends one outcome line per
+# processed decision to, keyed by the bot's order_id (executed/blocked/error
+# + reason). The bot reads this to confirm what happened to ITS order instead
+# of polling /position and guessing. Must match the executor's
+# LLM_TRADER_VERDICT_PATH env var (default: sibling of latest_decision.json).
+verdict_path = data/trading/executor_verdicts.jsonl
+# Exit journal: JSONL file the executor appends one line to whenever it sees a
+# tracked position exit ON THE EXCHANGE (a stop-loss or take-profit order filled
+# while the bot was between its 4h cycles). The bot reads it to book the CLOSE
+# with the REAL fill price. Must match the executor's LLM_TRADER_EXIT_PATH env
+# var (default: sibling of latest_decision.json).
+exit_path = data/trading/executor_exits.jsonl
+# JSONL journal of position intents the bot forwarded (override only when a second
+# deployment must not share the default path derived from data_dir).
+# intent_journal_path = data/trading/bot_position_intents.jsonl
+# Hard cap on entry notional forwarded to the executor (USDC).
+# 0 = no clamp — the executor enforces its own MAX_POSITION_SIZE_USDC limit.
+# Only set this if you want the bot to size DOWN before sending (e.g. to match
+# a tighter executor limit than the bot's %-of-capital sizing would produce).
+max_position_usdc = 0
+
+# === Paper Trading ===
+[demo_trading]
+# Paper-trading capital (USDC) and the fee used in EV / profit calculations
+demo_quote_capital = 10000
+transaction_fee_percent = 0.00075
+
+# === Exchanges ===
+[exchanges]
+# ccxt exchange ids in priority order (Gate.io is "gate" in ccxt)
+supported = binance,kucoin,mexc,hyperliquid
+# Hours between exchange market refreshes
+market_refresh_hours = 24
+# Market data source: false = the REAL exchange, true = the exchange's TESTNET.
+# Turn ON only while the executor trades the testnet - then the bot measures the same
+# book its stop/target orders rest on (instead of the real market, whose chart never
+# prints the testnet fill). Public testnet data needs no API keys.
+sandbox = false
+
+# === Decisions gate ===
+# An independent model scores every decision and may only shrink the position size.
+# off = no call at all; shadow = journal only, the decision is untouched; size = journal + multiplier.
+# The endpoint is an alpha path on OpenRouter and needs the same OPENROUTER_API_KEY.
+[decisions_gate]
+mode = off
+url = https://openrouter.ai/api/alpha/decisions
+model = openai/gpt-6-luna-decisions
+# Below this confidence in its own answer the gate leaves the size alone (percent, 0-100).
+min_confidence_pct = 20
+timeout_seconds = 20

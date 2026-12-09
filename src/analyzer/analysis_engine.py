@@ -49,7 +49,8 @@ class AnalysisEngine:
         data_collector=None,
         metrics_calculator=None,
         result_processor=None,
-        chart_generator=None
+        chart_generator=None,
+        snapshot_store=None,
     ) -> None:
 
         # pylint: disable=too-many-arguments, too-many-locals
@@ -62,7 +63,10 @@ class AnalysisEngine:
         self.context = None
         self.article_urls = {}
         self.last_rag_query = ""
-        self.previous_microstructure_snapshots: dict[str, dict[str, Any]] = {}
+        self._snapshot_store = snapshot_store
+        self.previous_microstructure_snapshots: dict[str, dict[str, Any]] = (
+            snapshot_store.load() if snapshot_store is not None else {}
+        )
 
         try:
             self.timeframe = TimeframeValidator.validate_and_normalize(self.config.TIMEFRAME)
@@ -213,7 +217,7 @@ class AnalysisEngine:
             else:
                 market_context, rag_urls = results[2]
 
-            self.article_urls.update(rag_urls)
+            self.article_urls = dict(rag_urls)
 
             if market_context:
                 assert self.prompt_builder is not None
@@ -259,7 +263,7 @@ class AnalysisEngine:
             self.logger.error("Failed to collect market data: %s", data_result["errors"])
             return False
 
-        self.article_urls = self.data_collector.article_urls
+        self.article_urls = dict(self.data_collector.article_urls)
 
         return True
 
@@ -409,6 +413,8 @@ class AnalysisEngine:
             "timestamp": microstructure.get("timestamp"),
             "order_book": self._build_order_book_comparison_state(order_book)
         }
+        if self._snapshot_store is not None:
+            self._snapshot_store.save(self.previous_microstructure_snapshots)
         return microstructure
 
     async def _perform_technical_analysis(self) -> None:

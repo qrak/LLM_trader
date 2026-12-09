@@ -1,4 +1,5 @@
 import re
+import socket
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -69,7 +70,7 @@ def desk(tmp_path, monkeypatch):
     write(tmp_path / "CONTRIBUTING.md", "# Contributing\n")
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
     editor = SettingsEditor(
-        config_path=config,
+        config_paths=[config],
         keys_path=keys,
         keys_example_path=example,
         logger=MagicMock(),
@@ -194,6 +195,88 @@ def test_ipv6_loopback_is_allowed(desk):
         response = client.get("/api/settings/config")
 
     assert response.status_code == 200
+
+
+def wireguard_client(desk, peer="10.0.0.4", host="10.0.0.1:8000"):
+    return TestClient(
+        desk.app,
+        client=(peer, 50000),
+        headers={"host": host, "origin": f"http://{host}"},
+    )
+
+
+def test_a_wireguard_peer_is_allowed(desk):
+    with wireguard_client(desk) as client:
+        response = client.get("/api/settings/config")
+
+    assert response.status_code == 200
+
+
+def test_a_wireguard_peer_reaches_the_desk_by_the_machine_name(desk):
+    with TestClient(
+        desk.app,
+        client=("10.0.0.4", 50000),
+        headers={"host": f"{socket.gethostname().lower()}:8000"},
+    ) as client:
+        response = client.get("/api/settings/config")
+
+    assert response.status_code == 200
+
+
+def test_a_wireguard_peer_behind_the_tunnel_header_is_forbidden(desk):
+    with TestClient(
+        desk.app,
+        client=("10.0.0.4", 50000),
+        headers={"host": "10.0.0.1:8000", "cf-connecting-ip": "203.0.113.7"},
+    ) as client:
+        response = client.get("/api/settings/config")
+
+    assert response.status_code == 403
+
+
+def test_a_wireguard_peer_with_a_lan_host_header_is_forbidden(desk):
+
+    with TestClient(
+        desk.app,
+        client=("10.0.0.4", 50000),
+        headers={"host": "192.168.100.3:8000"},
+    ) as client:
+        response = client.get("/api/settings/config")
+
+    assert response.status_code == 403
+
+
+def test_a_wireguard_peer_with_a_foreign_origin_is_forbidden(desk):
+    with TestClient(
+        desk.app,
+        client=("10.0.0.4", 50000),
+        headers={"host": "10.0.0.1:8000", "origin": "https://evil.example"},
+    ) as client:
+        response = client.get("/api/settings/config")
+
+    assert response.status_code == 403
+
+
+def test_a_forwarded_hop_outside_the_tunnel_is_forbidden(desk):
+    with TestClient(
+        desk.app,
+        client=("10.0.0.4", 50000),
+        headers={"host": "10.0.0.1:8000", "x-forwarded-for": "192.168.100.5"},
+    ) as client:
+        response = client.get("/api/settings/config")
+
+    assert response.status_code == 403
+
+
+def test_a_lan_peer_without_the_tunnel_is_forbidden(desk):
+    with TestClient(
+        desk.app,
+        client=("192.168.100.50", 50000),
+        headers={"host": "192.168.100.3:8000"},
+    ) as client:
+        response = client.get("/api/settings/config")
+
+    assert response.status_code == 403
 
 
 def test_local_can_read_config_and_keys_without_values(local_client):
@@ -351,7 +434,7 @@ def test_reload_is_forbidden_from_remote(remote_client):
     response = remote_client.post("/api/settings/reload")
 
     assert response.status_code == 403
-    assert "localhost" in response.json()["error"]
+    assert "WireGuard" in response.json()["error"]
 
 
 def test_status_reports_the_process_start_time(desk):
@@ -370,6 +453,7 @@ def test_every_docs_page_is_allowlisted_or_listed_as_excluded():
     excluded = {
         "docs/MCP.md",
         "docs/PUBLIC-NUMBERS.md",
+        "docs/PROVIDER_CACHE.md",
         "docs/changelog-archive-2025.md",
         "docs/changelog-archive-2026.md",
     }

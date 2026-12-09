@@ -1,34 +1,16 @@
 import { escapeHtml } from './html_utils.js?v=1.0';
 
-const DECISION_ENDPOINT =
-    '/api/brain/decision-summary?experience_limit=5&rule_limit=5&journal_limit=5&blocked_limit=5';
-
-let lastError = null;
-
-export async function initDecisionPanel() {
-    window.updateDecisionPanel = updateDecisionPanel;
-    await updateDecisionPanel();
+export function initDecisionPanel() {
+    document.addEventListener('dashboard:decision', (event) => renderDecision(event.detail));
 }
 
-export async function updateDecisionPanel() {
+export function renderDecision(data) {
     const verdict = document.getElementById('decision-verdict');
     if (!verdict) return;
-    try {
-        const response = await fetch(DECISION_ENDPOINT);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const data = await response.json();
-        lastError = null;
-        renderVerdict(data.synopsis_data || {});
-        renderMeta(data);
-        renderContext(data);
-        renderFriction(data);
-    } catch (error) {
-        console.error('Failed to update the decision panel', error);
-        lastError = error.message || String(error);
-        verdict.innerHTML = `<span class="verdict-plain">Decision data unavailable: ${escapeHtml(lastError)}</span>`;
-        const context = document.getElementById('decision-context');
-        if (context) context.innerHTML = '';
-    }
+    renderVerdict(data.synopsis_data || {});
+    renderMeta(data);
+    renderContext(data);
+    renderFriction(data);
 }
 
 function positionLabel(synopsis) {
@@ -45,7 +27,7 @@ function renderVerdict(synopsis) {
     const parts = [];
     parts.push(`<strong class="verdict-action">${escapeHtml(synopsis.action || '--')}</strong>`);
     if (synopsis.confidence !== null && synopsis.confidence !== undefined && synopsis.confidence !== '--') {
-        parts.push(`<span>${escapeHtml(String(synopsis.confidence))}/100 model score</span>`);
+        parts.push(`<span>confidence ${escapeHtml(String(synopsis.confidence))}/100</span>`);
     }
     if (synopsis.trend && synopsis.trend !== '--') {
         parts.push(`<span class="verdict-plain">Trend ${escapeHtml(String(synopsis.trend))}</span>`);

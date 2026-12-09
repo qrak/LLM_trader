@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 from typing import Any
 
 from src.logger.logger import Logger
@@ -13,10 +12,10 @@ class LocalTaxonomyProvider:
     def __init__(
         self,
         logger: Logger,
-        categories_file: str | None = None,
+        categories_file: str,
     ) -> None:
         self.logger = logger
-        self._categories_file = categories_file or self._default_categories_path()
+        self._categories_file = categories_file
         self._cache: list[dict[str, Any]] | None = None
 
 
@@ -72,15 +71,4 @@ class LocalTaxonomyProvider:
                 exc,
             )
             return []
-
-    @staticmethod
-    def _default_categories_path() -> str:
-
-        if getattr(sys, "frozen", False):
-            base = os.path.dirname(sys.executable)
-        else:
-            base = os.path.dirname(
-                os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            )
-        return os.path.join(base, "data", "categories.json")
 

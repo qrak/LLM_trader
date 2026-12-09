@@ -150,6 +150,7 @@ class TradingAnalysisModel(BaseModel):
     reasoning: str = ""
     key_levels: KeyLevelsModel | None = None
     trend: TrendModel | None = None
+    structure: Literal["HIGHER_LOWS", "LOWER_HIGHS", "MIXED", "UNCLEAR"] | None = None
     social_sentiment: SocialAssessmentModel | None = None
     risk_reward_ratio: float | None = Field(default=None, ge=0)
     symbol: str | None = None

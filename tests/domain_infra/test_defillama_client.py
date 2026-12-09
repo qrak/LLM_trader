@@ -172,3 +172,25 @@ async def test_macro_failure_names_the_empty_source(tmp_path):
     assert call(
         "Macro overview unavailable: stablecoins=%s chains=%s", 1, 0
     ) in logger.warning.call_args_list
+
+
+async def test_one_fundamentals_snapshot_spends_exactly_five_requests_and_is_then_cached(tmp_path):
+    routes = {
+        CHAINS_URL: FakeResponse(200, CHAINS_BODY),
+        STABLECOINS_URL: FakeResponse(200, STABLECOINS_BODY),
+        DEX_URL: FakeResponse(200, EMPTY_OVERVIEW_BODY),
+        FEES_URL: FakeResponse(200, EMPTY_OVERVIEW_BODY),
+        OPTIONS_URL: FakeResponse(200, EMPTY_OVERVIEW_BODY),
+    }
+    client = make_client(tmp_path, routes)
+
+    first = await client.get_defi_fundamentals()
+    requests_after_first = list(client.session.requested)
+    second = await client.get_defi_fundamentals()
+
+    assert first is not None
+    assert first.macro is not None
+    assert second == first
+    assert len(requests_after_first) == 5
+    assert client.session.requested == requests_after_first
+    assert sorted(requests_after_first) == sorted(routes)

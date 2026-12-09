@@ -11,6 +11,7 @@ from aiohttp import ClientSession
 from src.trading.lifecycle import (
     VERIFICATION_EXCHANGE_VERIFIED,
     VERIFICATION_EXECUTOR_REPORTED,
+    VERIFICATION_PAPER,
     VERIFICATION_UNVERIFIED,
 )
 from src.utils.indicator_classifier import format_adx_readings
@@ -390,9 +391,11 @@ class DiscordNotifier(BaseNotifier):
 
             color_key, emoji = self.get_pnl_styling(pnl_pct)
             verified = verification == VERIFICATION_EXCHANGE_VERIFIED
+            paper = verification == VERIFICATION_PAPER
             unverified = verification not in {
                 VERIFICATION_EXECUTOR_REPORTED,
                 VERIFICATION_EXCHANGE_VERIFIED,
+                VERIFICATION_PAPER,
             }
             color = self._get_discord_color("orange" if unverified else color_key)
 
@@ -400,6 +403,13 @@ class DiscordNotifier(BaseNotifier):
                 title = f"{emoji} Open {position.direction} Position - {position.symbol}"
                 description = "The exchange confirms this position and its protection are active."
                 state_field = f"✅ Exchange-verified {format_utc_stamp(verified_at)} — protection active"
+            elif paper:
+                title = f"{emoji} Open {position.direction} Position (paper) - {position.symbol}"
+                description = (
+                    "Paper mode — the position is simulated locally and the exchange holds "
+                    "no order for it, so there is nothing to verify."
+                )
+                state_field = "📄 paper mode — simulated locally, nothing to verify on the exchange"
             elif unverified:
                 title = f"⚠️ Position Status UNVERIFIED - {position.symbol}"
                 description = (

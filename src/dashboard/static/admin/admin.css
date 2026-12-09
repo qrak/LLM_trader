@@ -50,7 +50,7 @@ body.settings-desk {
     place-items: center;
     width: 36px;
     height: 36px;
-    border: 1px solid var(--border-glow);
+    border: 1px solid var(--border-strong);
     border-radius: 10px;
     color: var(--accent-primary);
     font-size: 19px;
@@ -59,7 +59,7 @@ body.settings-desk {
 
 .settings-brand h1 {
     margin: 0;
-    font-family: var(--font-display);
+    font-family: var(--font-body);
     font-size: 18px;
     letter-spacing: 0.03em;
 }
@@ -168,7 +168,7 @@ body.settings-desk {
 }
 
 .settings-nav-btn.active {
-    border-color: var(--border-glow);
+    border-color: var(--border-strong);
     background: rgba(0, 240, 255, 0.07);
     color: var(--accent-primary);
 }
@@ -209,7 +209,7 @@ body.settings-desk {
 
 .settings-view-head h2 {
     margin: 0;
-    font-family: var(--font-display);
+    font-family: var(--font-body);
     font-size: 22px;
 }
 
@@ -272,7 +272,7 @@ body.settings-desk {
     border-bottom: 1px solid var(--border-subtle);
     background: rgba(255, 255, 255, 0.02);
     color: var(--accent-primary);
-    font-family: var(--font-display);
+    font-family: var(--font-body);
     font-size: 15px;
     letter-spacing: 0.03em;
 }
@@ -565,7 +565,7 @@ body.settings-desk {
     justify-content: space-between;
     gap: 16px;
     padding: 12px 28px;
-    border-top: 1px solid var(--border-glow);
+    border-top: 1px solid var(--border-strong);
     background: rgba(13, 17, 23, 0.96);
     backdrop-filter: blur(10px);
 }
@@ -594,7 +594,7 @@ body.settings-desk {
 .docs-content h4 {
     margin: 1.4em 0 0.5em;
     color: var(--text-main);
-    font-family: var(--font-display);
+    font-family: var(--font-body);
     line-height: 1.25;
 }
 
@@ -725,7 +725,7 @@ body.settings-desk {
 
 .settings-noscript h2 {
     margin-top: 0;
-    font-family: var(--font-display);
+    font-family: var(--font-body);
 }
 
 .settings-noscript p {

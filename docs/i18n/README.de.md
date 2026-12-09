@@ -49,7 +49,7 @@ Methode, Tabelle der einzelnen Trades und Anleitung zur Reproduktion: `python sc
 git clone https://github.com/qrak/LLM_trader.git && cd LLM_trader
 python -m venv .venv && source .venv/bin/activate  # Windows: .venv\Scripts\Activate.ps1
 pip install --no-compile -r requirements.txt -c constraints.txt
-cp config/config.ini.example config/config.ini  # Vorlage aus dem Repository; Anbieter bei Bedarf ändern
+for f in config/*.ini.example; do cp "$f" "${f%.example}"; done  # Vorlage aus dem Repository; Anbieter bei Bedarf ändern
 cp keys.env.example keys.env  # oder den API-Schlüssel als Umgebungsvariable setzen; ein lokaler Server mit `provider = custom` braucht keinen Schlüssel
 python start.py               # Dashboard unter http://localhost:8000
 ```

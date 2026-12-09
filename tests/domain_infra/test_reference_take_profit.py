@@ -29,6 +29,7 @@ def reference_bot(
         current_symbol=symbol,
         config=SimpleNamespace(EXCHANGE_SANDBOX=sandbox, CRYPTO_PAIR=pair),
         logger=MagicMock(),
+        latest_market_print=lambda: None,
     )
 
 

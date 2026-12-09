@@ -1,6 +1,9 @@
 
-
+import asyncio
+import json
+import time
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import urlparse
 
@@ -14,6 +17,7 @@ class ConnectionManager:
         self.active_connections: set[WebSocket] = set()
         self.ip_counts: dict[str, int] = defaultdict(int)
         self.client_keys: dict[WebSocket, str] = {}
+        self._send_locks: dict[WebSocket, asyncio.Lock] = {}
         self.max_connections = max_connections
         self.max_per_ip = max_per_ip
 
@@ -36,6 +40,7 @@ class ConnectionManager:
 
         self.active_connections.add(websocket)
         self.client_keys[websocket] = client_ip
+        self._send_locks[websocket] = asyncio.Lock()
         self.ip_counts[client_ip] += 1
 
         try:
@@ -50,6 +55,7 @@ class ConnectionManager:
         if websocket not in self.active_connections:
             return
         self.active_connections.remove(websocket)
+        self._send_locks.pop(websocket, None)
         client_ip = self.client_keys.pop(websocket, None)
         if client_ip is None:
             return
@@ -57,21 +63,30 @@ class ConnectionManager:
         if self.ip_counts[client_ip] <= 0:
             del self.ip_counts[client_ip]
 
+    async def send(self, websocket: WebSocket, data: dict[str, Any]) -> None:
+
+        payload = json.dumps(data, default=str, separators=(",", ":"))
+        async with self._send_locks[websocket]:
+            await websocket.send_text(payload)
+
     async def broadcast(self, data: dict[str, Any]):
 
         for connection in list(self.active_connections):
             try:
-                await connection.send_json(data)
+                await self.send(connection, data)
             except Exception:  # noqa: BLE001
                 self.disconnect(connection)
 
 
 class WebSocketRouter:
+    SNAPSHOT_REQUEST_INTERVAL_SECONDS = 5.0
+
     def __init__(self, manager_instance, config, dashboard_state):
         self.router = APIRouter(tags=["websocket"])
         self.manager = manager_instance
         self.config = config
         self.dashboard_state = dashboard_state
+        self.snapshot_provider: Callable[[], Awaitable[dict[str, Any]]] | None = None
 
         self.router.add_api_websocket_route("/ws", self.websocket_endpoint)
         self.router.add_api_route("/api/status/countdown", self.get_countdown, methods=["GET"])
@@ -105,12 +120,39 @@ class WebSocketRouter:
 
         if await self.manager.connect(websocket):
             try:
+                await self._send_snapshot(websocket)
+                last_snapshot_at = 0.0
                 while True:
-                    await websocket.receive_text()
+                    text = await websocket.receive_text()
+                    if not self._requests_snapshot(text):
+                        continue
+                    now = time.monotonic()
+                    if now - last_snapshot_at < self.SNAPSHOT_REQUEST_INTERVAL_SECONDS:
+                        continue
+                    last_snapshot_at = now
+                    await self._send_snapshot(websocket)
             except WebSocketDisconnect:
                 self.manager.disconnect(websocket)
             except Exception:  # noqa: BLE001
                 self.manager.disconnect(websocket)
+                await websocket.close(code=1011)
+
+    async def _send_snapshot(self, websocket: WebSocket) -> None:
+
+        provider = self.snapshot_provider
+        if provider is None:
+            return
+        data = await provider()
+        await self.manager.send(websocket, {"type": "snapshot", "data": data})
+
+    @staticmethod
+    def _requests_snapshot(text: str) -> bool:
+
+        try:
+            payload = json.loads(text)
+        except (TypeError, ValueError):
+            return False
+        return isinstance(payload, dict) and payload.get("type") == "snapshot"
 
     async def get_countdown(self) -> dict[str, Any]:
 
@@ -123,4 +165,3 @@ class WebSocketRouter:
         if self.dashboard_state:
             return self.dashboard_state.get_lifecycle_state()
         return {"available": False}
-

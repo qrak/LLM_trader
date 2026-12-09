@@ -19,6 +19,8 @@ from src.analyzer.prompts.prompt_builder import PromptBuilder
 from src.analyzer.prompts.template_manager import TemplateManager
 from src.config import loader
 from src.config.loader import Config
+from src.notifiers.filehandler import DiscordFileHandler
+from src.rag.local_taxonomy import LocalTaxonomyProvider
 from src.trading.brain_context import BrainContextProvider
 from src.trading.regime_risk_profile import RegimeRiskProfile, RegimeRiskProfileSelector
 from src.utils.timeframe_validator import TimeframeValidator
@@ -36,6 +38,7 @@ def write_config(
     timeframe: str,
     interval: str = "15m",
     max_position_size: str | None = None,
+    pair: str = "BTC/USDC",
 ) -> Path:
     ini = tmp_path / "config.ini"
     position_cap = (
@@ -43,7 +46,7 @@ def write_config(
     )
     ini.write_text(
         "[general]\n"
-        "crypto_pair = BTC/USDC\n"
+        f"crypto_pair = {pair}\n"
         f"timeframe = {timeframe}\n"
         "candle_limit = 999\n"
         "ai_chart_candle_limit = 125\n"
@@ -70,9 +73,11 @@ def build_config(tmp_path, monkeypatch):
         timeframe: str = "6h",
         interval: str = "15m",
         max_position_size: str | None = None,
+        pair: str = "BTC/USDC",
     ) -> Config:
-        ini = write_config(tmp_path, timeframe, interval, max_position_size)
-        monkeypatch.setattr(loader, "CONFIG_INI_PATH", ini)
+        ini = write_config(tmp_path, timeframe, interval, max_position_size, pair)
+        monkeypatch.setattr(loader, "CONFIG_DIR", tmp_path)
+        monkeypatch.setattr(loader, "CONFIG_FILES", ("config.ini",))
         monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
         with patch.dict(os.environ, {}, clear=True):
             return Config()
@@ -124,6 +129,30 @@ def test_the_response_contract_names_only_the_configured_frame(build_config, tim
 
     assert frame_tokens(template) == {timeframe}
     assert "strength_4h" not in template
+
+
+def test_the_response_contract_names_the_configured_symbol(build_config):
+
+    manager = TemplateManager(
+        build_config("6h", pair="ETH/USDT"), null_logger(), TimeframeValidator
+    )
+
+    template = manager.build_response_template()
+
+    assert '"symbol": "ETH/USDT"' in template
+    assert "BTC/USDC" not in template
+
+
+def test_the_taxonomy_provider_refuses_to_invent_a_path():
+
+    with pytest.raises(TypeError):
+        LocalTaxonomyProvider(null_logger())  # type: ignore[call-arg]
+
+
+def test_the_tracked_message_store_refuses_to_invent_a_path():
+
+    with pytest.raises(TypeError):
+        DiscordFileHandler(bot=MagicMock(), logger=MagicMock(), config=MagicMock())  # type: ignore[call-arg]
 
 
 def test_previous_snapshot_labels_the_configured_frame(build_config):
@@ -217,7 +246,8 @@ def test_period_metrics_refuse_a_context_without_a_frame():
 
 def test_an_exit_interval_longer_than_the_frame_is_rejected_at_load(tmp_path, monkeypatch):
     ini = write_config(tmp_path, "1h", interval="4h")
-    monkeypatch.setattr(loader, "CONFIG_INI_PATH", ini)
+    monkeypatch.setattr(loader, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(loader, "CONFIG_FILES", ("config.ini",))
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
 
     with patch.dict(os.environ, {}, clear=True), pytest.raises(ValueError, match="must not be greater than timeframe"):
@@ -308,6 +338,14 @@ def test_the_risk_profile_context_names_the_effective_cap(profile):
     assert "max position 5%" in text
     multiplier = RegimeRiskProfileSelector.get_sl_multiplier(profile)
     assert f"SL beyond structure, fallback {multiplier:g}x ATR capped at 10% of entry when no level exists" in text
+
+
+def test_the_neutral_profile_description_covers_ranging_with_normal_volatility():
+    text = RegimeRiskProfileSelector.build_profile_context(
+        RegimeRiskProfile.NEUTRAL, "Choppiness 64.3 (ranging); ATR 3.4%"
+    )
+
+    assert "NEUTRAL — trending, transitional, or ranging market with normal volatility." in text
 
 
 def test_the_brain_context_provider_forwards_the_configured_cap():

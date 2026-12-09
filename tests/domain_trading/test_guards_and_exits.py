@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from src.parsing.unified_parser import UnifiedParser
+from src.platforms.binance_trade_stream import MarketPrint
 from src.trading.data_models import Position
 from src.trading.lifecycle import INTENT_ACTION_CLOSE, INTENT_ACTION_UPDATE
 from src.trading.exit_monitor import ExitMonitor
@@ -249,6 +250,7 @@ def exit_config(
         TAKE_PROFIT_CHECK_INTERVAL=take_profit_interval,
         TAKE_PROFIT_CHECK_INTERVAL_SECONDS=900,
         MAIN_CHANNEL_ID=123,
+        PAPER_MODE=False,
     )
 
 
@@ -299,6 +301,8 @@ def monitor_context(
     reference_exit_check_seconds: float = 10.0,
     forward_local_close: Any = None,
     fetch_reference_take_profit: Any = None,
+    latest_market_print: Any = None,
+    on_position_closed: Any = None,
 ) -> SimpleNamespace:
 
     config = exit_config()
@@ -322,6 +326,8 @@ def monitor_context(
         reference_exit_check_seconds=reference_exit_check_seconds,
         forward_local_close=forward_local_close,
         reference_take_profit_price=fetch_reference_take_profit,
+        latest_market_print=latest_market_print,
+        on_position_closed=on_position_closed,
     )
     return SimpleNamespace(
         config=config,
@@ -1754,3 +1760,44 @@ class TestUnconfirmedIntentAlertLifetime:
         strategy._raise_unconfirmed_intent_alert("CLOSE BTC/USDC was not confirmed", "close:gone")
 
         assert "was not confirmed" in strategy.take_unconfirmed_intent_alert()
+
+
+async def test_a_fresh_trade_print_serves_the_loop_price_without_a_rest_call() -> None:
+    fetch = AsyncMock(return_value={"last": 1.0})
+    market_print = MarketPrint(price=101.5, timestamp_ms=int(NOW.timestamp() * 1000))
+    context = monitor_context(
+        fetch_current_ticker=fetch,
+        latest_market_print=lambda: market_print,
+    )
+
+    assert await context.position_monitor._current_market_price(NOW) == 101.5
+    fetch.assert_not_awaited()
+
+
+async def test_a_stale_trade_print_falls_back_to_the_rest_ticker() -> None:
+    fetch = AsyncMock(return_value={"last": 99.0})
+    stale = MarketPrint(price=101.5, timestamp_ms=int((NOW.timestamp() - 120) * 1000))
+    context = monitor_context(
+        fetch_current_ticker=fetch,
+        latest_market_print=lambda: stale,
+    )
+
+    assert await context.position_monitor._current_market_price(NOW) == 99.0
+    fetch.assert_awaited_once()
+
+
+async def test_without_a_trade_reader_the_loop_keeps_the_rest_ticker() -> None:
+    fetch = AsyncMock(return_value={"last": 97.0})
+    context = monitor_context(fetch_current_ticker=fetch, latest_market_print=lambda: None)
+
+    assert await context.position_monitor._current_market_price(NOW) == 97.0
+    fetch.assert_awaited_once()
+
+
+async def test_every_closed_position_announces_the_dashboard_hook() -> None:
+    hook = AsyncMock()
+    context = monitor_context(on_position_closed=hook)
+
+    await context.position_monitor.handle_position_closed("stop_loss")
+
+    hook.assert_awaited_once_with()

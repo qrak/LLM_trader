@@ -35,6 +35,7 @@ from src.trading.lifecycle import (
     RECONCILE_NO_POSITION,
     RECONCILE_OPEN_EXECUTOR_REPORTED,
     RECONCILE_UNVERIFIED,
+    VERIFICATION_PAPER,
     LifecycleProjection,
     PositionPhase,
 )
@@ -179,6 +180,7 @@ def monitor_config(**overrides: Any) -> SimpleNamespace:
         "TAKE_PROFIT_CHECK_INTERVAL": "15m",
         "TAKE_PROFIT_CHECK_INTERVAL_SECONDS": 900,
         "MAIN_CHANNEL_ID": 123,
+        "PAPER_MODE": False,
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -1395,6 +1397,24 @@ def test_verification_downgrades_stale_evidence_to_unverified():
     assert state == "unverified"
     assert at == stale
     assert "stale" in (detail or "")
+
+
+def test_paper_mode_is_its_own_verification_and_phase():
+    state, at, detail = LifecycleProjection.verification(
+        reconcile_state=RECONCILE_UNVERIFIED,
+        checked_at=datetime.now(timezone.utc),
+        exchange_verified_at=None,
+        last_reported_at=None,
+        detail="executor API disabled/unconfigured — no executor report was queried",
+        now=datetime.now(timezone.utc),
+        max_age_seconds=240,
+        paper=True,
+    )
+
+    assert state == VERIFICATION_PAPER
+    assert at is None
+    assert "paper mode" in (detail or "")
+    assert _phase(verification=state) is PositionPhase.OPEN_PAPER
 
 
 def test_executor_disabled_is_not_flat():

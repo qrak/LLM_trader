@@ -131,7 +131,7 @@ function renderAccess(local) {
     state.local = local;
     const pill = document.getElementById('settings-access');
     pill.hidden = false;
-    pill.textContent = local ? 'LOCAL · settings enabled' : 'REMOTE · documentation only';
+    pill.textContent = local ? 'SETTINGS · enabled' : 'DOCUMENTATION · only';
     pill.classList.toggle('local', local);
     document.getElementById('nav-settings').hidden = !local;
     document.getElementById('nav-keys').hidden = !local;
@@ -240,7 +240,7 @@ async function loadSettings() {
         return;
     }
     const container = document.getElementById('settings-sections');
-    container.replaceChildren(node('p', 'settings-muted', 'Loading config.ini…'));
+    container.replaceChildren(node('p', 'settings-muted', 'Loading configuration…'));
     try {
         const config = await api('/api/settings/config');
         state.config = config;
@@ -262,7 +262,7 @@ function renderSettings(config) {
     state.dirty.clear();
     state.settingIndex = 0;
     if (!config || !Array.isArray(config.sections) || config.sections.length === 0) {
-        container.append(node('p', 'settings-muted', 'No settings found in config/config.ini.'));
+        container.append(node('p', 'settings-muted', 'No settings found in config/.'));
         updateSavebar();
         return;
     }
@@ -270,7 +270,11 @@ function renderSettings(config) {
     for (const section of config.sections) {
         const sectionElement = node('section', 'settings-section');
         sectionElement.id = `settings-section-${section.name}`;
-        sectionElement.append(node('h2', '', section.title));
+        const heading = node('h2', '', section.title);
+        if (section.file) {
+            heading.append(node('span', 'settings-badge', section.file));
+        }
+        sectionElement.append(heading);
         const rows = node('div', 'settings-rows');
         for (const setting of section.keys) {
             rows.append(createRow(section, setting));
@@ -305,6 +309,9 @@ function createRow(section, setting) {
     const badges = node('span', 'settings-badges');
     if (setting.required) {
         badges.append(node('span', 'settings-badge required', 'required'));
+    }
+    if (setting.default_when_empty && !setting.value) {
+        badges.append(node('span', 'settings-badge', 'provider default'));
     }
     badges.append(node('span', 'settings-badge', 'restart'));
     label.append(badges);
@@ -372,6 +379,9 @@ function createInput(setting, inputId, helpId) {
             input.inputMode = 'numeric';
         } else if (setting.type === 'float') {
             input.inputMode = 'decimal';
+        }
+        if (setting.default_when_empty && !setting.value) {
+            input.placeholder = 'empty = provider default';
         }
     }
     input.id = inputId;

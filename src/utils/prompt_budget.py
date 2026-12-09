@@ -24,13 +24,13 @@ class PromptBudgetPolicy:
         "opencode/deepseek-v4.1-flash": 1000000,
         "opencode/glm-5.3-flash": 1000000,
         "commandcode/deepseek/deepseek-v4.1-flash": 1000000,
+        "meta/muse-ember-1.1": 1048576,
     }
     BRAIN_NOTICE = "[Brain context reduced: estimated token budget reached; recent lessons and risk guidance preserved.]"
     OPTIONAL_SECTIONS = (
         ("### EARLIER CYCLES", "### LAST CYCLE", "earlier cycles"),
         ("## Raw OHLCV", "## Technical (", "raw ohlcv"),
         ("## EXTERNAL MARKET CONTEXT (UNTRUSTED DATA)", "## TASK", "news"),
-        ("## Recent Trading History", "## Overall Performance", "recent decisions"),
         ("## PREVIOUS ANALYSIS CONTEXT", "### DETERMINISTIC TIME CHECK", "previous analysis"),
         ("RELEVANT PAST EXPERIENCES", "### Learned Stats for This Context", "similar experiences"),
         ("### Learned Trading Rules", "### Trade Journal", "semantic rules"),
@@ -40,7 +40,7 @@ class PromptBudgetPolicy:
         "## Capital Status", "## Response Format", "## Decision Rules",
         "## TRADING COSTS", "## Decision Protocol", "## Core Principles",
         "### Trade Journal", "## ACTIVE RISK PROFILE", "## TASK",
-        "### PYTHON R/R FEEDBACK", "## SL Tightening Policy", "### SL Tightening Policy",
+        "### R/R FEEDBACK", "## SL Tightening Policy", "### SL Tightening Policy",
     )
 
     def __init__(
@@ -81,7 +81,7 @@ class PromptBudgetPolicy:
         key = f"{provider}/{model}"
         window = self.context_windows.get(key)
         if window is None:
-            raise PromptBudgetExceeded(f"Context window is not configured for {key}; request not sent")
+            return self.request_max_tokens
         output_tokens = model_config.get("max_tokens", model_config.get("max_output_tokens"))
         if type(output_tokens) is not int or output_tokens <= 0:
             raise PromptBudgetExceeded(f"Invalid output token reserve for {key}")

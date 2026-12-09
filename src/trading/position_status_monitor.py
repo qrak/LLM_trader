@@ -16,6 +16,8 @@ from .lifecycle import (
 )
 
 if TYPE_CHECKING:
+    from src.platforms.binance_trade_stream import MarketPrint
+
     from .trading_strategy import TradingStrategy
 
 DEFAULT_RECONCILE_INTERVAL_SECONDS = 120.0
@@ -23,6 +25,7 @@ VERIFICATION_FRESHNESS_FACTOR = 2.0
 DEFAULT_REFERENCE_CHECK_SECONDS = 10.0
 REFERENCE_FORWARD_RETRY_SECONDS = 60.0
 REFERENCE_MISSING_ALERT_SECONDS = 300.0
+STREAM_PRICE_MAX_AGE_SECONDS = 15.0
 
 
 class PositionStatusMonitor:
@@ -56,6 +59,8 @@ class PositionStatusMonitor:
         reference_exit_check_seconds: float = DEFAULT_REFERENCE_CHECK_SECONDS,
         forward_local_close: Callable[[], Awaitable[Any]] | None = None,
         reference_take_profit_price: Callable[[], Awaitable[float | None]] | None = None,
+        latest_market_print: Callable[[], "MarketPrint | None"] | None = None,
+        on_position_closed: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self.logger = logger
         self.config = config
@@ -77,6 +82,8 @@ class PositionStatusMonitor:
         self.reference_exit_check_seconds = max(0.0, float(reference_exit_check_seconds))
         self.forward_local_close = forward_local_close
         self.reference_take_profit_price = reference_take_profit_price
+        self.latest_market_print = latest_market_print
+        self.on_position_closed = on_position_closed
         self._task: asyncio.Task | None = None
         self._position_close_lock = asyncio.Lock()
         self._last_reconcile_at: datetime | None = None
@@ -148,6 +155,7 @@ class PositionStatusMonitor:
                 self.reconcile_interval_seconds * VERIFICATION_FRESHNESS_FACTOR,
                 self.reconcile_interval_seconds,
             ),
+            paper=self.config.PAPER_MODE,
         )
 
     def _take_booked_exit_reason(self) -> str | None:
@@ -343,6 +351,28 @@ class PositionStatusMonitor:
         if first_report:
             await self._publish_local_exit_request(request, forwarded=forwarded)
 
+    def _streamed_price(self, now: datetime) -> float | None:
+
+        reader = self.latest_market_print
+        if reader is None:
+            return None
+        print_ = reader()
+        if print_ is None or not print_.is_fresh(now, STREAM_PRICE_MAX_AGE_SECONDS):
+            return None
+        return print_.price
+
+    async def _current_market_price(self, now: datetime) -> float | None:
+
+        streamed = self._streamed_price(now)
+        if streamed is not None:
+            return streamed
+        try:
+            ticker = await self.fetch_current_ticker()
+        except Exception as e:  # noqa: BLE001
+            self.logger.warning("Position ticker fetch failed: %s", e)
+            return None
+        return ExitMonitor.ticker_price(ticker)
+
     async def _send_position_status(self, position: Any, current_price: float) -> None:
 
         if not self.notifier:
@@ -450,6 +480,8 @@ class PositionStatusMonitor:
                 channel_id=self.config.MAIN_CHANNEL_ID,
             )
         self.persistence.clear_pending_exit_report()
+        if self.on_position_closed is not None:
+            await self.on_position_closed()
 
     async def start(self) -> None:
 
@@ -555,13 +587,8 @@ class PositionStatusMonitor:
 
                 try:
                     state = await self.exit_monitor.load_state(self.persistence)
-                    try:
-                        ticker = await self.fetch_current_ticker()
-                    except Exception as e:  # noqa: BLE001
-                        self.logger.warning("Position ticker fetch failed: %s", e)
-                        ticker = None
                     now = datetime.now(timezone.utc)
-                    current_price = ExitMonitor.ticker_price(ticker)
+                    current_price = await self._current_market_price(now)
 
                     close_reason = await self.run_hard_exit_checks(current_price, now, state)
                     if close_reason:

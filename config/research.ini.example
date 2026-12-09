@@ -1,0 +1,88 @@
+# ==============================================================================
+# research.ini.example - TEMPLATE. Sections live in config/trading.ini, models.ini, research.ini, app.ini.
+# Copy config/research.ini.example to config/research.ini and edit the copy.
+# Absent keys fall back to src/config/loader.py.
+# ==============================================================================
+
+
+# === Research Team (Bull/Bear Debate) ===
+# Enables structured bull-vs-bear analysis in the LLM prompt.
+# When true, the prompt instructs the model to argue both sides before deciding.
+# This reduces confirmation bias at the cost of slightly longer prompts.
+# No additional LLM call — both perspectives are generated in ONE response.
+# (this template ships it disabled - set to true to enable)
+[research_team]
+enabled = false
+
+# === Social Sentiment (StockTwits) ===
+# Fetches the latest messages for the traded pair (BTC/USDC -> BTC.X) from the
+# public StockTwits symbol stream (api.stocktwits.com). No API key and no account:
+# one refresh every 30 minutes with at most two request attempts, a 403 retried
+# once after 5 s, a 429 after Retry-After capped at 120 s, and a repeated identical
+# failure is logged once instead of every cycle. The request runs through curl,
+# which must be on PATH (startup logs one error when it is missing). Reddit was the
+# previous source and is gone: since 2026-11-13 it answers 404 (RSS), 403 (JSON)
+# and a login redirect (HTML) to every anonymous client, and API access now needs
+# manual approval.
+# A background task refreshes the sample every 30 minutes and the cycle only reads
+# the last one; the first cycle after a start can wait for it up to 180 s.
+# Up to 15 distinct messages from the last 48h fit in a 600-token
+# context budget. The trading LLM assesses outlook with cited messages in its
+# existing response. No keyword sentiment score, extra LLM request or vector index.
+# (these limits are hardcoded in the analyst, not config keys)
+# (this template ships it disabled so the first run makes no StockTwits requests)
+[social_sentiment]
+enabled = false
+
+# === RAG / News ===
+[rag]
+# How often the RAG layer rebuilds news + market knowledge, how long the CoinGecko catalog stays
+# in its HTTP cache and how often DeFiLlama TVL is refreshed (all in hours).
+update_interval_hours = 4              # hours between RAG rebuilds
+coingecko_update_interval_hours = 24   # catalog cache TTL and the client's own refresh
+defillama_update_interval_hours = 0.25 # hours between DeFiLlama TVL refreshes
+# Age at which the market overview counts as stale (hours): the periodic task rebuilds past
+# market_overview_max_age_hours, and a prompt read past market_overview_read_max_age_hours.
+market_overview_max_age_hours = 24
+market_overview_read_max_age_hours = 1
+coingecko_global_api_url = https://api.coingecko.com/api/v3/global
+# Context budget: how many articles reach the model and how many tokens each may take.
+news_limit = 5                         # max articles in AI context
+article_max_tokens = 1000              # max tokens per article
+# Hard cap on the characters of the news block that reaches the prompt. It was a hardcoded
+# 6000 until 2026-11-23, which cut the block to ~2 articles while the prompt budget had room
+# for five; 24000 chars is ~6000 tokens and fits news_limit x article_max_tokens.
+news_max_chars = 24000
+# Empty = use all four feeds below; otherwise a comma-separated subset of
+# coindesk, cointelegraph, decrypt, cryptoslate. Unknown names are ignored silently.
+news_sources =
+news_source_coindesk_url = https://www.coindesk.com/arc/outboundfeeds/rss/
+news_source_cointelegraph_url = https://cointelegraph.com/rss
+news_source_decrypt_url = https://decrypt.co/feed
+news_source_cryptoslate_url = https://cryptoslate.com/feed/
+# Per-source multiplier on the article relevance score, as name:weight pairs. A source missing
+# from this list scores 1.0. cryptoslate publishes the most items of the four, so it is the one
+# that needs the discount.
+news_source_weights = coindesk:1.0,cointelegraph:1.0,decrypt:0.9,cryptoslate:0.8
+# Fetch the full article body when the RSS body is short or contains page boilerplate
+# (plain HTTP with trafilatura, paragraph extraction as fallback).
+news_page_enrichment = true
+# Body-length threshold used by enrichment, by context ordering and by the news manager: shorter
+# bodies are the enrichment targets (an extraction below the threshold is rejected), full-body
+# articles are placed BEFORE short ones in the context pool, and only a re-fetched body at least
+# this long replaces a stored short or boilerplate one. Articles are not dropped for being short.
+news_min_body_chars = 400
+# Timeouts (seconds) and parallelism of the news pipeline.
+news_timeout_seconds = 20              # one RSS feed / one page request
+rag_update_timeout_seconds = 180       # whole market-knowledge refresh per cycle
+news_fetch_total_timeout_seconds = 45  # all RSS feeds together
+news_enrichment_timeout_seconds = 120  # the whole enrichment batch
+news_max_concurrency = 6               # parallel page fetches
+news_max_items_per_source = 100        # articles read per RSS feed
+# Article scoring weights - the thresholds are CHARACTER counts of the article body
+# body shorter than this -> score x penalty_multiplier
+density_penalty_threshold = 300
+# body longer than this -> score x boost_multiplier
+density_boost_threshold = 1000
+density_penalty_multiplier = 0.5
+density_boost_multiplier = 1.2

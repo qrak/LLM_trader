@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from src.utils.pattern_recency import filter_recent_patterns
 from src.analyzer.market_metrics_calculator import MarketMetricsCalculator
 from src.analyzer.pattern_engine.chart_generator import ChartGenerator
 from src.analyzer.pattern_engine.indicator_patterns.divergence_patterns import (
@@ -1528,6 +1529,16 @@ def test_stochastic_state_description_uses_current_k_and_duration(zone, values, 
     assert state["description"] == f"Stochastic {zone} for {duration} (current %K: {current}) now"
 
 
+@pytest.mark.parametrize("zone", ["oversold", "overbought"])
+def test_long_stochastic_state_survives_the_recency_filter(zone):
+    values = (50.0, *([11.0] * 30)) if zone == "oversold" else (50.0, *([89.0] * 30))
+    stoch_k = candles(*values)
+    patterns = IndicatorPatternEngine().detect_patterns({"stoch_k": stoch_k, "stoch_d": stoch_k})
+    recent = filter_recent_patterns(patterns, len(stoch_k), "4h")["stochastic"]
+
+    assert any(pattern["type"] == f"stoch_{zone}" for pattern in recent)
+
+
 def test_stochastic_crossover_descriptions_label_the_zone_before_the_event():
     stoch_k = candles(12.0, 15.0, 18.0, 41.0, 45.0)
     stoch_d = candles(20.0, 19.0, 18.0, 33.0, 38.0)
@@ -2817,3 +2828,15 @@ def test_weekly_macro_trend_exposes_the_200w_sma_it_measured_against():
 
     assert trend["sma_200w"] == pytest.approx(closes[-200:].mean())
     assert trend["distance_from_200w_sma_pct"] == pytest.approx((300.0 - closes[-200:].mean()) / closes[-200:].mean() * 100)
+
+
+def test_multi_year_trend_measures_calendar_span_not_the_week_count():
+    closes = np.linspace(100.0, 300.0, 60)
+    two_years = np.linspace(0.0, 2 * 365.25 * 86_400_000, 60)
+    weekly = np.column_stack([
+        two_years, closes, closes + 1, closes - 1, closes, np.full(60, 10.0),
+    ])
+
+    trend = TechnicalCalculator(format_utils=FormatUtils()).get_weekly_macro_indicators(weekly)["weekly_macro_trend"]
+
+    assert trend["multi_year_trend"]["years_analyzed"] == pytest.approx(2.0)

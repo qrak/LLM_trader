@@ -39,22 +39,22 @@ class RiskRewardValidator:
                 signal="HOLD", entry_price=None, stop_loss=None, take_profit=None,
                 risk_reward_ratio=None, position_size=0.0, quantity=0.0,
                 order_type=None, reduce_only=False,
-                reasoning="Entry blocked: proposed R/R or price levels failed Python verification.",
+                reasoning="Entry blocked: proposed R/R or price levels failed verification.",
             )
             response["narrative"] = re.sub(
                 r"(?m)^(3\) ACTION:|5\) ACTION & NEXT CHECK:|12\) DECISION:).*$",
-                r"\1 HOLD — entry blocked after Python R/R verification.",
+                r"\1 HOLD — entry blocked after R/R verification.",
                 response.get("narrative") or "",
                 count=1,
             )
             response["narrative"] = re.sub(
                 r"(?m)^13\) EXECUTION NOTE:.*$",
-                "13) EXECUTION NOTE: no order — Python R/R verification blocked this entry.",
+                "13) EXECUTION NOTE: no order — R/R verification blocked this entry.",
                 response["narrative"],
                 count=1,
             )
         if issues:
-            response["rr_feedback"] = "Python R/R validation of previous cycle: " + "; ".join(issues[:3])
+            response["rr_feedback"] = "R/R validation of previous cycle: " + "; ".join(issues[:3])
             response["narrative"] = response["rr_feedback"] + "\n" + (response.get("narrative") or "")
         return issues
 
@@ -89,7 +89,7 @@ class RiskRewardValidator:
         if not checks:
             if self.RATIO.search(text):
                 issues.append("unverifiable narrative R/R: no complete RR_CHECK price triple; quote entry, SL and TP")
-                return narrative[:section.start()] + "11) RISK/REWARD: N/A — Python could not verify the quoted ratio.\n" + narrative[section.end():]
+                return narrative[:section.start()] + "11) RISK/REWARD: N/A — the bot could not verify the quoted ratio.\n" + narrative[section.end():]
             return narrative
 
         corrections: list[str] = []
@@ -109,7 +109,7 @@ class RiskRewardValidator:
                 issues.append(
                     f"{side.upper()} narrative: model reward/risk/R/R "
                     f"{quoted_reward:g}/{quoted_risk:g}/{quoted_ratio:.2f}, "
-                    f"Python {reward:.2f}/{risk:.2f}/{actual:.2f} "
+                    f"computed {reward:.2f}/{risk:.2f}/{actual:.2f} "
                     f"from entry={entry:g}, SL={stop:g}, TP={target:g}"
                 )
             corrections.append(
@@ -123,7 +123,7 @@ class RiskRewardValidator:
                 quoted = ", ".join(f"{value:g}" for value in unverified[:3])
                 issues.append(f"narrative contained additional unverified R/R figures: {quoted}")
             corrected = "; ".join(corrections) if corrections else "N/A — invalid price levels"
-            return narrative[:section.start()] + f"11) RISK/REWARD: Python verified: {corrected}\n" + narrative[section.end():]
+            return narrative[:section.start()] + f"11) RISK/REWARD: verified: {corrected}\n" + narrative[section.end():]
         return narrative
 
     @classmethod

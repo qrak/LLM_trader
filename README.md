@@ -1,7 +1,7 @@
 # Semantic Signal — an LLM trading agent that reads the market as text and keeps memory of its closed trades
 
 [![Python 3.13](https://img.shields.io/badge/python-3.13-blue?logo=python&logoColor=white)](https://www.python.org)
-[![Tests](https://img.shields.io/badge/tests-3%2C374-brightgreen)](tests)
+[![Tests](https://img.shields.io/badge/tests-3%2C566-brightgreen)](tests)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE.md)
 [![tests](https://github.com/qrak/LLM_trader/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/qrak/LLM_trader/actions/workflows/tests.yml)
 [![CodeQL](https://github.com/qrak/LLM_trader/actions/workflows/codeql.yml/badge.svg?branch=master)](https://github.com/qrak/LLM_trader/actions/workflows/codeql.yml)
@@ -17,48 +17,48 @@
 ## Results
 
 <!-- numbers:start -->
-**Window:** 2026-09-20 → 2026-11-25 (67 days), BTC/USDC, 4h candles, 10 000 USDC simulated capital.
-**Source:** the bot's own ledger, frozen at [`results/2026-11-27/`](results/2026-11-27); `python scripts/results_report.py --data-dir results/2026-11-27` reprints every bot number below; the buy & hold column is fetched live from Binance klines.
+**Window:** 2026-09-20 → 2026-12-06 (78 days), BTC/USDC, 4h candles, 10 000 USDC simulated capital.
+**Source:** the bot's own ledger, frozen at [`results/2026-12-08/`](results/2026-12-08); `python scripts/results_report.py --data-dir results/2026-12-08` reprints every bot number below; the buy & hold column is fetched live from Binance klines.
 
 | metric | bot | buy & hold |
 |---|---|---|
-| Return (gross) | **+0.71%** (+$70.78) | **-25.67%** |
-| Closed trades | 23 (23 counted) + 8 excluded (fill unverified or never executed) | — |
-| Win rate | 52.2% (12W / 11L) | — |
-| Profit factor | 1.91 | — |
-| Sharpe / Sortino (per trade, not annualized) | 0.31 / 0.74 | — |
-| Max drawdown | -0.25% | — |
-| Best / worst trade | +6.29% / -2.67% | — |
-| Inference cost | $7.77 (12.2M in / 5.3M out tokens) | — |
-| Net after inference | +$63.01 | — |
-| Analyses | 235 cycles, median 256 s, $0.0095 each | — |
+| Return (gross) | **+0.65%** (+$65.01) | **-25.67%** |
+| Closed trades | 25 (25 counted) + 8 excluded (fill unverified or never executed) | — |
+| Win rate | 52.0% (13W / 12L) | — |
+| Profit factor | 1.58 | — |
+| Sharpe / Sortino (per trade, not annualized) | 0.21 / 0.35 | — |
+| Max drawdown | -0.35% | — |
+| Best / worst trade | +7.29% / -8.68% | — |
+| Inference cost | $8.26 (14.8M in / 5.8M out tokens) | — |
+| Net after inference | +$56.75 | — |
+| Analyses | 304 cycles, median 226 s, $0.0089 each | — |
 
 ![Bot vs buy-and-hold over the same window](docs/assets/results-vs-btc.png)
 
-Over those 67 days the bot returned +0.71% while the underlying fell 25.67%. That is
-26.4 percentage points on 23 counted trades — not evidence of an edge.
+Over those 78 days the bot returned +0.65% while the underlying fell 25.67%. That is
+26.3 percentage points on 25 counted trades — not evidence of an edge.
 The return does not deduct trading fees. The statistics exclude eight pairs whose fill could not
 be verified against the real market or whose entry never executed. The bot numbers above come from that frozen snapshot,
 not from the live ledger, so they do not move with every cycle the bot runs.
 Method, per-trade table and the reproduction command:
-`python scripts/results_report.py --data-dir results/2026-11-27`.
+`python scripts/results_report.py --data-dir results/2026-12-08`.
 <!-- numbers:end -->
 
 <!-- bench:start -->
 ## Reproducible benchmark
 
-`python scripts/replay_bench.py --data-dir results/2026-11-27` replays the frozen ledger against 5 mechanical exit and entry rules on the same 4h candles. No network, no API key.
+`python scripts/replay_bench.py --data-dir results/2026-12-08` replays the frozen ledger against 5 mechanical exit and entry rules on the same 4h candles. No network, no API key.
 
 | arm | trades | win rate | return | net of fees | profit factor | max drawdown |
 |---|---|---|---|---|---|---|
-| As booked (model exits) | 23 | 52.17% | +0.71% | +0.46% | 1.91 | -0.25% |
-| Initial stop and target held to the booked exit | 23 | 56.52% | +0.66% | +0.41% | 1.94 | -0.30% |
-| Close after 6 bars without a new extreme | 23 | 56.52% | +0.40% | +0.15% | 1.46 | -0.40% |
-| Trail 2 x ATR(14) from the initial stop, no target | 23 | 56.52% | +0.84% | +0.59% | 2.30 | -0.30% |
-| Donchian 20/10 breakout with a 2 x ATR(14) stop | 14 | 7.14% | -0.54% | -0.69% | 0.61 | -0.98% |
-| Buy and hold over the same window | 1 | 0.00% | -25.67% | -25.92% | 0.00 | -25.67% |
+| As booked (model exits) | 25 | 52.00% | +0.65% | +0.38% | 1.58 | -0.34% |
+| Initial stop and target held to the booked exit | 25 | 56.00% | +0.73% | +0.46% | 1.79 | -0.30% |
+| Close after 6 bars without a new extreme | 25 | 56.00% | +0.55% | +0.28% | 1.47 | -0.40% |
+| Trail 2 x ATR(14) from the initial stop, no target | 25 | 56.00% | +1.07% | +0.80% | 2.23 | -0.30% |
+| Donchian 20/10 breakout with a 2 x ATR(14) stop | 17 | 11.76% | -0.14% | -0.33% | 0.92 | -0.98% |
+| Buy and hold over the same window | 1 | 0.00% | -42.90% | -43.15% | 0.00 | -42.90% |
 
-Random entries with the same geometry reach p5 -0.44%, p50 +0.08%, p95 +0.61%.
+Random entries with the same geometry reach p5 -0.48%, p50 +0.02%, p95 +0.66%.
 
 Method, per-trade table and limits: [`results/bench/report.md`](results/bench/report.md).
 <!-- bench:end -->
@@ -69,7 +69,7 @@ Method, per-trade table and limits: [`results/bench/report.md`](results/bench/re
 git clone https://github.com/qrak/LLM_trader.git && cd LLM_trader
 python -m venv .venv && source .venv/bin/activate  # Windows: .venv\Scripts\Activate.ps1
 pip install --no-compile -r requirements.txt -c constraints.txt
-cp config/config.ini.example config/config.ini  # tracked template; edit provider if needed
+for f in config/*.ini.example; do cp "$f" "${f%.example}"; done  # tracked templates; edit provider if needed
 cp keys.env.example keys.env  # or export one provider key; `provider = custom` on a local server needs none
 python start.py               # dashboard at http://localhost:8000
 ```
@@ -82,10 +82,10 @@ Windows quirks and the full secret table: [docs/SETUP.md](docs/SETUP.md).
 - [Features and implementation](docs/FEATURES.md) · [Configuration](docs/CONFIGURATION.md) · [Local settings panel](docs/SETTINGS_PANEL.md)
 - [Contributing](CONTRIBUTING.md) · [Agent instructions](AGENTS.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
-Test suite: 3,374 collected.
+Test suite: 3,566 collected.
 
 ```bash
-python -m pytest tests -q  # 3,374 tests, ~57 s
+python -m pytest tests -q  # 3,566 tests, ~69 s
 ```
 
 ## License

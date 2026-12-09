@@ -71,9 +71,13 @@ class MarketFormatter:
         lines = [f"## {symbol} Live Microstructure Snapshot Notice:"]
         lines.append("  • Scope: Point-in-time exchange snapshot captured during this analysis cycle")
         lines.append(f"  • Timeframe Guardrail: Not aggregated over the configured {timeframe} timeframe")
-        lines.append(
-            "  • Delta Basis: Changes compare only against the immediately previous analysis snapshot for this symbol"
-        )
+        delta = (microstructure.get("order_book") or {}).get("delta_from_previous_snapshot")
+        if delta and delta.get("imbalance") is not None:
+            lines.append(
+                "  • Delta Basis: Changes compare only against the immediately previous analysis snapshot for this symbol"
+            )
+        else:
+            lines.append("  • Delta Basis: no comparable previous snapshot for this symbol, so no deltas are shown")
         return "\n".join(lines)
 
 
@@ -240,7 +244,8 @@ class MarketFormatter:
         daily_rows = [name for name in market_metrics if name not in frame_labels]
         if daily_rows:
             source += f"; the {', '.join(daily_rows)} row uses daily candles"
-        return f"## Period Metrics ({source})" + "".join(rows)
+        basis = "Δ per row compares the first and last close inside that window, so N candles span N-1 intervals"
+        return f"## Period Metrics ({source}; {basis})" + "".join(rows)
 
     def _format_indicator_changes_compressed(self, indicator_changes: dict) -> str:
 

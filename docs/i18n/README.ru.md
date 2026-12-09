@@ -52,7 +52,7 @@
 git clone https://github.com/qrak/LLM_trader.git && cd LLM_trader
 python -m venv .venv && source .venv/bin/activate  # Windows: .venv\Scripts\Activate.ps1
 pip install --no-compile -r requirements.txt -c constraints.txt
-cp config/config.ini.example config/config.ini  # шаблон из репозитория; при необходимости смените провайдера
+for f in config/*.ini.example; do cp "$f" "${f%.example}"; done  # шаблон из репозитория; при необходимости смените провайдера
 cp keys.env.example keys.env  # или экспортируйте ключ провайдера; `provider = custom` на локальном сервере ключ не требует
 python start.py               # панель на http://localhost:8000
 ```

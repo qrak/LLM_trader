@@ -22,6 +22,7 @@ their links open on GitHub.
 | [State machines](STATE_MACHINES.md) | Lifecycle states, their evidence and their user/API surface |
 | [Public numbers](PUBLIC-NUMBERS.md) | The chain from the runtime ledger to `claims.json`, the site and the gate that keeps them equal |
 | [MCP server](MCP.md) | The read-only MCP server over the trade ledger: tools, install, client config, safety |
+| [Provider cache](PROVIDER_CACHE.md) | Per-provider prompt caching: usage fields, who sets the rules, lifetimes, prices |
 
 ## Project
 

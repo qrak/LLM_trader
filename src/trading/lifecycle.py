@@ -22,6 +22,7 @@ RECONCILE_UNVERIFIED = "unverified"
 
 VERIFICATION_EXCHANGE_VERIFIED = "exchange_verified"
 VERIFICATION_EXECUTOR_REPORTED = "executor_reported"
+VERIFICATION_PAPER = "paper"
 VERIFICATION_UNVERIFIED = "unverified"
 
 SEVERITY_NEUTRAL = "neutral"
@@ -107,12 +108,14 @@ INTENT_LABELS = {
 VERIFICATION_LABELS = {
     VERIFICATION_EXCHANGE_VERIFIED: "Exchange-verified",
     VERIFICATION_EXECUTOR_REPORTED: "Executor-reported",
+    VERIFICATION_PAPER: "Paper (no exchange order)",
     VERIFICATION_UNVERIFIED: "Unverified",
 }
 
 VERIFICATION_SEVERITIES = {
     VERIFICATION_EXCHANGE_VERIFIED: SEVERITY_OK,
     VERIFICATION_EXECUTOR_REPORTED: SEVERITY_INFO,
+    VERIFICATION_PAPER: SEVERITY_NEUTRAL,
     VERIFICATION_UNVERIFIED: SEVERITY_WARN,
 }
 
@@ -124,6 +127,7 @@ class PositionPhase(StrEnum):
     DIVERGENCE = "divergence"
     OPEN_VERIFIED = "open_verified"
     OPEN_REPORTED = "open_reported"
+    OPEN_PAPER = "open_paper"
     OPEN_UNVERIFIED = "open_unverified"
 
 
@@ -134,6 +138,7 @@ POSITION_PHASE_LABELS = {
     PositionPhase.DIVERGENCE: "Divergence — local and exchange disagree",
     PositionPhase.OPEN_VERIFIED: "Open — exchange-verified",
     PositionPhase.OPEN_REPORTED: "Open — executor-reported",
+    PositionPhase.OPEN_PAPER: "Open — paper (no exchange order)",
     PositionPhase.OPEN_UNVERIFIED: "Open — unverified",
 }
 
@@ -144,6 +149,7 @@ POSITION_PHASE_SEVERITIES = {
     PositionPhase.DIVERGENCE: SEVERITY_CRITICAL,
     PositionPhase.OPEN_VERIFIED: SEVERITY_OK,
     PositionPhase.OPEN_REPORTED: SEVERITY_INFO,
+    PositionPhase.OPEN_PAPER: SEVERITY_NEUTRAL,
     PositionPhase.OPEN_UNVERIFIED: SEVERITY_WARN,
 }
 
@@ -241,7 +247,10 @@ class LifecycleProjection:
         detail: str | None,
         now: datetime,
         max_age_seconds: float | None,
+        paper: bool = False,
     ) -> tuple[str, datetime | None, str | None]:
+        if paper:
+            return VERIFICATION_PAPER, None, "paper mode — no exchange order to verify"
         state = str(reconcile_state) if reconcile_state is not None else None
         checked = LifecycleProjection.parse_timestamp(checked_at)
         verified = LifecycleProjection.parse_timestamp(exchange_verified_at)
@@ -334,6 +343,8 @@ class LifecycleProjection:
             return PositionPhase.DIVERGENCE
         if str(reconcile_state or "") == RECONCILE_DIVERGENCE:
             return PositionPhase.DIVERGENCE
+        if str(verification or "") == VERIFICATION_PAPER:
+            return PositionPhase.OPEN_PAPER
         if str(verification or "") == VERIFICATION_EXCHANGE_VERIFIED:
             return PositionPhase.OPEN_VERIFIED
         if str(verification or "") == VERIFICATION_EXECUTOR_REPORTED:

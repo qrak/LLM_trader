@@ -7,7 +7,7 @@ export function initUI() {
 }
 
 function setupSidebarNavigation() {
-    const navItems = document.querySelectorAll('.tab-btn');
+    const navItems = document.querySelectorAll('.sidebar-nav .tab-btn[data-target]');
     const navList = document.querySelector('.sidebar-nav');
     if (navList) {
         navList.setAttribute('role', 'tablist');
@@ -61,23 +61,9 @@ function setupSidebarNavigation() {
             const targetTab = document.getElementById(targetId);
             if (targetTab) {
                 targetTab.classList.add('active');
-                
+
                 window.dispatchEvent(new Event('resize'));
-                
-                if (targetId === 'tab-brain') {
-                    if (window.updateDecisionPanel) {
-                        window.updateDecisionPanel().catch(() => {});
-                    }
-                    if (window.updateRulesPanel) {
-                        window.updateRulesPanel().catch(() => {});
-                    }
-                    if (window.updateLessonsPanel) {
-                        window.updateLessonsPanel().catch(() => {});
-                    }
-                    if (window.updateVectorData) {
-                        window.updateVectorData().catch(() => {});
-                    }
-                }
+                document.dispatchEvent(new CustomEvent('tab-activated', { detail: { target: targetId } }));
             }
 
             if (window.closeMobileMenu) {
