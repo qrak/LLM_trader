@@ -40,7 +40,8 @@ NARRATIVE_ANCHORS = {
     ),
     "medium": (
         "5) ACTION & NEXT CHECK: same signal as analysis.signal, the reason, and the "
-        "level that would change it"
+        "ONE level that would change it (for flat HOLD: one close-trigger, the nearer range "
+        "boundary; the opposite edge in words only)"
     ),
     "high": (
         "13) EXECUTION NOTE: specific entry conditions, SL/TP placement logic or "
@@ -260,7 +261,7 @@ def test_prompt_metadata_is_backend_only():
 
     manager = make_manager()
     assert manager.build_prompt_metadata() == {
-        "prompt_version": "trading-analysis-prompt-v2.35",
+        "prompt_version": "trading-analysis-prompt-v2.37",
         "response_contract_version": "trading-analysis-response-v1",
         "prompt_variant": "decision-gated",
         "model_verbosity": "high",
@@ -374,7 +375,9 @@ def test_system_prompt_renders_mandated_sections():
         "today's value. An \"N bars now\" line counts consecutive moves in one direction, not "
         "the time a value has spent on one side of zero: \"MACD hist increasing for N bars\" means "
         "the histogram rose on each of those bars, so if you call it positive, take that from the "
-        "printed current value, not from the count. The list shows at most the 25 most recent lines."),
+        "printed current value, not from the count. That count is also not the 12-bar direction: "
+        "state the printed over-12-bars change for direction and the printed histogram value for its sign. "
+        "The list shows at most the 25 most recent lines."),
         ("- Series with an arbitrary origin: OBV, PVT and AD Line accumulate volume from the "
         "start of the loaded window, so only each one's CHANGE carries information — never "
         "read the absolute level; negative but rising OBV is not bearish because of its sign. Variance is measured in price^2 over the last 20 candles, so "
@@ -1548,6 +1551,8 @@ def test_analysis_steps_matrix(symbol, config_overrides, kwargs, expected, forbi
     assert "A pivot derived from that candle cannot confirm its own rejection or breakout either." in steps
     assert "including a stall at resistance" in steps
     assert "Give exactly one thesis invalidation trigger" in steps
+    assert "name ONE reassessment level" in steps
+    assert "never as a second close-trigger" in steps
     assert "do not quote EV or break-even probabilities" in steps
     rules = manager.build_decision_rules()
     assert "only if Step 1 classifies the regime as TRENDING" in rules

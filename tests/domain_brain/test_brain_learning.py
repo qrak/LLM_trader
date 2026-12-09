@@ -947,6 +947,20 @@ def test_best_practice_reflection_stores_rule_with_metrics_and_exit_profile():
     assert metadata["dominant_take_profit_interval"] == "15m"
 
 
+def test_reflection_stores_every_qualifying_pattern_not_only_the_top_one():
+    brain = learning_brain(exit_execution_context=HARD_15M)
+    short_win = dict(WIN_META, direction="SHORT", market_regime="BEARISH", adx_at_entry=30)
+    brain.vector_memory.get_trade_metadatas.return_value = [dict(WIN_META)] * 4 + [short_win] * 4
+
+    brain.trigger_reflection()
+
+    stored_ids = [call.kwargs["rule_id"] for call in brain.vector_memory.store_semantic_rule.call_args_list]
+    assert stored_ids == [
+        "rule_best_long_bullish_high_adx_sl_hard_15m_tp_hard_15m",
+        "rule_best_short_bearish_high_adx_sl_hard_15m_tp_hard_15m",
+    ]
+
+
 @pytest.mark.parametrize(
     ("trigger", "metas", "expected_stored", "expected_prefix"),
     [

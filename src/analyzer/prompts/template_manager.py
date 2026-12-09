@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 
 class TemplateManager:
-    PROMPT_VERSION = "trading-analysis-prompt-v2.35"
+    PROMPT_VERSION = "trading-analysis-prompt-v2.37"
     RESPONSE_CONTRACT_VERSION = "trading-analysis-response-v1"
     PROMPT_VARIANT = "decision-gated"
     NARRATIVE_TARGET_TOKENS = {  # noqa: RUF012
@@ -896,7 +896,7 @@ class TemplateManager:
                 "2) FOR THE TRADE: the strongest evidence supporting the decision\n"
                 "3) AGAINST THE TRADE: the strongest counter-evidence and why it does or does not win\n"
                 "4) POSITION: open position status (entry, P&L%, SL/TP progress) or 'flat'\n"
-                "5) ACTION & NEXT CHECK: same signal as analysis.signal, the reason, and the level that would change it; with no open position describe the payoff in words (for example 'the stop sits wider than the remaining move'), never as a ratio - no '1:1', '0.68 reward-to-risk' or '2.4:1'"
+                "5) ACTION & NEXT CHECK: same signal as analysis.signal, the reason, and the ONE level that would change it (for flat HOLD: one close-trigger, the nearer range boundary; the opposite edge in words only); with no open position describe the payoff in words (for example 'the stop sits wider than the remaining move'), never as a ratio - no '1:1', '0.68 reward-to-risk' or '2.4:1'"
             )
             _reasoning_example = self.REASONING_SLOTS
         else:

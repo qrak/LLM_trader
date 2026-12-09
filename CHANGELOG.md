@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-09 — Prompt v2.37: one HOLD reassessment level, MACD hist count is not the 12-bar direction
+
+Two recurring model errors from the 09:00 and 13:00 cycles of 2026-12-09. No signal, sizing or execution logic change; `PROMPT_VERSION` → `trading-analysis-prompt-v2.37`. Takes effect at the next bot restart.
+
+- Flat HOLD named two decision-change levels for the eighth cycle in a row (“a close above … or a rejection back below …”). Step 6 now requires ONE reassessment level for flat HOLD — the nearer range boundary — as a close-trigger, with the opposite boundary mentioned in words only, never as a second close-trigger; the medium-verbosity narrative line 5 says the same (“the ONE level that would change it”).
+- “MACD hist increasing for N bars” was read as a 12-bar direction. Key Terminology now states that this count is consecutive one-bar changes, not the 12-bar direction: direction comes from the printed over-12-bars change, sign from the printed histogram value.
+
+## 2026-12-09 — Prompt v2.36, Brain reflection synthesizes every qualifying pattern
+
+### Changed
+
+- Prompt `trading-analysis-prompt-v2.36`: the TP rule states for both sides that without a TRENDING push through the level the nearest resistance/support or Fib level is the target, never a closer point picked for a cosmetic ratio; the waypoint exception is unchanged.
+- Brain reflection no longer stops at the single most-common pattern: best-practice, loss and AI-mistake loops now evaluate every pattern in frequency order and store a rule for each one that clears its gates, so a minority direction earns its own rule instead of waiting behind the majority pattern.
+
+### Fixed
+
+- Brain no longer starves one direction of its own learned rule: with a short-heavy history the only served rule was the pro-short best-practice rule, because synthesis took the top pattern and returned.
+
 ## 2026-12-09 — Prompt v2.35, split configuration, Meta provider, dashboard push model
 
 ### Added
