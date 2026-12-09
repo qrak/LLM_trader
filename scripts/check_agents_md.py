@@ -10,7 +10,10 @@ from pathlib import Path
 PREFIXES = ("src/", "tests/", "scripts/", "docs/", "config/", ".github/")
 EXACT = {"start.py", "AGENTS.md", "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "LICENSE.md"}
 ALLOWED_MISSING = {
-    "config/config.ini",
+    "config/trading.ini",
+    "config/models.ini",
+    "config/research.ini",
+    "config/app.ini",
     "config/peak_rates.json",
     "config/keys.env",
     "keys.env",

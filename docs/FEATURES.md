@@ -96,11 +96,13 @@ detectors stay in the repository as the evidence, and nothing in the prompt clai
 
 ## Chart for humans, numbers for the model
 
-`src/analyzer/pattern_engine/chart_generator.py`
+`src/analyzer/pattern_engine/chart_generator.py`, `src/dashboard/static/modules/price_chart.js`
 
-The bot renders a **1920×1080 PNG** candlestick chart with indicators for the dashboard and the
-Discord post. The model never receives it: every request is text, carrying the computed indicator
-values (65 Numba-compiled kernels live in `src/indicators`), the price action and the pattern list.
+The bot renders a **1920×1080 PNG** candlestick chart with indicators for the Discord post. The model
+never receives it: every request is text, carrying the computed indicator values (65 Numba-compiled
+kernels live in `src/indicators`), the price action and the pattern list. The dashboard no longer
+shows that PNG: its Overview draws the same idea interactively from `/api/performance/price`
+(server-computed daily candles plus the bot's entries and exits, see below).
 
 That is a measured decision, not a preference. On 2026-11-22 a 16-cycle, four-arm ablation replayed
 the logged cycle prompts text-only twice and with the chart. The same prompt sent twice changed the
@@ -111,8 +113,8 @@ unreadable: its "P1–P4" citations restated numbers already in the numeric bloc
 
 The render runs as its own `asyncio` task, started before the model call and awaited after it, so its
 ~12 s overlaps the analysis instead of delaying it. Export runs in a thread with a hard timeout and
-**three attempts (two retries)**; a failed render keeps the previous dashboard image and never
-affects the cycle.
+**three attempts (two retries)**; a failed render keeps the previous Discord image and never affects
+the cycle.
 
 ## Reflection engine
 
@@ -149,6 +151,13 @@ Free RSS feeds (CoinDesk, CoinTelegraph, Decrypt, CryptoSlate) parsed with `feed
 data from CoinGecko, DeFiLlama and Alternative.me. Relevance scoring runs locally; the news
 block is capped by the prompt budget like every other section.
 
+External calls are shared and cached. One DeFiLlama snapshot spends five requests (stablecoins,
+chains, DEX volumes, fees, options) and both macro and DeFi fundamentals are read from it, behind one
+`update_interval_hours` cache; the Alternative.me 7-day Fear & Greed history is cached for the same
+window and persisted, so a 4-hour cycle does not refetch it; the perpetual funding rate rides the
+bot's shared ccxt Binance client instead of a fresh one, and once a position is open the position
+monitor reads the public Binance trade stream rather than calling `fetch_ticker` every ten seconds.
+
 ## Live dashboard
 
 `src/dashboard/server.py`, `src/dashboard/static/`
@@ -166,11 +175,24 @@ The Console tab streams the bot log over a WebSocket with an all/error/warning/i
 a find bar (Ctrl+F, F3, Enter/Shift+Enter) that highlights matches in place, counts them and steps
 through them without hiding any line, auto-scroll paused while a query is active, and a Clear button
 that asks before wiping the view while the stream keeps running
-(`src/dashboard/static/modules/console_panel.js`).
+(`src/dashboard/static/modules/console_panel.js`). Next to **Live** the toolbar lists the last seven
+days read from `logs/Bot/` at startup, one button per day, so a restart no longer empties the console;
+the server pushes the day list and the lines and re-sends the list when the day rolls over, the browser
+has no HTTP route to fetch them (only the socket, one message per day click), DEBUG never appears, and
+credentials are masked before a line reaches the stream or a day page.
 
-The Overview also carries a **lifecycle strip** fed by `GET /api/status/state`: the current analysis
+The page is push-driven: one `/ws` connection per tab carries an initial snapshot (status, position,
+costs, statistics, decision, rules, countdown) and then only what changed — a light payload pushed by
+`DashboardPublisher` when a cycle ends, a position closes, a brain rebuild finishes or a news refresh
+lands, plus a throttled live price while a position is open. Heavy panels (candles, equity history,
+news, vectors, post-mortems, prompt/response) are not polled either: the server announces the channel
+that changed, the browser fetches it once, and only if that tab is open. Nothing refetches on a timer.
+
+The Overview opens with a six-number strip (return, capital, win rate, profit factor, max drawdown,
+trades; each definition in its tooltip) and a one-line decision summary (action, confidence, trend,
+active rules, model spend). It also carries a **lifecycle strip** fed by `GET /api/status/state`: the current analysis
 cycle (including `skipped` with its reason), the derived position phase (`flat`, `entering`,
-`closing`, `divergence`, `open_verified`/`open_reported`/`open_unverified`) and the execution proof.
+`closing`, `divergence`, `open_verified`/`open_reported`/`open_paper`/`open_unverified`) and the execution proof.
 The position card shows the proof line and a notice while an entry or a close is unproven. Labels
 and severity come from the API, so the UI and the trading prompt use the same vocabulary;
 `docs/STATE_MACHINES.md` maps the evidence hierarchy.
@@ -184,22 +206,41 @@ breakdown by confidence, ADX, sentiment and volatility sits behind one disclosur
 the post-mortem archive from
 `GET /api/brain/post-mortems` — one card per closed trade (verdict, symbol, P&L, close reason, the
 lesson and a full-analysis disclosure) with an FTS5 search box; the newest five are the ones the
-prompt carries. Below it sit **Active rules** (the learned rule cards from `/api/brain/rules`, each
+prompt carries. Below it sit **Active rules** (the learned rule cards from the pushed `/api/brain/rules` payload, each
 with the direction, regime and ADX bucket it was learned in, and a `scope mismatch` chip when the
-live snapshot falls outside that scope), **Blocked attempts** (guard, direction, R:R, when) and the
-**analysis chart** — the price-plus-indicators image rendered for humans; the model reads numbers, not this picture. The dashboard has per-client
-rate limits and a loopback-only trust rule for `CF-Connecting-IP`.
+live snapshot falls outside that scope) and **Blocked attempts** (guard, direction, R:R, when). The
+dashboard has per-client rate limits and a loopback-only trust rule for `CF-Connecting-IP`.
 
-The Overview's **Performance Metrics** panel plots the gain since the first recorded point **in
-percent**: a $10k account swinging ±half a percent is invisible on a currency axis, so the same curve read as
-dollars looked flat while exaggerating itself on an auto-scaled Y axis. Every trade opened is a
-hollow dot and every close a filled one coloured by whether it moved the account up or down (grey
-when it closed flat), with a one-line legend under the chart. The hover card names its numbers: an
-entry reads `OPEN_LONG`/`OPEN_SHORT` (the position the bot booked, whichever signal the model sent),
-a close keeps `CLOSE_LONG`/`CLOSE_SHORT`, the big percentage is the account gain since the first
-trade, and a close adds its own account change (`0%` on a grey dot). A **7D / 30D / All** control
-replaces the chart-library toolbar. The 30 s poll only re-renders the series when the fetched points
-changed, so a chosen range survives the refresh. On phones (≤768 px) the KPI grid is 2×2, the
+The Overview opens with **Price & trades** for the pair in `config/trading.ini`
+(`GET /api/performance/price?timeframe=1h|4h|1d`) drawn with TradingView Lightweight Charts: price
+axis on the right, volume bars in the bottom fifth, drag/pinch to scroll and zoom. The candle frame
+switches between **1H** (30 days), **4H** (90 days) and **1D** (365 days) and opens on the analysis
+frame from `[general] timeframe`; each frame has its own window buttons (4H: 1W / 1M / All, 1D:
+3M / 6M / 1Y), the narrower one on phones, so a candle stays several pixels wide. The server keeps
+each frame for one analysis interval and is dropped when the bot publishes a finished cycle, so the
+chart picks up the new candle right after every analysis and after a restart. Hovering a marker
+shows the time, side, price, signal or result of that trade. A small toolbar sits in the panel
+header: **Measure** draws a rectangle over a drag and prints the change in percent, both prices, the
+date range and the bar count; **Level** drops a dashed price level where you click and keeps it in
+the browser until **Clear**; **Grid** toggles the horizontal grid and **PNG** downloads the chart as
+an image with a solid background. While Measure or Level is on, dragging no longer pans the chart.
+The bot's own fills sit on the candles: an entry is an arrow (up, below a long; down, above a short)
+and an exit a dot coloured by its P&L (green up, red down, grey flat), each snapped to the candle it
+falls in. The OHLCV legend above the chart follows the crosshair and lists the trades on that candle.
+
+The **Performance** panel plots the gain since the first recorded point **in percent**: a $10k
+account swinging ±half a percent is invisible on a currency axis, so the same curve read as dollars
+looked flat while exaggerating itself on an auto-scaled Y axis. It is drawn with the same library as
+the price chart, as a baseline series around 0% (green above, red below); the legend above it
+follows the crosshair with the date, the gain and the capital. Entries and exits live on the price
+chart, so the equity curve stays one clean line, with a **7D / 30D / All** window.
+The equity curve only re-renders a series when the pushed history actually changed, so a chosen range
+survives a closed trade. **Prompt & response** shows the last prompt and the model's reply one above the other:
+the prompt is the whole request in two collapsible blocks (the system prompt closed by default, the trading
+context open), each summarised with its character count, with the `## Raw OHLCV` rows folded into
+`<truncated>`; the reply is the narrative without its JSON block,
+and **Statistics** is one table of metrics with a short note each. On phones (≤768 px) the KPI strip
+is 3×2 (2×3 at ≤420 px), the price chart drops to 380 px, the
 experience table renders as one card per row with labelled fields instead of a sideways scroll, and
 the console keeps its day buttons on a single scrolling strip with 36 px tap targets.
 
@@ -209,14 +250,14 @@ the console keeps its day buttons on a single scrolling strip with 36 px tap tar
 `src/dashboard/docs.py`
 
 `/admin/` is the operator's localhost desk. The **Settings** tab lists every key present in
-`config.ini`, with the file's comment block as help and loader-validated enums as selects; the
-candidate is checked with `Config(config_path=...)` and written atomically, preserving comments,
+the four `config/*.ini` files, with each file's comment block as help and loader-validated enums as selects; the
+candidate set is checked with `Config(config_paths=...)` and written atomically, preserving comments,
 order and line endings. The **API keys** tab shows only `set`/`source` for `keys.env` and never
 returns a stored value. The **Documentation** tab renders the allowlisted Markdown pages with
-`markdown-it-py` and sanitizes the HTML before it reaches the page. Reads and writes of the two
-files require a loopback client and a local `Host` with no external proxy headers or foreign
-`Origin`/`Referer`; the documentation is public. No login, session or hot reload: every save is
-`restart`-scoped. Full contract:
+`markdown-it-py` and sanitizes the HTML before it reaches the page. Reads and writes of the config
+files require a loopback or WireGuard (`10.0.0.0/24`) client, a `Host` that is local, in that network
+or the machine name, and a same-origin `Origin`/`Referer`; the documentation is public. No login,
+session or hot reload: every save is `restart`-scoped. Full contract:
 [SETTINGS_PANEL.md](SETTINGS_PANEL.md).
 
 ## Risk pipeline
@@ -259,11 +300,13 @@ downstream execution checks still apply.
 `src/managers/provider_orchestrator.py`, `src/platforms/ai_providers/`, `src/utils/decorators.py`
 
 One provider serves every request, chosen by `provider`: Google Gemini, DeepSeek, OpenRouter,
-OpenCode Go, Command Code, or `custom`. Every provider except Google runs on one
+OpenCode Go, Command Code, Meta Model API, or `custom`. Every provider except Google runs on one
 `OpenAICompatibleClient` (OpenRouter and DeepSeek subclass it for their cost lookup and JSON-mode
 retry); `custom` uses it too, or `AnthropicCompatibleClient` with `custom_protocol = anthropic`, so a
 new OpenAI-style provider is a base URL plus a model in the config. OpenCode Go and Command Code are
-flat subscriptions whose per-model monthly allowances are tracked as notional cost. There is no
+flat subscriptions whose per-model monthly allowances are tracked as notional cost. Meta Model API
+is pay-as-you-go with a flat rate table and no JSON mode, so it shares the narrative-plus-fenced-JSON
+wire format with OpenCode Go and Command Code. There is no
 fallback to another provider or model: a provider that does not answer is retried 5 times with a
 growing wait whose last attempt lands about 15 minutes before the next candle, and a cycle that still
 has no answer becomes HOLD rather than an exception.
@@ -316,6 +359,6 @@ whole manual.
 | `src/analyzer/pattern_quality_scorer.py` | Deterministic pattern quality scoring replacing the model's self-reported score |
 | `src/notifiers/notifier.py` | Discord notifications with message-expiration tracking |
 | `src/config/settings_editor.py` | `SettingsEditor` — comment-preserving INI/env edits, etag, loader validation, atomic writes |
-| `src/dashboard/routers/settings.py` | `/api/settings/*` — loopback guard, config/keys reads and writes |
+| `src/dashboard/routers/settings.py` | `/api/settings/*` — loopback/WireGuard guard, config/keys reads and writes |
 | `src/dashboard/docs.py` | `DocsLibrary` — allowlisted Markdown rendering and link/asset rewriting |
 | `src/dashboard/static/admin/` | The `/admin/` page: Settings, API keys and Documentation |

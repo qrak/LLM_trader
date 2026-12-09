@@ -19,7 +19,7 @@ class DiscordFileHandler:
         bot,
         logger,
         config: "Config",
-        tracking_file: str = "data/tracked_messages.json",
+        tracking_file: str,
         cleanup_interval: int = 7200,
     ):
         self.bot = bot

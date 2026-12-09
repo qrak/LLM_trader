@@ -52,7 +52,7 @@
 git clone https://github.com/qrak/LLM_trader.git && cd LLM_trader
 python -m venv .venv && source .venv/bin/activate  # Windows: .venv\Scripts\Activate.ps1
 pip install --no-compile -r requirements.txt -c constraints.txt
-cp config/config.ini.example config/config.ini  # 추적되는 템플릿, 필요하면 provider 수정
+for f in config/*.ini.example; do cp "$f" "${f%.example}"; done  # 추적되는 템플릿, 필요하면 provider 수정
 cp keys.env.example keys.env  # 또는 provider 키 하나를 export; 로컬 서버라면 `provider = custom` 은 키가 필요 없음
 python start.py               # 대시보드: http://localhost:8000
 ```

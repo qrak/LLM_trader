@@ -52,7 +52,7 @@ ciclo que ejecuta el bot. Método, tabla por operación y el comando de reproduc
 git clone https://github.com/qrak/LLM_trader.git && cd LLM_trader
 python -m venv .venv && source .venv/bin/activate  # Windows: .venv\Scripts\Activate.ps1
 pip install --no-compile -r requirements.txt -c constraints.txt
-cp config/config.ini.example config/config.ini  # plantilla versionada; cambia el proveedor si hace falta
+for f in config/*.ini.example; do cp "$f" "${f%.example}"; done  # plantilla versionada; cambia el proveedor si hace falta
 cp keys.env.example keys.env  # o exporta la clave de un proveedor; `provider = custom` en un servidor local no necesita ninguna
 python start.py               # panel en http://localhost:8000
 ```

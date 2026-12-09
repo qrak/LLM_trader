@@ -22,7 +22,8 @@ venv/
 *.log
 
 # Local config (secrets: keys.env / .env)
-config/config.ini
+config/*.ini
+/config/*.ini.bak*
 config/peak_rates.json
 *.env
 

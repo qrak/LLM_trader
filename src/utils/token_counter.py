@@ -152,9 +152,9 @@ class TokenCounter:
 
 
 class CostStorage:
-    PROVIDERS = ("openrouter", "google", "deepseek", "opencode", "commandcode", "custom")
+    PROVIDERS = ("openrouter", "google", "deepseek", "opencode", "commandcode", "meta", "custom")
 
-    def __init__(self, file_path: str = "data/trading/api_costs.json"):
+    def __init__(self, file_path: str):
 
         self.file_path = file_path
         self._ensure_directory()

@@ -52,13 +52,8 @@ class RegimeRiskProfileSelector:
         if choppiness is None:
             return RegimeRiskProfile.NEUTRAL
 
-        if choppiness > self.CHOPPINESS_RANGING:
-            if atr_percentage < self.LOW_VOLATILITY_ATR_PCT:
-                return RegimeRiskProfile.AGGRESSIVE
-            return RegimeRiskProfile.NEUTRAL
-
-        if choppiness < self.CHOPPINESS_TRENDING:
-            return RegimeRiskProfile.NEUTRAL
+        if choppiness > self.CHOPPINESS_RANGING and atr_percentage < self.LOW_VOLATILITY_ATR_PCT:
+            return RegimeRiskProfile.AGGRESSIVE
 
         return RegimeRiskProfile.NEUTRAL
 
@@ -107,7 +102,7 @@ class RegimeRiskProfileSelector:
                 "Mean-reversion setups at range boundaries."
             ),
             RegimeRiskProfile.NEUTRAL: (
-                "NEUTRAL — trending/transitional market. "
+                "NEUTRAL — trending, transitional, or ranging market with normal volatility. "
                 f"SL beyond structure, fallback {sl_multiplier:g}x ATR capped at 10% of entry when no level exists, "
                 f"TP at structure (resistance/support), max position {cap_text}."
             ),

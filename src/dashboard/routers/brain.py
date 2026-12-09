@@ -3,7 +3,6 @@ import asyncio
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from time import monotonic
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
@@ -30,7 +29,6 @@ from src.utils.indicator_classifier import (
 
 class BrainRouter:
     UNKNOWN_EXIT_PROFILE = "SL unknown/unknown | TP unknown/unknown"
-    PRICE_REFRESH_TTL_SECONDS = 10.0
 
     # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-instance-attributes
     def __init__(self, config, logger, dashboard_state, vector_memory, unified_parser,
@@ -44,17 +42,12 @@ class BrainRouter:
         self.persistence = persistence
         self.exchange_manager = exchange_manager
         self.post_mortem_repo = post_mortem_repo
-        self._price_refresh_lock = asyncio.Lock()
-        self._price_refresh_result: dict[str, Any] | None = None
-        self._price_refresh_expires_at = 0.0
 
         self.router.add_api_route("/status", self.get_brain_status, methods=["GET"])
         self.router.add_api_route("/rules", self.get_active_rules, methods=["GET"])
         self.router.add_api_route("/vectors", self.get_vector_details, methods=["GET"])
         self.router.add_api_route("/position", self.get_current_position, methods=["GET"])
-        self.router.add_api_route("/refresh-price", self.refresh_current_price, methods=["GET"])
         self.router.add_api_route("/blocked-trades", self.get_blocked_trades, methods=["GET"])
-        self.router.add_api_route("/refresh", self.refresh_brain_state, methods=["POST"], response_model=None)
         self.router.add_api_route("/post-mortems", self.get_post_mortems, methods=["GET"])
         self.router.add_api_route("/decision-summary", self.get_decision_summary, methods=["GET"])
 
@@ -126,16 +119,6 @@ class BrainRouter:
             self.logger.error("Failed to load statistics", exc_info=True)  # noqa: G201
         self.dashboard_state.set_cached("brain_status", status)
         return status
-
-    async def refresh_brain_state(self) -> dict[str, Any]:
-
-        self.dashboard_state.invalidate_brain_caches()
-        await self.dashboard_state.broadcast_brain_state_updated("Brain dashboard caches refreshed")
-        return {
-            "success": True,
-            "refreshed_at": datetime.now(timezone.utc).isoformat(),
-            "lifecycle": self.dashboard_state.get_brain_lifecycle(),
-        }
 
     async def get_active_rules(self) -> list[dict[str, Any]]:
 
@@ -416,35 +399,6 @@ class BrainRouter:
         }
         self.dashboard_state.set_cached("position", res)
         return {**res, "venue_stop_price": venue_stop(res) if venue_stop else None}
-
-    async def refresh_current_price(self) -> dict[str, Any]:
-
-        async with self._price_refresh_lock:
-            if self._price_refresh_result is not None and monotonic() < self._price_refresh_expires_at:
-                return dict(self._price_refresh_result)
-            self._price_refresh_result = await self._fetch_current_price()
-            self._price_refresh_expires_at = monotonic() + self.PRICE_REFRESH_TTL_SECONDS
-            return dict(self._price_refresh_result)
-
-    async def _fetch_current_price(self) -> dict[str, Any]:
-
-        if not self.exchange_manager:
-            return {"success": False, "error": "Exchange manager not available"}
-        try:
-            symbol = self.config.CRYPTO_PAIR
-            exchange, _ = await self.exchange_manager.find_symbol_exchange(symbol)
-            if not exchange:
-                return {"success": False, "error": f"No exchange found for {symbol}"}
-            ticker = await exchange.fetch_ticker(symbol)
-            if not ticker:
-                return {"success": False, "error": "Failed to fetch ticker"}
-            price = float(ticker.get("last", ticker.get("close", 0)))
-            if price > 0 and self.dashboard_state:
-                await self.dashboard_state.update_price(price)
-            return {"success": True, "current_price": price, "symbol": symbol}
-        except Exception:
-            self.logger.error("Internal error during price refresh", exc_info=True)  # noqa: G201
-            return {"success": False, "error": "Internal error during price refresh"}
 
     async def get_blocked_trades(
         self,

@@ -22,11 +22,13 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
 from .client_ip import resolve_client_ip
+from .console_archive import ConsoleArchive
 from .console_buffer import ConsoleBuffer
 from .dashboard_state import DashboardState
 from .docs import DOCS_ASSETS_DIR
 from .log_stream import LogStreamManager
-from .routers import brain, monitor, performance, settings, visuals, ws_router
+from .publisher import DashboardProviders, DashboardPublisher
+from .routers import brain, monitor, performance, settings, ws_router
 from .routers.console import ConsoleRouter
 
 NO_STORE_HEADERS = (
@@ -52,6 +54,7 @@ class DashboardServer:
         post_mortem_repo=None,
         connection_manager=None,
         cost_storage=None,
+        log_archive: ConsoleArchive | None = None,
     ):
         self.cost_storage = cost_storage
         self.brain_service = brain_service
@@ -69,10 +72,13 @@ class DashboardServer:
         self._server = None
         self.started_at = time_module.time()
         self.reload_requester: Callable[[], str | None] | None = None
-        self.dashboard_state = DashboardState(connection_manager=connection_manager)
+        self.dashboard_state = DashboardState(
+            connection_manager=connection_manager or ws_router.ConnectionManager()
+        )
 
         self.log_stream_manager = LogStreamManager()
         self.console_buffer = ConsoleBuffer(max_days=7, max_lines_per_day=10000)
+        self.log_archive = log_archive
 
         self.app = self._create_app()
 
@@ -82,6 +88,27 @@ class DashboardServer:
         if requester is None:
             return "Restart is unavailable: the running process registered no reload hook."
         return requester()
+
+    def _resolve_log_archive(self) -> ConsoleArchive | None:
+
+        if self.log_archive is not None:
+            return self.log_archive
+        logger_name = self.logger.name
+        if not isinstance(logger_name, str) or not logger_name:
+            return None
+        return ConsoleArchive(self.config.LOG_DIR, logger_name)
+
+    async def _seed_console_buffer(self) -> None:
+
+        archive = self._resolve_log_archive()
+        if archive is None:
+            return
+        try:
+            loaded = await asyncio.to_thread(archive.load)
+        except Exception as error:  # noqa: BLE001
+            self.logger.warning("Console archive unavailable: %s", error)
+            return
+        await self.console_buffer.seed(loaded)
 
     def _create_app(self) -> FastAPI:
 
@@ -95,6 +122,7 @@ class DashboardServer:
                 self.console_buffer.consume_queue(_queue),
                 name="console_buffer_consumer",
             )
+            await self._seed_console_buffer()
 
             yield
 
@@ -186,8 +214,8 @@ class DashboardServer:
             logger=self.logger,
             dashboard_state=self.dashboard_state,
             persistence=self.persistence,
+            exchange_manager=self.exchange_manager,
         )
-        visuals_router = visuals.VisualsRouter(analysis_engine=self.analysis_engine)
         settings_router = settings.SettingsRouter(
             logger=self.logger,
             started_at=self.started_at,
@@ -201,16 +229,37 @@ class DashboardServer:
 
         app.include_router(brain_router.router)
         app.include_router(monitor_router.router)
-        app.include_router(visuals_router.router)
         app.include_router(performance_router.router)
         app.include_router(settings_router.router)
         app.include_router(websocket_router.router)
 
+        publisher = DashboardPublisher(
+            self.dashboard_state,
+            DashboardProviders(
+                status=brain_router.get_brain_status,
+                position=brain_router.get_current_position,
+                costs=monitor_router.get_api_costs,
+                stats=performance_router.get_statistics,
+                decision=lambda: brain_router.get_decision_summary(
+                    experience_limit=5,
+                    rule_limit=5,
+                    journal_limit=5,
+                    blocked_limit=5,
+                ),
+                rules=brain_router.get_active_rules,
+            ),
+            self.logger,
+        )
+        self.dashboard_state.publisher = publisher
+        websocket_router.snapshot_provider = publisher.snapshot
+
+        console_connections = ws_router.ConnectionManager()
+        self.console_connections = console_connections
         console_router = ConsoleRouter(
             buffer=self.console_buffer,
             log_stream_handler=self.log_stream_manager.handler,
             logger=self.logger,
-            connection_manager=self.dashboard_state.connection_manager or ws_router.ConnectionManager(),
+            connection_manager=console_connections,
         )
         app.include_router(console_router.router)
 
@@ -376,12 +425,22 @@ class DashboardServer:
         )
 
     @staticmethod
+    def _page_cache_policies(path: str) -> tuple[str, str]:
+
+        if path == "/admin" or path.startswith("/admin/"):
+            return NO_STORE_HEADERS
+        return (
+            "public, max-age=30, must-revalidate",
+            "public, max-age=300, stale-while-revalidate=60, stale-if-error=600",
+        )
+
+    @staticmethod
     def _api_cache_policies(path, query_params):
 
         if path.startswith("/api/settings/"):
             return NO_STORE_HEADERS
 
-        if path.endswith(("/refresh-price", "/brain/refresh", "/status/state", "/brain/position", "/brain/status")):
+        if path.endswith(("/status/state", "/brain/position", "/brain/status")):
             return NO_STORE_HEADERS
 
         if path.endswith("/vectors") and query_params.get("query"):
@@ -393,9 +452,9 @@ class DashboardServer:
                 "public, max-age=15, stale-while-revalidate=10, stale-if-error=60",
             )
 
-        if path.startswith("/api/visuals/"):
+        if path == "/api/performance/price":
             return (
-                "public, max-age=60, stale-while-revalidate=300",
+                "public, max-age=300",
                 "public, max-age=300, stale-while-revalidate=60, stale-if-error=600",
             )
 
@@ -469,11 +528,10 @@ class DashboardServer:
                     browser_policy,
                     edge_policy,
                 )
-            elif path.endswith(".html") or path == "/":
+            elif path.endswith(".html") or path == "/" or path == "/admin" or path.startswith("/admin/"):
                 DashboardServer._set_cache_headers(
                     response,
-                    "public, max-age=30, must-revalidate",
-                    "public, max-age=300, stale-while-revalidate=60, stale-if-error=600",
+                    *DashboardServer._page_cache_policies(path),
                 )
 
             if (
@@ -496,7 +554,7 @@ class DashboardServer:
 
     HEAVY_PATH_PREFIXES = (
         "/api/brain",
-        "/api/visuals",
+        "/api/performance/price",
         "/api/console",
         "/api/monitor/news",
         "/api/monitor/last_",

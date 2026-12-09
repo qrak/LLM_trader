@@ -16,11 +16,13 @@ class OpenRouterClient(OpenAICompatibleClient):
 
     def _split_config(self, model_config: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
 
-        call_config = dict(model_config)
+        call_config, extra_kwargs = super()._split_config(model_config)
         reasoning_effort = call_config.pop("openrouter_reasoning_effort", None)
         if not reasoning_effort:
-            return call_config, {}
-        return call_config, {"extra_body": {"reasoning": {"effort": reasoning_effort}}}
+            return call_config, extra_kwargs
+        extra_body = extra_kwargs.setdefault("extra_body", {})
+        extra_body["reasoning"] = {"effort": reasoning_effort}
+        return call_config, extra_kwargs
 
     async def get_generation_cost(self, generation_id: str, retry_delay: float = 0.5) -> dict[str, Any] | None:
 

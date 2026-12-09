@@ -5,31 +5,12 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
-from typing import Any
 
 import pytest
 from rich.console import Console
-from starlette.websockets import WebSocketDisconnect
 
 from src.dashboard.log_stream import LogStreamHandler, LogStreamManager
 from src.logger.logger import Logger
-
-
-class RecordingSocket:
-    def __init__(self) -> None:
-        self.sent: list[dict[str, Any]] = []
-
-    async def send_json(self, payload: dict[str, Any]) -> None:
-        self.sent.append(payload)
-
-
-class FailingSocket:
-    def __init__(self) -> None:
-        self.attempts = 0
-
-    async def send_json(self, payload: dict[str, Any]) -> None:
-        self.attempts += 1
-        raise WebSocketDisconnect(1006)
 
 
 @pytest.fixture
@@ -128,32 +109,16 @@ def test_debug_is_file_only_and_other_levels_still_reach_public_stream(log_manag
     log_manager.handler.unsubscribe(sid)
 
 
-async def test_stream_to_forwards_lines_until_the_none_sentinel():
+async def test_the_ring_replays_the_last_lines_to_a_new_subscriber():
 
     handler = LogStreamHandler(max_queue_size=10)
+    for index in range(4):
+        handler.emit(logging.LogRecord("test", logging.INFO, "", 0, f"line {index}", (), None))
+
     sid, queue = handler.subscribe()
-    handler.emit(logging.LogRecord("test", logging.INFO, "", 0, "one", (), None))
-    handler.emit(logging.LogRecord("test", logging.INFO, "", 0, "two", (), None))
-    handler.unsubscribe(sid)
+    replayed = [queue.get_nowait() for _ in range(queue.qsize())]
 
-    socket = RecordingSocket()
-    await handler.stream_to(queue, socket)
-    assert [message["type"] for message in socket.sent] == ["log", "log"]
-    assert "one" in socket.sent[0]["line"]
-    assert "two" in socket.sent[1]["line"]
-
-
-async def test_stream_to_raises_disconnect_when_the_socket_dies_mid_stream():
-
-    handler = LogStreamHandler(max_queue_size=10)
-    sid, queue = handler.subscribe()
-    handler.emit(logging.LogRecord("test", logging.INFO, "", 0, "doomed", (), None))
-
-    socket = FailingSocket()
-    with pytest.raises(WebSocketDisconnect) as excinfo:
-        await handler.stream_to(queue, socket)
-    assert excinfo.value.code == 1006
-    assert socket.attempts == 1
+    assert replayed == [f"line {index}" for index in range(4)]
     handler.unsubscribe(sid)
 
 

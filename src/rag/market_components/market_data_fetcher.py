@@ -4,10 +4,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from src.logger.logger import Logger
-from src.platforms.defillama import DefiLlamaClient, MacroMarketData
 
 if TYPE_CHECKING:
-    from src.platforms.defillama import DeFiFundamentalsData
+    from src.platforms.defillama import DeFiFundamentalsData, DefiLlamaClient
+
 
 class MarketDataFetcher:
     def __init__(self, logger: Logger, coingecko_api=None, exchange_manager=None, market_api=None,
@@ -30,17 +30,6 @@ class MarketDataFetcher:
             return await self.coingecko_api.get_global_market_data()
         except Exception as e:  # noqa: BLE001
             self.logger.error("Error fetching global market data: %s", e)
-            return None
-
-    async def fetch_macro_data(self) -> MacroMarketData | None:
-
-        if not self.defillama_client:
-            return None
-
-        try:
-            return await self.defillama_client.get_macro_overview()
-        except Exception as e:  # noqa: BLE001
-            self.logger.error("Error fetching macro data from DefiLlama: %s", e)
             return None
 
     async def fetch_defi_fundamentals(self) -> DeFiFundamentalsData | None:

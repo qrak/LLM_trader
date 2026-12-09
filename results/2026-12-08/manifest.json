@@ -1,0 +1,22 @@
+{
+  "captured_at": "2026-12-08T20:36:06+00:00",
+  "source": "data\\trading",
+  "files": {
+    "statistics.json": {
+      "sha256": "10e730fe0373d3da8cafc596f84a9722052a6b9d5578069e3105964d36c20de1",
+      "bytes": 593
+    },
+    "api_costs.json": {
+      "sha256": "e6abe05dc5615c35820784c036ac52e27a6e6db5febc7fc7ef592927ea0f7297",
+      "bytes": 1200
+    },
+    "metrics/cycles.jsonl": {
+      "sha256": "834ffc37753ba7301cbd1f67580285bf59d5d89a45a1895924ae6c5decadc955",
+      "bytes": 234573
+    },
+    "trade_history.db": {
+      "sha256": "0cd9e393319bf5ca3e7b6d8660ab2b9da2ac34daf78aa11073e73cd235825289",
+      "bytes": 503808
+    }
+  }
+}

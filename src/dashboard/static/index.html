@@ -4,20 +4,18 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Semantic Signal LLM</title>
-    <meta name="description" content="Semantic Signal LLM Dashboard for Crypto Trading Neural Engine">
-    <meta property="og:title" content="Semantic Signal LLM">
-    <meta property="og:description" content="Semantic Signal LLM Dashboard for Crypto Trading Neural Engine">
-    <meta name="google-adsense-account" content="ca-pub-0077039593558808">
-    <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-0077039593558808"
-     crossorigin="anonymous"></script>
-    <link rel="stylesheet" href="css/style.css?v=7.35">
+    <title>Semantic Signal — LLM trading agent</title>
+    <meta name="description" content="Paper-trading LLM agent: price, trades, prompts, memory and every loss.">
+    <meta property="og:title" content="Semantic Signal — LLM trading agent">
+    <meta property="og:description" content="Paper-trading LLM agent: price, trades, prompts, memory and every loss.">
+    <link rel="stylesheet" href="css/style.css?v=9.2">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
-        href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap"
+        href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap"
         rel="stylesheet">
-    <script src="https://cdn.jsdelivr.net/npm/apexcharts@8.8.2"></script>
+    <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.3.0/dist/lightweight-charts.standalone.production.js"
+        integrity="sha256-M4piXs5SxbhfsCbiItrV0PNl90UGCvv66WvakWNhQuk=" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.6/dist/purify.min.js"></script>
 </head>
@@ -27,100 +25,82 @@
     <div id="app-container">
         <aside id="sidebar">
             <div class="sidebar-header">
-                <div class="logo">
-                    <span class="logo-icon"><svg width="28" height="28" viewBox="0 0 24 24" fill="none"
-                            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-                        </svg></span>
-                    <div>
-                        <h1>SEMANTIC<span class="highlight">SIGNAL</span> LLM</h1>
-                        <div class="subtitle">LLM-POWERED NEURAL ENGINE</div>
-                    </div>
+                <div class="brand">
+                    <span class="brand-name">Semantic Signal</span>
+                    <span class="brand-sub">LLM trading agent · paper</span>
                 </div>
-                <button id="mobile-menu-close" class="icon-btn-xs mobile-close-btn" aria-label="Close menu"
+                <button id="mobile-menu-close" class="icon-btn-xs" aria-label="Close menu"
                     aria-expanded="true" aria-controls="sidebar"><svg width="16" height="16" viewBox="0 0 24 24"
-                        fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"
+                        fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
                         stroke-linejoin="round">
                         <line x1="18" y1="6" x2="6" y2="18" />
                         <line x1="6" y1="6" x2="18" y2="18" />
                     </svg></button>
             </div>
 
-            <div class="sidebar-nav" role="tablist" aria-label="Dashboard Navigation">
+            <div class="sidebar-docs-nav">
+                <a class="tab-btn sidebar-docs" href="/admin/#docs/docs">
+                    <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24"
+                            fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+                            stroke-linejoin="round">
+                            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+                        </svg></span> Documentation
+                </a>
+            </div>
+
+            <div class="sidebar-nav" role="tablist" aria-label="Dashboard navigation">
                 <span class="tab-btn active" data-target="tab-overview" role="tab" aria-selected="true"
                     aria-controls="tab-overview" id="nav-overview" tabindex="0">
-                    <span class="icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none"
-                            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"
+                            stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
                             <line x1="12" y1="20" x2="12" y2="10" />
                             <line x1="18" y1="20" x2="18" y2="4" />
                             <line x1="6" y1="20" x2="6" y2="16" />
                         </svg></span> Overview
                 </span>
                 <span class="tab-btn" data-target="tab-brain" role="tab" aria-selected="false" aria-controls="tab-brain"
-                    id="nav-brain" tabindex="0">
-                    <span class="icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none"
-                            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    id="nav-brain" tabindex="-1">
+                    <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"
+                            stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
                             <path
                                 d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 1.98-3A2.5 2.5 0 0 1 9.5 2Z" />
                             <path
                                 d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 14.5 2Z" />
-                        </svg></span> Brain Activity
+                        </svg></span> Brain
                 </span>
-                <span class="tab-btn" data-target="tab-console" role="tab" aria-selected="false"
-                    aria-controls="tab-console" id="nav-console" tabindex="0">
-                    <span class="icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none"
-                            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <polyline points="4 17 10 11 4 5"/>
-                            <line x1="12" y1="19" x2="20" y2="19"/>
-                        </svg></span> Live Console
-                </span>
-                <span class="tab-btn" data-target="tab-prompt" role="tab" aria-selected="false"
-                    aria-controls="tab-prompt" id="nav-prompt" tabindex="0">
-                    <span class="icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none"
-                            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <span class="tab-btn" data-target="tab-model" role="tab" aria-selected="false"
+                    aria-controls="tab-model" id="nav-model" tabindex="-1">
+                    <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"
+                            stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                        </svg></span> Last Prompt
-                </span>
-                <span class="tab-btn" data-target="tab-response" role="tab" aria-selected="false"
-                    aria-controls="tab-response" id="nav-response" tabindex="0">
-                    <span class="icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none"
-                            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                            <polyline points="14 2 14 8 20 8" />
-                            <line x1="16" y1="13" x2="8" y2="13" />
-                            <line x1="16" y1="17" x2="8" y2="17" />
-                            <polyline points="10 9 9 9 8 9" />
-                        </svg></span> Last Response
+                        </svg></span> Prompt &amp; response
                 </span>
                 <span class="tab-btn" data-target="tab-stats" role="tab" aria-selected="false" aria-controls="tab-stats"
-                    id="nav-stats" tabindex="0">
-                    <span class="icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none"
-                            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    id="nav-stats" tabindex="-1">
+                    <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"
+                            stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
                             <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
                         </svg></span> Statistics
                 </span>
                 <span class="tab-btn" data-target="tab-news" role="tab" aria-selected="false" aria-controls="tab-news"
-                    id="nav-news" tabindex="0">
-                    <span class="icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none"
-                            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    id="nav-news" tabindex="-1">
+                    <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"
+                            stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
                             <path
                                 d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2" />
                             <path d="M18 14h-8" />
                             <path d="M15 18h-5" />
                             <path d="M10 6h8v4h-8V6Z" />
-                        </svg></span> Latest News
+                        </svg></span> News
                 </span>
-                <span class="tab-btn" data-target="tab-market" role="tab" aria-selected="false"
-                    aria-controls="tab-market" id="nav-market" tabindex="0">
-                    <span class="icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none"
-                            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M8 6h13" />
-                            <path d="M8 12h13" />
-                            <path d="M8 18h13" />
-                            <path d="M3 6h.01" />
-                            <path d="M3 12h.01" />
-                            <path d="M3 18h.01" />
-                        </svg></span> Current Position
+                <span class="tab-btn" data-target="tab-console" role="tab" aria-selected="false"
+                    aria-controls="tab-console" id="nav-console" tabindex="-1">
+                    <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"
+                            stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="4 17 10 11 4 5" />
+                            <line x1="12" y1="19" x2="20" y2="19" />
+                        </svg></span> Console
                 </span>
             </div>
 
@@ -130,71 +110,18 @@
                     <span id="connection-status">Connecting…</span>
                 </div>
                 <div class="next-update">
-                    <span class="label">Next Analysis</span>
+                    <span class="label">Next analysis</span>
                     <span id="next-analysis" class="value">--:--</span>
                 </div>
-
-                <div class="donation-block">
-                    <div class="donation-header">
-                        <span class="icon" aria-hidden="true">☕</span>
-                        <span>Support This Project</span>
-                    </div>
-                    <p class="donation-story">
-                        Open-source project. Donations cover server and API costs ❤️
-                    </p>
-
-                    <a href="https://www.buymeacoffee.com/qrak" target="_blank" rel="noopener noreferrer"
-                       class="bmc-btn" aria-label="Buy Me a Coffee">
-                        ☕ Buy Me a Coffee
-                    </a>
-
-                    <p class="donation-ps">
-                        Every donation covers server and API costs.
-                    </p>
-                </div>
-
-                <div class="contact-list">
-                    <a href="mailto:contact@qrak.org" class="contact-item" aria-label="Email contact">
-                        <span class="icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24"
-                                fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                                stroke-linejoin="round">
-                                <rect x="2" y="4" width="20" height="16" rx="2" />
-                                <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
-                            </svg></span>
-                        <span>contact@qrak.org</span>
-                    </a>
-                    <a href="https://github.com/qrak" target="_blank" rel="noopener noreferrer" class="contact-item"
-                        aria-label="GitHub profile">
-                        <span class="icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24"
-                                fill="currentColor">
-                                <path
-                                    d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z" />
-                            </svg></span>
-                        <span>github.com/qrak</span>
-                    </a>
-                    <a href="https://discord.gg/ZC48aTTqR2" target="_blank" rel="noopener noreferrer"
-                        class="contact-item" aria-label="Discord server">
-                        <span class="icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24"
-                                fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                                stroke-linejoin="round">
-                                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                            </svg></span>
-                        <span>Discord Community</span>
-                    </a>
-                    <a href="/admin/" class="contact-item" aria-label="Settings and documentation">
-                        <span class="icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24"
-                                fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                                stroke-linejoin="round">
-                                <circle cx="12" cy="12" r="3" />
-                                <path
-                                    d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                            </svg></span>
-                        <span>Settings &amp; docs</span>
-                    </a>
-                </div>
+                <nav class="sidebar-links" aria-label="Project links">
+                    <a href="https://github.com/qrak/LLM_trader" target="_blank" rel="noopener noreferrer">GitHub</a>
+                    <a href="https://discord.gg/ZC48aTTqR2" target="_blank" rel="noopener noreferrer">Discord</a>
+                    <a href="https://www.buymeacoffee.com/qrak" target="_blank" rel="noopener noreferrer">Support</a>
+                    <a href="mailto:contact@qrak.org">Contact</a>
+                </nav>
                 <div class="attribution-note">
-                    Market data from various sources including
-                    <a href="https://www.coingecko.com" target="_blank" rel="noopener noreferrer">CoinGecko</a>
+                    Market data: <a href="https://www.coingecko.com" target="_blank"
+                        rel="noopener noreferrer">CoinGecko</a>
                 </div>
             </div>
         </aside>
@@ -208,76 +135,107 @@
                         <line x1="4" y1="12" x2="20" y2="12" />
                         <line x1="4" y1="18" x2="20" y2="18" />
                     </svg></button>
+                <span class="mobile-brand">Semantic Signal</span>
             </div>
 
             <div id="tab-overview" class="tab-content active" role="tabpanel" aria-labelledby="nav-overview">
                 <header class="tab-header">
-                    <h2>Live Dashboard</h2>
+                    <h2>Overview</h2>
                     <div class="header-status-row">
                         <span id="brain-lifecycle-badge" class="lifecycle-badge idle" aria-live="polite">Brain
                             idle</span>
-                        <span id="last-updated" class="tab-meta">Updated: --</span>
+                        <span id="last-updated" class="tab-meta">Updated --</span>
                     </div>
                 </header>
-                <p class="tab-attribution">Market data from various sources including <a
-                        href="https://www.coingecko.com" target="_blank" rel="noopener noreferrer">CoinGecko</a></p>
 
-                <div class="kpi-grid">
-                    <div class="kpi-card">
-                        <div class="label">Market Trend</div>
-                        <div class="value" id="overview-trend" aria-live="polite">--</div>
-                    </div>
-                    <div class="kpi-card">
-                        <div class="label">Model score</div>
-                        <div class="value highlight" id="overview-conf" aria-live="polite">--</div>
-                        <div class="sub-label" id="overview-action" aria-live="polite">WAITING</div>
-                    </div>
-                    <div class="kpi-card">
-                        <div class="label">Active Rules</div>
-                        <div class="value" id="overview-rules-count" aria-live="polite">0</div>
-                        <div class="sub-label" id="overview-rules-hint">No rules learned yet</div>
-                    </div>
-                    <div class="kpi-card">
-                        <div class="label" title="Sum of every request recorded in data/trading/api_costs.json">Total Cost</div>
-                        <div class="value" id="overview-cost" aria-live="polite">$0.00</div>
+                <div id="stats-summary" class="kpi-strip" aria-live="polite">
+                    <span class="kpi-loading">Loading stats…</span>
+                </div>
 
+                <p id="decision-line" class="decision-line" aria-live="polite">
+                    <span id="overview-action" class="decision-action">—</span>
+                    <span id="overview-conf">—</span>
+                    <span id="overview-trend">—</span>
+                    <span id="overview-rules-count">—</span>
+                    <span id="overview-cost" title="Sum of every model request recorded in data/trading/api_costs.json">—</span>
+                </p>
+
+                <div class="status-row">
+                    <div id="state-strip" class="state-strip" aria-live="polite" hidden>
+                        <span id="state-cycle" class="state-chip state-neutral">Cycle: --</span>
+                        <span id="state-position" class="state-chip state-neutral">Position: --</span>
+                        <span id="state-proof" class="state-chip state-neutral">Proof: --</span>
+                    </div>
+                    <div id="risk-policy-strip" class="risk-policy-strip" aria-live="polite">
+                        <span id="overview-sl-policy" class="risk-badge sl">SL: --</span>
+                        <span id="overview-tp-policy" class="risk-badge tp">TP: --</span>
                     </div>
                 </div>
 
-                <div id="risk-policy-strip" class="risk-policy-strip" aria-live="polite">
-                    <span class="risk-policy-title">Execution Policy</span>
-                    <span id="overview-sl-policy" class="risk-badge sl">SL: --</span>
-                    <span id="overview-tp-policy" class="risk-badge tp">TP: --</span>
-                </div>
-
-                <div id="state-strip" class="state-strip" aria-live="polite" hidden>
-                    <span id="state-cycle" class="state-chip state-neutral">Cycle: --</span>
-                    <span id="state-position" class="state-chip state-neutral">Position: --</span>
-                    <span id="state-proof" class="state-chip state-neutral">Proof: --</span>
-                </div>
+                <section id="panel-price-chart" class="panel">
+                    <div class="panel-header">
+                        <div class="panel-title">
+                            <h3>Price &amp; trades</h3>
+                            <span id="price-chart-meta" class="tab-meta" aria-live="polite">Loading market data…</span>
+                        </div>
+                        <div class="chart-controls">
+                            <div class="chart-range price-chart-frame" role="group" aria-label="Candle timeframe">
+                                <button type="button" class="range-btn" data-price-frame="1h" aria-pressed="false">1H</button>
+                                <button type="button" class="range-btn" data-price-frame="4h" aria-pressed="false">4H</button>
+                                <button type="button" class="range-btn" data-price-frame="1d" aria-pressed="false">1D</button>
+                            </div>
+                            <div class="chart-range price-chart-range" role="group" aria-label="Price chart window"></div>
+                            <div class="chart-tools" role="group" aria-label="Chart tools">
+                                <button type="button" class="range-btn" data-chart-tool="measure" aria-pressed="false"
+                                    title="Drag across the chart to measure move, time and bars">Measure</button>
+                                <button type="button" class="range-btn" data-chart-tool="level" aria-pressed="false"
+                                    title="Click the chart to add a price level">Level</button>
+                                <button type="button" class="range-btn" data-chart-tool="clear"
+                                    title="Remove every saved level">Clear</button>
+                                <button type="button" class="range-btn" data-chart-tool="grid" aria-pressed="true"
+                                    title="Toggle the horizontal grid">Grid</button>
+                                <button type="button" class="range-btn" data-chart-tool="png"
+                                    title="Download the chart as a PNG">PNG</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="price-chart-legend" class="price-chart-legend" aria-hidden="true"></div>
+                    <div id="price-chart" class="chart-container price-chart-container"></div>
+                    <p class="panel-caption" id="price-chart-caption">Daily candles with the bot's entries and
+                        exits.</p>
+                </section>
 
                 <section id="panel-performance" class="panel">
                     <div class="panel-header">
-                        <h3>Performance Metrics</h3>
-                        <div class="chart-range" role="group" aria-label="Chart time range">
+                        <div class="panel-title">
+                            <h3>Performance</h3>
+                            <span class="tab-meta">Account change since the first trade</span>
+                        </div>
+                        <div class="chart-range" role="group" aria-label="Performance chart window">
                             <button type="button" class="range-btn" data-range="7" aria-pressed="false">7D</button>
                             <button type="button" class="range-btn" data-range="30" aria-pressed="false">30D</button>
                             <button type="button" class="range-btn is-active" data-range="all" aria-pressed="true">All</button>
                         </div>
                     </div>
-                    <div id="stats-summary" class="stat-strip"><span class="stat-strip-note">Loading stats…</span></div>
-                    <div id="performance-chart" class="chart-container"></div>
-                    <p class="panel-caption">Hollow dot: trade opened · Filled dot: trade closed (green up, red
-                        down, grey flat).</p>
+                    <div id="performance-legend" class="price-chart-legend" aria-hidden="true"></div>
+                    <div id="performance-chart" class="chart-container perf-chart-container"></div>
+                </section>
+
+                <section id="panel-position" class="panel">
+                    <div class="panel-header">
+                        <h3>Position</h3>
+                    </div>
+                    <div id="position-content" class="position-details-container">
+                        <div class="no-position">No open position</div>
+                    </div>
                 </section>
             </div>
 
             <div id="tab-brain" class="tab-content" role="tabpanel" aria-labelledby="nav-brain">
                 <header class="tab-header">
                     <div>
-                        <h2>Brain Activity</h2>
-                        <p class="tab-subtitle">The market it saw, the trades it recalls, the lessons it wrote and
-                            the rules it trades by.</p>
+                        <h2>Brain</h2>
+                        <p class="tab-subtitle">What the model saw, recalled and learned.</p>
                     </div>
                     <div class="header-status-row">
                         <span id="decision-meta" class="tab-meta" aria-live="polite">Loading decision…</span>
@@ -292,7 +250,6 @@
                         <span class="spinner spinner-sm"></span>
                         <span class="verdict-plain">Loading decision…</span>
                     </div>
-                    <p class="panel-caption">The indicators and market regime the model saw at the last cycle.</p>
                     <div id="decision-context" class="decision-context" aria-live="polite"></div>
                 </section>
 
@@ -301,10 +258,9 @@
                         <h3>Memory</h3>
                         <span id="memory-meta" class="tab-meta">Loading memory…</span>
                     </div>
-                    <p class="panel-caption">Closed trades the bot remembers; the first view is ranked by how many
-                        entry conditions match the market the last decision saw. The bracket is matched over
-                        comparable conditions — numbers within a tolerance of their own units, labels exactly —
-                        so two trades can share the same percentage; expand a row to see every condition compared.</p>
+                    <p class="panel-caption"
+                        title="The bracket is matched over comparable conditions: numbers within a tolerance of their own units, labels exactly, so two trades can share the same percentage. Expand a row to see every condition compared.">
+                        Closed trades ranked by how many entry conditions match the last decision.</p>
                     <div id="vector-content">
                         <div class="empty-state">
                             <div class="spinner"></div>
@@ -318,6 +274,7 @@
                         <h3>Lessons</h3>
                         <span id="lessons-meta" class="tab-meta" aria-live="polite">Loading lessons…</span>
                     </div>
+                    <p class="panel-caption">Post-mortems after each closed trade; the newest five enter the prompt.</p>
                     <div id="lessons-body">
                         <div class="pm-toolbar">
                             <div class="pm-search-group">
@@ -327,7 +284,7 @@
                                 <button type="button" id="pm-search-btn" class="toolbar-btn pm-search-btn"
                                     title="Search" aria-label="Search lessons">
                                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                        stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                        stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
                                         <circle cx="11" cy="11" r="8" />
                                         <line x1="21" y1="21" x2="16.65" y2="16.65" />
                                     </svg>
@@ -343,8 +300,6 @@
                             </div>
                         </div>
                     </div>
-                    <p class="panel-caption">Post-mortems the model writes after each closed trade; the newest five
-                        go into the next prompt.</p>
                 </section>
 
                 <section id="panel-rules" class="panel">
@@ -367,43 +322,76 @@
                     </div>
                     <div id="friction-content"></div>
                 </section>
+            </div>
 
-                <section id="panel-visuals" class="panel visual-panel">
+            <div id="tab-model" class="tab-content" role="tabpanel" aria-labelledby="nav-model">
+                <header class="tab-header">
+                    <div>
+                        <h2>Prompt &amp; response</h2>
+                        <p class="tab-subtitle">The exact request the model received at the last cycle — system prompt and trading context, OHLCV rows folded into a placeholder — and the narrative it returned without its JSON block.</p>
+                    </div>
+                </header>
+                <section class="panel">
                     <div class="panel-header">
-                        <h3>Chart (for you — the model reads numbers)</h3>
-                        <div class="controls panel-toolbar panel-controls">
-
-                            <button class="toolbar-btn" id="btn-minimize-visuals" title="Minimize"
-                                aria-label="Minimize chart" aria-expanded="true"
-                                aria-controls="visual-container"><svg width="14" height="14" viewBox="0 0 24 24"
-                                    fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                                    stroke-linejoin="round">
-                                    <line x1="5" y1="12" x2="19" y2="12"></line>
-                                </svg></button>
-                            <button class="toolbar-btn" id="btn-lightbox-visuals" title="Fullscreen"
-                                aria-label="Fullscreen chart" aria-haspopup="dialog"
-                                aria-controls="lightbox-overlay"><svg width="14" height="14" viewBox="0 0 24 24"
-                                    fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                                    stroke-linejoin="round">
-                                    <path
-                                        d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3">
-                                    </path>
-                                </svg></button>
+                        <div class="panel-title">
+                            <h3>Last prompt</h3>
+                            <span id="prompt-meta" class="tab-meta mono-meta"></span>
+                        </div>
+                        <button id="btn-copy-prompt" class="btn btn-ghost btn-sm">Copy</button>
+                    </div>
+                    <div id="prompt-viewer" class="console-container console-content model-viewer">
+                        <div class="empty-state">
+                            <div class="spinner"></div>
+                            <div class="empty-state-text">Loading trading context…</div>
                         </div>
                     </div>
-                    <div id="visual-container" class="visual-box">
-                        <img id="analysis-chart" src="" alt="No chart generated" width="800" height="450"
-                            style="display: none;">
-                        <span id="no-chart-msg">No visual data available</span>
-                    </div>
-                    <p class="panel-caption">Price action and the indicators the model was given at this analysis
-                        cycle.</p>
                 </section>
+                <section class="panel">
+                    <div class="panel-header">
+                        <div class="panel-title">
+                            <h3>Last response</h3>
+                            <span id="response-meta" class="tab-meta mono-meta"></span>
+                        </div>
+                        <button id="btn-copy-response" class="btn btn-ghost btn-sm">Copy</button>
+                    </div>
+                    <div id="response-viewer" class="console-container console-content model-viewer">
+                        <div class="empty-state">
+                            <div class="spinner"></div>
+                            <div class="empty-state-text">Loading analysis output…</div>
+                        </div>
+                    </div>
+                </section>
+            </div>
+
+            <div id="tab-stats" class="tab-content" role="tabpanel" aria-labelledby="nav-stats">
+                <header class="tab-header">
+                    <h2>Statistics</h2>
+                </header>
+                <section class="panel">
+                    <div id="statistics-content">
+                        <div class="empty-state">
+                            <div class="spinner"></div>
+                            <div class="empty-state-text">Loading trading statistics…</div>
+                        </div>
+                    </div>
+                </section>
+            </div>
+
+            <div id="tab-news" class="tab-content" role="tabpanel" aria-labelledby="nav-news">
+                <header class="tab-header">
+                    <h2>News</h2>
+                </header>
+                <div id="news-content">
+                    <div class="empty-state">
+                        <div class="spinner"></div>
+                        <div class="empty-state-text">Loading latest news…</div>
+                    </div>
+                </div>
             </div>
 
             <div id="tab-console" class="tab-content" role="tabpanel" aria-labelledby="nav-console">
                 <header class="tab-header">
-                    <h2>Live Console</h2>
+                    <h2>Console</h2>
                     <div class="header-status-row">
                         <span id="console-connection-badge" class="lifecycle-badge disconnected" aria-live="polite">Disconnected</span>
                     </div>
@@ -411,12 +399,12 @@
 
                 <div class="console-toolbar">
                     <div class="console-page-nav" id="console-page-nav">
-                        <button class="toolbar-btn console-page-btn active" data-page="live" title="Live stream">▶ Live</button>
+                        <button class="toolbar-btn console-page-btn active" data-page="live" title="Live stream">Live</button>
                     </div>
                     <div class="console-controls">
-                        <select id="console-filter" class="select">
-                            <option value="all">All Levels</option>
-                            <option value="ERROR">Errors Only</option>
+                        <select id="console-filter" class="select" aria-label="Log level">
+                            <option value="all">All levels</option>
+                            <option value="ERROR">Errors only</option>
                             <option value="WARNING">Warnings+</option>
                             <option value="INFO">Info+</option>
                         </select>
@@ -458,108 +446,10 @@
                     </div>
                 </section>
             </div>
-
-            <div id="tab-prompt" class="tab-content" role="tabpanel" aria-labelledby="nav-prompt">
-                <header class="tab-header">
-                    <h2>Last Prompt</h2>
-                </header>
-                <div class="console-toolbar">
-                    <span id="prompt-meta" class="tab-meta mono-meta"></span>
-                    <button id="btn-copy-prompt" class="btn btn-ghost btn-sm">📋 Copy</button>
-                </div>
-                <section class="panel full-height-panel">
-                    <div id="prompt-viewer" class="console-container console-content">
-                        <div class="empty-state">
-                            <div class="spinner"></div>
-                            <div class="empty-state-text">Loading trading context…</div>
-                        </div>
-                    </div>
-                </section>
-            </div>
-
-            <div id="tab-response" class="tab-content" role="tabpanel" aria-labelledby="nav-response">
-                <header class="tab-header">
-                    <h2>Last Response</h2>
-                </header>
-                <div class="console-toolbar">
-                    <span id="response-meta" class="tab-meta mono-meta"></span>
-                    <button id="btn-copy-response" class="btn btn-ghost btn-sm">📋 Copy</button>
-                </div>
-                <section class="panel full-height-panel">
-                    <div id="response-viewer" class="console-container console-content">
-                        <div class="empty-state">
-                            <div class="spinner"></div>
-                            <div class="empty-state-text">Loading analysis output…</div>
-                        </div>
-                    </div>
-                </section>
-            </div>
-
-            <div id="tab-stats" class="tab-content" role="tabpanel" aria-labelledby="nav-stats">
-                <header class="tab-header">
-                    <h2>Trading Statistics</h2>
-
-                </header>
-                <div id="statistics-content">
-                    <div class="empty-state">
-                        <div class="spinner"></div>
-                        <div class="empty-state-text">Loading trading statistics…</div>
-                    </div>
-                </div>
-            </div>
-
-            <div id="tab-news" class="tab-content" role="tabpanel" aria-labelledby="nav-news">
-                <header class="tab-header">
-                    <h2>Latest Crypto News</h2>
-
-                </header>
-                <div id="news-content">
-                    <div class="empty-state">
-                        <div class="spinner"></div>
-                        <div class="empty-state-text">Loading latest news…</div>
-                    </div>
-                </div>
-            </div>
-
-            <div id="tab-market" class="tab-content" role="tabpanel" aria-labelledby="nav-market">
-                <header class="tab-header">
-                    <h2>Active Market Position</h2>
-
-                </header>
-
-                <section id="panel-position" class="panel">
-                    <div class="panel-header">
-                        <h3>Position Details</h3>
-                    </div>
-                    <div id="position-content" class="position-details-container">
-                        <div class="no-position">
-                            <span class="no-position-icon"><svg width="32" height="32" viewBox="0 0 24 24" fill="none"
-                                    stroke="currentColor" stroke-width="1.5" stroke-linecap="round"
-                                    stroke-linejoin="round">
-                                    <path d="M22 12h-6l-2 3h-4l-2-3H2" />
-                                    <path
-                                        d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
-                                </svg></span>
-                            <span>No active positions</span>
-                        </div>
-                    </div>
-                </section>
-            </div>
-
         </main>
     </div>
 
-    <div class="supporter-banner" role="complementary" aria-label="Support this project">
-        <span class="supporter-text">
-            Open-source project
-            <span class="supporter-divider">|</span>
-            <a href="https://www.buymeacoffee.com/qrak" target="_blank" rel="noopener noreferrer" class="supporter-link">
-                Buy Me a Coffee ☕
-            </a>
-        </span>
-    </div>
-
-    <script type="module" src="main.js?v=9.22"></script>
+    <script type="module" src="main.js?v=9.51"></script>
 </body>
 
 </html>

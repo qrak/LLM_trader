@@ -19,6 +19,8 @@ class NewsManager:
         news_client=None,
         session=None,
         news_archive: NewsArchive | None = None,
+        *,
+        min_body_chars: int,
     ):
         self.logger = logger
         self.file_handler = file_handler
@@ -26,6 +28,7 @@ class NewsManager:
         self.session = session
         self.article_processor = article_processor
         self.news_archive = news_archive
+        self.min_body_chars = int(min_body_chars)
 
         self.news_database: list[dict[str, Any]] = []
 
@@ -76,7 +79,7 @@ class NewsManager:
             return False
 
         recent = self.file_handler.filter_articles_by_age(new_articles, max_age_seconds=86400)
-        min_body = 400
+        min_body = self.min_body_chars
         url_to_existing: dict[str, dict[str, Any]] = {}
         existing_ids: set[str] = set()
         for article_item in self.news_database:

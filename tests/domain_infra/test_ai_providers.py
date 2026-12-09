@@ -1,10 +1,11 @@
 
 import asyncio
 import json
+import os
 import struct
 from types import SimpleNamespace
 from typing import Any, Self
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -13,6 +14,7 @@ from google.genai import errors
 import src.platforms.ai_providers.anthropic_compatible as anthropic_module
 import src.platforms.ai_providers.openai_compatible as openai_compatible_module
 import src.platforms.ai_providers.openrouter as openrouter_module
+from src.config import loader as loader_module
 from src.config.loader import VALID_PROVIDERS, Config
 from src.managers.provider_orchestrator import ProviderOrchestrator
 from src.managers.provider_types import ProviderClients
@@ -478,11 +480,29 @@ class TestOpenRouterRequestWiring:
         assert sent["temperature"] == 0.7
         assert sent["frequency_penalty"] == 0.1
         assert "presence_penalty" not in sent
+        assert sent["extra_body"] == {"top_k": 40}
         assert "top_k" not in sent
         assert "freq_penalty" not in sent
         assert "pres_penalty" not in sent
         assert "thinking_budget" not in sent
-        assert "extra_body" not in sent
+
+    async def test_top_k_goes_into_extra_body_because_create_has_no_such_keyword(self) -> None:
+
+        client = _opencode_client()
+        create = AsyncMock(return_value=_sdk_response())
+        client._client = _openai_sdk(create)
+
+        await client.chat_completion(
+            model="deepseek-v4.1-flash",
+            messages=[{"role": "user", "content": "hello"}],
+            model_config={"max_tokens": 64, "temperature": 0.3, "top_p": 0.8, "top_k": 20},
+        )
+
+        sent = create.await_args.kwargs
+        assert sent["temperature"] == 0.3
+        assert sent["top_p"] == 0.8
+        assert "top_k" not in sent
+        assert sent["extra_body"] == {"top_k": 20}
 
     async def test_generation_cost_maps_the_rest_payload(self, monkeypatch: pytest.MonkeyPatch) -> None:
 
@@ -954,7 +974,8 @@ class TestMalformedPayloadDegradation:
         assert truncated.error is None
 
         none_content = await invoke(_sdk_response(None, usage_extra=_DEEPSEEK_USAGE_EXTRA))
-        assert none_content is None
+        assert none_content is not None
+        assert none_content.choices[0].message.content == ""
 
 
 class TestProviderRouting:
@@ -1002,14 +1023,14 @@ class TestProviderRouting:
         assert not result.success
         assert result.error == "Provider 'custom' is not available"
         orchestrator.logger.error.assert_called_once_with(
-            "%s client not initialized. Check %s", "Custom endpoint", "custom_base_url in config.ini"
+            "%s client not initialized. Check %s", "Custom endpoint", "custom_base_url in the configuration"
         )
 
 
 class TestLoaderWiring:
     def test_provider_registry_and_deepseek_model_config_wiring(self) -> None:
 
-        assert VALID_PROVIDERS == {"googleai", "openrouter", "deepseek", "opencode", "commandcode", "custom"}
+        assert VALID_PROVIDERS == {"googleai", "openrouter", "deepseek", "opencode", "commandcode", "meta", "custom"}
 
         config = Config()
         model_config = config.get_model_config(config.DEEPSEEK_MODEL)
@@ -1017,6 +1038,42 @@ class TestLoaderWiring:
         assert "reasoning_effort" in model_config
         assert "openrouter_reasoning_effort" not in model_config
         assert model_config["response_format"] == {"type": "json_object"}
+
+    def test_meta_model_config_sends_only_output_cap_and_reasoning_effort(self, tmp_path, monkeypatch) -> None:
+
+        ini = tmp_path / "config.ini"
+        ini.write_text(
+            "[general]\ncrypto_pair = BTC/USDC\ntimeframe = 4h\ncandle_limit = 999\n"
+            "ai_chart_candle_limit = 125\nmarket_type = spot\n"
+            "[ai_providers]\nprovider = meta\n"
+            "[model_config]\nmax_tokens = 1024\nmeta_max_tokens = 12345\nmeta_reasoning_effort = max\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(loader_module, "CONFIG_DIR", tmp_path)
+        monkeypatch.setattr(loader_module, "CONFIG_FILES", ("config.ini",))
+        monkeypatch.setattr(loader_module, "KEYS_ENV_PATH", tmp_path / "missing.env")
+        with patch.dict(os.environ, {"META_AI_API_KEY": "test-meta-key"}, clear=True):
+            config = Config()
+
+        assert config.get_model_config(config.META_MODEL) == {"max_tokens": 12345, "reasoning_effort": "max"}
+
+    async def test_meta_client_sends_no_sampling_or_json_mode_parameters(self) -> None:
+
+        client = OpenAICompatibleClient(
+            api_key="test-meta-key", base_url="https://api.meta.ai/v1", logger=MagicMock()
+        )
+        create = AsyncMock(return_value=_sdk_response())
+        client._client = _openai_sdk(create)
+
+        await client.chat_completion(
+            model="muse-ember-1.1",
+            messages=[{"role": "user", "content": "hi"}],
+            model_config={"max_tokens": 12345, "reasoning_effort": "max"},
+        )
+
+        kwargs = create.await_args.kwargs
+        assert set(kwargs) == {"model", "messages", "max_tokens", "reasoning_effort"}
+        assert kwargs["reasoning_effort"] == "max"
 
     @pytest.mark.parametrize("provider", ["all", "local", "blockrun"])
     def test_retired_provider_names_are_rejected(self, provider: str) -> None:
@@ -1097,6 +1154,29 @@ class TestReportedCost:
         assert response is not None
         assert response.usage is not None
         assert response.usage.reported_cost is None
+
+
+class TestContextLengthError:
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "This model's maximum context length is 8192 tokens. However, your messages resulted in 9000 tokens.",
+            "prompt is too long: 9500 tokens > 8192 maximum",
+            "The input token count (9500) exceeds the maximum number of tokens allowed (8192).",
+            "context_length_exceeded: prompt has 9500 tokens",
+        ],
+    )
+    def test_too_long_prompt_is_classified_as_context_length(self, message: str) -> None:
+
+        client = _opencode_client()
+        logger = client.logger
+
+        result = client.handle_common_errors(RuntimeError(message))
+
+        assert result is not None
+        assert result.error is not None and result.error.startswith("context_length:")
+        logger.error.assert_called()
+        assert "Prompt exceeds the model context" in logger.error.call_args.args[0]
 
 
 class TestCacheUsage:

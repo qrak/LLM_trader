@@ -1,27 +1,35 @@
 
 import asyncio
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter
 
+from src.dashboard.dashboard_state import PRICE_CHART_CACHE_PREFIX
 from src.managers.cycle_metrics import DEFAULT_RELATIVE_PATH, load_cycles, summarize
-from src.trading.data_models import ENTRY_SIGNALS, EXIT_SIGNALS
+from src.trading.data_models import ENTRY_SIGNALS, EXIT_SIGNALS, LONG_ENTRY_SIGNALS
 from src.trading.statistics_calculator import StatisticsCalculator, TradingStatistics
+from src.utils.timeframe_validator import TimeframeValidator
+
+PRICE_CHART_DAYS = {"1h": 30, "4h": 90, "1d": 365}
+PRICE_CHART_FALLBACK_TIMEFRAME = "1d"
 
 
 class PerformanceRouter:
-    def __init__(self, config, logger, dashboard_state, persistence=None):
+    def __init__(self, config, logger, dashboard_state, persistence=None, exchange_manager=None):
         self.router = APIRouter(prefix="/api/performance", tags=["performance"])
         self.config = config
         self.logger = logger
         self.dashboard_state = dashboard_state
         self.persistence = persistence
+        self.exchange_manager = exchange_manager
 
         self.router.add_api_route("/history", self.get_performance_history, methods=["GET"])
         self.router.add_api_route("/stats", self.get_statistics, methods=["GET"])
         self.router.add_api_route("/cycles", self.get_cycle_metrics, methods=["GET"])
+        self.router.add_api_route("/price", self.get_price_chart, methods=["GET"])
 
     async def get_cycle_metrics(self, days: int = 1) -> dict[str, Any]:
 
@@ -36,6 +44,21 @@ class PerformanceRouter:
         with open(file_path, encoding="utf-8") as f:
             return json.load(f)
 
+    @staticmethod
+    def _timestamp_ms(value: Any) -> int | None:
+
+        if value is None:
+            return None
+        if isinstance(value, (int, float)):
+            return int(value)
+        try:
+            parsed = datetime.fromisoformat(str(value))
+        except (TypeError, ValueError):
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return int(parsed.timestamp() * 1000)
+
     def _default_statistics(self) -> dict[str, Any]:
 
         initial_capital = self.config.DEMO_QUOTE_CAPITAL
@@ -44,41 +67,74 @@ class PerformanceRouter:
             current_capital=initial_capital,
         ).to_dict()
 
+    @staticmethod
+    def _pair_trades(trades: list) -> list[dict[str, Any]]:
+
+        pairs: list[dict[str, Any]] = []
+        entry: dict | None = None
+        row: dict[str, Any] | None = None
+        for trade in trades:
+            action = trade.get("action", "").upper()
+            if action in ENTRY_SIGNALS:
+                if row is not None:
+                    pairs.append(row)
+                entry = trade
+                row = {
+                    "entry_time": trade.get("timestamp"),
+                    "entry_price": trade.get("price"),
+                    "entry_action": trade.get("action", ""),
+                    "side": "LONG" if action in LONG_ENTRY_SIGNALS else "SHORT",
+                    "exit_time": None,
+                    "exit_price": None,
+                    "exit_action": "",
+                    "close_reason": "",
+                    "pnl_pct": None,
+                    "pnl_quote": 0.0,
+                }
+                continue
+            if action in EXIT_SIGNALS and row is not None and entry is not None:
+                closed_trades = StatisticsCalculator._extract_closed_trades([entry, trade])
+                closed = closed_trades[0] if closed_trades else None
+                row.update({
+                    "side": closed.direction if closed else row["side"],
+                    "exit_time": trade.get("timestamp"),
+                    "exit_price": trade.get("price"),
+                    "exit_action": action,
+                    "close_reason": trade.get("close_reason") or "",
+                    "pnl_pct": closed.pnl_pct if closed else None,
+                    "pnl_quote": closed.pnl_quote if closed else 0.0,
+                })
+                pairs.append(row)
+                entry = None
+                row = None
+        if row is not None:
+            pairs.append(row)
+        return pairs
+
     def _process_trade_history(self, trades: list, stats: dict[str, Any]) -> list:
 
         equity_curve = []
         initial_capital = stats.get("initial_capital", 10000.0)
         running_capital = initial_capital
-        # pylint: disable=protected-access
-        closed_trades = []
-        open_position = None
-        for trade in trades:
-            ts = trade.get("timestamp")
-            action = trade.get("action", "").upper()
-            if action in ENTRY_SIGNALS:
-                open_position = trade
-                equity_curve.append({
-                    "time": ts,
-                    "value": round(running_capital, 2),
-                    "action": action,
-                    "price": trade.get("price")
-                })
-            elif action in EXIT_SIGNALS and open_position:
-                closed_trades = StatisticsCalculator._extract_closed_trades([open_position, trade])
-                if closed_trades:
-                    closed = closed_trades[0]
-                    if closed.pnl_quote:
-                        running_capital += closed.pnl_quote
-                    else:
-                        running_capital += running_capital * closed.pnl_pct / 100
-
-                equity_curve.append({
-                    "time": ts,
-                    "value": round(running_capital, 2),
-                    "action": action,
-                    "price": trade.get("price")
-                })
-                open_position = None
+        for pair in self._pair_trades(trades):
+            equity_curve.append({
+                "time": pair["entry_time"],
+                "value": round(running_capital, 2),
+                "action": pair["entry_action"],
+                "price": pair["entry_price"],
+            })
+            if pair["exit_time"] is None:
+                continue
+            if pair["pnl_quote"]:
+                running_capital += pair["pnl_quote"]
+            elif pair["pnl_pct"] is not None:
+                running_capital += running_capital * pair["pnl_pct"] / 100
+            equity_curve.append({
+                "time": pair["exit_time"],
+                "value": round(running_capital, 2),
+                "action": pair["exit_action"],
+                "price": pair["exit_price"],
+            })
         return equity_curve
 
     async def get_performance_history(self) -> dict[str, Any]:
@@ -126,5 +182,109 @@ class PerformanceRouter:
                 return {"error": "Failed to load stats"}
         result = self._default_statistics()
         self.dashboard_state.set_cached("statistics", result)
+        return result
+
+    @staticmethod
+    def _candle_count(timeframe: str) -> int:
+
+        return TimeframeValidator.get_candle_limit_for_days(timeframe, PRICE_CHART_DAYS[timeframe])
+
+    def _chart_timeframe(self, requested: str | None) -> str:
+
+        if requested in PRICE_CHART_DAYS:
+            return requested
+        configured = self.config.TIMEFRAME.lower()
+        return configured if configured in PRICE_CHART_DAYS else PRICE_CHART_FALLBACK_TIMEFRAME
+
+    async def _load_candles(self, symbol: str, timeframe: str) -> tuple[list[dict[str, float]], str]:
+
+        if self.exchange_manager is None:
+            return [], "Exchange manager not available"
+        count = self._candle_count(timeframe)
+        try:
+            exchange, _ = await self.exchange_manager.find_symbol_exchange(symbol)
+            if exchange is None:
+                return [], f"No exchange lists {symbol}"
+            raw = await exchange.fetch_ohlcv(symbol, timeframe, limit=count)
+        except Exception:
+            self.logger.error("Price chart: OHLCV fetch failed", exc_info=True)  # noqa: G201
+            return [], "Market data unavailable"
+        candles = []
+        for row in raw or []:
+            try:
+                candles.append({
+                    "t": int(row[0]),
+                    "o": float(row[1]),
+                    "h": float(row[2]),
+                    "l": float(row[3]),
+                    "c": float(row[4]),
+                    "v": float(row[5]) if len(row) > 5 and row[5] is not None else 0.0,
+                })
+            except (TypeError, ValueError, IndexError):
+                continue
+        return candles[-count:], ""
+
+    async def _price_trades(self, since_ms: int | None) -> list[dict[str, Any]]:
+
+        if self.persistence is None:
+            return []
+        try:
+            trades = await asyncio.to_thread(self.persistence.load_trade_history)
+            pairs = await asyncio.to_thread(self._pair_trades, trades)
+        except Exception:
+            self.logger.error("Price chart: trade history failed", exc_info=True)  # noqa: G201
+            return []
+        markers = []
+        for pair in pairs:
+            entry_ms = self._timestamp_ms(pair["entry_time"])
+            if entry_ms is None or (since_ms is not None and entry_ms < since_ms):
+                continue
+            entry_price = pair["entry_price"]
+            if entry_price is None:
+                continue
+            markers.append({
+                "t": entry_ms,
+                "side": pair["side"],
+                "action": str(pair["entry_action"]).upper(),
+                "price": float(entry_price),
+                "kind": "entry",
+            })
+            exit_ms = self._timestamp_ms(pair["exit_time"])
+            if exit_ms is None or pair["exit_price"] is None:
+                continue
+            markers.append({
+                "t": exit_ms,
+                "side": pair["side"],
+                "action": str(pair["exit_action"]).upper(),
+                "price": float(pair["exit_price"]),
+                "pnl_pct": pair["pnl_pct"],
+                "close_reason": pair["close_reason"],
+                "kind": "exit",
+            })
+        return markers
+
+    async def get_price_chart(self, timeframe: str | None = None) -> dict[str, Any]:
+
+        frame = self._chart_timeframe(timeframe)
+        cache_key = f"{PRICE_CHART_CACHE_PREFIX}{frame}"
+        cached = self.dashboard_state.get_cached(cache_key, ttl_seconds=self.config.TIMEFRAME_MINUTES * 60)
+        if cached:
+            return cached
+        symbol = self.config.CRYPTO_PAIR
+        candles, reason = await self._load_candles(symbol, frame)
+        since_ms = int(candles[0]["t"]) if candles else None
+        trades = await self._price_trades(since_ms)
+        result = {
+            "pair": symbol,
+            "timeframe": frame,
+            "timeframes": list(PRICE_CHART_DAYS),
+            "days": PRICE_CHART_DAYS[frame],
+            "available": bool(candles),
+            "reason": reason,
+            "candles": candles,
+            "trades": trades,
+        }
+        if candles:
+            self.dashboard_state.set_cached(cache_key, result)
         return result
 

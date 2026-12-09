@@ -1,5 +1,6 @@
 import asyncio
 import ipaddress
+import socket
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
@@ -9,6 +10,9 @@ from pydantic import BaseModel, Field
 
 from src.config.settings_editor import SettingsEditor, SettingsError
 from src.dashboard.docs import DocsLibrary
+
+TRUSTED_NETWORKS = (ipaddress.ip_network("10.0.0.0/24"),)
+Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 
 class ConfigUpdate(BaseModel):
@@ -161,41 +165,60 @@ class SettingsRouter:
         return JSONResponse(status_code=202, content={"restarting": True})
 
     @staticmethod
-    def _is_loopback_host(host: str) -> bool:
-        if not host:
-            return False
-        normalized = host.strip().lower()
+    def _parse_address(value: str) -> Address | None:
+
+        if not value:
+            return None
+        normalized = value.strip().lower()
         if normalized == "localhost":
-            return True
+            normalized = "127.0.0.1"
+        candidate = normalized.split("%", 1)[0]
         try:
-            address = ipaddress.ip_address(normalized)
+            address = ipaddress.ip_address(candidate)
         except ValueError:
+            return None
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+            return address.ipv4_mapped
+        return address
+
+    @staticmethod
+    def _is_trusted_address(value: str) -> bool:
+
+        address = SettingsRouter._parse_address(value)
+        if address is None:
             return False
         if address.is_loopback:
             return True
-        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
-            return address.ipv4_mapped.is_loopback
-        return False
+        return any(address in network for network in TRUSTED_NETWORKS)
 
     @classmethod
-    def _host_is_local(cls, host_header: str) -> bool:
+    def _host_is_trusted(cls, host_header: str) -> bool:
+
         if not host_header:
             return False
         try:
             host = urlsplit(f"//{host_header}").hostname or ""
         except ValueError:
             return False
-        return cls._is_loopback_host(host)
+        if not host:
+            return False
+        if host.lower() == socket.gethostname().lower():
+            return True
+        return cls._is_trusted_address(host)
 
-    @classmethod
-    def _origin_is_local(cls, origin: str) -> bool:
+    @staticmethod
+    def _same_origin(origin: str, host_header: str) -> bool:
+
         if not origin:
             return True
         try:
-            host = urlsplit(origin).hostname or ""
+            origin_host = urlsplit(origin).hostname or ""
+            host = urlsplit(f"//{host_header}").hostname or ""
         except ValueError:
             return False
-        return cls._is_loopback_host(host)
+        if not origin_host or not host:
+            return False
+        return origin_host.lower() == host.lower()
 
     def _client_is_local(self, request: Request) -> bool:
         if request.headers.get("cf-connecting-ip"):
@@ -208,25 +231,24 @@ class SettingsRouter:
             for hop in request.headers.get(header, "").split(",")
             if hop.strip()
         ]
-        if any(not self._is_loopback_host(hop) for hop in hops):
+        if any(not self._is_trusted_address(hop) for hop in hops):
             return False
         client = request.client.host if request.client else ""
-        if not self._is_loopback_host(client):
+        if not self._is_trusted_address(client):
             return False
-        if not self._host_is_local(request.headers.get("host", "")):
+        host_header = request.headers.get("host", "")
+        if not self._host_is_trusted(host_header):
             return False
-        origin = request.headers.get("origin", "")
-        if origin and not self._origin_is_local(origin):
+        if not self._same_origin(request.headers.get("origin", ""), host_header):
             return False
-        referer = request.headers.get("referer", "")
-        return not referer or self._origin_is_local(referer)
+        return self._same_origin(request.headers.get("referer", ""), host_header)
 
     def _denied(self, request: Request) -> JSONResponse | None:
         if self._client_is_local(request):
             return None
         return self._error(
             403,
-            "Settings are available only from this machine (localhost).",
+            "Settings are available only from this machine or its WireGuard network.",
         )
 
     @staticmethod

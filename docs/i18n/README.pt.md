@@ -52,7 +52,7 @@ executa. Método, tabela por operação e o comando de reprodução:
 git clone https://github.com/qrak/LLM_trader.git && cd LLM_trader
 python -m venv .venv && source .venv/bin/activate  # Windows: .venv\Scripts\Activate.ps1
 pip install --no-compile -r requirements.txt -c constraints.txt
-cp config/config.ini.example config/config.ini  # modelo versionado; edite o provedor se precisar
+for f in config/*.ini.example; do cp "$f" "${f%.example}"; done  # modelo versionado; edite o provedor se precisar
 cp keys.env.example keys.env  # ou exporte a chave de um provedor; `provider = custom` em um servidor local não precisa de nenhuma
 python start.py               # painel em http://localhost:8000
 ```

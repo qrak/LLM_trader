@@ -1,24 +1,24 @@
 # Replay benchmark
 
-Snapshot `results/2026-11-27`: 23 counted trades, 8 excluded, window 2026-09-20 to 2026-11-25.
-Candles `results/bench/BTCUSDC-4h.json` (461 bars, sha256 `f6d2977df06fd7a9...`).
+Snapshot `results/2026-12-08`: 25 counted trades, 8 excluded, window 2026-09-20 to 2026-12-06.
+Candles `results/bench/BTCUSDC-4h.json` (529 bars, sha256 `acd8d806ea73d7f2...`).
 Costs: 0.075% fee and 0.05% slippage per side, two sides a trade.
 Usage, flags and routine tasks: [README.md](README.md).
 
 ```
-python scripts/replay_bench.py --data-dir results/2026-11-27
+python scripts/replay_bench.py --data-dir results/2026-12-08
 ```
 
 ## Arms
 
 | arm | trades | win rate | return | net of fees | profit factor | sharpe | max drawdown |
 |---|---|---|---|---|---|---|---|
-| As booked (model exits) | 23 | 52.17% | +0.71% | +0.46% | 1.91 | 0.31 | -0.25% |
-| Initial stop and target held to the booked exit | 23 | 56.52% | +0.66% | +0.41% | 1.94 | 0.32 | -0.30% |
-| Close after 6 bars without a new extreme | 23 | 56.52% | +0.40% | +0.15% | 1.46 | 0.22 | -0.40% |
-| Trail 2 x ATR(14) from the initial stop, no target | 23 | 56.52% | +0.84% | +0.59% | 2.30 | 0.38 | -0.30% |
-| Donchian 20/10 breakout with a 2 x ATR(14) stop | 14 | 7.14% | -0.54% | -0.69% | 0.61 | -0.15 | -0.98% |
-| Buy and hold over the same window | 1 | 0.00% | -25.67% | -25.92% | 0.00 | 0.00 | -25.67% |
+| As booked (model exits) | 25 | 52.00% | +0.65% | +0.38% | 1.58 | 0.21 | -0.34% |
+| Initial stop and target held to the booked exit | 25 | 56.00% | +0.73% | +0.46% | 1.79 | 0.27 | -0.30% |
+| Close after 6 bars without a new extreme | 25 | 56.00% | +0.55% | +0.28% | 1.47 | 0.19 | -0.40% |
+| Trail 2 x ATR(14) from the initial stop, no target | 25 | 56.00% | +1.07% | +0.80% | 2.23 | 0.33 | -0.30% |
+| Donchian 20/10 breakout with a 2 x ATR(14) stop | 17 | 11.76% | -0.14% | -0.33% | 0.92 | -0.03 | -0.98% |
+| Buy and hold over the same window | 1 | 0.00% | -42.90% | -43.15% | 0.00 | 0.00 | -42.90% |
 
 ## How each arm is simulated
 
@@ -33,8 +33,8 @@ python scripts/replay_bench.py --data-dir results/2026-11-27
 
 Each booked trade is re-entered at a uniformly random 4h candle in the window with the same side, the same stop and target distances and the same holding length, over 1000 seeds. Percentiles of the total return:
 
-- p5 -0.44% - p50 +0.08% - p95 +0.61%
-- the booked result sits at the 97th percentile.
+- p5 -0.48% - p50 +0.02% - p95 +0.66%
+- the booked result sits at the 95th percentile.
 
 ## Per trade
 
@@ -63,10 +63,12 @@ Each booked trade is re-entered at a uniformly random 4h candle in the window wi
 | 94 | SHORT | +0.19% | -1.28% | -1.28% | -1.28% |
 | 97 | SHORT | -1.97% | -1.96% | -3.26% | -1.96% |
 | 99 | SHORT | +4.40% | +4.36% | +4.27% | +4.27% |
+| 102 | SHORT | +7.29% | +7.29% | +11.06% | +11.06% |
+| 104 | SHORT | -8.59% | -5.43% | -7.25% | -5.43% |
 
 ## Limits
 
-- 23 counted trades over 67 days is a thin sample: this is a comparison, not evidence of an edge.
+- 25 counted trades over 78 days is a thin sample: this is a comparison, not evidence of an edge.
 - A bar that spans both the stop and the target is scored as a stop loss, so the simulated arms are not flattered by intrabar ordering.
 - Simulation starts at the first candle that opens after the booked entry timestamp and ends at the candle containing the booked exit, so every arm sees the same holding window.
 - The Donchian control leaves on 4h closes only, without an intrabar stop.

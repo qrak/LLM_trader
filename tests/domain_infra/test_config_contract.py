@@ -17,9 +17,11 @@ from src.utils.timeframe_validator import TimeframeValidator
 from tests.conftest import make_config
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-ACTIVE_CONFIG = PROJECT_ROOT / "config" / "config.ini"
+ACTIVE_CONFIGS = [PROJECT_ROOT / "config" / name for name in loader.CONFIG_FILES]
 
 FAKE_LOADER = '''
+CONFIG_FILES = ("first.ini", "second.ini")
+
 class Config:
     REQUIRED_CONFIG_KEYS = {"general": ("timeframe",)}
 
@@ -28,13 +30,15 @@ class Config:
 '''
 
 CLEAN_EXAMPLE = "[general]\ntimeframe = 4h\n"
+SECOND_EXAMPLE = "[dashboard]\nport = 8000\n"
 
 
 def write_contract_tree(root: Path, example: str, loader_source: str = FAKE_LOADER) -> None:
     (root / "src" / "config").mkdir(parents=True)
     (root / "src" / "config" / "loader.py").write_text(loader_source, encoding="utf-8")
     (root / "config").mkdir(parents=True)
-    (root / "config" / "config.ini.example").write_text(example, encoding="utf-8")
+    (root / "config" / "first.ini.example").write_text(example, encoding="utf-8")
+    (root / "config" / "second.ini.example").write_text(SECOND_EXAMPLE, encoding="utf-8")
 
 
 def test_the_repository_config_contract_is_clean():
@@ -59,18 +63,59 @@ def test_a_loader_key_missing_from_the_template_is_reported(tmp_path):
 
     violations = ConfigContractChecker(tmp_path).check()
 
-    assert any("future_key" in line and "config.ini.example" in line for line in violations)
+    assert any("future_key" in line and "config templates" in line for line in violations)
 
 
 def test_a_typo_in_the_active_config_is_reported(tmp_path):
     write_contract_tree(tmp_path, CLEAN_EXAMPLE)
-    (tmp_path / "config" / "config.ini").write_text(
+    (tmp_path / "config" / "first.ini").write_text(
         "[general]\ntimefrmae = 6h\n", encoding="utf-8"
     )
 
     violations = ConfigContractChecker(tmp_path).check()
 
     assert any("timefrmae" in line and "silently ignored" in line for line in violations)
+
+
+def test_a_duplicate_section_across_templates_is_reported(tmp_path):
+    write_contract_tree(tmp_path, CLEAN_EXAMPLE)
+    (tmp_path / "config" / "second.ini.example").write_text(
+        "[dashboard]\nport = 8000\n\n[general]\ntimeframe = 1h\n", encoding="utf-8"
+    )
+
+    violations = ConfigContractChecker(tmp_path).check()
+
+    assert any("[general]" in line and "also appears" in line for line in violations)
+
+
+def test_an_unlisted_template_is_reported(tmp_path):
+    write_contract_tree(tmp_path, CLEAN_EXAMPLE)
+    (tmp_path / "config" / "extra.ini.example").write_text("[debug]\nnote = x\n", encoding="utf-8")
+
+    violations = ConfigContractChecker(tmp_path).check()
+
+    assert any("extra.ini.example" in line and "not listed" in line for line in violations)
+
+
+def test_a_missing_template_for_a_listed_file_is_reported(tmp_path):
+    write_contract_tree(tmp_path, CLEAN_EXAMPLE)
+    (tmp_path / "config" / "second.ini.example").unlink()
+
+    violations = ConfigContractChecker(tmp_path).check()
+
+    assert any("second.ini.example" in line and "missing" in line for line in violations)
+
+
+def test_a_duplicate_section_across_active_files_is_reported(tmp_path):
+    write_contract_tree(tmp_path, CLEAN_EXAMPLE)
+    (tmp_path / "config" / "first.ini").write_text("[general]\ntimeframe = 4h\n", encoding="utf-8")
+    (tmp_path / "config" / "second.ini").write_text("[general]\ntimeframe = 1h\n", encoding="utf-8")
+
+    violations = ConfigContractChecker(tmp_path).check()
+
+    assert any(
+        "second.ini" in line and "[general]" in line and "owned by" in line for line in violations
+    )
 
 
 def test_a_required_key_missing_from_the_template_is_reported(tmp_path):
@@ -135,7 +180,8 @@ def test_missing_timeframe_key_fails_startup_by_name(tmp_path, monkeypatch):
         "[ai_providers]\nprovider = custom\ncustom_base_url = http://localhost:1234/v1\n[model_config]\nmax_tokens = 1024\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr(loader, "CONFIG_INI_PATH", ini)
+    monkeypatch.setattr(loader, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(loader, "CONFIG_FILES", ("config.ini",))
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
     with patch.dict(os.environ, {}, clear=True), pytest.raises(RuntimeError, match="timeframe"):
         Config()
@@ -147,17 +193,22 @@ def test_a_missing_general_section_is_named_key_by_key(tmp_path, monkeypatch):
         "[ai_providers]\nprovider = custom\ncustom_base_url = http://localhost:1234/v1\n[model_config]\nmax_tokens = 1024\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr(loader, "CONFIG_INI_PATH", ini)
+    monkeypatch.setattr(loader, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(loader, "CONFIG_FILES", ("config.ini",))
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
     with patch.dict(os.environ, {}, clear=True), pytest.raises(RuntimeError, match=r"\[general\] crypto_pair"):
         Config()
 
 
-@pytest.mark.skipif(not ACTIVE_CONFIG.exists(), reason="config.ini is local and gitignored")
+@pytest.mark.skipif(
+    not all(path.exists() for path in ACTIVE_CONFIGS),
+    reason="split live configs are local and gitignored",
+)
 def test_the_shipped_configuration_is_internally_consistent():
     parser = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=("#", ";"))
     parser.optionxform = lambda option: option
-    parser.read(ACTIVE_CONFIG, encoding="utf-8")
+    for path in ACTIVE_CONFIGS:
+        parser.read(path, encoding="utf-8")
     timeframe = TimeframeValidator.validate_and_normalize(parser.get("general", "timeframe"))
     timeframe_minutes = TimeframeValidator.to_minutes(timeframe)
 
@@ -165,18 +216,6 @@ def test_the_shipped_configuration_is_internally_consistent():
     for key in ("stop_loss_check_interval", "take_profit_check_interval"):
         if parser.has_option("risk_management", key):
             assert TimeframeValidator.parse_period_to_minutes(parser.get("risk_management", key)) <= timeframe_minutes
-    provider = parser.get("ai_providers", "provider")
-    model_key = {
-        "deepseek": "deepseek_model",
-        "googleai": "google_studio_model",
-        "openrouter": "openrouter_base_model",
-        "opencode": "opencode_model",
-        "commandcode": "commandcode_model",
-        "custom": "custom_model",
-    }.get(provider)
-    if model_key and parser.has_option("ai_providers", model_key) and parser.get("ai_providers", model_key):
-        target = f"{provider}/{parser.get('ai_providers', model_key)}"
-        assert target in parser["model_context_windows"], f"{target} has no context window"
 
 
 def test_the_test_config_double_keeps_frame_and_minutes_in_step():

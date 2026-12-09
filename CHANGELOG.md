@@ -1,5 +1,32 @@
 # Changelog
 
+## 2026-12-09 — Prompt v2.35, split configuration, Meta provider, dashboard push model
+
+### Added
+
+- Meta Model API provider (`provider = meta`, `muse-ember-1.1`) on the shared OpenAI-compatible path, with pricing and a context window.
+- Prompt budget accepts a model without a configured context window; an over-long prompt from the provider is reported as a `context_length` diagnosis instead of a startup refusal.
+- Per-provider sampling keys in the settings panel; empty values are labeled as the provider default and are not sent.
+- Dashboard: console with per-day archive and secret redaction; price chart (TradingView Lightweight Charts, Binance trade stream) with timeframe switch, measure tool and fill tooltips; the prompt panel shows the full request (system and user prompt).
+- `docs/PROVIDER_CACHE.md` describing per-provider prefix caching.
+
+### Changed
+
+- Prompt `trading-analysis-prompt-v2.35`: swing-structure claim, level and lesson rules, age and volume labels, overview percentages at two decimals, NEUTRAL profile description covering ranging markets, recent-history block removed from the user prompt.
+- Configuration split from one `config.ini` into four subsystem files with matching templates: `config/trading.ini`, `config/models.ini`, `config/research.ini`, `config/app.ini`. The loader reads all four, the settings desk validates the whole set behind one etag, and the context-window table lives in code with ini overrides.
+- Dashboard is pushed over WebSocket instead of polled; redesigned layout and panels.
+- Published results and replay benchmark regenerated from the 2026-12-08 snapshot.
+
+### Fixed
+
+- CoinGecko and Alternative.me caches respect freshness windows.
+- Paper-mode positions report their verification state instead of claiming unverified executor state.
+
+### Removed
+
+- Prose-parsing diagnostics over the model narrative and reasoning; only structured-field checks remain (`structure_check`).
+- Dashboard visuals module (router, script and stylesheet) and `config/config.ini.example`.
+
 ## 2026-12-06 — Paper trading audit fixes
 
 - Persist paper positions and recover an interrupted CLOSE without booking it again. Confirm the intent only after its SQLite write succeeds.

@@ -104,8 +104,8 @@ class EVFrameworkFormatter:
         if not rows:
             return ""
         return "\n".join((
-            "## PAYOFF TABLE (Python)",
-            "Reference scenarios only: live entry, classic S1/R1 pivots, SL at least 1 ATR away, size at profile cap.",
+            "## PAYOFF TABLE (computed)",
+            "Illustrative only, not entry setups: analysis reference entry, classic S1/R1 targets, SL at least 1 ATR away, size at profile cap.",
             "Net EV in quote currency includes round-trip fees and estimated inference cost. Break-even p is for net EV=0.",
             (
                 "The probabilities are examples, not estimates. These numbers apply only to these levels and size; "

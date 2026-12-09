@@ -22,7 +22,7 @@ from scripts.replay_bench import (
 )
 
 BASE = datetime(2026, 9, 20, 12, 0, tzinfo=timezone.utc)
-SNAPSHOT = Path(__file__).resolve().parents[2] / "results" / "2026-11-27"
+SNAPSHOT = Path(__file__).resolve().parents[2] / "results" / "2026-12-08"
 CANDLES = Path(__file__).resolve().parents[2] / "results" / "bench" / "BTCUSDC-4h.json"
 
 
@@ -174,13 +174,13 @@ def test_the_booked_arm_reproduces_the_published_statistics() -> None:
 
     metrics = Arm("as_booked", "As booked", fills).metrics(book.capital)
 
-    assert len(book.trades) == 23
+    assert len(book.trades) == 25
     assert book.excluded == 8
-    assert metrics["trades"] == 23
-    assert metrics["win_rate_pct"] == 52.17
-    assert metrics["return_pct"] == 0.71
-    assert metrics["profit_factor"] == 1.91
-    assert metrics["max_drawdown_pct"] == -0.25
+    assert metrics["trades"] == 25
+    assert metrics["win_rate_pct"] == 52.0
+    assert metrics["return_pct"] == 0.65
+    assert metrics["profit_factor"] == 1.58
+    assert metrics["max_drawdown_pct"] == -0.34
 
 
 def test_the_report_round_trips_through_its_own_check(tmp_path: Path) -> None:

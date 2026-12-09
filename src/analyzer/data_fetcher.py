@@ -1,8 +1,7 @@
 
 import math
 import time
-from collections.abc import Awaitable
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 import ccxt.async_support as ccxt
 import numpy as np
@@ -21,11 +20,15 @@ MARKET_DATA_RETRY = {
 }
 
 
+class _PremiumIndexEndpoint(Protocol):
+    async def fapiPublicGetPremiumIndex(self, params: dict[str, str]) -> Any: ...
+
+
 class DataFetcher:
     TREND_TIMEFRAME = "1d"
     WEEK_TIMEFRAME = "1w"
 
-    def __init__(self, exchange, logger: Logger):
+    def __init__(self, exchange: ccxt.Exchange, logger: Logger):
         self.exchange = exchange
         self.logger: Logger = logger
 
@@ -443,9 +446,11 @@ class DataFetcher:
 
     async def fetch_funding_rate(self) -> dict[str, Any] | None:
 
+        if self.exchange.id != "binance":
+            return None
+        endpoint = cast(_PremiumIndexEndpoint, self.exchange)
         try:
-            async with ccxt.binance({"timeout": 4000}) as client:
-                funding = await cast(Awaitable[object], client.fapiPublicGetPremiumIndex({"symbol": "BTCUSDC"}))
+            funding = await endpoint.fapiPublicGetPremiumIndex({"symbol": "BTCUSDC"})
             if not isinstance(funding, dict) or funding.get("symbol") != "BTCUSDC":
                 return None
             timestamp = funding.get("time")

@@ -3,6 +3,7 @@
 import configparser
 import math
 import os
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -15,9 +16,9 @@ from src.utils.timeframe_validator import TimeframeValidator
 ROOT_DIR = Path(__file__).parent.parent.parent.resolve()
 CONFIG_DIR = ROOT_DIR / "config"
 KEYS_ENV_PATH = ROOT_DIR / "keys.env"
-CONFIG_INI_PATH = CONFIG_DIR / "config.ini"
+CONFIG_FILES: tuple[str, ...] = ("trading.ini", "models.ini", "research.ini", "app.ini")
 
-VALID_PROVIDERS = {"googleai", "openrouter", "deepseek", "opencode", "commandcode", "custom"}
+VALID_PROVIDERS = {"googleai", "openrouter", "deepseek", "opencode", "commandcode", "meta", "custom"}
 VALID_CUSTOM_PROTOCOLS = {"openai", "anthropic"}
 VALID_EXIT_TYPES = {"soft", "hard"}
 VALID_MODEL_VERBOSITIES = {"low", "medium", "high", "full"}
@@ -34,10 +35,10 @@ class Config:
         "model_config": ("max_tokens",),
     }
 
-    def __init__(self, config_path: str | Path | None = None):
+    def __init__(self, config_paths: str | Path | Sequence[str | Path] | None = None):
         self._env_vars = {}
         self._config_data = {}
-        self._config_path = Path(config_path) if config_path is not None else CONFIG_INI_PATH
+        self._config_paths = self.resolve_config_paths(config_paths)
         self._load_environment()
         self._load_ini_config()
         self._validate_required_keys()
@@ -47,6 +48,14 @@ class Config:
         self._build_model_configs()
         self._validate_model_verbosity()
         self._validate_prompt_budget()
+
+    @staticmethod
+    def resolve_config_paths(config_paths: str | Path | Sequence[str | Path] | None = None) -> list[Path]:
+        if config_paths is None:
+            return [CONFIG_DIR / name for name in CONFIG_FILES]
+        if isinstance(config_paths, (str, Path)):
+            return [Path(config_paths)]
+        return [Path(path) for path in config_paths]
 
     def _load_environment(self):
 
@@ -66,46 +75,51 @@ class Config:
                 self._env_vars[key] = value
 
     def _load_ini_config(self):
+        owners: dict[str, Path] = {}
+        for path in self._config_paths:
+            if not path.exists():
+                raise FileNotFoundError(
+                    f"Configuration file not found: {path}. "
+                    f"Copy {path.name}.example from {path.parent} and restart."
+                )
+            try:
+                config = configparser.ConfigParser(
+                    interpolation=None,
+                    inline_comment_prefixes=("#", ";"),
+                )
+                config.optionxform = lambda optionstr: optionstr
+                config.read(path, encoding="utf-8")
 
-        if not self._config_path.exists():
-            raise FileNotFoundError(
-                f"Configuration file not found: {self._config_path}. "
-                "Please create config.ini in the config directory."
-            )
-
-        try:
-            config = configparser.ConfigParser(
-                interpolation=None,
-                inline_comment_prefixes=("#", ";"),
-            )
-            config.optionxform = lambda optionstr: optionstr
-            config.read(self._config_path, encoding="utf-8")
-
-            for section_name in config.sections():
-                section_data = {}
-                for key, value in config.items(section_name):
-                    if section_name != "model_context_windows":
-                        key = key.lower()
-                    if key in section_data:
-                        raise ValueError(f"Duplicate option {key} in [{section_name}]")
-                    converted_value = self._convert_value(value)
-                    if section_name == "dashboard" and key == "cors_origins":
-                        converted_value = (
-                            ["*"] if value.strip() == "*"
-                            else [origin.strip() for origin in value.split(",") if origin.strip()]
+                for section_name in config.sections():
+                    if section_name in owners:
+                        raise ValueError(
+                            f"Duplicate section [{section_name}] in {owners[section_name].name} and {path.name}"
                         )
-                    elif section_name == "rag" and key == "news_sources":
-                        converted_value = [source.strip() for source in value.split(",") if source.strip()]
-                    elif section_name == "rag" and key == "news_source_weights":
-                        converted_value = self._parse_source_weights(value)
-                    elif section_name == "risk_management" and key == "sl_breakeven_progress":
-                        converted_value = self._parse_fraction(value, key)
-                    elif section_name == "model_config" and key == "commandcode_reasoning_effort":
-                        converted_value = value.strip()
-                    section_data[key] = converted_value
-                self._config_data[section_name] = section_data
-        except Exception as e:
-            raise RuntimeError(f"Error loading configuration file {self._config_path}: {e}") from e
+                    owners[section_name] = path
+                    section_data = {}
+                    for key, value in config.items(section_name):
+                        if section_name != "model_context_windows":
+                            key = key.lower()
+                        if key in section_data:
+                            raise ValueError(f"Duplicate option {key} in [{section_name}]")
+                        converted_value = self._convert_value(value)
+                        if section_name == "dashboard" and key == "cors_origins":
+                            converted_value = (
+                                ["*"] if value.strip() == "*"
+                                else [origin.strip() for origin in value.split(",") if origin.strip()]
+                            )
+                        elif section_name == "rag" and key == "news_sources":
+                            converted_value = [source.strip() for source in value.split(",") if source.strip()]
+                        elif section_name == "rag" and key == "news_source_weights":
+                            converted_value = self._parse_source_weights(value)
+                        elif section_name == "risk_management" and key == "sl_breakeven_progress":
+                            converted_value = self._parse_fraction(value, key)
+                        elif section_name == "model_config" and key in ("commandcode_reasoning_effort", "meta_reasoning_effort"):
+                            converted_value = value.strip()
+                        section_data[key] = converted_value
+                    self._config_data[section_name] = section_data
+            except Exception as e:
+                raise RuntimeError(f"Error loading configuration file {path}: {e}") from e
 
     def _validate_required_keys(self) -> None:
 
@@ -116,8 +130,9 @@ class Config:
             if key not in self._config_data.get(section, {})
         ]
         if missing:
+            files = ", ".join(str(path) for path in self._config_paths)
             raise RuntimeError(
-                f"Missing required configuration keys in {self._config_path}: {', '.join(missing)}"
+                f"Missing required configuration keys in {files}: {', '.join(missing)}"
             )
 
     def _prompt_budget_int(self, key: str, default: int) -> int:
@@ -163,14 +178,14 @@ class Config:
         if provider not in VALID_PROVIDERS:
             valid_options = ", ".join(f'"{p}"' for p in sorted(VALID_PROVIDERS))
             error_msg = (
-                f"Invalid AI provider '{provider}' in config.ini.\n"
+                f"Invalid AI provider '{provider}' in the configuration.\n"
                 f"Supported values are: {valid_options}.\n"
                 f"Please update the [ai_providers] -> provider setting."
             )
             raise ValueError(error_msg)
         if self.CUSTOM_PROTOCOL not in VALID_CUSTOM_PROTOCOLS:
             raise ValueError(
-                f"Invalid custom_protocol '{self.CUSTOM_PROTOCOL}' in config.ini. "
+                f"Invalid custom_protocol '{self.CUSTOM_PROTOCOL}' in the configuration. "
                 f"Supported values are: {', '.join(sorted(VALID_CUSTOM_PROTOCOLS))}."
             )
         if provider == "custom" and not self.CUSTOM_BASE_URL:
@@ -194,7 +209,7 @@ class Config:
             interval_seconds = self._parse_exit_interval_seconds(interval, interval_key)
             if interval_seconds > timeframe_seconds:
                 error_msg = (
-                    f"Invalid {label} check interval '{interval}' in config.ini. "
+                    f"Invalid {label} check interval '{interval}' in the configuration. "
                     f"It must not be greater than timeframe '{timeframe}'."
                 )
                 raise ValueError(error_msg)
@@ -207,7 +222,7 @@ class Config:
         normalized = str(value).strip().lower()
         if normalized not in VALID_EXIT_TYPES:
             valid_options = ", ".join(f'"{item}"' for item in sorted(VALID_EXIT_TYPES))
-            raise ValueError(f"Invalid {key} '{value}' in config.ini. Supported values are: {valid_options}.")
+            raise ValueError(f"Invalid {key} '{value}' in the configuration. Supported values are: {valid_options}.")
         return normalized
 
     @staticmethod
@@ -216,7 +231,7 @@ class Config:
         normalized = str(value).strip().lower()
         if normalized not in VALID_MODEL_VERBOSITIES:
             valid_options = ", ".join(f'"{item}"' for item in sorted(VALID_MODEL_VERBOSITIES))
-            raise ValueError(f"Invalid {key} '{value}' in config.ini. Supported values are: {valid_options}.")
+            raise ValueError(f"Invalid {key} '{value}' in the configuration. Supported values are: {valid_options}.")
         return normalized
 
     def _validate_model_verbosity(self) -> None:
@@ -232,10 +247,10 @@ class Config:
         try:
             seconds = TimeframeValidator.parse_period_to_seconds(str(value).strip().lower())
         except ValueError as exc:
-            raise ValueError(f"Invalid {key} '{value}' in config.ini: {exc}") from exc
+            raise ValueError(f"Invalid {key} '{value}' in the configuration: {exc}") from exc
         if seconds < MIN_HARD_EXIT_INTERVAL_SECONDS:
             raise ValueError(
-                f"Invalid {key} '{value}' in config.ini. The shortest allowed interval is "
+                f"Invalid {key} '{value}' in the configuration. The shortest allowed interval is "
                 f"{MIN_HARD_EXIT_INTERVAL_SECONDS}s — a faster poll only burns the public "
                 f"ticker rate limit."
             )
@@ -305,11 +320,22 @@ class Config:
             )
         return fraction
 
+    def _sampling_config(self, prefix: str) -> dict[str, Any]:
+
+        values: dict[str, Any] = {}
+        for key in ("temperature", "top_p", "top_k"):
+            raw = self.get_config("model_config", f"{prefix}_{key}")
+            if raw is None or raw == "":
+                continue
+            number = float(raw)
+            values[key] = int(number) if key == "top_k" else number
+        return values
+
     def _build_model_configs(self):
 
         default_max_tokens = self.get_config("model_config", "max_tokens", None)
         if default_max_tokens is None:
-            raise RuntimeError("`max_tokens` is required in [model_config] of config.ini")
+            raise RuntimeError("`max_tokens` is required in [model_config] of the configuration")
 
         self._default_model_config = {
             "temperature": self.get_config("model_config", "temperature", None),
@@ -324,7 +350,7 @@ class Config:
         google_max_tokens = self.get_config("model_config", "google_max_tokens", None)
 
         if google_max_tokens is None and self.PROVIDER.lower() == "googleai":
-            raise RuntimeError("`google_max_tokens` is required in [model_config] of config.ini when using Google models")
+            raise RuntimeError("`google_max_tokens` is required in [model_config] of the configuration when using Google models")
 
         self._google_model_config = {
             "max_tokens": google_max_tokens,
@@ -339,6 +365,7 @@ class Config:
             "max_tokens": deepseek_max_tokens,
             "reasoning_effort": self.get_config("model_config", "deepseek_reasoning_effort", "max"),
             "response_format": {"type": "json_object"},
+            **self._sampling_config("deepseek"),
         }
 
         if self.PROVIDER.lower() == "opencode" and not self.OPENCODE_API_KEY:
@@ -347,6 +374,7 @@ class Config:
         self._opencode_model_config = {
             "max_tokens": self.get_config("model_config", "opencode_max_tokens", default_max_tokens),
             "reasoning_effort": self.get_config("model_config", "opencode_reasoning_effort", "") or None,
+            **self._sampling_config("opencode"),
         }
 
         if self.PROVIDER.lower() == "commandcode" and not self.COMMANDCODE_API_KEY:
@@ -355,6 +383,15 @@ class Config:
         self._commandcode_model_config = {
             "max_tokens": self.get_config("model_config", "commandcode_max_tokens", default_max_tokens),
             "reasoning_effort": self.get_config("model_config", "commandcode_reasoning_effort", "") or None,
+            **self._sampling_config("commandcode"),
+        }
+
+        if self.PROVIDER.lower() == "meta" and not self.META_AI_API_KEY:
+            raise RuntimeError("`META_AI_API_KEY` is required in the process environment or keys.env when using the Meta provider")
+
+        self._meta_model_config = {
+            "max_tokens": self.get_config("model_config", "meta_max_tokens", default_max_tokens),
+            "reasoning_effort": self.get_config("model_config", "meta_reasoning_effort", "") or None,
         }
 
         self._custom_model_config = {
@@ -463,6 +500,18 @@ class Config:
         return self.get_config("ai_providers", "commandcode_model", "deepseek/deepseek-v4.1-flash")
 
     @property
+    def META_AI_API_KEY(self):
+        return self.get_env("META_AI_API_KEY")
+
+    @property
+    def META_BASE_URL(self):
+        return self.get_config("ai_providers", "meta_base_url", "https://api.meta.ai/v1")
+
+    @property
+    def META_MODEL(self):
+        return self.get_config("ai_providers", "meta_model", "muse-ember-1.1")
+
+    @property
     def MODEL_VERBOSITY(self) -> str:
         return self._normalize_model_verbosity(
             self.get_config("model_config", "model_verbosity", "full"),
@@ -487,7 +536,8 @@ class Config:
 
         raw = self.get_config("general", "timeframe", None)
         if raw is None:
-            raise RuntimeError(f"`timeframe` is required in [general] of {CONFIG_INI_PATH}")
+            files = ", ".join(str(path) for path in self._config_paths)
+            raise RuntimeError(f"`timeframe` is required in [general] of {files}")
         return TimeframeValidator.validate_and_normalize(str(raw))
 
     @property
@@ -634,6 +684,14 @@ class Config:
     @property
     def RAG_DEFILLAMA_UPDATE_INTERVAL_HOURS(self):
         return float(self.get_config("rag", "defillama_update_interval_hours", 0.25))
+
+    @property
+    def RAG_MARKET_OVERVIEW_MAX_AGE_HOURS(self) -> float:
+        return float(self.get_config("rag", "market_overview_max_age_hours", 24))
+
+    @property
+    def RAG_MARKET_OVERVIEW_READ_MAX_AGE_HOURS(self) -> float:
+        return float(self.get_config("rag", "market_overview_read_max_age_hours", 1))
 
     @property
     def RAG_COINGECKO_GLOBAL_API_URL(self):
@@ -960,6 +1018,8 @@ class Config:
             base = self._opencode_model_config.copy()
         elif self._is_commandcode_model(model_name):
             base = self._commandcode_model_config.copy()
+        elif self._is_meta_model(model_name):
+            base = self._meta_model_config.copy()
         elif self._is_custom_model(model_name):
             base = self._custom_model_config.copy()
         else:
@@ -986,6 +1046,10 @@ class Config:
     def _is_commandcode_model(self, model_name: str) -> bool:
 
         return bool(self.COMMANDCODE_MODEL) and model_name == self.COMMANDCODE_MODEL
+
+    def _is_meta_model(self, model_name: str) -> bool:
+
+        return bool(self.META_MODEL) and model_name == self.META_MODEL
 
     def _is_custom_model(self, model_name: str) -> bool:
 

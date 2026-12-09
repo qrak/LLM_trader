@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from src.logger.logger import Logger
+from src.platforms.coingecko import CoinGeckoAPI
 
 if TYPE_CHECKING:
     from src.utils.format_utils import FormatUtils
@@ -21,11 +22,13 @@ class MarketOverviewFormatter:
 
         try:
             updated = datetime.fromisoformat(str(source_updated_at))
-        except ValueError:
+        except (TypeError, ValueError):
             return ""
         if updated.tzinfo is None:
             updated = updated.replace(tzinfo=timezone.utc)
         hours = (datetime.now(timezone.utc) - updated).total_seconds() / 3600
+        if hours > CoinGeckoAPI.SOURCE_STALE_AFTER_HOURS:
+            return f" ({hours:.1f} h old) — STALE, treat as historical, not current"
         return f" ({hours:.1f} h old)"
 
     def format_market_overview(self, market_overview: dict, analyzed_symbol: str | None = None) -> str:
@@ -51,11 +54,11 @@ class MarketOverviewFormatter:
         dominance_data = market_overview.get("dominance", {})
         if "btc" in dominance_data:
             btc_dom = dominance_data["btc"]
-            sections.append(f"Bitcoin Dominance: {self.format_utils.fmt(btc_dom)}%")
+            sections.append(f"Bitcoin Dominance: {self.format_utils.fmt(btc_dom, 2)}%")
 
         if "eth" in dominance_data:
             eth_dom = dominance_data["eth"]
-            sections.append(f"Ethereum Dominance: {self.format_utils.fmt(eth_dom)}%")
+            sections.append(f"Ethereum Dominance: {self.format_utils.fmt(eth_dom, 2)}%")
 
         volume_data = market_overview.get("volume", {})
         total_volume = volume_data.get("total_usd", 0)
@@ -65,7 +68,7 @@ class MarketOverviewFormatter:
         if "change_24h" in market_cap_data:
             change = market_cap_data["change_24h"]
             direction = "UP" if change >= 0 else "DOWN"
-            sections.append(f"Total Market Cap Change (24h at source snapshot, {direction}): {self.format_utils.fmt(change)}%")
+            sections.append(f"Total Market Cap Change (24h at source snapshot, {direction}): {self.format_utils.fmt(change, 2)}%")
 
         top_coins = market_overview.get("top_coins", [])
         analyzed_coin_data = None

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated": "2026-12-05",
+  "generated": "2026-12-09",
   "repo": {
     "full_name": "qrak/LLM_trader",
     "url": "https://github.com/qrak/LLM_trader",
@@ -9,60 +9,60 @@
     "stars": 143,
     "forks": 48,
     "open_issues": 0,
-    "commits": 684,
+    "commits": 687,
     "releases": 14,
-    "measured_at": "2026-12-05",
+    "measured_at": "2026-12-09",
     "source": "gh"
   },
   "tests": {
-    "collected": 3374,
-    "runnable": 3374,
+    "collected": 3566,
+    "runnable": 3566,
     "deselected": 0,
-    "suite_seconds": 57,
+    "suite_seconds": 69,
     "command_full": "python -m pytest tests -q",
     "command_ci": "python -m pytest tests -q -m \"not integration\"",
-    "measured_at": "2026-12-05"
+    "measured_at": "2026-12-09"
   },
   "ledger": {
     "available": true,
     "window_start": "2026-09-20",
-    "window_end": "2026-11-25",
-    "window_days": 67,
+    "window_end": "2026-12-06",
+    "window_days": 78,
     "pair": "BTC/USDC",
     "timeframe": "4h",
     "capital_usdc": 10000.0,
-    "closed_trades": 23,
-    "counted_trades": 23,
+    "closed_trades": 25,
+    "counted_trades": 25,
     "excluded_trades": 8,
-    "win_rate_pct": 52.17,
-    "return_pct": 0.71,
-    "return_usd": 70.78,
-    "profit_factor": 1.91,
-    "sharpe": 0.31,
-    "sortino": 0.74,
-    "max_drawdown_pct": -0.25,
-    "best_trade_pct": 6.29,
-    "worst_trade_pct": -2.67,
-    "inference_usd": 7.7718,
-    "tokens_in": 12203946,
-    "tokens_out": 5314591,
-    "net_after_inference_usd": 63.01,
-    "cycles": 235,
-    "cycle_latency_median_s": 255.7,
-    "cycle_cost_usd": 0.0095,
+    "win_rate_pct": 52.0,
+    "return_pct": 0.65,
+    "return_usd": 65.01,
+    "profit_factor": 1.58,
+    "sharpe": 0.21,
+    "sortino": 0.35,
+    "max_drawdown_pct": -0.35,
+    "best_trade_pct": 7.29,
+    "worst_trade_pct": -8.68,
+    "inference_usd": 8.2608,
+    "tokens_in": 14849498,
+    "tokens_out": 5810369,
+    "net_after_inference_usd": 56.75,
+    "cycles": 304,
+    "cycle_latency_median_s": 226.2,
+    "cycle_cost_usd": 0.0089,
     "signals": {
-      "HOLD": 197,
-      "SELL": 15,
+      "HOLD": 264,
+      "SELL": 17,
       "UPDATE": 19,
       "BUY": 2,
       "CLOSE": 2
     },
-    "benchmark_pct": -25.67,
+    "benchmark_pct": -42.9,
     "benchmark_start": 81245.48,
-    "benchmark_end": 60388.33,
-    "benchmark_bars": 402,
+    "benchmark_end": 46390.53,
+    "benchmark_bars": 468,
     "benchmark_error": null,
-    "snapshot_at": "2026-11-27"
+    "snapshot_at": "2026-12-09"
   },
   "superseded": [
     {
@@ -676,6 +676,62 @@
     {
       "field": "runnable_tests",
       "value": 3333
+    },
+    {
+      "field": "collected_tests",
+      "value": 3488
+    },
+    {
+      "field": "runnable_tests",
+      "value": 3488
+    },
+    {
+      "field": "win_rate_pct",
+      "value": 52.17
+    },
+    {
+      "field": "closed_trades",
+      "value": 23
+    },
+    {
+      "field": "collected_tests",
+      "value": 3608
+    },
+    {
+      "field": "runnable_tests",
+      "value": 3608
+    },
+    {
+      "field": "collected_tests",
+      "value": 3624
+    },
+    {
+      "field": "runnable_tests",
+      "value": 3624
+    },
+    {
+      "field": "collected_tests",
+      "value": 3532
+    },
+    {
+      "field": "runnable_tests",
+      "value": 3532
+    },
+    {
+      "field": "collected_tests",
+      "value": 3547
+    },
+    {
+      "field": "runnable_tests",
+      "value": 3547
+    },
+    {
+      "field": "collected_tests",
+      "value": 3573
+    },
+    {
+      "field": "runnable_tests",
+      "value": 3573
     }
   ],
   "sources": {

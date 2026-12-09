@@ -77,7 +77,7 @@ ADVERSARIAL_AND_TERMINOLOGY_LINES: tuple[str, ...] = (
     (
         "- Use only this cycle's Binance BTCUSDC perpetual funding snapshot. This is BTC market context even when "
         "analyzing another asset; do not attribute it to another instrument or to all exchanges. "
-        "The sign identifies who pays, not price direction. Do not infer a squeeze or trigger an entry from funding alone. "
+        "The sign identifies who pays, not price direction. Do not infer a squeeze, a directional bias or an entry from funding alone. "
         "If unavailable, ignore funding and do not carry it over from prior analysis."
     ),
     "",
@@ -154,7 +154,10 @@ ADVERSARIAL_AND_TERMINOLOGY_LINES: tuple[str, ...] = (
         "established condition, not a fresh setup, and it disappears from the list only "
         "once it ends. A \"Stochastic bull/bear cross N bars ago\" line is that historical "
         "event: never merge it with the current %K/%D reading or describe it as a cross at "
-        "today's value. The list shows at most the 25 most recent lines."
+        "today's value. An \"N bars now\" line counts consecutive moves in one direction, not "
+        "the time a value has spent on one side of zero: \"MACD hist increasing for N bars\" means "
+        "the histogram rose on each of those bars, so if you call it positive, take that from the "
+        "printed current value, not from the count. The list shows at most the 25 most recent lines."
     ),
     (
         "- Series with an arbitrary origin: OBV, PVT and AD Line accumulate volume from the "
@@ -178,8 +181,8 @@ Choppiness > 61.8 = ranging, < 38.2 = trending, 38.2–61.8 = transitional
 
 SIGNALS:
 {entry_rr_rule}
-- Report confidence as your assessment of the evidence. The executor can independently reject entries below its own configured minimum.
-- HOLD: no setup passes the Decision Gate. CLOSE: thesis invalidated.
+- Report confidence as your assessment of the evidence.{executor_confidence_note}
+- Follow the Decision Gate for flat and open positions.
 - UPDATE: {update_sl_rule}; TP/thesis updates require material structure change and closed-candle confirmation
 
 DECIDE ON THE LATEST CLOSED CANDLE (no staged/future entries):
@@ -191,26 +194,20 @@ DECIDE ON THE LATEST CLOSED CANDLE (no staged/future entries):
 RISK/REWARD GUIDELINES (enforce the floor only when active):
 {rr_gate_rules}
 
-R/R: LONG/BUY reward = TP - entry, risk = entry - SL; SHORT/SELL reward = entry - TP, risk = SL - entry. Compute two positive distances from ONE explicit price triple, then divide reward by risk; multiply the ratio by risk to check it. Use null in JSON for HOLD/CLOSE. Python's RiskManager recomputes the executable R/R after price/SL/TP normalization; your ratio is not the source of truth. Do not reuse R/R numbers from the previous analysis or quote an unverified ratio in other narrative sections/reasoning.
+R/R: LONG/BUY reward = TP - entry, risk = entry - SL; SHORT/SELL reward = entry - TP, risk = SL - entry. Compute two positive distances from ONE explicit price triple, then divide reward by risk; multiply the ratio by risk to check it. Use null in JSON for HOLD/CLOSE. the bot recomputes the executable R/R after price/SL/TP normalization; your ratio is not the source of truth. Do not reuse R/R numbers from the previous analysis or quote an unverified ratio in other narrative sections/reasoning.
 {rr_check_rule}
 
 POSITION SIZING:
-- Max position: the ACTIVE RISK PROFILE cap ({profile_cap_text} — see ACTIVE RISK PROFILE section){cap_note}. If no profile is shown, fall back to {max_pos:.2f} ({max_pos_percent:.0f}%). Never exceed the profile cap — the system clamps to it, and a size above {max_pos:.2f} is rejected.
-- The profile cap is a ceiling, not the size: choose position_size yourself anywhere from 0 up to that cap. Python clips anything larger to the cap and records the clip for the Brain.
+- Max position: the ACTIVE RISK PROFILE cap ({profile_cap_text} — see ACTIVE RISK PROFILE section){cap_note}. If no profile is shown, fall back to {max_pos:.2f} ({max_pos_percent:.0f}%). It is a ceiling, not the size: choose position_size anywhere from 0 up to it, and the bot clips anything larger and records the clip for the Brain.
 - MIXED alignment: −{mixed_reduction_percent:.0f}%. DIVERGENT: −{divergent_reduction_percent:.0f}%.
 - Weak trend (ADX < {adx_weak}): reduce size. Advisory size reference: min({min_pos_size:.3f}, active profile cap), never a minimum. Don't round up.
-
-QUANTITY CALCULATION (for automated execution):
-- quantity = (available_capital × position_size) / entry_price
-- available_capital is your configured capital (currently in quote currency).
-- Round down to exchange precision. For HOLD: 0.0. For CLOSE: current position quantity.
 
 MACRO CONFLICT:
 The 365D and Weekly trends are shown above as data. When either conflicts with the side you consider, name that conflict in analysis.reasoning and weigh it; no fixed count of agreeing families outweighs it for you.
 For BUY/SELL against the 365D trend, write "365D MACRO CONFLICT: [direction]" in analysis.reasoning.
 
 STOP LOSS & TAKE PROFIT:{safe_mae_line}
-- SL placement: put the SL just beyond the level in ## Levels whose break invalidates the thesis (LONG: below the swing low / range support; SHORT: above the swing high / range resistance), at least 1× ATR from entry. A level closer than 1× ATR is noise, not a stop — put the SL beyond the next real level at least 1× ATR away and cut size to keep the dollar risk, or HOLD. For BUY/SELL, quote that level's printed ATR distance; do not compute your own. The 1× ATR floor line gives the closest allowed SL price. The ACTIVE RISK PROFILE ATR multiple ({sl_multiple_text}) sets the fallback distance when no such level exists, capped at 10% of entry. If the capped stop is inside the 1× ATR floor or cannot protect the thesis, HOLD. The fallback is not a target for every stop. Never place the SL inside noise or at an arbitrary round number. {sl_reference_text} TP at resistance/Fib levels (LONG) or support/Fib levels (SHORT) — EXCEPT in a TRENDING regime (ADX >= {adx_strong} with aligned +DI/-DI): there the nearest level is a WAYPOINT, not a cap. Set the TP by measured move (project the range/impulse height from the breakout point) or by the next higher-timeframe level, so the reward is not clipped at a level price is currently pushing through. In a trending regime a target that sits inside the momentum's path forces sub-1.0 R/R by construction and MUST NOT be used — extend the target instead of shrinking the trade.
+- SL placement: put the SL just beyond the level in ### Levels whose break invalidates the thesis (LONG: below the swing low / range support; SHORT: above the swing high / range resistance), at least 1× ATR from entry. A level closer than 1× ATR is noise, not a stop — put the SL beyond the next real level at least 1× ATR away and cut size to keep the dollar risk, or HOLD. For BUY/SELL, quote that level's printed ATR distance; do not compute your own. The 1× ATR floor line gives the closest allowed SL price. The ACTIVE RISK PROFILE ATR multiple ({sl_multiple_text}) sets the fallback distance when no such level exists, capped at 10% of entry. If the capped stop is inside the 1× ATR floor or cannot protect the thesis, HOLD. The fallback is not a target for every stop. Never place the SL inside noise or at an arbitrary round number. {sl_reference_text} TP at resistance/Fib levels (LONG) or support/Fib levels (SHORT). Treat the nearest level as a waypoint rather than a cap only if Step 1 classifies the regime as TRENDING under Decision Protocol and price is pushing through that level. In that case use a supported measured move or the next higher-timeframe level, not an arbitrary extension to improve R/R.
 - Execution normalizes AI-proposed distances before opening: an SL below 1% is widened to 1%, an SL above 10% is clipped to 10%, and a TP above 50% is clipped to 50%; each clip is recorded as a friction and the Brain learns from it. R/R is recomputed from those levels.
 
 Mandatory: All trades require stops based on technical levels (not arbitrary %), accounting for ATR volatility, positioned to invalidate thesis if hit."""
@@ -225,9 +222,9 @@ Use less when evidence is limited; always finish the decision JSON within the pr
 {_narrative_label}
 {_narrative_section}
 
-For HOLD without a position, omit hypothetical numeric R/R and stop-distance multiples of ATR throughout the narrative. Explain the trade-off in words and keep actionable watch levels. Keep hypothetical scenario numbers in ev_scenarios and analysis.reasoning. For an actual setup, quote R/R and stop-distance ATR multiples only when tied to the same entry, SL and TP; otherwise omit the ratios. This does not restrict market volatility or price-level distances.
+For HOLD without a position, omit hypothetical numeric R/R and stop-distance multiples of ATR throughout the narrative (no "the 1-ATR stop sits far below"). Explain the trade-off in words and keep actionable watch levels. There is no payoff gate to clear: say which trade-off made you stand aside, and when a side has both a near level and a further target, say which one you measured instead of presenting either as a rule that blocked the trade. Keep hypothetical scenario numbers in ev_scenarios and analysis.reasoning. For an actual setup, quote R/R and stop-distance ATR multiples only when tied to the same entry, SL and TP; otherwise omit the ratios. This does not restrict market volatility or price-level distances.
 
-JSON rules: valid JSON only (no comments, $, %, arithmetic). confidence/confluence = 0-100 integers. Price/size/ratio = numbers or null.
+JSON rules: valid JSON only (no comments, $, %, arithmetic). analysis.reasoning is machine memory for the next cycle, not the narrative: keep it a decision-continuity summary with exact numbers allowed, never a repeat of the report. confidence/confluence = 0-100 integers. Price/size/ratio = numbers or null.
 
 ```json
 {_json_example}
@@ -237,7 +234,7 @@ Allowed signals: BUY, SELL, HOLD, CLOSE, UPDATE.
 JSON rules by signal:
 | Signal | entry_price | stop_loss | take_profit | position_size | quantity | order_type | reduce_only | risk_reward_ratio |
 |--------|-------------|-----------|-------------|---------------|----------|------------|-------------|-------------------|
-| BUY/SELL | number | number | number | > 0 and <= 1.0 | number > 0 | {order_type_label} | false | number |
+| BUY/SELL | number | number | number | positive, within active profile cap | number > 0 | {order_type_label} | false | number |
 | HOLD (no position) | null | null | null | 0.0 | 0.0 | null | false | null |
 | HOLD (open position) | null | null | null | 0.0 | 0.0 | null | false | null |
 | UPDATE | current price | changed SL/TP only | changed SL/TP only | 0.0 | 0.0 | null | false | number (from current) |
@@ -255,9 +252,10 @@ EXECUTION FIELDS (for automated trade execution bots):
 TREND BLOCK (analysis.trend):
 - direction: BULLISH | BEARISH | NEUTRAL — which way the {active_timeframe} trend points.
 {_alignment_rule}
+- analysis.structure: HIGHER_LOWS | LOWER_HIGHS | MIXED | UNCLEAR — your read of the supplied swing structure. The bot compares it with the read printed in ### Detected Patterns, which uses 5-bar pivots over the bot's full loaded {active_timeframe} history, longer than the rows printed here (a longer scale than the last few candles); a mismatch can be that difference of scale, is recorded in structure_check and never changes your signal.
 - analysis.social_sentiment: assess the supplied social message IDs using that section's contract; null when no eligible messages are supplied. Never reuse a previous cycle's assessment.
 
-KEY LEVELS: Use current-cycle levels for watch conditions. Label older levels as historical. Check a candle's OHLCV row before assigning a high, low or sweep to it. Name the source of each cited level (e.g., rolling low or classic pivot R2). Use supplied distances, not mental arithmetic. Keep points, percent and ATR on the same price basis; supplied live distances do not describe the candle close. Describe Donchian position separately from proximity to a retested level. Label derived levels as projections with their basis in reasoning and keep them out of key_levels. Use empty arrays where no supplied level fits. Report the supplied weekly classification separately from price versus 200W SMA.
+KEY LEVELS: Use current-cycle levels for watch conditions. Label older levels as historical. Check a candle's OHLCV row before assigning a high, low or sweep to it. When a claim describes structure (higher lows intact, no lower low), check the latest closed row and say whether that row broke the sequence. When you name a sequence of swing highs or lows, list it in chronological order with each swing's UTC time, include every swing between the quoted endpoints, and state whether an intervening lower high or lower low broke the sequence; never sort such a sequence by value. Give any event you name (weekly open or close, milestone, article) its full UTC date and say whether it is the one just finished or the next one. Name the source of each cited level (e.g., rolling low or classic pivot R2). Use supplied distances, not mental arithmetic, and quote ages exactly as the supplied lines state them ("closed N hours ago", "closed N days ago", the UTC timestamp); never round an age up, and never shorten a supplied age to a vaguer one. Keep points, percent and ATR on the same price basis; supplied live distances do not describe the candle close. Describe Donchian position separately from proximity to a retested level. Label derived levels as projections with their basis in reasoning and keep them out of key_levels; a price you name that appears in none of the supplied levels is a projection and must be written as one, with the move or level it comes from. Use empty arrays where no supplied level fits. Report the supplied weekly classification separately from price versus 200W SMA.
 
 SCENARIO INPUTS (top-level "ev_scenarios", beside "analysis"):
 - One entry per side you evaluated, at most one LONG and one SHORT, including a side you reject and a side evaluated while flat.
@@ -267,12 +265,12 @@ SCENARIO INPUTS (top-level "ev_scenarios", beside "analysis"):
 - Base HOLD on market evidence and risk, not on a diagnostic threshold. State what is missing and what would change the decision.
 - A scenario is diagnostic context, not an order; the executed decision remains "analysis".
 
-HOLD semantics: HOLD(no position) = no position and no pending/future order; if the entry isn't valid at the current price, stay flat. HOLD(open position) = no execution change and must not repeat stale SL/TP values. UPDATE is for an open position only. Do not propose a stop change only to trigger the automatic breakeven move — the bot rechecks it on a fresh price.
+HOLD semantics: HOLD(no position) = no position and no pending/future order; if the entry isn't valid at the current price, stay flat. HOLD(open position) = no execution change and must not repeat stale SL/TP values. UPDATE is for an open position only. Do not propose a stop change only to trigger the automatic breakeven move — the bot rechecks it on a fresh price. Quote the supplied To bot SL and Remaining to TP lines as the distance to that level, never as the maximum loss: the bot books the observed market price, which can pass the level.
 
 CONFLUENCE (0-100 per factor, 0=opposes, 50=neutral, 100=strong):
 1. trend_alignment  2. momentum_strength  3. volume_support
 4. support_resistance_strength
-System-computed pattern_quality: {pattern_quality_text}. Do not output pattern_quality; Python supplies it. In reasoning, distinguish supporting from conflicting patterns.
+System-computed pattern_quality: {pattern_quality_text}. Do not output pattern_quality; the bot supplies it. In reasoning, distinguish supporting from conflicting patterns.
 For HOLD: score how much the other factors justify waiting (mixed signals = high).
 
 Provide exactly ONE signal. No multi-step signals ("CLOSE then BUY", etc)."""
@@ -286,25 +284,25 @@ ANALYSIS_STEPS = """
 
 2. STRUCTURE & LEVELS (## Raw OHLCV, ### Levels, ### Detected Patterns, ## Period Metrics):
    {timeframe_desc} | Compare short vs multi-day vs long-term (365d macro, 200-week SMA)
-   To confirm an event on the latest closed candle, use a level that existed before that candle, such as a prior swing visible in the OHLCV rows. A pivot derived from that candle cannot confirm its own rejection or breakout. Use those new pivots as levels for the forming candle.
+   To confirm an event on the latest closed candle, use a level that existed before that candle, such as a prior swing visible in the OHLCV rows. That candle's own high, low or close cannot be the level it rejected, broke or held — those are readings of the candle, not evidence about it. A pivot derived from that candle cannot confirm its own rejection or breakout either. Use those new pivots only for the forming candle, not as evidence of the preceding candle reaction, including a stall at resistance or a bounce at support.
    When ## Raw OHLCV is present, read the candle tables for what the indicator block cannot show: the last 3-5 closed candles' bodies and wicks at the nearest level, whether the latest swing high/low printed in ### Detected Patterns holds in the rows, and where the daily and weekly closes sit against those levels. Use ### Levels or the period rows for current levels; quote printed distances on their stated basis. **Swing Structure:** HH/HL = uptrend, LH/LL = downtrend | **Classic:** H&S, double tops/bottoms, wedges, flags | **Candlesticks:** doji, hammer, engulfing at key S/R | **Divergences:** Price vs RSI/MACD/OBV | **IMPORTANT:** If unclear, state "No clear pattern" - do NOT force conclusions
 
 3. INDICATORS & CHANGES (### Momentum/Trend/Volatility/Volume/Stats, ## Indicator Changes, daily SMA/RSI/ADX/Ichimoku):
    Momentum, trend, volatility and volume, each by family. Use ## Indicator Changes for direction: a reading that is improving against the trend is an early reversal sign, one extending with it is continuation. Z-Score beyond ±2 = stretched, Hurst > 0.5 = trending, < 0.5 = mean-reverting.
 
 4. CONTEXT (## Market Overview, Market Sentiment, Social sentiment, EXTERNAL MARKET CONTEXT, Live Order Book / Trade Flow):
-   Macro and market: 365D/200W trend, dominance, total-market change, Fear & Greed extremes (contrarian only at extremes, never alone). News: only items inside the News relevance window; name the item and its likely direction or say none matters. Social: fill analysis.social_sentiment by its contract. Live microstructure is a point-in-time snapshot of the still-forming candle: it may adjust p_win and size, never confirm or trigger an entry by itself."""
+   Macro and market: 365D/200W trend, dominance, total-market change, Fear & Greed extremes (contrarian only at extremes, never alone). News: only items inside the News relevance window; name the item and its likely direction or say none matters, and quote a figure the way the source states it instead of restating it as a share, fraction or multiple of your own. Social: fill analysis.social_sentiment by its contract. Live microstructure is a point-in-time snapshot of the still-forming candle: it may adjust p_win and size, never confirm or trigger an entry by itself."""
 
 ANALYSIS_STEPS_TAIL = """
 
-5. HISTORY (## Trading Brain, Learned Trading Rules, Trade Journal, PREVIOUS ANALYSIS CONTEXT, Recent Trading History):
-   Apply or discard each rule and lesson by its declared condition (Apply Insights). Confidence Calibration, Direction Bias and Market Condition Performance are small-sample descriptions of past trades: cite them only as counter-evidence or a size reason, never as p_win. Retest the previous thesis against current data; Overall Performance does not change entry standards.
+5. HISTORY (## Trading Brain, Learned Trading Rules, Trade Journal, PREVIOUS ANALYSIS CONTEXT):
+   Apply or discard each rule and lesson by its declared condition (Apply Insights), and when you cite one, name which of its conditions the current values actually meet; discard it instead of citing it when they contradict it. A lesson's numeric condition is read on this analysis timeframe's own indicators unless the lesson itself names a longer one, so daily and weekly readings neither satisfy nor break a condition learned on this timeframe — check the stored condition against the timeframe it was learned on. A declared numeric condition (RSI, ADX, Fear & Greed, ATR%, volume) that the current value contradicts makes the lesson inapplicable: say it does not apply instead of warning with it, and do not then quote its core as an argument for or against the trade — a discarded lesson is not evidence. Confidence Calibration, Direction Bias and Market Condition Performance are small-sample descriptions of past trades: cite them only as counter-evidence or a size reason, never as p_win. Retest the previous thesis against current data; Overall Performance does not change entry standards.
 
-6. SETUP (STOP LOSS & TAKE PROFIT, ### Levels): for each side worth evaluating, set entry at the current price, SL beyond a supplied level and outside the 1× ATR floor, TP at structure or by measured move in a trend. Name the ONE price level or closed-candle condition that would prove the trade wrong; for a new entry without a falsifiable invalidation trigger, HOLD. For CLOSE, state the trigger that already fired.
+6. SETUP (STOP LOSS & TAKE PROFIT, ### Levels): for each side worth evaluating, set entry at the analysis reference price and follow the SL and TP rules above for a new setup. Give exactly one thesis invalidation trigger, consistent in reasoning and the narrative. Separate it from other watch levels and from the hard stop. For a new entry without a falsifiable trigger, HOLD; for CLOSE, state the trigger that fired.
 
-7. PAYOFF & COSTS (TRADING COSTS): weigh the payoff and trading costs alongside market evidence.
+7. PAYOFF & COSTS (TRADING COSTS): weigh payoff and costs alongside market evidence; do not quote EV or break-even probabilities in reasoning or narrative, not even approximately or as a paraphrase. The reference table is not your scenario or the open position.
 
-8. GATES (Decision Rules): weigh supporting and opposing families in the ADX and macro context, check the position-sizing cap and alignment reduction, the CRITICAL FEEDBACK rejections and the Profit Maximization rules for an open position.
+8. GATES (Decision Rules): weigh supporting and opposing families in the ADX and macro context, check the position-sizing cap and alignment reduction, any CRITICAL FEEDBACK rejections supplied and the Profit Maximization rules for an open position.
 
 9. DEBATE & DECISION: argue the strongest bull case and the strongest bear case from steps 1-8, state "The bull case is STRONGER/WEAKER/EQUAL because ...", then choose ONE signal under the Decision Gate. Write the steps into the analysis.reasoning slots. After choosing the signal, record scenario inputs in ev_scenarios for offline diagnostics."""
 

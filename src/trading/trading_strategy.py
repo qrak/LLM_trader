@@ -685,6 +685,15 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             return None
 
 
+    @staticmethod
+    def _format_age(total_seconds: float) -> str:
+
+        if total_seconds < 3600:
+            return f"{total_seconds / 60:.0f} minutes ago"
+        if total_seconds < 172800:
+            return f"{total_seconds / 3600:.1f} hours ago"
+        return f"{total_seconds / 86400:.1f} days ago"
+
     def _get_last_closed_position_info(self) -> str | None:
 
         try:
@@ -708,19 +717,15 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                         continue
                     now = datetime.now(timezone.utc)
                     delta = now - close_time
-                    total_seconds = delta.total_seconds()
-                    if total_seconds < 3600:
-                        time_ago = f"{total_seconds / 60:.0f} minutes ago"
-                    elif total_seconds < 86400:
-                        time_ago = f"{total_seconds / 3600:.1f} hours ago"
-                    else:
-                        time_ago = f"{total_seconds / 86400:.1f} days ago"
-                    return f"{direction}, closed {time_ago}"
+                    time_ago = self._format_age(delta.total_seconds())
+                    price = row.get("price")
+                    priced = f" at ${price:,.2f}" if isinstance(price, (int, float)) and price > 0 else ""
+                    return f"{direction}, closed {time_ago}{priced}"
             return None
         except Exception:  # noqa: BLE001
             return None
 
-    def _last_action_outcome_lines(self) -> list[str]:
+    def _last_action_outcome_lines(self, last_closed: str | None = None) -> list[str]:
 
         ledger = self.position_intents()
         position = self.current_position
@@ -743,7 +748,8 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         if paper:
             label = position.direction if position is not None and intent.action == "ENTRY" else intent.action
             refused = " — refused" if intent.state == INTENT_REFUSED else ""
-            lines.append(f"- {label} {intent.symbol} at {stamp} UTC{refused}")
+            closed_note = f" — {last_closed}" if last_closed else ""
+            lines.append(f"- {label} {intent.symbol} at {stamp} UTC{refused}{closed_note}")
         else:
             lines.append(f"- {intent.action} {intent.symbol} at {stamp} UTC — state: {intent.state}{provenance}")
         override = payload.get("bot_override")
@@ -789,9 +795,11 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                 "- Status: None",
             ]
             last_closed = self._get_last_closed_position_info()
-            if last_closed:
-                lines.append(f"- Last Position: {last_closed}")
-            lines.extend(self._last_action_outcome_lines())
+            outcome = self._last_action_outcome_lines(last_closed)
+            if outcome:
+                lines.extend(outcome)
+            elif last_closed:
+                lines.extend(["", "### Last Action Outcome", f"- Last closed: {last_closed}"])
             return "\n".join(lines)
 
         pos = self.current_position
@@ -821,7 +829,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         if current_price is not None and (not math.isfinite(current_price) or current_price <= 0):
             current_price = None
         if current_price is not None:
-            lines.append(f"- Current Price (live ticker): ${current_price:,.2f}")
+            lines.append(f"- Position Snapshot Price (ticker; position metrics only): ${current_price:,.2f}")
         lines.extend([
             f"- Stop Loss: ${pos.stop_loss:,.2f}" if has_sl else "- Stop Loss: N/A",
             f"- Take Profit: ${pos.take_profit:,.2f}" if has_tp else "- Take Profit: N/A",

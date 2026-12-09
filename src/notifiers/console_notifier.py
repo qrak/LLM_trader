@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 from src.trading.lifecycle import (
     VERIFICATION_EXCHANGE_VERIFIED,
     VERIFICATION_EXECUTOR_REPORTED,
+    VERIFICATION_PAPER,
     VERIFICATION_UNVERIFIED,
 )
 from src.utils.indicator_classifier import format_adx_readings
@@ -104,9 +105,13 @@ class ConsoleNotifier(BaseNotifier):
 
             exchange_verified = verification == VERIFICATION_EXCHANGE_VERIFIED
             reported = verification == VERIFICATION_EXECUTOR_REPORTED
+            paper = verification == VERIFICATION_PAPER
             if exchange_verified:
                 header = f"{emoji} OPEN {position.direction} POSITION - {position.symbol}"
                 position_state = f"Exchange-verified ({verified_at or 'unknown'}) — protection active"
+            elif paper:
+                header = f"{emoji} OPEN {position.direction} POSITION (paper) - {position.symbol}"
+                position_state = "paper mode — simulated locally, nothing to verify on the exchange"
             elif reported:
                 header = (
                     f"{emoji} OPEN {position.direction} POSITION (executor-reported, NOT "

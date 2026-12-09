@@ -112,6 +112,7 @@ from src.utils.indicator_classifier import build_exit_execution_context_from_con
 
 # pylint: disable=wrong-import-position
 from src.utils.keyboard_handler import KeyboardHandler
+from src.utils.microstructure_snapshot_store import MicrostructureSnapshotStore
 from src.utils.peak_rates import PeakRates
 from src.utils.prompt_budget import PromptBudgetPolicy
 from src.utils.timeframe_validator import TimeframeValidator
@@ -195,9 +196,9 @@ class ProvisioningMixin:
         coingecko = CoinGeckoAPI(
             logger=self.logger,
             cache_backend=coingecko_backend,
-            cache_dir="data/market_data",
+            cache_dir=os.path.join(self.config.DATA_DIR, "market_data"),
             api_key=self.config.COINGECKO_API_KEY,
-            update_interval_hours=24,
+            update_interval_hours=self.config.RAG_COINGECKO_UPDATE_INTERVAL_HOURS,
             global_api_url=self.config.RAG_COINGECKO_GLOBAL_API_URL,
         )
         await coingecko.initialize()
@@ -222,7 +223,10 @@ class ProvisioningMixin:
             update_interval_hours=self.config.RAG_DEFILLAMA_UPDATE_INTERVAL_HOURS,
         )
 
-        alternative_me = AlternativeMeAPI(logger=self.logger)
+        alternative_me = AlternativeMeAPI(
+            logger=self.logger,
+            data_dir=os.path.join(self.config.DATA_DIR, "market_data"),
+        )
         await alternative_me.initialize()
 
         return {
@@ -264,6 +268,7 @@ class ProvisioningMixin:
             session=infra["session"],
             article_processor=article_processor,
             news_archive=NewsArchive(os.path.join(file_handler.data_dir, "news_archive"), self.logger),
+            min_body_chars=self.config.RAG_NEWS_ENRICH_MIN_CHARS,
         )
 
         marker_fetcher = MarketDataFetcher(
@@ -297,7 +302,10 @@ class ProvisioningMixin:
             news_manager=news_manager,
             market_data_manager=data_manager,
             index_manager=IndexManager(self.logger, article_processor),
-            category_fetcher=LocalTaxonomyProvider(self.logger),
+            category_fetcher=LocalTaxonomyProvider(
+                self.logger,
+                categories_file=os.path.join(self.config.DATA_DIR, "categories.json"),
+            ),
             category_processor=category_processor,
             ticker_manager=TickerManager(
                 self.logger, file_handler, infra["exchange_manager"]
@@ -331,7 +339,9 @@ class ProvisioningMixin:
             config=self.config,
             unified_parser=utils["parser"],
             token_counter=utils["token_counter"],
-            cost_storage=CostStorage(),
+            cost_storage=CostStorage(
+                file_path=os.path.join(self.config.DATA_DIR, "trading", "api_costs.json")
+            ),
             model_pricing=ModelPricing(peak_rates=PeakRates()),
             orchestrator=orchestrator,
             provider_clients=provider_clients,
@@ -366,6 +376,11 @@ class ProvisioningMixin:
         if provider == "commandcode" and self.config.COMMANDCODE_API_KEY:
             return ProviderClients(commandcode=OpenAICompatibleClient(
                 self.config.COMMANDCODE_API_KEY, self.config.COMMANDCODE_BASE_URL, self.logger,
+                default_headers=headers, retry_timeframe=timeframe,
+            ))
+        if provider == "meta" and self.config.META_AI_API_KEY:
+            return ProviderClients(meta=OpenAICompatibleClient(
+                self.config.META_AI_API_KEY, self.config.META_BASE_URL, self.logger,
                 default_headers=headers, retry_timeframe=timeframe,
             ))
         if provider == "custom" and self.config.CUSTOM_BASE_URL:
@@ -457,6 +472,7 @@ class ProvisioningMixin:
                 formatter=utils["format_utils"].fmt,
                 format_utils=utils["format_utils"],
             ),
+            snapshot_store=MicrostructureSnapshotStore(self.logger, self.config.DATA_DIR),
         )
 
         return {"engine": engine, "ev_formatter": ev_fmt}
@@ -641,7 +657,7 @@ class ProvisioningMixin:
                     bot=bot,
                     logger=self.logger,
                     config=self.config,
-                    tracking_file="data/tracked_messages.json",
+                    tracking_file=os.path.join(self.config.DATA_DIR, "tracked_messages.json"),
                     cleanup_interval=7200,
                 )
 

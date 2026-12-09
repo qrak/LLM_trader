@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 MAX_LIMIT = 200
-DEFAULT_DB = Path("data") / "trading" / "trade_history.db"
 
 
 class TradeHistoryReader:
@@ -122,7 +121,11 @@ def build_server(db_path: str | Path):
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Read-only MCP server for LLM_trader trade history")
-    parser.add_argument("--db", default=str(DEFAULT_DB), help="path to trade_history.db")
+    parser.add_argument(
+        "--db",
+        required=True,
+        help="path to trade_history.db, normally <data_dir>/trading/trade_history.db",
+    )
     args = parser.parse_args(argv)
     build_server(args.db).run()
     return 0

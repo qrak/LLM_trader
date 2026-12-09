@@ -16,6 +16,7 @@ from src.logger.logger import Logger
 from src.managers.cycle_metrics import DEFAULT_RELATIVE_PATH, append_cycle, load_cycles
 from src.managers.persistence_manager import PersistenceManager
 from src.platforms.ai_providers.response_models import ConfluenceFactorsModel
+from src.platforms.binance_trade_stream import BinanceTradeStream, MarketPrint
 from src.trading import (
     ExitMonitor,
     PositionStatusMonitor,
@@ -47,6 +48,7 @@ from src.utils.timeframe_validator import TimeframeValidator
 if TYPE_CHECKING:
     from src.analyzer.analysis_engine import AnalysisEngine
     from src.config.loader import Config
+    from src.dashboard.dashboard_state import DashboardState
     from src.managers.model_manager import ModelManager
     from src.trading.trading_strategy import TradingStrategy
 
@@ -62,6 +64,7 @@ REFERENCE_TARGET_MAX_AGE_SECONDS = 60.0
 REFERENCE_TARGET_FUTURE_SKEW_SECONDS = 5.0
 SOCIAL_REFRESH_SECONDS = 1800
 SOCIAL_FIRST_SAMPLE_TIMEOUT = 180
+PRICE_BROADCAST_INTERVAL_SECONDS = 1.0
 
 ACTIONABLE_RECOMMENDATIONS = frozenset(
     {"BUY", "SELL", "LONG", "SHORT", "UPDATE", "CLOSE", "CLOSE_LONG", "CLOSE_SHORT"}
@@ -95,7 +98,7 @@ class BotServices:
     sentiment_analyst: Any = None
     executor_handler: Any = None
     ev_formatter: Any = None
-    dashboard_state: Any = None
+    dashboard_state: "DashboardState | None" = None
     discord_task: asyncio.Task | None = None
     position_monitor_factory: Callable[[Any], PositionStatusMonitor] | None = None
     force_analysis_event: asyncio.Event | None = None
@@ -159,6 +162,8 @@ class CryptoTradingBot:
         self._social_posts: dict[str, Any] | None = None
         self._social_refresh_task: asyncio.Task | None = None
         self._social_first_sample = asyncio.Event()
+        self._market_stream: BinanceTradeStream | None = None
+        self._last_price_broadcast_at = 0.0
         self.position_monitor = (
             services.position_monitor_factory(self)
             if services.position_monitor_factory is not None
@@ -446,6 +451,10 @@ class CryptoTradingBot:
         self.logger.info("Signaling trading loops to stop...")
         self.running = False
 
+        if self._market_stream is not None:
+            await self._market_stream.stop()
+            self._market_stream = None
+
         pending_tasks = [task for task in self._active_tasks if task is not asyncio.current_task()]
         if pending_tasks:
             self.logger.info("Cancelling %s bot-specific tasks...", len(pending_tasks))
@@ -506,6 +515,7 @@ class CryptoTradingBot:
         )
 
         self._start_social_refresh()
+        await self._start_market_stream()
         check_count = 0
 
         if self.trading_strategy.current_position:
@@ -637,6 +647,7 @@ class CryptoTradingBot:
                 inference_usage=inference_usage,
                 stages=self._cycle_stages(stage_marks, cycle_started),
             )
+            await self.publish_cycle()
             return
 
         ev_diagnostics = self._ev_diagnostics(ev_inputs, result.get("ev_scenarios"))
@@ -843,6 +854,7 @@ class CryptoTradingBot:
             inference_usage=inference_usage,
             stages=self._cycle_stages(stage_marks, cycle_started),
         )
+        await self.publish_cycle()
 
     def _cycle_stages(self, marks: dict[str, float], started: float) -> dict[str, float]:
 
@@ -1204,6 +1216,7 @@ class CryptoTradingBot:
         )
 
         update_start = time.perf_counter()
+        updated = False
         try:
             updated = await asyncio.wait_for(
                 self.rag_engine.update_if_needed(force_update=force_news_update),
@@ -1228,6 +1241,8 @@ class CryptoTradingBot:
                 e,
                 _MARKET_KNOWLEDGE_FALLBACK_MSG,
             )
+        if updated:
+            await self._publish_news()
 
     def _start_social_refresh(self) -> None:
 
@@ -1239,6 +1254,68 @@ class CryptoTradingBot:
         self._social_refresh_task = task
         self._active_tasks.add(task)
         task.add_done_callback(self._active_tasks.discard)
+
+    async def _start_market_stream(self) -> None:
+
+        if self.current_exchange_id != "binance" or self.config.EXCHANGE_SANDBOX:
+            self.logger.info(
+                "Shared Binance trade stream is off: exchange=%s sandbox=%s",
+                self.current_exchange_id,
+                self.config.EXCHANGE_SANDBOX,
+            )
+            return
+        if not self.current_symbol:
+            return
+        stream = BinanceTradeStream(
+            self.logger,
+            self.current_symbol,
+            on_print=self._on_market_print,
+        )
+        self._market_stream = stream
+        await stream.start()
+
+    async def _on_market_print(self, print_: MarketPrint) -> None:
+
+        state = self.dashboard_state
+        if state is None:
+            return
+        await state.update_price(print_.price)
+        if self.trading_strategy.current_position is None:
+            return
+        now = time.monotonic()
+        if now - self._last_price_broadcast_at < PRICE_BROADCAST_INTERVAL_SECONDS:
+            return
+        self._last_price_broadcast_at = now
+        traded_at = datetime.fromtimestamp(print_.timestamp_ms / 1000.0, tz=timezone.utc)
+        await state.broadcast_price(print_.price, traded_at.isoformat())
+
+    def latest_market_print(self) -> MarketPrint | None:
+
+        stream = self._market_stream
+        if stream is None:
+            return None
+        return stream.latest()
+
+    async def publish_cycle(self) -> None:
+
+        state = self.dashboard_state
+        if state is None:
+            return
+        await state.publish_cycle()
+
+    async def publish_trade_closed(self) -> None:
+
+        state = self.dashboard_state
+        if state is None:
+            return
+        await state.publish_trade_closed()
+
+    async def _publish_news(self) -> None:
+
+        state = self.dashboard_state
+        if state is None:
+            return
+        await state.publish_news()
 
     async def _social_refresh_loop(self) -> None:
 
@@ -1474,6 +1551,11 @@ class CryptoTradingBot:
             return None
         if self.current_symbol != self.config.CRYPTO_PAIR:
             return None
+        streamed = self.latest_market_print()
+        if streamed is not None and streamed.is_fresh(
+            datetime.now(timezone.utc), REFERENCE_TARGET_MAX_AGE_SECONDS
+        ):
+            return streamed.price
         try:
             trades = await self.current_exchange.fetch_trades(self.current_symbol, limit=1)
         except Exception as e:  # noqa: BLE001

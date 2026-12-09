@@ -25,7 +25,6 @@ if TYPE_CHECKING:
 ACTIONABLE_SIGNALS = frozenset({"BUY", "SELL", "CLOSE", "UPDATE", "LONG", "SHORT"})
 SIGNAL_ALIASES = {"CLOSE_LONG": "CLOSE", "CLOSE_SHORT": "CLOSE"}
 EXECUTOR_HTTP_TIMEOUT = 5.0
-DEAD_LETTER_PATH = Path("data/trading/failed_forwards.jsonl")
 
 
 class ExecutorHandler:
@@ -34,10 +33,16 @@ class ExecutorHandler:
         persistence: PersistenceManager,
         config: Any,
         logger: Logger,
+        dead_letter_path: str | Path | None = None,
     ) -> None:
         self._persistence = persistence
         self._config = config
         self.logger = logger
+        self._dead_letter_path = (
+            Path(dead_letter_path)
+            if dead_letter_path is not None
+            else Path(config.DATA_DIR) / "trading" / "failed_forwards.jsonl"
+        )
         self._http_client: httpx.AsyncClient | None = None
 
     def _get_client(self) -> httpx.AsyncClient:
@@ -210,8 +215,8 @@ class ExecutorHandler:
 
     def _write_dead_letter_sync(self, payload: dict[str, Any]) -> None:
 
-        DEAD_LETTER_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with open(DEAD_LETTER_PATH, "a", encoding="utf-8") as f:
+        self._dead_letter_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self._dead_letter_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(payload) + "\n")
 
     async def _replay_dead_letters(self) -> None:
@@ -278,10 +283,10 @@ class ExecutorHandler:
 
     def _read_dead_letters(self) -> list[dict[str, Any]]:
 
-        if not DEAD_LETTER_PATH.exists():
+        if not self._dead_letter_path.exists():
             return []
         entries: list[dict[str, Any]] = []
-        with open(DEAD_LETTER_PATH, encoding="utf-8") as f:
+        with open(self._dead_letter_path, encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if line:
@@ -290,11 +295,11 @@ class ExecutorHandler:
 
     def _write_dead_letter_batch(self, entries: list[dict[str, Any]]) -> None:
 
-        DEAD_LETTER_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with open(DEAD_LETTER_PATH, "w", encoding="utf-8") as f:
+        self._dead_letter_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self._dead_letter_path, "w", encoding="utf-8") as f:
             f.writelines(json.dumps(entry) + "\n" for entry in entries)
 
     def _delete_dead_letters(self) -> None:
 
-        DEAD_LETTER_PATH.unlink(missing_ok=True)
+        self._dead_letter_path.unlink(missing_ok=True)
 

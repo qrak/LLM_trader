@@ -17,6 +17,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.ledger_facts import klines
+from src.config.loader import config
 from src.indicators.volatility.volatility_indicators import atr_numba
 from src.trading.data_models import (
     ENTRY_SIGNALS,
@@ -30,11 +31,11 @@ BENCH_DIR = REPO_ROOT / "results" / "bench"
 CANDLE_NAME = "BTCUSDC-4h.json"
 SPAN_MS = 4 * 3600 * 1000
 WARMUP_BARS = 60
-FEE_RATE = 0.00075
+FEE_RATE = float(config.TRANSACTION_FEE_PERCENT)
 SLIPPAGE_RATE = 0.0005
 RANDOM_SEEDS = 1000
 RANDOM_SEED = 20261127
-DEFAULT_CAPITAL = 10_000.0
+DEFAULT_CAPITAL = float(config.DEMO_QUOTE_CAPITAL)
 BLOCK_START = "<!-- bench:start -->"
 BLOCK_END = "<!-- bench:end -->"
 

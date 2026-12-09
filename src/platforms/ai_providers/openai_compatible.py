@@ -1,4 +1,6 @@
 
+from typing import Any
+
 from openai import AsyncOpenAI
 
 from src.logger.logger import Logger
@@ -30,3 +32,9 @@ class OpenAICompatibleClient(BaseAIClient):
             default_headers=self.default_headers,
             max_retries=0,
         )
+
+    def _split_config(self, model_config: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+
+        config = dict(model_config)
+        top_k = config.pop("top_k", None)
+        return config, ({"extra_body": {"top_k": top_k}} if top_k is not None else {})

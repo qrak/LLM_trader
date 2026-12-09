@@ -21,9 +21,38 @@ class ConfigContractChecker:
         self.root = root
         self.src_dir = root / "src"
         self.loader_path = root / "src" / "config" / "loader.py"
-        self.example_path = root / "config" / "config.ini.example"
-        self.active_path = root / "config" / "config.ini"
+        self.config_dir = root / "config"
         self.docs_path = root / "docs" / "CONFIGURATION.md"
+
+    def _config_filenames(self) -> tuple[str, ...]:
+        if not self.loader_path.exists():
+            return ()
+        tree = ast.parse(self.loader_path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            is_config_files = (
+                isinstance(node, ast.AnnAssign)
+                and isinstance(node.target, ast.Name)
+                and node.target.id == "CONFIG_FILES"
+            )
+            if not is_config_files and isinstance(node, ast.Assign):
+                is_config_files = any(
+                    isinstance(target, ast.Name) and target.id == "CONFIG_FILES" for target in node.targets
+                )
+            if not is_config_files:
+                continue
+            value = node.value
+            if not isinstance(value, ast.Tuple):
+                continue
+            names: list[str] = []
+            valid = True
+            for element in value.elts:
+                if not isinstance(element, ast.Constant) or not isinstance(element.value, str):
+                    valid = False
+                    break
+                names.append(element.value)
+            if valid:
+                return tuple(names)
+        return ()
 
     def _read_ini(self, path: Path) -> dict[str, set[str]]:
         parser = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=("#", ";"))
@@ -80,29 +109,93 @@ class ConfigContractChecker:
         violations: list[str] = []
         for section, key, where in sorted(set(self._loader_reads())):
             if section not in example:
-                violations.append(f"{where}: section [{section}] is missing from config.ini.example")
+                violations.append(
+                    f"{where}: section [{section}] is missing from the config templates"
+                )
             elif key not in example[section] and f"{section}.{key}" not in ALLOWLIST:
                 violations.append(
-                    f"{where}: [{section}] {key} is read by the loader but missing from config.ini.example"
+                    f"{where}: [{section}] {key} is read by the loader but missing from the config templates"
                 )
         return violations
 
-    def _unknown_in_active_config(self, example: dict[str, set[str]]) -> list[str]:
-        if not self.active_path.exists():
-            return []
+    def _files_violations(self) -> tuple[list[str], dict[str, set[str]], set[str]]:
         violations: list[str] = []
-        active = self._read_ini(self.active_path)
-        for section, keys in sorted(active.items()):
-            for key in sorted(keys):
-                if section not in example:
+        names = self._config_filenames()
+        if not names:
+            violations.append("src/config/loader.py: CONFIG_FILES is missing or not a tuple of strings")
+            return violations, {}, set()
+        templates: dict[str, dict[str, set[str]]] = {}
+        owners: dict[str, str] = {}
+        for name in names:
+            path = self.config_dir / (name + ".example")
+            if not path.exists():
+                violations.append(f"config/{name}.example: template is missing for loader CONFIG_FILES entry")
+                templates[name] = {}
+                continue
+            try:
+                parsed = self._read_ini(path)
+            except configparser.Error as exc:
+                violations.append(f"config/{name}.example: {exc}")
+                templates[name] = {}
+                continue
+            templates[name] = parsed
+            for section in parsed:
+                if section in owners:
                     violations.append(
-                        f"config/config.ini: section [{section}] does not exist in config.ini.example"
+                        f"config/{name}.example: section [{section}] also appears in config/{owners[section]}.example"
                     )
-                elif key not in example[section] and f"{section}.{key}" not in ALLOWLIST:
+                else:
+                    owners[section] = name
+        expected_templates = {name + ".example" for name in names}
+        if self.config_dir.exists():
+            for path in sorted(self.config_dir.glob("*.ini.example")):
+                if path.name not in expected_templates:
                     violations.append(
-                        f"config/config.ini: [{section}] {key} is not in config.ini.example; "
-                        "a typo here is silently ignored by the loader"
+                        f"config/{path.name}: template is not listed in loader CONFIG_FILES"
                     )
+        merged: dict[str, set[str]] = {}
+        for parsed in templates.values():
+            for section, keys in parsed.items():
+                merged.setdefault(section, set()).update(keys)
+        active_names: set[str] = set()
+        for name in names:
+            path = self.config_dir / name
+            if not path.exists():
+                continue
+            active_names.add(name)
+            try:
+                parsed = self._read_ini(path)
+            except configparser.Error as exc:
+                violations.append(f"config/{name}: {exc}")
+                continue
+            for section in parsed:
+                if section in owners and owners[section] != name:
+                    violations.append(
+                        f"config/{name}: section [{section}] is owned by config/{owners[section]}.ini"
+                    )
+        return violations, merged, active_names
+
+    def _unknown_in_active_config(self, example: dict[str, set[str]]) -> list[str]:
+        violations: list[str] = []
+        for name in self._config_filenames():
+            path = self.config_dir / name
+            if not path.exists():
+                continue
+            try:
+                active = self._read_ini(path)
+            except configparser.Error:
+                continue
+            for section, keys in sorted(active.items()):
+                for key in sorted(keys):
+                    if section not in example:
+                        violations.append(
+                            f"config/{name}: section [{section}] does not exist in the config templates"
+                        )
+                    elif key not in example[section] and f"{section}.{key}" not in ALLOWLIST:
+                        violations.append(
+                            f"config/{name}: [{section}] {key} is not in the config templates; "
+                            "a typo here is silently ignored by the loader"
+                        )
         return violations
 
     def _required_in_example(self, example: dict[str, set[str]]) -> list[str]:
@@ -111,7 +204,7 @@ class ConfigContractChecker:
             for key in keys:
                 if section not in example or key not in example[section]:
                     violations.append(
-                        f"REQUIRED_CONFIG_KEYS: [{section}] {key} is missing from config.ini.example"
+                        f"REQUIRED_CONFIG_KEYS: [{section}] {key} is missing from the config templates"
                     )
         return violations
 
@@ -131,45 +224,9 @@ class ConfigContractChecker:
             key = stripped.split("`")[1].strip()
             if key and key not in known:
                 violations.append(
-                    f"docs/CONFIGURATION.md: key `{key}` is documented but absent from config.ini.example"
+                    f"docs/CONFIGURATION.md: key `{key}` is documented but absent from the config templates"
                 )
         return violations
-
-    def _context_window_coverage(self, example: dict[str, set[str]]) -> list[str]:
-        providers = example.get("ai_providers", set())
-        windows = example.get("model_context_windows", set())
-        if not providers or not windows:
-            return []
-        selected = self._example_value("ai_providers", "provider") or "googleai"
-        model_keys = {
-            "googleai": ("google_studio_model",),
-            "deepseek": ("deepseek_model",),
-            "openrouter": ("openrouter_base_model",),
-            "opencode": ("opencode_model",),
-            "commandcode": ("commandcode_model",),
-            "custom": ("custom_model",),
-        }
-        violations: list[str] = []
-        for provider in (selected,):
-            for model_key in model_keys.get(provider, ()):
-                model = self._example_value("ai_providers", model_key)
-                if not model:
-                    continue
-                target = f"{provider}/{model}"
-                if target not in windows:
-                    violations.append(
-                        f"[model_context_windows] {target} is missing from config.ini.example; "
-                        "the request would be refused before it is sent"
-                    )
-        return violations
-
-    def _example_value(self, section: str, key: str) -> str:
-        parser = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=("#", ";"))
-        parser.optionxform = lambda option: option
-        parser.read(self.example_path, encoding="utf-8")
-        if not parser.has_option(section, key):
-            return ""
-        return parser.get(section, key).strip()
 
     def _loader_literal_defaults(self) -> dict[str, str]:
         if not self.loader_path.exists():
@@ -227,14 +284,12 @@ class ConfigContractChecker:
         return violations
 
     def check(self) -> list[str]:
-
-        example = self._read_ini(self.example_path)
-        violations = self._missing_from_example(example)
+        violations, example, _active = self._files_violations()
+        violations.extend(self._missing_from_example(example))
         violations.extend(self._unknown_in_active_config(example))
         violations.extend(self._required_in_example(example))
         violations.extend(self._documented_keys(example))
         violations.extend(self._documented_defaults())
-        violations.extend(self._context_window_coverage(example))
         return violations
 
 

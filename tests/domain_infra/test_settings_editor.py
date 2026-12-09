@@ -1,3 +1,4 @@
+import ast
 import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -67,7 +68,7 @@ def desk(tmp_path, monkeypatch):
     write(example, KEYS_EXAMPLE)
     logger = MagicMock()
     editor = SettingsEditor(
-        config_path=config,
+        config_paths=[config],
         keys_path=keys,
         keys_example_path=example,
         logger=logger,
@@ -100,6 +101,7 @@ def test_read_config_exposes_comments_types_and_required(desk):
     assert "4h" in frame["options"]
     assert frame["inline_help"] == "# candle frame"
     assert provider["type"] == "enum"
+    assert "meta" in provider["options"]
     assert "custom" in provider["options"]
     assert "local" not in provider["options"]
 
@@ -291,6 +293,8 @@ def test_the_reasoning_effort_stays_a_string_while_a_real_flag_stays_a_bool(tmp_
         "temperature = 1\r\n"
         "frequency_penalty = 0\r\n"
         "commandcode_reasoning_effort = off\r\n"
+        "opencode_temperature = 0.3\r\n"
+        "opencode_top_k = \r\n"
         "\r\n"
         "[dashboard]\r\n"
         "enable_cors = off\r\n"
@@ -299,7 +303,7 @@ def test_the_reasoning_effort_stays_a_string_while_a_real_flag_stays_a_bool(tmp_
         "max_position_usdc = 0\r\n",
     )
     editor = SettingsEditor(
-        config_path=config,
+        config_paths=[config],
         keys_path=tmp_path / "keys.env",
         keys_example_path=tmp_path / "keys.env.example",
         logger=MagicMock(),
@@ -317,6 +321,13 @@ def test_the_reasoning_effort_stays_a_string_while_a_real_flag_stays_a_bool(tmp_
     assert entry("enable_cors")["type"] == "bool"
     assert entry("temperature")["type"] == "float"
     assert entry("frequency_penalty")["type"] == "int"
+    assert entry("opencode_temperature")["type"] == "float"
+    assert entry("opencode_temperature")["value"] == "0.3"
+    assert entry("opencode_temperature")["default_when_empty"] is True
+    assert entry("opencode_top_k")["type"] == "float"
+    assert entry("opencode_top_k")["value"] == ""
+    assert entry("opencode_top_k")["default_when_empty"] is True
+    assert entry("temperature")["default_when_empty"] is False
 
     for value in ("high", "off", ""):
         snapshot = editor.read_config()
@@ -340,15 +351,177 @@ def test_the_reasoning_effort_stays_a_string_while_a_real_flag_stays_a_bool(tmp_
         ("demo_trading", "demo_quote_capital", "12500.50", "DEMO_QUOTE_CAPITAL", 12500.5),
         ("risk_management", "reference_exit_check_seconds", "7.5", "REFERENCE_EXIT_CHECK_SECONDS", 7.5),
         ("risk_management", "min_rr_entry", "1.25", "MIN_RR_ENTRY", 1.25),
+        ("rag", "market_overview_max_age_hours", "0.5", "RAG_MARKET_OVERVIEW_MAX_AGE_HOURS", 0.5),
+        ("rag", "market_overview_read_max_age_hours", "0.25", "RAG_MARKET_OVERVIEW_READ_MAX_AGE_HOURS", 0.25),
+        ("risk_management", "stop_loss_confirm_seconds", "2.5", "STOP_LOSS_CONFIRM_SECONDS", 2.5),
+        ("risk_management", "take_profit_confirm_seconds", "7.5", "TAKE_PROFIT_CONFIRM_SECONDS", 7.5),
     ],
 )
 def test_the_template_accepts_every_float_the_loader_reads(tmp_path, monkeypatch, section, key, value, prop, expected):
-    config = tmp_path / "config.ini"
-    config.write_bytes((ROOT_DIR / "config" / "config.ini.example").read_bytes())
+    paths = []
+    for name in loader.CONFIG_FILES:
+        target = tmp_path / name
+        target.write_bytes((ROOT_DIR / "config" / (name + ".example")).read_bytes())
+        paths.append(target)
+    config = paths[0]
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
-    editor = SettingsEditor(config_path=config, keys_path=tmp_path / "keys.env",
+    editor = SettingsEditor(config_paths=paths, keys_path=tmp_path / "keys.env",
                             keys_example_path=ROOT_DIR / "keys.env.example", logger=MagicMock())
 
     editor.update_config(editor.read_config()["etag"], [{"section": section, "key": key, "value": value}])
 
-    assert getattr(Config(config_path=str(config)), prop) == expected
+    assert getattr(Config(config_paths=paths), prop) == expected
+
+
+def test_every_float_the_loader_reads_is_a_decimal_field():
+
+    tree = ast.parse((ROOT_DIR / "src" / "config" / "loader.py").read_text(encoding="utf-8"))
+    reads: set[tuple[str, str]] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+            continue
+        if node.func.id != "float" or not node.args:
+            continue
+        inner = node.args[0]
+        if not (
+            isinstance(inner, ast.Call)
+            and isinstance(inner.func, ast.Attribute)
+            and inner.func.attr == "get_config"
+            and len(inner.args) >= 2
+        ):
+            continue
+        section, key = inner.args[0], inner.args[1]
+        if isinstance(section, ast.Constant) and isinstance(key, ast.Constant):
+            reads.add((str(section.value), str(key.value).lower()))
+
+    assert reads, "the loader reads no float setting; the guard would pass vacuously"
+    assert reads - SettingsEditor.NUMBERS == set()
+
+
+SECOND_FILE_TEXT = (
+    "[robot_owned]\r\n"
+    "# Second pair comment\r\n"
+    "pair = BTC/USDC\r\n"
+    "\r\n"
+    "[dashboard]\r\n"
+    "port = 8000\r\n"
+)
+
+
+def write_multi_desk(tmp_path):
+    first = tmp_path / "first.ini"
+    second = tmp_path / "second.ini"
+    write(first, CONFIG_TEXT)
+    write(second, SECOND_FILE_TEXT)
+    editor = SettingsEditor(
+        config_paths=[first, second],
+        keys_path=tmp_path / "keys.env",
+        keys_example_path=tmp_path / "keys.env.example",
+        logger=MagicMock(),
+    )
+    return SimpleNamespace(editor=editor, first=first, second=second)
+
+
+def test_read_config_names_the_owner_file_and_one_combined_etag(tmp_path):
+    desk = write_multi_desk(tmp_path)
+
+    data = desk.editor.read_config()
+
+    owners = {section["name"]: section["file"] for section in data["sections"]}
+    assert owners["general"] == "first.ini"
+    assert owners["robot_owned"] == "second.ini"
+    assert owners["dashboard"] == "second.ini"
+    with desk.second.open("a", encoding="utf-8", newline="") as handle:
+        handle.write("# changed\r\n")
+    changed = desk.editor.read_config()
+    assert changed["etag"] != data["etag"]
+
+
+def test_update_writes_only_the_owner_file_and_keeps_the_other_bytes(tmp_path):
+    desk = write_multi_desk(tmp_path)
+    before_second = desk.second.read_bytes()
+
+    result = desk.editor.update_config(
+        desk.editor.read_config()["etag"],
+        [{"section": "general", "key": "crypto_pair", "value": "ETH/USDC"}],
+    )
+
+    assert desk.second.read_bytes() == before_second
+    assert "crypto_pair = ETH/USDC\r\n" in desk.first.read_bytes().decode("utf-8")
+    assert result["etag"] == desk.editor.read_config()["etag"]
+    assert Config(config_paths=[desk.first, desk.second]).CRYPTO_PAIR == "ETH/USDC"
+
+
+def test_update_rejects_a_stale_etag_from_the_other_file(tmp_path):
+    desk = write_multi_desk(tmp_path)
+    snapshot = desk.editor.read_config()
+    with desk.second.open("a", encoding="utf-8", newline="") as handle:
+        handle.write("# manual edit\r\n")
+
+    with pytest.raises(SettingsError) as info:
+        desk.editor.update_config(
+            snapshot["etag"],
+            [{"section": "general", "key": "crypto_pair", "value": "ETH/USDC"}],
+        )
+
+    assert info.value.status == 409
+    assert "crypto_pair = BTC/USDC" in desk.first.read_text(encoding="utf-8", newline="")
+
+
+def test_an_invalid_candidate_leaves_every_file_untouched(tmp_path):
+    desk = write_multi_desk(tmp_path)
+    before_first = desk.first.read_bytes()
+    before_second = desk.second.read_bytes()
+
+    with pytest.raises(SettingsError):
+        desk.editor.update_config(
+            desk.editor.read_config()["etag"],
+            [
+                {"section": "general", "key": "crypto_pair", "value": "ETH/USDC"},
+                {"section": "ai_providers", "key": "provider", "value": "nope"},
+            ],
+        )
+
+    assert desk.first.read_bytes() == before_first
+    assert desk.second.read_bytes() == before_second
+
+
+def test_validation_spans_the_whole_set(tmp_path):
+    first = tmp_path / "first.ini"
+    second = tmp_path / "second.ini"
+    write(
+        first,
+        "[general]\r\ncrypto_pair = BTC/USDC\r\ntimeframe = 4h\r\n"
+        "candle_limit = 999\r\nai_chart_candle_limit = 125\r\nmarket_type = spot\r\n",
+    )
+    write(second, "[model_config]\r\nmax_tokens = 1024\r\n")
+    editor = SettingsEditor(
+        config_paths=[first, second],
+        keys_path=tmp_path / "keys.env",
+        keys_example_path=tmp_path / "keys.env.example",
+        logger=MagicMock(),
+    )
+    before_first = first.read_bytes()
+    before_second = second.read_bytes()
+
+    with pytest.raises(SettingsError) as info:
+        editor.update_config(
+            editor.read_config()["etag"],
+            [{"section": "model_config", "key": "max_tokens", "value": "bad"}],
+        )
+
+    assert info.value.status == 400
+    assert first.read_bytes() == before_first
+    assert second.read_bytes() == before_second
+
+
+def test_duplicate_section_across_files_is_rejected(tmp_path):
+    desk = write_multi_desk(tmp_path)
+    write(desk.second, SECOND_FILE_TEXT + "\r\n[general]\r\ncrypto_pair = ETH/USDC\r\n")
+
+    with pytest.raises(SettingsError) as info:
+        desk.editor.read_config()
+
+    assert "Duplicate section [general]" in str(info.value)
+    assert "first.ini" in str(info.value) and "second.ini" in str(info.value)
+

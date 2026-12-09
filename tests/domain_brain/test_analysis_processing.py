@@ -82,6 +82,40 @@ async def test_repeated_analysis_cycles_do_not_accumulate_news_after_failures(mo
     assert builder.custom_instructions == []
 
 
+@pytest.mark.asyncio
+async def test_each_cycle_reports_only_the_articles_rendered_for_that_cycle(monkeypatch):
+    config = make_config()
+    builder = make_builder(config)
+    rag = MagicMock()
+    rag.retrieve_context = AsyncMock(return_value="")
+    rag.get_latest_article_urls_snapshot.side_effect = [
+        {"Stale headline": "https://example.com/stale"},
+        {"Fresh headline": "https://example.com/fresh"},
+    ]
+    collector = MagicMock()
+    collector.article_urls = {}
+    collector.collect_data = AsyncMock(return_value={"success": True, "errors": []})
+    engine = AnalysisEngine(
+        MagicMock(), rag, MagicMock(), MagicMock(), config,
+        prompt_builder=builder, data_collector=collector,
+    )
+    engine.symbol = "BTC/USDC"
+    engine.context = AnalysisContext(symbol=engine.symbol)
+
+    async def generate(*args, **kwargs):
+        return {"analysis": {"signal": "HOLD"}}
+
+    monkeypatch.setattr(engine, "_enrich_market_context", AsyncMock())
+    monkeypatch.setattr(engine, "_perform_technical_analysis", AsyncMock())
+    monkeypatch.setattr(engine, "_generate_ai_analysis", generate)
+
+    await engine.analyze_market()
+    await engine.analyze_market()
+
+    assert engine.article_urls == {"Fresh headline": "https://example.com/fresh"}
+    assert collector.article_urls == {}
+
+
 
 def make_processor() -> AnalysisResultProcessor:
 
@@ -957,7 +991,7 @@ async def test_the_engine_hands_the_computed_alignment_to_the_prompt():
     await engine._generate_ai_analysis(None, None, ev_inputs=formatter.ev_inputs(10000.0))
 
     first_prompt = manager.send_prompt.await_args_list[0].kwargs["prompt"]
-    assert first_prompt.count("## PAYOFF TABLE (Python)") == 1
+    assert first_prompt.count("## PAYOFF TABLE (computed)") == 1
     system_message = manager.send_prompt.call_args.kwargs["system_message"]
     assert '"timeframe_alignment": "ALIGNED"' in system_message
     assert "copy the system-computed value shown in the JSON template" in system_message

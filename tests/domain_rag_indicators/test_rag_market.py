@@ -418,20 +418,19 @@ def test_is_overview_stale_uses_the_build_time_not_the_coingecko_source_timestam
     ],
     ids=["all-sources", "primary-only"],
 )
-async def test_fetch_market_overview_merges_the_secondary_sources_it_received(
+async def test_fetch_market_overview_derives_macro_from_the_defi_snapshot(
     manager, secondary_sources, expected
 ):
     manager.fetcher.fetch_global_market_data = AsyncMock(return_value={"cg": 1})
-    manager.fetcher.fetch_macro_data = AsyncMock(
-        return_value=(
-            SimpleNamespace(model_dump=lambda: {"m": 2}) if secondary_sources else None
+    fundamentals = (
+        SimpleNamespace(
+            macro=SimpleNamespace(model_dump=lambda: {"m": 2}),
+            model_dump=lambda: {"d": 3},
         )
+        if secondary_sources
+        else None
     )
-    manager.fetcher.fetch_defi_fundamentals = AsyncMock(
-        return_value=(
-            SimpleNamespace(model_dump=lambda: {"d": 3}) if secondary_sources else None
-        )
-    )
+    manager.fetcher.fetch_defi_fundamentals = AsyncMock(return_value=fundamentals)
     manager.processor.extract_top_coins = MagicMock(return_value=["BTC"])
     manager.fetcher.fetch_price_data = AsyncMock(return_value={"BTC": 90000})
     manager.overview_builder.build_overview = MagicMock(return_value={"base": "ok"})
@@ -460,12 +459,11 @@ async def test_overview_failures_are_reported_as_no_update(
     error = RuntimeError("boom")
     if failure == "gather-raises":
         manager.fetcher.fetch_global_market_data = AsyncMock(side_effect=error)
-        manager.fetcher.fetch_macro_data = AsyncMock(return_value=None)
         manager.fetcher.fetch_defi_fundamentals = AsyncMock(return_value=None)
     else:
         manager.fetch_market_overview = AsyncMock(return_value={})
 
-    updated = await manager.update_market_overview_if_needed()
+    updated = await manager.update_market_overview_if_needed(max_age_hours=24)
 
     assert updated is False
     assert logger_double.warning.call_args_list == expected_warning
@@ -1009,23 +1007,22 @@ def test_initialize_derives_the_default_candle_limit_from_the_timeframe(logger_d
     ("0.0001", -60, "BTCUSDC", None),
     ("0.0001", 1, "ETHUSDC", None),
 ])
-async def test_btc_funding_is_independent_of_the_traded_pair(monkeypatch, rate, age, symbol, expected):
+async def test_btc_funding_uses_the_shared_binance_client(monkeypatch, rate, age, symbol, expected):
     now = 1796329762
     request = AsyncMock(return_value={
         "symbol": symbol, "lastFundingRate": rate, "time": (now - age) * 1000,
     })
-    client = MagicMock()
-    client.__aenter__.return_value = SimpleNamespace(fapiPublicGetPremiumIndex=request)
-    monkeypatch.setattr("src.analyzer.data_fetcher.ccxt.binance", MagicMock(return_value=client))
+    exchange = MagicMock()
+    exchange.id = "binance"
+    exchange.fapiPublicGetPremiumIndex = request
     monkeypatch.setattr("src.analyzer.data_fetcher.time.time", lambda: now)
-    fetcher = DataFetcher(exchange=MagicMock(), logger=MagicMock())
+    fetcher = DataFetcher(exchange=exchange, logger=MagicMock())
     fetcher.fetch_order_book_depth = AsyncMock(return_value=None)
     fetcher.fetch_recent_trades = AsyncMock(return_value=None)
 
     result = await fetcher.fetch_market_microstructure("ETH/USDC", cached_ticker={"last": 1})
 
     request.assert_awaited_once_with({"symbol": "BTCUSDC"})
-    client.__aexit__.assert_awaited_once()
     funding = result["funding_rate"]
     if expected is None:
         assert funding is None
@@ -1034,3 +1031,13 @@ async def test_btc_funding_is_independent_of_the_traded_pair(monkeypatch, rate, 
         assert funding["funding_rate_percent"] == pytest.approx(expected)
         assert funding["funding_timestamp"] == (now - age) * 1000
         assert "funding_rate" in result["available_data"]
+
+
+async def test_funding_is_skipped_outside_a_shared_binance_client():
+    exchange = MagicMock()
+    exchange.id = "kucoin"
+    exchange.fapiPublicGetPremiumIndex = AsyncMock()
+    fetcher = DataFetcher(exchange=exchange, logger=MagicMock())
+
+    assert await fetcher.fetch_funding_rate() is None
+    exchange.fapiPublicGetPremiumIndex.assert_not_awaited()

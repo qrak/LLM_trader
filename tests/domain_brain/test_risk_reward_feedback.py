@@ -48,7 +48,7 @@ async def test_bad_hold_ratio_is_corrected_and_reaches_only_next_prompt(tmp_path
     )
     result = await processor.process_analysis("system", "user")
     assert result["analysis"]["signal"] == "HOLD"
-    assert "model reward/risk/R/R 654/370/0.62, Python 654.00/370.00/1.77" in result["rr_feedback"]
+    assert "model reward/risk/R/R 654/370/0.62, computed 654.00/370.00/1.77" in result["rr_feedback"]
     assert "R/R=1.77" in result["raw_response"]
     assert "R/R=0.62" not in result["raw_response"]
     assert parser.validate_trading_response(result)["status"] == "valid"
@@ -59,8 +59,8 @@ async def test_bad_hold_ratio_is_corrected_and_reaches_only_next_prompt(tmp_path
     assert loaded is not None
     template = TemplateManager(cast(Any, make_config()), logger)
     next_prompt = template.build_system_prompt("BTC/USDC", previous_response=loaded["response"])
-    assert next_prompt.count("### PYTHON R/R FEEDBACK (previous cycle)") == 1
-    assert next_prompt.count("model reward/risk/R/R 654/370/0.62, Python 654.00/370.00/1.77") == 1
+    assert next_prompt.count("### R/R FEEDBACK (previous cycle)") == 1
+    assert next_prompt.count("model reward/risk/R/R 654/370/0.62, computed 654.00/370.00/1.77") == 1
     assert "R/R=0.62" not in next_prompt
     persistence.save_previous_response("11) RISK/REWARD: N/A\n```json\n{\"analysis\":{\"signal\":\"HOLD\"}}\n```")
     following_data = persistence.load_previous_response()
@@ -68,7 +68,7 @@ async def test_bad_hold_ratio_is_corrected_and_reaches_only_next_prompt(tmp_path
     following = template.build_system_prompt(
         "BTC/USDC", previous_response=following_data["response"]
     )
-    assert "PYTHON R/R FEEDBACK" not in following
+    assert "R/R FEEDBACK" not in following
 
 
 def test_previous_response_keeps_the_five_earlier_responses_oldest_first(tmp_path):
@@ -206,7 +206,7 @@ async def test_rr_feedback_survives_both_response_contracts(tmp_path, reply_shap
     result = await processor.process_analysis("system", "user")
 
     assert result["analysis"]["signal"] == signal
-    assert result["raw_response"].startswith("Python R/R validation of previous cycle:")
+    assert result["raw_response"].startswith("R/R validation of previous cycle:")
     assert "10) POSITION & RISK: flat" in result["raw_response"]
     assert "R/R=1.77" in result["raw_response"]
     assert "R/R=0.62" not in result["raw_response"]
@@ -225,7 +225,7 @@ async def test_rr_feedback_survives_both_response_contracts(tmp_path, reply_shap
     assert loaded is not None
     template = TemplateManager(cast(Any, make_config()), logger)
     next_prompt = template.build_system_prompt("BTC/USDC", previous_response=loaded["response"])
-    assert next_prompt.count("### PYTHON R/R FEEDBACK (previous cycle)") == 1
+    assert next_prompt.count("### R/R FEEDBACK (previous cycle)") == 1
     assert "R/R=0.62" not in next_prompt
     assert f"12) DECISION: {signal}" in next_prompt
 
@@ -244,7 +244,7 @@ async def test_fenced_entry_with_missing_ratio_is_corrected_without_retry():
 
     result = await processor.process_analysis("system", "user")
 
-    assert result["raw_response"].startswith("Python R/R validation of previous cycle:")
+    assert result["raw_response"].startswith("R/R validation of previous cycle:")
     analysis = parser.parse_ai_response(result["raw_response"])["analysis"]
     assert analysis["signal"] == "SELL"
     assert analysis["risk_reward_ratio"] == pytest.approx(654 / 370)

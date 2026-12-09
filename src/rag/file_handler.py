@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from src.logger.logger import Logger
-from src.utils.data_utils import atomic_write_json
+from src.utils.data_utils import atomic_update_json, atomic_write_json
 
 if TYPE_CHECKING:
     from src.config.loader import Config
@@ -183,32 +183,46 @@ class RagFileHandler:
 
     def save_known_tickers(self, tickers: list[str]) -> None:
 
-        try:
-            data = self.load_json_file(self.tickers_file) or {}
-            mapping = data.get("symbol_name_map", {})
+        requested = {
+            str(ticker).upper()
+            for ticker in tickers
+            if ticker
+        }
 
-            normalized_tickers = {
-                str(ticker).upper()
-                for ticker in tickers
-                if ticker
+        def merge(current: dict | None) -> dict:
+            data = current if isinstance(current, dict) else {}
+            mapping = data.get("symbol_name_map", {}) if isinstance(data.get("symbol_name_map", {}), dict) else {}
+
+            def stored_name(raw: object) -> str:
+                return raw.strip().lower() if isinstance(raw, str) and raw.strip() else ""
+
+            remaining = {
+                str(symbol).upper(): stored_name(name)
+                for symbol, name in mapping.items()
+                if symbol and stored_name(name)
             }
-
-            synced_map: dict[str, str] = {}
-            for ticker in sorted(normalized_tickers):
-                existing = mapping.get(ticker)
-                stored = existing.strip().lower() if existing and existing.strip() else ""
+            merged = dict(remaining)
+            for ticker in requested:
+                stored = remaining.get(ticker, "")
                 placeholder = not stored or stored == ticker.lower()
                 catalog = self.coin_names(ticker) if placeholder and self.coin_names else None
                 if catalog:
-                    synced_map[ticker] = catalog.strip().lower()
+                    merged[ticker] = catalog.strip().lower()
                 elif stored:
-                    synced_map[ticker] = stored
+                    merged[ticker] = stored
                 else:
-                    synced_map[ticker] = ticker.lower()
-
-            data["symbol_name_map"] = synced_map
+                    merged[ticker] = ticker.lower()
+            data["symbol_name_map"] = {symbol: merged[symbol] for symbol in sorted(merged)}
             data.pop("tickers", None)
-            self.save_json_file(self.tickers_file, data)
+            return data
+
+        abs_path = os.path.realpath(self.tickers_file)
+        abs_base_dir = os.path.realpath(self.base_dir)
+        if os.path.commonpath([abs_path, abs_base_dir]) != abs_base_dir:
+            self.logger.error("Path traversal attempt detected: %s", self.tickers_file)
+            return
+        try:
+            atomic_update_json(abs_path, merge, ensure_ascii=False)
         except Exception as e:  # noqa: BLE001
             self.logger.error("Error saving known tickers: %s", e)
 

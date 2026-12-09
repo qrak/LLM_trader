@@ -290,32 +290,6 @@ class TradingMemory(SerializableMixin):
         remainder = reasoning[len(prefix):]
         return remainder.split(".", 1)[0].strip() or None
 
-    @staticmethod
-    def _describe_close_reason(reason: str | None, pnl_pct: float | None) -> str | None:
-
-        if not reason:
-            return None
-
-        normalized = reason.strip().lower().replace("-", "_").replace(" ", "_")
-        if normalized != "stop_loss":
-            return reason.replace("_", " ")
-
-        if pnl_pct is None:
-            return reason
-        if pnl_pct > 0:
-            return "profit-protecting stop"
-        if pnl_pct < 0:
-            return "loss-cutting stop"
-        return "breakeven stop"
-
-    @classmethod
-    def _format_recent_reasoning(cls, reasoning: str, pnl_pct: float | None) -> str:
-
-        raw_reason = cls._extract_close_reason(reasoning)
-        display_reason = cls._describe_close_reason(raw_reason, pnl_pct)
-        if not raw_reason or not display_reason or display_reason == raw_reason:
-            return reasoning
-        return reasoning.replace(f"Position closed: {raw_reason}", f"Position closed: {display_reason}", 1)
 
     def add_decision(self, decision: TradeDecision) -> None:
 
@@ -332,11 +306,7 @@ class TradingMemory(SerializableMixin):
         if not self.decisions:
             return ""
 
-        recent_source = full_history if full_history else self.decisions
-        recent = recent_source[-5:]
         lines = []
-        if recent:
-            lines.append("## Recent Trading History (Last 5 Decisions):")
 
         history_to_analyze = full_history if full_history else self.decisions
         def _ensure_utc(dt: datetime) -> datetime:
@@ -382,17 +352,6 @@ class TradingMemory(SerializableMixin):
                     winning_trades += 1
                 close_pnl_by_key[self._decision_key(decision)] = pnl_pct
                 open_position = None
-
-        for decision in recent:
-            time_str = f"{decision.timestamp.strftime('%Y-%m-%d %H:%M')} UTC"
-            reasoning = self._format_recent_reasoning(
-                RetiredEvText.strip(decision.reasoning),
-                close_pnl_by_key.get(self._decision_key(decision)),
-            )
-            lines.append(
-                f"- [{time_str}] {decision.action} @ ${decision.price:,.2f} "
-                f"(Conf: {decision.confidence}) - {reasoning}"
-            )
 
         if closed_trades > 0:
             pnl_pct_basis = initial_capital if initial_capital is not None else total_entry_quote

@@ -145,9 +145,11 @@ class ModelManager:
                 "opencode", result.model, prompt_tokens, completion_tokens)
         elif result.provider == "commandcode" and result.model:
             cost = self.model_pricing.get_cost("commandcode", result.model, prompt_tokens, completion_tokens)
+        elif result.provider == "meta" and result.model:
+            cost = self.model_pricing.get_cost("meta", result.model, prompt_tokens, completion_tokens)
         cost_note = (
             self.model_pricing.cost_note(result.provider, result.model)
-            if cost is not None and result.model and result.provider in ("google", "deepseek", "opencode", "commandcode")
+            if cost is not None and result.model and result.provider in ("google", "deepseek", "opencode", "commandcode", "meta")
             else None
         )
         if cost_note and result.provider == "opencode" and from_provider:

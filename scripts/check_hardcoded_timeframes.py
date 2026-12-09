@@ -12,6 +12,7 @@ ALLOWLIST: dict[str, str] = {
     "src/analyzer/data_fetcher.py": "TREND_TIMEFRAME and WEEK_TIMEFRAME name the macro frames the fetcher requests",
     "src/analyzer/prompts/prompt_builder.py": "multi-timeframe summary labels are periods, not the analysis frame",
     "src/analyzer/formatters/ohlcv_formatter.py": "the table labels name the macro frames it renders, not the analysis frame",
+    "src/dashboard/routers/performance.py": "PRICE_CHART_DAYS names the candle frames the dashboard price chart offers, not the analysis frame",
 }
 
 

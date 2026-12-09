@@ -52,9 +52,8 @@ class MarketDataManager:
     async def fetch_market_overview(self) -> dict[str, Any] | None:
 
         try:
-            coingecko_data, macro_data, defi_fundamentals = await asyncio.gather(
+            coingecko_data, defi_fundamentals = await asyncio.gather(
                 self.fetcher.fetch_global_market_data(),  # type: ignore
-                self.fetcher.fetch_macro_data(),  # type: ignore
                 self.fetcher.fetch_defi_fundamentals(),  # type: ignore
             )
 
@@ -63,10 +62,8 @@ class MarketDataManager:
 
             overview = self.overview_builder.build_overview(coingecko_data, price_data, top_coins)  # type: ignore
 
-            if macro_data:
-                overview["macro"] = macro_data.model_dump()
-
             if defi_fundamentals:
+                overview["macro"] = defi_fundamentals.macro.model_dump()
                 overview["fundamentals"] = defi_fundamentals.model_dump()
 
             return overview
@@ -75,7 +72,7 @@ class MarketDataManager:
             self.logger.error("Error fetching market overview: %s", e)
             return None
 
-    async def update_market_overview_if_needed(self, max_age_hours: int = 24) -> bool:
+    async def update_market_overview_if_needed(self, max_age_hours: float) -> bool:
 
         normalize_timestamp = None
         if self.unified_parser:

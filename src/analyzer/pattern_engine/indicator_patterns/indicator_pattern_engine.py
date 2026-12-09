@@ -172,16 +172,24 @@ class IndicatorPatternEngine:
                 ohlcv_data[:, 2],
                 ohlcv_data[:, 3],
                 ohlcv_data[:, 4],
+                timestamps,
             )
             patterns["structure"].extend(structure_patterns)
 
         return patterns
+
+    def _pivot_label(self, value: float, index: int, timestamps: list | None) -> str:
+
+        if timestamps and 0 <= index < len(timestamps) and isinstance(timestamps[index], datetime):
+            return f"{self._fmt(value)} ({timestamps[index].strftime('%Y-%m-%d %H:%M')} UTC)"
+        return self._fmt(value)
 
     def _detect_structure_patterns(
         self,
         highs: np.ndarray,
         lows: np.ndarray,
         closes: np.ndarray,
+        timestamps: list | None = None,
     ) -> list[dict[str, Any]]:
 
         patterns: list[dict[str, Any]] = []
@@ -198,19 +206,23 @@ class IndicatorPatternEngine:
                 label, structure = "downtrend", "lower highs and lower lows"
             else:
                 label, structure = "range", "a high and a low that disagree with the previous pair"
+            basis = (
+                f"{PIVOT_WINDOW}-bar pivots over the last {len(closes)} closed candles: "
+                f"last swing high {self._pivot_label(last_high, int(high_pivots[-1]), timestamps)} vs "
+                f"{self._pivot_label(previous_high, int(high_pivots[-2]), timestamps)}, last swing low "
+                f"{self._pivot_label(last_low, int(low_pivots[-1]), timestamps)} vs "
+                f"{self._pivot_label(previous_low, int(low_pivots[-2]), timestamps)}"
+            )
             patterns.append({
                 "type": f"structure_{label}",
-                "description": (
-                    f"Swing structure is a {label} ({structure}): last swing high "
-                    f"{self._fmt(last_high)} vs {self._fmt(previous_high)}, last swing low "
-                    f"{self._fmt(last_low)} vs {self._fmt(previous_low)}"
-                ),
+                "description": f"Swing structure: {label} ({structure}) on {basis}",
                 "index": int(max(high_pivots[-1], low_pivots[-1])),
                 "details": {
                     "last_high": float(last_high),
                     "previous_high": float(previous_high),
                     "last_low": float(last_low),
                     "previous_low": float(previous_low),
+                    "basis": basis,
                 }
             })
 
@@ -629,7 +641,7 @@ class IndicatorPatternEngine:
 
         is_oversold, periods_ago, stoch_value = detect_stoch_oversold_numba(stoch_k)
         if is_oversold:
-            pattern_index = len(stoch_k) - 1 - periods_ago
+            pattern_index = len(stoch_k) - 1
             bars = periods_ago + 1
             confidence = min(100, int(50 + (20 - stoch_value) * 2.5))
             patterns.append({
@@ -646,7 +658,7 @@ class IndicatorPatternEngine:
 
         is_overbought, periods_ago, stoch_value = detect_stoch_overbought_numba(stoch_k)
         if is_overbought:
-            pattern_index = len(stoch_k) - 1 - periods_ago
+            pattern_index = len(stoch_k) - 1
             bars = periods_ago + 1
             confidence = min(100, int(50 + (stoch_value - 80) * 2.5))
             patterns.append({

@@ -22,8 +22,9 @@ class ProviderOrchestrator:
         "openrouter": "OPENROUTER_API_KEY in keys.env",
         "opencode": "OPENCODE_API_KEY in keys.env",
         "commandcode": "COMMANDCODE_API_KEY in keys.env",
+        "meta": "META_AI_API_KEY in keys.env",
         "deepseek": "DEEPSEEK_API_KEY in keys.env",
-        "custom": "custom_base_url in config.ini",
+        "custom": "custom_base_url in the configuration",
     }
 
     def __init__(
@@ -47,6 +48,7 @@ class ProviderOrchestrator:
             "openrouter": ("OpenRouter", self.clients.openrouter, self.config.OPENROUTER_BASE_MODEL),
             "opencode": ("OpenCode Go", self.clients.opencode, self.config.OPENCODE_MODEL),
             "commandcode": ("Command Code", self.clients.commandcode, self.config.COMMANDCODE_MODEL),
+            "meta": ("Meta Model API", self.clients.meta, self.config.META_MODEL),
             "custom": ("Custom endpoint", self.clients.custom, self.config.CUSTOM_MODEL),
             "deepseek": ("DeepSeek", self.clients.deepseek, self.config.DEEPSEEK_MODEL),
         }

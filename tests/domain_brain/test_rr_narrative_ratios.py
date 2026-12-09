@@ -57,7 +57,7 @@ def test_invented_ratio_is_flagged_with_its_value_and_section_rewritten():
     issues = RiskRewardValidator().validate(response)
 
     assert any("3.4" in issue for issue in issues)
-    assert "Python verified" in response["narrative"]
+    assert "verified:" in response["narrative"]
     assert "3.4 R/R" not in response["narrative"]
     assert "12) DECISION: HOLD" in response["narrative"]
 
@@ -82,6 +82,6 @@ def test_near_miss_ratio_beyond_rounding_tolerance_is_still_unverified():
     issues = RiskRewardValidator().validate(response)
 
     assert any("2.35" in issue for issue in issues), issues
-    assert "Python verified" in response["narrative"]
+    assert "verified:" in response["narrative"]
     assert "2.35 R/R" not in response["narrative"]
 

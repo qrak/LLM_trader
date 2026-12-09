@@ -52,7 +52,7 @@
 git clone https://github.com/qrak/LLM_trader.git && cd LLM_trader
 python -m venv .venv && source .venv/bin/activate  # Windows の場合： .venv\Scripts\Activate.ps1
 pip install --no-compile -r requirements.txt -c constraints.txt
-cp config/config.ini.example config/config.ini  # 追跡対象のテンプレート。必要なら provider を編集
+for f in config/*.ini.example; do cp "$f" "${f%.example}"; done  # 追跡対象のテンプレート。必要なら provider を編集
 cp keys.env.example keys.env  # または provider のキーを 1 つ export。ローカルサーバーなら `provider = custom` でキー不要
 python start.py               # ダッシュボードは http://localhost:8000
 ```

@@ -22,8 +22,10 @@ const CONTEXT_PILLS = [
     { label: 'LOW VOL', cls: 'pill-low-vol' },
 ];
 
-export async function initVectorPanel() {
-    window.updateVectorData = updateVectorData;
+const TAB_ID = 'tab-brain';
+let stale = true;
+
+export function initVectorPanel() {
     window.vectorSort = async (field) => {
         showAll = true;
         if (currentSort.by === field) {
@@ -34,8 +36,25 @@ export async function initVectorPanel() {
         }
         await updateVectorData();
     };
+    document.addEventListener('dashboard:invalidate', (event) => {
+        const channels = (event.detail && event.detail.channels) || [];
+        if (!channels.includes('vectors')) return;
+        stale = true;
+        refreshIfStale();
+    });
+    document.addEventListener('tab-activated', (event) => {
+        if (event.detail && event.detail.target === TAB_ID) refreshIfStale();
+    });
+}
+function isActive() {
+    const tab = document.getElementById(TAB_ID);
+    return Boolean(tab && tab.classList.contains('active'));
+}
 
-    await updateVectorData();
+function refreshIfStale() {
+    if (!stale || !isActive()) return;
+    stale = false;
+    updateVectorData();
 }
 
 export async function updateVectorData() {
@@ -84,7 +103,6 @@ function renderVectorPanel(data) {
 
     container.innerHTML = DOMPurify.sanitize(`
         ${renderFreshness(data)}
-        ${showAll ? '' : renderContext(data.current_context)}
         <div class="vector-table">${renderExperienceTable(data.experiences || [])}</div>
         <details class="memory-stats">
             <summary>Win rate by confidence, ADX, sentiment and volatility</summary>
@@ -150,7 +168,7 @@ function renderFreshness(data) {
     const gate = data.evidence_gate;
     const gateHtml = gate
         ? `<span class="evidence-gate${gate.limited ? ' is-limited' : ''}" title="Recall counts as evidence only after ${escapeHtml(String(gate.min_trades))} closed trades; below that, matches are anecdotes.">
-             ${gate.limited ? '⚠' : '✓'} Evidence ${escapeHtml(String(gate.trade_count))}/${escapeHtml(String(gate.min_trades))} trades
+             Evidence ${escapeHtml(String(gate.trade_count))}/${escapeHtml(String(gate.min_trades))} trades
            </span>`
         : '';
     const total = Number(data.experience_count) || 0;
@@ -164,15 +182,6 @@ function renderFreshness(data) {
         <div class="vector-freshness">
             ${gateHtml}
             ${toggleHtml}
-        </div>
-    `;
-}
-
-function renderContext(rawContext) {
-    if (!rawContext) return '';
-    return `
-        <div class="context-indicator">
-            <span>Ranked by how many entry conditions match the market context in Last decision.</span>
         </div>
     `;
 }

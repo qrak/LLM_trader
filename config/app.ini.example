@@ -1,0 +1,41 @@
+# ==============================================================================
+# app.ini.example - TEMPLATE. Sections live in config/trading.ini, models.ini, research.ini, app.ini.
+# Copy config/app.ini.example to config/app.ini and edit the copy.
+# Absent keys fall back to src/config/loader.py.
+# ==============================================================================
+
+
+# === Dashboard ===
+# Local web dashboard: analysis history, statistics, live console.
+[dashboard]
+enabled = true
+host = 0.0.0.0
+port = 8000
+# CORS lets OTHER websites call the dashboard API from a browser. Leave it off
+# unless you need it; with enable_cors = true, origins "*" means ANY page on the
+# internet is allowed to talk to your dashboard.
+enable_cors = false
+cors_origins = *
+# custom/my-model = 131072
+# opencode/gemini-4-argon = 1048576
+
+# === Paths ===
+[directories]
+# Relative to the process working directory (the repo root only when the bot is started from
+# there). Every runtime file follows data_dir: ledgers, statistics, the brain, the news database,
+# the RAG taxonomy, the market-data cache, the tracked Discord messages and the executor journals.
+log_dir = logs
+data_dir = data
+
+# === Debug ===
+[debug]
+# Save the generated dashboard chart PNGs to disk (debugging only)
+save_chart_images = false
+# Folder for those PNGs, relative to the working directory (repo root)
+chart_save_path = chart_images
+# Include DEBUG and source locations in local log files, not the terminal or dashboard stream
+logger_debug = true
+# === Cooldowns ===
+[cooldowns]
+# hours before tracked chat messages are cleaned up
+file_message_expiry = 168

@@ -1,5 +1,7 @@
 
 
+from datetime import datetime, timedelta
+
 import numpy as np
 import pytest
 
@@ -240,6 +242,42 @@ def test_the_engine_reports_structure_as_its_own_category():
     types = [pattern["type"] for pattern in patterns["structure"]]
     assert "structure_uptrend" in types
     assert any(pattern["description"].startswith("Swing structure") for pattern in patterns["structure"])
+
+
+def test_the_structure_line_states_its_pivot_scale_and_the_pivot_dates():
+
+    highs, lows, closes = wave(200, slope=0.5)
+    opens = closes - 0.2
+    volume = np.full(len(closes), 1000.0)
+    timestamps = [datetime(2026, 12, 1, 16, 0) + timedelta(hours=4 * i) for i in range(len(closes))]
+    ohlcv = np.column_stack([
+        np.arange(len(closes), dtype=float) * 4 * 3600 * 1000,
+        opens, highs, lows, closes, volume,
+    ])
+
+    patterns = IndicatorPatternEngine().detect_patterns({}, ohlcv, None, timestamps)
+
+    structure = next(p for p in patterns["structure"] if p["type"].startswith("structure_"))
+    assert f"{PIVOT_WINDOW}-bar pivots over the last {len(closes)} closed candles" in structure["description"]
+    assert " UTC)" in structure["description"]
+    assert structure["details"]["basis"] in structure["description"]
+
+
+def test_the_structure_line_omits_dates_when_no_timestamps_are_supplied():
+
+    highs, lows, closes = wave(200, slope=0.5)
+    opens = closes - 0.2
+    volume = np.full(len(closes), 1000.0)
+    ohlcv = np.column_stack([
+        np.arange(len(closes), dtype=float) * 4 * 3600 * 1000,
+        opens, highs, lows, closes, volume,
+    ])
+
+    patterns = IndicatorPatternEngine().detect_patterns({}, ohlcv, None, None)
+
+    structure = next(p for p in patterns["structure"] if p["type"].startswith("structure_"))
+    assert " UTC)" not in structure["description"]
+    assert structure["details"]["basis"]
 
 
 def test_a_short_series_reports_no_structure():

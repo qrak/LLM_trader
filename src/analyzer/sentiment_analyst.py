@@ -238,6 +238,12 @@ class SocialSentimentAnalyst:
                 'Return analysis.social_sentiment={"outlook":"BULLISH|BEARISH|MIXED|INSUFFICIENT_EVIDENCE",'
                 '"evidence":[{"id":1,"quote":"short verbatim excerpt"}]}. Cite each supporting or opposing '
                 "price claim only through a matching excerpt; include negation and qualify the claim as in the source. "
+                "The excerpt must be one continuous fragment copied exactly as sent, keeping its emoji and punctuation; "
+                "text joined from two parts of a message does not match. "
+                "The excerpt must make a directional claim about the traded asset; a post about another coin, "
+                "a wallet, an ETF, or a general market mood is not evidence for it, and neither is a joke, "
+                "meme or exclamation whose tone is directional but which states no price claim, nor a "
+                "complaint about manipulation or liquidity: mechanics is not a price expectation. "
                 "BULLISH/BEARISH/MIXED need evidence. If unsupported, use INSUFFICIENT_EVIDENCE with []."
             ),
             "Messages from the last 48h; dates UTC:",

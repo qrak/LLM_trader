@@ -366,6 +366,7 @@ def test_trading_context_reports_candle_minutes_per_timeframe(
 
     text = builder.build_trading_context(MagicMock(symbol=SYMBOL, current_price=50000))
 
+    assert "- Current Price: 50000 (analysis reference: forming candle last price; basis for levels and payoff)" in text
     assert f"- Primary Timeframe: {timeframe} ({minutes} min/candle)\n" in text
     assert (
         f"- Windows Supplied: 24h, 2d, 3d, 7d, 30d of {timeframe} candles and 180d of daily candles\n"
@@ -411,7 +412,7 @@ def test_resolve_indicator_value_matrix(raw, expected):
         ("MACD", -0.5, 0.5, True, False, "- MACD: -0.5000 → 0.5000 (↑ zero-cross)"),
         ("RSI", 50.0, 55.0, False, False, "- RSI: 50.00 → 55.00 (↑ +10.0%)"),
         ("OBV_Delta", 0.00001, 0.05, False, False, "- OBV_Delta: 0.0000 → 0.0500 (↑ Δ+0.0500)"),
-        ("OBV", 1000.0, 1500.0, False, True, "- OBV: 1000.00 → 1500.00 (↑ Δ+500.0000)"),
+        ("Net Flow Ratio", -0.5, 0.5, False, True, "- Net Flow Ratio: -0.5000 → 0.5000 (↑ Δ+1.0000)"),
         ("Net Flow Ratio", -0.2, 0.3, False, True, "- Net Flow Ratio: -0.2000 → 0.3000 (↑ Δ+0.5000)"),
     ],
     ids=["negligible", "zero-cross", "percent-change", "small-baseline", "obv-delta", "ratio-delta"],
@@ -450,7 +451,7 @@ def test_previous_indicators_section_contract(config):
     )
 
 
-def test_previous_indicators_section_shows_volume_flow_as_deltas_not_percent(config):
+def test_previous_indicators_section_omits_rebased_obv_and_keeps_net_flow_delta(config):
 
     builder = make_builder(config)
     section = builder.build_previous_indicators_section(
@@ -458,9 +459,8 @@ def test_previous_indicators_section_shows_volume_flow_as_deltas_not_percent(con
         {"obv": 1500.0, "net_flow_ratio": 0.3},
     )
 
-    assert "- OBV: 1000.00 → 1500.00 (↑ Δ+500.0000)" in section
     assert "- Net Flow Ratio: -0.2000 → 0.3000 (↑ Δ+0.5000)" in section
-    assert "OBV: 1000.00 → 1500.00 (↑ +50.0%)" not in section
+    assert "OBV" not in section
 
 
 def test_prompt_metadata_is_exposed_from_template_manager(config):

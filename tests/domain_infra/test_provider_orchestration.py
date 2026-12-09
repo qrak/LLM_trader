@@ -42,6 +42,7 @@ _BASE_MODEL = "google/gemini-3-flash-preview"
 _GOOGLE_MODEL = "gemini-3.8-flash"
 _OPENCODE_MODEL = "deepseek-v4.1-flash"
 _COMMANDCODE_MODEL = "deepseek/deepseek-v4.1-flash"
+_META_MODEL = "muse-ember-1.1"
 
 def budget_request():
     system = (
@@ -141,14 +142,26 @@ async def test_provider_model_override_is_budgeted_before_any_client_call(overri
     policy = PromptBudgetPolicy(TokenCounter(), null_logger(), context_windows={"deepseek/small": 4000})
     orchestrator = ProviderOrchestrator(null_logger(), config, ProviderClients(deepseek=client), prompt_budget=policy)
     result = await orchestrator.get_text_response("deepseek", budget_request(), model=override)
+    assert result.success
+    assert result.model == override
+    sent = client.chat_completion.await_args.args[1]
     if override == "unknown":
-        assert not result.success
-        assert "not configured" in result.error
-        client.chat_completion.assert_not_awaited()
+        assert "[Prompt budget:" not in "\n".join(message["content"] for message in sent)
     else:
-        assert result.success
-        sent = client.chat_completion.await_args.args[1]
         assert policy.count_messages(sent) <= policy.input_limit("deepseek", "small", {"max_tokens": 128})
+
+
+async def test_an_unknown_model_over_the_request_ceiling_is_refused_before_any_call():
+    config = make_config()
+    config.get_model_config = lambda model: {"max_tokens": 128}
+    client = MagicMock()
+    client.chat_completion = AsyncMock()
+    policy = PromptBudgetPolicy(TokenCounter(), null_logger(), request_max_tokens=100)
+    orchestrator = ProviderOrchestrator(null_logger(), config, ProviderClients(deepseek=client), prompt_budget=policy)
+    result = await orchestrator.get_text_response("deepseek", budget_request(), model="unknown")
+    assert not result.success
+    assert "exceeds" in result.error
+    client.chat_completion.assert_not_awaited()
 
 
 async def test_opencode_cost_prefers_the_allowance_the_provider_reported():
@@ -203,6 +216,23 @@ async def test_commandcode_cost_comes_from_the_rate_table_with_the_window_label(
     assert manager.token_counter.process_response_usage.call_args.kwargs["cost_note"] == "off-peak x1 @ 10:28 UTC"
 
 
+async def test_meta_cost_comes_from_the_flat_rate_table():
+    clients = ProviderClients(meta=MagicMock())
+    manager = ModelManager(null_logger(), make_config(), unified_parser=MagicMock(), token_counter=MagicMock(),
+                           cost_storage=MagicMock(), model_pricing=MagicMock(), orchestrator=MagicMock(),
+                           provider_clients=clients)
+    manager.model_pricing.get_cost.return_value = 0.0004
+    manager.model_pricing.cost_note.return_value = None
+    result = SimpleNamespace(provider="meta", model=_META_MODEL)
+    response = SimpleNamespace(usage=UsageModel(prompt_tokens=37, completion_tokens=14))
+
+    await manager._track_cost(result, response, "content")
+
+    manager.model_pricing.get_cost.assert_called_once_with("meta", _META_MODEL, 37, 14)
+    manager.cost_storage.record_usage.assert_called_once_with("meta", 37, 14, 0.0004, 0, 0)
+    assert manager.token_counter.process_response_usage.call_args.kwargs["cost_note"] is None
+
+
 @pytest.mark.parametrize("output", [None, 0, -1, True])
 def test_missing_or_invalid_output_budget_is_not_guessed(output):
     policy = PromptBudgetPolicy(TokenCounter(), null_logger(), context_windows={"deepseek/small": 3000})
@@ -248,7 +278,7 @@ def test_long_previous_reasoning_survives_when_the_whole_request_fits(structured
 async def test_oversized_previous_python_feedback_is_not_silently_discarded_or_sent():
     config = make_config(MODEL_VERBOSITY="full")
     config.get_model_config = lambda model: {"max_tokens": 128}
-    previous = "Python R/R validation of previous cycle: rejected entry; corrected R/R 1.20.\n"
+    previous = "R/R validation of previous cycle: rejected entry; corrected R/R 1.20.\n"
     previous += "Closed-candle evidence and tactical invalidation details. " * 2000
     system = TemplateManager(config, null_logger()).build_system_prompt("BTC/USDC", previous_response=previous)
     messages = [{"role": "system", "content": system}]
@@ -259,7 +289,7 @@ async def test_oversized_previous_python_feedback_is_not_silently_discarded_or_s
     result = await orchestrator.get_text_response("deepseek", messages, model="small")
     assert not result.success
     assert "Protected request" in result.error
-    assert "### PYTHON R/R FEEDBACK" in messages[0]["content"]
+    assert "### R/R FEEDBACK" in messages[0]["content"]
     client.chat_completion.assert_not_awaited()
 
 _TREND_MESSAGE = "Input should be 'BULLISH', 'BEARISH' or 'NEUTRAL'"
@@ -369,6 +399,7 @@ def _orchestrator(**clients: Any) -> ProviderOrchestrator:
             openrouter=clients.get("openrouter"),
             opencode=clients.get("opencode"),
             commandcode=clients.get("commandcode"),
+            meta=clients.get("meta"),
             custom=clients.get("custom"),
             deepseek=clients.get("deepseek"),
         ),
@@ -1145,6 +1176,7 @@ class TestSingleProviderRouting:
         [
             ("opencode", "opencode", _OPENCODE_MODEL),
             ("commandcode", "commandcode", _COMMANDCODE_MODEL),
+            ("meta", "meta", _META_MODEL),
             ("googleai", "google", _GOOGLE_MODEL),
         ],
     )
@@ -1159,6 +1191,18 @@ class TestSingleProviderRouting:
         assert result.provider == result_name
         assert result.model == model
         assert client.calls == [("text", model)]
+
+    async def test_an_unconfigured_meta_provider_names_its_missing_setting(self) -> None:
+
+        orchestrator = _orchestrator()
+
+        result = await orchestrator.get_text_response("meta", [{"role": "user", "content": "hi"}])
+
+        assert not result.success
+        assert result.error == "Provider 'meta' is not available"
+        orchestrator.logger.error.assert_called_once_with(
+            "%s client not initialized. Check %s", "Meta Model API", "META_AI_API_KEY in keys.env"
+        )
 
     async def test_the_custom_endpoint_uses_its_configured_model(self) -> None:
 
@@ -1199,6 +1243,14 @@ class TestRetryDeadline:
         context = _api_retry_context(max_retries=5, initial_delay=1, backoff_factor=2, max_delay=30)
 
         assert context._is_retryable_response(ChatResponseModel.from_error("authentication: 401")) is False
+
+    def test_a_context_length_error_is_not_retried(self) -> None:
+
+        context = _api_retry_context(max_retries=5, initial_delay=1, backoff_factor=2, max_delay=30)
+
+        assert context._is_retryable_response(
+            ChatResponseModel.from_error("context_length: the prompt exceeds the model context")
+        ) is False
 
     def test_offline_waits_grow_and_the_last_one_ends_at_the_deadline(self, monkeypatch: pytest.MonkeyPatch) -> None:
 

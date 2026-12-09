@@ -3,9 +3,10 @@ import { escapeHtml } from './html_utils.js?v=1.0';
 let lastPosition = null;
 
 export function initPositionPanel() {
-    const container = document.getElementById('position-content');
-    if (!container) return;
-    updatePositionData();
+    document.addEventListener('dashboard:position', (event) => renderPosition(event.detail));
+    document.addEventListener('dashboard:price', (event) => {
+        updatePositionPrice(Number(event.detail && event.detail.current_price));
+    });
 }
 
 function formatDuration(seconds) {
@@ -83,40 +84,19 @@ function formatExecutionPolicy(policy, prefix) {
     return `${executionType} / ${checkInterval}`;
 }
 
-export async function updatePositionData(currentPrice = null, fetchFresh = false) {
+export function renderPosition(data) {
     const container = document.getElementById('position-content');
     if (!container) return;
+    const currentPrice = data.current_price ? Number(data.current_price) : null;
     try {
-        if (fetchFresh) {
-            try {
-                const priceResponse = await fetch('/api/brain/refresh-price');
-                const priceData = await priceResponse.json();
-                if (priceData.success && priceData.current_price) {
-                    currentPrice = priceData.current_price;
-                }
-            } catch (e) {
-                console.warn('Failed to refresh price:', e);
-            }
-        }
-        const response = await fetch('/api/brain/position');
-        const data = await response.json();
-        const previousPosition = lastPosition;
         lastPosition = data;
         if (!data.has_position) {
-            if (previousPosition && previousPosition.has_position) {
-                document.dispatchEvent(new CustomEvent('trade-closed-detected'));
-            }
-            container.innerHTML = `
-                <div class="no-position">
-                    <span class="no-position-icon"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg></span>
-                    <span>No active position</span>
-                </div>
-            `;
+            container.innerHTML = '<div class="no-position">No open position. The bot is flat.</div>';
             return;
         }
         const entryTime = new Date(data.entry_time);
         const timeInPosition = (Date.now() - entryTime.getTime()) / 1000;
-        const priceToUse = currentPrice || data.current_price;
+        const priceToUse = currentPrice;
         const pnl = priceToUse ? calculatePnL(data.entry_price, priceToUse, data.direction) : null;
         const isProfit = pnl !== null && pnl >= 0;
         const directionClass = data.direction === 'LONG' ? 'long' : 'short';
@@ -163,7 +143,7 @@ export async function updatePositionData(currentPrice = null, fetchFresh = false
                 <div class="position-gauge">
                     <div class="gauge-track">
                         ${gaugeLevels.map((mark) => `<span class="gauge-dot gauge-${mark.role}" style="left: ${mark.left}%;"></span>`).join('')}
-                        ${currentMark ? `<span class="gauge-dot gauge-current" style="left: ${currentMark.left}%;"></span>` : ''}
+                        ${currentMark ? `<span class="gauge-dot gauge-current" id="gauge-current" style="left: ${currentMark.left}%;"></span>` : ''}
                     </div>
                     <div class="gauge-labels${currentMark ? ' has-current' : ''}">
                         ${levelLabels}
@@ -193,7 +173,7 @@ export async function updatePositionData(currentPrice = null, fetchFresh = false
                     <span class="label">Current</span>
                 <span class="value" id="current-price">${priceToUse ? formatUsd(priceToUse) : '--'}</span>
                 </div>
-                <div class="position-pnl ${isProfit ? 'profit' : 'loss'}">
+                <div class="position-pnl ${isProfit ? 'profit' : 'loss'}" id="position-pnl">
                     ${pnl !== null ? (pnl >= 0 ? '+' : '') + pnl.toFixed(2) + '%' : '--'}
                 </div>
                 ${formatRiskBadges(data.risk_management, exitManagement)}
@@ -209,21 +189,19 @@ export async function updatePositionData(currentPrice = null, fetchFresh = false
                     <span title="Confidence">${escapeHtml(String(data.confidence))}</span>
                 </div>
                 
-                <div class="position-indicators" style="margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.1);">
-                    <div style="display: flex; justify-content: space-between; font-size: 0.9em; margin-bottom: 5px;">
-                        <span title="ADX at Entry">ADX: ${data.adx_at_entry ? toNumber(data.adx_at_entry).toFixed(1) : '--'}</span>
-                        <span title="RSI at Entry">RSI: ${data.rsi_at_entry ? toNumber(data.rsi_at_entry).toFixed(1) : '--'}</span>
-                    </div>
+                <div class="position-indicators">
+                    <span title="ADX at entry">ADX ${data.adx_at_entry ? toNumber(data.adx_at_entry).toFixed(1) : '--'}</span>
+                    <span title="RSI at entry">RSI ${data.rsi_at_entry ? toNumber(data.rsi_at_entry).toFixed(1) : '--'}</span>
                 </div>
 
                 ${data.confluence_factors && data.confluence_factors.length > 0 ? `
-                <div class="confluence-factors" style="margin-top: 5px; font-size: 0.85em;">
-                    <div style="opacity: 0.7; margin-bottom: 3px;">Confluence Factors:</div>
-                    <ul style="list-style: none; padding: 0; margin: 0;">
+                <div class="confluence-factors">
+                    <div class="confluence-title">Confluence factors</div>
+                    <ul class="confluence-list">
                         ${data.confluence_factors.map(f => `
-                            <li style="display: flex; justify-content: space-between; margin-bottom: 2px;">
-                                <span style="text-transform: capitalize;">${escapeHtml(f[0].replace(/_/g, ' '))}</span>
-                                <span style="color: var(--accent-color);">${f[1]}%</span>
+                            <li class="confluence-item">
+                                <span class="confluence-name">${escapeHtml(f[0].replace(/_/g, ' '))}</span>
+                                <span class="confluence-value">${escapeHtml(String(f[1]))}%</span>
                             </li>
                         `).join('')}
                     </ul>
@@ -241,4 +219,22 @@ export async function updatePositionData(currentPrice = null, fetchFresh = false
 
 export function getLastPosition() {
     return lastPosition;
+}
+
+export function updatePositionPrice(price) {
+
+    if (!lastPosition || !lastPosition.has_position || !Number.isFinite(price)) return;
+    const container = document.getElementById('position-content');
+    if (!container) return;
+    const current = container.querySelector('#current-price');
+    if (current) current.textContent = formatUsd(price);
+    const pnl = calculatePnL(lastPosition.entry_price, price, lastPosition.direction);
+    const pnlElement = container.querySelector('#position-pnl');
+    if (pnlElement) {
+        pnlElement.textContent = `${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}%`;
+        pnlElement.className = `position-pnl ${pnl >= 0 ? 'profit' : 'loss'}`;
+    }
+    const dot = container.querySelector('#gauge-current');
+    const scale = gaugeScale(lastPosition);
+    if (dot && scale) dot.style.left = `${scale.leftOf(price)}%`;
 }

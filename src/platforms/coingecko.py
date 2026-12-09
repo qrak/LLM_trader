@@ -19,6 +19,7 @@ from src.utils.decorators import retry_async
 
 
 class CoinGeckoAPI:
+    SOURCE_STALE_AFTER_HOURS = 6.0
     COINS_LIST_URL = "https://api.coingecko.com/api/v3/coins/list"
     COINS_MARKETS_URL = "https://api.coingecko.com/api/v3/coins/markets"
     GLOBAL_DEFI_URL = "https://api.coingecko.com/api/v3/global/decentralized_finance_defi"
@@ -155,7 +156,9 @@ class CoinGeckoAPI:
 
         return list(symbol_to_id.values())[:10]
 
-    async def get_top_coins_by_dominance(self, dominance_coins: list[str]) -> list[dict[str, Any]]:
+    async def get_top_coins_by_dominance(
+        self, dominance_coins: list[str]
+    ) -> list[dict[str, Any]]:
 
         if not dominance_coins:
             return []
@@ -178,7 +181,8 @@ class CoinGeckoAPI:
         try:
             async with self.session.get(
                 self.COINS_MARKETS_URL,
-                params=params
+                params=params,
+                expire_after=0
             ) as response:
                 self._warn_if_response_has_no_expiry(response, "coins/markets")
                 if response.status == 200:
@@ -195,7 +199,7 @@ class CoinGeckoAPI:
             self.session = CachedSession(cache=self.cache_backend)
 
         try:
-            async with self.session.get(self.GLOBAL_DEFI_URL) as response:
+            async with self.session.get(self.GLOBAL_DEFI_URL, expire_after=0) as response:
                 self._warn_if_response_has_no_expiry(response, "global/decentralized_finance_defi")
                 if response.status == 200:
                     return await response.json()
@@ -215,10 +219,15 @@ class CoinGeckoAPI:
             try:
                 cached_data = await self._read_cache_file()
                 if cached_data and "data" in cached_data:
-                    self.logger.debug("Using cached CoinGecko data from %s", self.last_update.isoformat())
-                    data = cached_data["data"]
-                    data["data_timestamp"] = cached_data.get("timestamp", current_time.isoformat())
-                    return data
+                    source_age = self._source_age_hours(cached_data)
+                    if source_age is None or source_age <= self.SOURCE_STALE_AFTER_HOURS:
+                        self.logger.debug("Using cached CoinGecko data from %s", self.last_update.isoformat())
+                        data = cached_data["data"]
+                        data["data_timestamp"] = cached_data.get("timestamp", current_time.isoformat())
+                        return data
+                    self.logger.debug(
+                        "Cached CoinGecko data is %.1f h old, refetching instead of serving it", source_age
+                    )
             except Exception as e:  # noqa: BLE001
                 self.logger.warning("Failed to read cached data: %s", e)
 
@@ -286,7 +295,7 @@ class CoinGeckoAPI:
     async def _fetch_global(self) -> dict[str, Any]:
 
         try:
-            async with self.session.get(self.global_api_url) as response:  # type: ignore[reportOptionalMemberAccess]
+            async with self.session.get(self.global_api_url, expire_after=0) as response:  # type: ignore[reportOptionalMemberAccess]
                 self._warn_if_response_has_no_expiry(response, "global")
                 if response.status == 200:
                     return await response.json()
@@ -302,9 +311,15 @@ class CoinGeckoAPI:
             if os.path.exists(self.coingecko_cache_file):
                 cached_data = await self._read_cache_file()
                 if cached_data and "data" in cached_data:
-                    self.logger.warning("Using cached CoinGecko global data as fallback")
                     data = cached_data["data"]
                     data["data_timestamp"] = cached_data.get("timestamp", datetime.now(timezone.utc).isoformat())
+                    source_age = self._source_age_hours(cached_data)
+                    if source_age is not None and source_age > self.SOURCE_STALE_AFTER_HOURS:
+                        self.logger.warning(
+                            "Using cached CoinGecko global data %.1f h old as an outage fallback", source_age
+                        )
+                    else:
+                        self.logger.warning("Using cached CoinGecko global data as fallback")
                     return data
         except Exception as e:  # noqa: BLE001
             self.logger.error("Error reading cached global data: %s", e)
@@ -392,27 +407,35 @@ class CoinGeckoAPI:
                 getattr(response, "created_at", None),
             )
 
-    def _warn_if_source_data_is_stale(self, processed_global: dict[str, Any], max_age_hours: int = 48) -> None:
+    def _warn_if_source_data_is_stale(self, processed_global: dict[str, Any]) -> None:
 
-        source_ts = processed_global.get("source_updated_at")
-        if not source_ts:
+        source_age = self._source_age_hours({"data": processed_global})
+        if source_age is None or source_age <= self.SOURCE_STALE_AFTER_HOURS:
             return
+
+        self.logger.warning(
+            "CoinGecko global data is %.1f h old according to the API (updated_at %s)",
+            source_age,
+            processed_global.get("source_updated_at"),
+        )
+
+    def _source_age_hours(self, cached_data: dict[str, Any]) -> float | None:
+
+        data = cached_data.get("data")
+        source_ts = data.get("source_updated_at") if isinstance(data, dict) else None
+        source_ts = source_ts or cached_data.get("timestamp")
+        if not source_ts:
+            return None
 
         try:
             source_time = datetime.fromisoformat(str(source_ts))
         except (TypeError, ValueError):
-            return
+            return None
 
         if source_time.tzinfo is None:
             source_time = source_time.replace(tzinfo=timezone.utc)
 
-        age_hours = (datetime.now(timezone.utc) - source_time).total_seconds() / 3600
-        if age_hours > max_age_hours:
-            self.logger.warning(
-                "CoinGecko global data is %.1f h old according to the API (updated_at %s)",
-                age_hours,
-                source_ts,
-            )
+        return (datetime.now(timezone.utc) - source_time).total_seconds() / 3600
 
     async def close(self) -> None:
         if self.session:

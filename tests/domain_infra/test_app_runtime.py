@@ -23,6 +23,7 @@ from src.app import BotServices, CryptoTradingBot
 from src.logger.logger import Logger
 from src.managers.cycle_metrics import append_cycle, load_cycles
 from src.managers.persistence_manager import PersistenceManager
+from src.platforms.binance_trade_stream import MarketPrint
 from src.trading.cycle_state import hash_decision
 from src.trading.data_models import TradeDecision
 from src.trading.executor_handler import ExecutorHandler
@@ -52,7 +53,7 @@ async def test_initialize_wires_executor_cleanup_into_real_shutdown(reload_reque
     loop = MagicMock()
     loop.shutdown_asyncgens = AsyncMock()
     manager = GracefulShutdownManager(loop=loop, logger=MagicMock(), confirmation_callback=lambda: True)
-    handler = ExecutorHandler(MagicMock(), SimpleNamespace(), MagicMock())
+    handler = ExecutorHandler(MagicMock(), SimpleNamespace(DATA_DIR="data"), MagicMock())
     client = handler._get_client() if client_created else None
     close = AsyncMock(wraps=handler.close)
     handler.close = close
@@ -1517,3 +1518,114 @@ async def test_run_stops_without_retrying_when_the_pair_is_missing_from_loaded_m
     bot.market_analyzer.initialize_for_symbol.assert_not_called()
     assert bot.running is False
     assert "is not listed" in bot.logger.error.call_args.args[0]
+
+
+async def test_a_finished_cycle_publishes_the_dashboard_snapshot() -> None:
+    harness = trading_check_bot()
+    harness.bot.dashboard_state = MagicMock()
+    harness.bot.dashboard_state.update_price = AsyncMock()
+    harness.bot.dashboard_state.publish_cycle = AsyncMock()
+
+    await harness.bot._execute_trading_check(check_count=1, force_news_update=True, is_candle_close=True)
+
+    harness.bot.dashboard_state.publish_cycle.assert_awaited_once_with()
+
+
+async def test_a_failed_analysis_still_publishes_the_dashboard_snapshot() -> None:
+    harness = trading_check_bot()
+    harness.market_analyzer.analyze_market = AsyncMock(return_value={"error": "model exploded"})
+    harness.bot.dashboard_state = MagicMock()
+    harness.bot.dashboard_state.publish_cycle = AsyncMock()
+
+    await harness.bot._execute_trading_check(check_count=1, force_news_update=True, is_candle_close=True)
+
+    harness.bot.dashboard_state.publish_cycle.assert_awaited_once_with()
+
+
+async def test_a_market_knowledge_update_invalidates_the_news_panel() -> None:
+    bot = wait_bot()
+    bot.config.RAG_UPDATE_TIMEOUT = 5
+    bot.dashboard_state = MagicMock()
+    bot.dashboard_state.publish_news = AsyncMock()
+    bot.rag_engine.update_if_needed = AsyncMock(return_value=True)
+
+    await bot._execute_market_knowledge_update(force_news_update=True)
+
+    bot.dashboard_state.publish_news.assert_awaited_once_with()
+
+
+async def test_a_skipped_market_knowledge_update_leaves_the_news_panel_alone() -> None:
+    bot = wait_bot()
+    bot.config.RAG_UPDATE_TIMEOUT = 5
+    bot.dashboard_state = MagicMock()
+    bot.dashboard_state.publish_news = AsyncMock()
+    bot.rag_engine.update_if_needed = AsyncMock(return_value=False)
+
+    await bot._execute_market_knowledge_update(force_news_update=True)
+
+    bot.dashboard_state.publish_news.assert_not_awaited()
+
+
+async def test_the_market_stream_starts_only_for_a_production_binance_exchange() -> None:
+    bot = wait_bot()
+    bot.config.EXCHANGE_SANDBOX = False
+    bot.current_symbol = "BTC/USDC"
+    bot.current_exchange_id = "kucoin"
+
+    await bot._start_market_stream()
+
+    assert bot._market_stream is None
+
+    bot.current_exchange_id = "binance"
+    bot.config.EXCHANGE_SANDBOX = True
+    await bot._start_market_stream()
+    assert bot._market_stream is None
+
+
+async def test_a_trade_print_updates_the_price_and_publishes_at_most_once_a_second() -> None:
+    bot = wait_bot()
+    bot.config.EXCHANGE_SANDBOX = False
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    bot.dashboard_state = MagicMock()
+    bot.dashboard_state.update_price = AsyncMock()
+    bot.dashboard_state.broadcast_price = AsyncMock()
+    bot.trading_strategy.current_position = object()
+
+    await bot._on_market_print(MarketPrint(price=101.0, timestamp_ms=now_ms))
+    await bot._on_market_print(MarketPrint(price=102.0, timestamp_ms=now_ms + 1))
+
+    assert bot.dashboard_state.update_price.await_count == 2
+    bot.dashboard_state.broadcast_price.assert_awaited_once()
+    assert bot.dashboard_state.broadcast_price.await_args.args[0] == 101.0
+
+
+async def test_a_trade_print_while_flat_does_not_publish() -> None:
+    bot = wait_bot()
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    bot.dashboard_state = MagicMock()
+    bot.dashboard_state.update_price = AsyncMock()
+    bot.dashboard_state.broadcast_price = AsyncMock()
+    bot.trading_strategy.current_position = None
+
+    await bot._on_market_print(MarketPrint(price=101.0, timestamp_ms=now_ms))
+
+    bot.dashboard_state.update_price.assert_awaited_once_with(101.0)
+    bot.dashboard_state.broadcast_price.assert_not_awaited()
+
+
+async def test_the_reference_take_profit_prefers_a_fresh_trade_print() -> None:
+    bot = wait_bot()
+    bot.config.EXCHANGE_SANDBOX = False
+    bot.config.CRYPTO_PAIR = "BTC/USDC"
+    bot.current_exchange_id = "binance"
+    bot.current_symbol = "BTC/USDC"
+    bot.current_exchange = MagicMock()
+    bot.current_exchange.fetch_trades = AsyncMock()
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    bot._market_stream = MagicMock()
+    bot._market_stream.latest = MagicMock(
+        return_value=MarketPrint(price=71234.5, timestamp_ms=now_ms)
+    )
+
+    assert await bot.reference_take_profit_price() == 71234.5
+    bot.current_exchange.fetch_trades.assert_not_awaited()

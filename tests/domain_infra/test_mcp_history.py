@@ -128,3 +128,10 @@ def test_build_server_exposes_the_three_read_tools(tmp_path):
         "similar_context",
         "stats",
     ]
+
+
+def test_the_server_refuses_to_guess_the_ledger_path():
+    from src.mcp_tools.history_server import main
+
+    with pytest.raises(SystemExit):
+        main([])

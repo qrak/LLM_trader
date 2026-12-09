@@ -35,8 +35,9 @@ jobs:
         run: pip install --index-url https://download.pytorch.org/whl/cpu "torch~=2.14.0"
       - name: Install dependencies
         run: pip install -r requirements.txt -c constraints.txt -r requirements-dev.txt
-      - name: Seed config from the tracked template (no secrets)
-        run: cp config/config.ini.example config/config.ini
+      - name: Seed config from the tracked templates (no secrets)
+        run: |
+          for template in config/*.ini.example; do cp "$template" "${template%.example}"; done
       - name: Repository gates
         run: |
           python scripts/check_agents_md.py

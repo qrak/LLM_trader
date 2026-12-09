@@ -1,23 +1,21 @@
-import { initPerformanceChart, updatePerformanceData } from './modules/performance_chart.js?v=5.6';
-import { initDecisionPanel, updateDecisionPanel } from './modules/decision_panel.js?v=3.3';
-import { initRulesPanel, updateRulesPanel } from './modules/rules_panel.js?v=1.2';
-import { updateLogs } from './modules/log_viewer.js?v=5.0';
-import { updateVisuals } from './modules/visuals.js?v=4.9';
-import { initVectorPanel, updateVectorData } from './modules/vector_panel.js?v=5.7';
-import { initFullscreen } from './modules/fullscreen.js?v=5.0';
-import { initWebSocket, startCountdownLoop } from './modules/websocket.js?v=4.8';
-import { initPositionPanel, updatePositionData } from './modules/position_panel.js?v=4.19';
-import { initLifecyclePanel, updateLifecyclePanel } from './modules/lifecycle_panel.js?v=1.7';
-import { initUI } from './modules/ui.js?v=5.1';
-import { initStatisticsPanel, updateStatisticsData } from './modules/statistics_panel.js?v=4.9';
-import { initNewsPanel, updateNewsData } from './modules/news_panel.js?v=5.0';
-import { initLessonsPanel, updateLessonsPanel } from './modules/lessons_panel.js?v=1.2';
-import { initConsolePanel } from './modules/console_panel.js?v=1.4';
+import { initPerformanceChart } from './modules/performance_chart.js?v=6.3';
+import { initDecisionPanel } from './modules/decision_panel.js?v=3.5';
+import { initRulesPanel } from './modules/rules_panel.js?v=1.3';
+import { initLogViewer } from './modules/log_viewer.js?v=5.3';
+import { initPriceChart } from './modules/price_chart.js?v=2.9';
+import { initVectorPanel } from './modules/vector_panel.js?v=6.0';
+import { initFullscreen } from './modules/fullscreen.js?v=5.3';
+import { initWebSocket, startCountdownLoop } from './modules/websocket.js?v=5.0';
+import { initPositionPanel, renderPosition, updatePositionPrice } from './modules/position_panel.js?v=4.21';
+import { initLifecyclePanel, updateLifecyclePanel } from './modules/lifecycle_panel.js?v=1.9';
+import { initUI } from './modules/ui.js?v=5.3';
+import { initStatisticsPanel } from './modules/statistics_panel.js?v=5.1';
+import { initNewsPanel } from './modules/news_panel.js?v=5.2';
+import { initLessonsPanel } from './modules/lessons_panel.js?v=1.3';
+import { initConsolePanel } from './modules/console_panel.js?v=1.5';
 
 const state = {
     isConnected: false,
-    fastPollInterval: 10000,
-    slowPollInterval: 30000,
     lastUpdateTime: null
 };
 
@@ -39,8 +37,9 @@ function formatExecutionPolicy(policy, prefix) {
 function updateRiskPolicyDisplay(exitManagement) {
     const slEl = document.getElementById('overview-sl-policy');
     const tpEl = document.getElementById('overview-tp-policy');
-    if (slEl) slEl.textContent = `SL: ${formatExecutionPolicy(exitManagement, 'stop_loss')}`;
-    if (tpEl) tpEl.textContent = `TP: ${formatExecutionPolicy(exitManagement, 'take_profit')}`;
+    if (!slEl || !tpEl) return;
+    slEl.textContent = `SL: ${formatExecutionPolicy(exitManagement, 'stop_loss')}`;
+    tpEl.textContent = `TP: ${formatExecutionPolicy(exitManagement, 'take_profit')}`;
 }
 
 function updateLifecycleDisplay(lifecycle) {
@@ -58,166 +57,57 @@ function updateLifecycleDisplay(lifecycle) {
     badge.className = `lifecycle-badge ${status}`;
 }
 
-async function fetchCosts() {
-    try {
-        const response = await fetch('/api/monitor/costs');
-        const data = await response.json();
-        updateCostDisplay(data);
-    } catch (e) {
-        console.error("Failed to fetch costs", e);
-    }
-}
-
-function updateCostDisplay(data) {
+function renderCosts(data) {
     const el = document.getElementById('overview-cost');
     if (!el) return;
-    el.textContent = formatCost(data.total_session_cost || 0);
+    el.textContent = `model spend ${formatCost((data && data.total_session_cost) || 0)}`;
 }
 
-async function fetchBrainStatus() {
-    try {
-        const response = await fetch('/api/brain/status');
-        const data = await response.json();
-
-        updateRiskPolicyDisplay(data.exit_management);
-        updateLifecycleDisplay(data.brain_lifecycle);
-
-        const rulesCountEl = document.getElementById('overview-rules-count');
-        if (rulesCountEl && typeof data.rule_count === 'number') {
-            rulesCountEl.textContent = data.rule_count;
-        }
-
-        const trendEl = document.getElementById('overview-trend');
-        if (trendEl) {
-            trendEl.textContent = data.trend || '--';
-            if (data.trend === 'BULLISH') {
-                trendEl.className = 'value start-green';
-            } else if (data.trend === 'BEARISH') {
-                trendEl.className = 'value start-red';
-            } else {
-                trendEl.className = 'value'; 
-            }
-        }
-
-        const confEl = document.getElementById('overview-conf');
-        if (confEl) {
-            const hasScore = data.confidence !== null && data.confidence !== undefined && data.confidence !== '--';
-            confEl.textContent = hasScore ? `${data.confidence}/100` : '--';
-        }
-
-        const actionEl = document.getElementById('overview-action');
-        if (actionEl) {
-            actionEl.textContent = data.action || 'WAITING';
-        }
-
-        state.lastUpdateTime = new Date();
-        updateLastUpdated();
-    } catch (e) {
-        console.warn('Brain status fetch failed', e);
-    }
-}
-
-async function fetchRules() {
-    try {
-        const response = await fetch('/api/brain/rules');
-        const rules = await response.json();
-
-        const hintEl = document.getElementById('overview-rules-hint');
-        if (hintEl) {
-            hintEl.style.display = rules.length > 0 ? 'none' : 'block';
-        }
-
-    } catch (e) {
-        console.error("Failed to fetch rules", e);
-    }
+function titleCase(value) {
+    const text = String(value || '').toLowerCase();
+    return text ? text[0].toUpperCase() + text.slice(1) : '';
 }
 
 function updateLastUpdated() {
     const el = document.getElementById('last-updated');
     if (el && state.lastUpdateTime) {
-        el.textContent = `Updated: ${new Intl.DateTimeFormat(navigator.language, { timeStyle: 'medium' }).format(state.lastUpdateTime)}`;
+        el.textContent = `Updated ${new Intl.DateTimeFormat(navigator.language, { timeStyle: 'medium' }).format(state.lastUpdateTime)}`;
     }
 }
 
-function togglePanelMinimize(panelId) {
-    const panel = document.getElementById(panelId);
-    if (panel) {
-        const isMinimized = panel.classList.toggle('minimized');
-        const btn = panel.querySelector('.toolbar-btn[title="Minimize"], .toolbar-btn[title="Expand"]');
-        if (btn) {
-            btn.innerHTML = isMinimized
-                ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>'
-                : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
-            btn.title = isMinimized ? 'Expand' : 'Minimize';
-            btn.setAttribute('aria-expanded', String(!isMinimized));
+function renderBrainStatus(data) {
+    if (!data) return;
+    updateRiskPolicyDisplay(data.exit_management);
+    updateLifecycleDisplay(data.brain_lifecycle);
 
-            const titleEl = panel.querySelector('h3');
-            const panelName = titleEl ? titleEl.textContent.toLowerCase() : 'panel';
-            btn.setAttribute('aria-label', isMinimized ? `Expand ${panelName}` : `Minimize ${panelName}`);
-        }
+    const rulesCountEl = document.getElementById('overview-rules-count');
+    if (rulesCountEl && typeof data.rule_count === 'number') {
+        rulesCountEl.textContent = `${data.rule_count} active ${data.rule_count === 1 ? 'rule' : 'rules'}`;
     }
-}
 
-async function updateAll() {
-    await updateFastLane();
-    await updateSlowLane();
-}
-
-async function refreshBrainPanels() {
-    try {
-        await fetch('/api/brain/refresh', { method: 'POST' });
-    } catch (e) {
-        console.warn('Failed to request brain refresh', e);
+    const trendEl = document.getElementById('overview-trend');
+    if (trendEl) {
+        trendEl.textContent = data.trend ? titleCase(data.trend) : '—';
+        trendEl.className = data.trend === 'BULLISH' ? 'is-up' : data.trend === 'BEARISH' ? 'is-down' : '';
     }
-    await updateFastLane();
-    await updateSlowLane();
-}
 
-async function updateFastLane() {
-    await fetchBrainStatus();
-    await updatePositionData();
-    updateLifecyclePanel();
-}
+    const confEl = document.getElementById('overview-conf');
+    if (confEl) {
+        const hasScore = data.confidence !== null && data.confidence !== undefined && data.confidence !== '--';
+        confEl.textContent = hasScore ? `confidence ${data.confidence}/100` : '—';
+    }
 
-async function updateSlowLane() {
-    await fetchRules();
-    await fetchCosts();
-    await updatePerformanceData();
-    await updateDecisionPanel();
-    await updateRulesPanel();
-    await updateLogs();
-    await updateVisuals();
-    await updateVectorData();
-    await updateStatisticsData();
-    await updateNewsData();
-    await updateLessonsPanel();
+    const actionEl = document.getElementById('overview-action');
+    if (actionEl) {
+        actionEl.textContent = data.action || 'Waiting';
+    }
+
+    state.lastUpdateTime = new Date();
+    updateLastUpdated();
 }
 
 function initApp() {
     console.log('Initializing Dashboard App...');
-
-    window.updateAll = updateAll;
-    window.refreshBrainPanels = refreshBrainPanels;
-
-    window.togglePanelMinimize = togglePanelMinimize;
-
-
-    try {
-        const btnMinimize = document.getElementById('btn-minimize-visuals');
-        if (btnMinimize) {
-            btnMinimize.addEventListener('click', () => togglePanelMinimize('panel-visuals'));
-        }
-    } catch (e) { console.error('btn-minimize-visuals setup failed:', e); }
-
-    try {
-        const btnLightbox = document.getElementById('btn-lightbox-visuals');
-        if (btnLightbox) {
-            btnLightbox.addEventListener('click', () => {
-                const img = document.getElementById('analysis-chart');
-                if (img && img.src && window.openLightbox) window.openLightbox(img.src);
-            });
-        }
-    } catch (e) { console.error('btn-lightbox-visuals setup failed:', e); }
 
     try {
         const btnCopyPrompt = document.getElementById('btn-copy-prompt');
@@ -234,9 +124,9 @@ function initApp() {
     } catch (e) { console.error('btn-copy-response setup failed:', e); }
 
     const _safeInit = (name, fn) => { try { fn(); } catch (e) { console.error(name + ' init failed:', e); } };
-    const _runSafely = (name, fn) => { Promise.resolve().then(fn).catch((e) => console.error(name + ' failed:', e)); };
 
     _safeInit('initPerformanceChart', initPerformanceChart);
+    _safeInit('initPriceChart', initPriceChart);
     _safeInit('initDecisionPanel', initDecisionPanel);
     _safeInit('initRulesPanel', initRulesPanel);
     _safeInit('initVectorPanel', initVectorPanel);
@@ -246,46 +136,25 @@ function initApp() {
     _safeInit('initStatisticsPanel', initStatisticsPanel);
     _safeInit('initNewsPanel', initNewsPanel);
     _safeInit('initLessonsPanel', initLessonsPanel);
+    _safeInit('initLogViewer', initLogViewer);
     _safeInit('initConsolePanel', initConsolePanel);
-    _safeInit('initWebSocket', initWebSocket);
     _safeInit('initUI', initUI);
     _safeInit('startCountdownLoop', startCountdownLoop);
 
-    _runSafely('updateAll', updateAll);
-
-    setInterval(() => { if (!document.hidden) _runSafely('updateFastLane', updateFastLane); }, state.fastPollInterval);
-    setInterval(() => { if (!document.hidden) _runSafely('updateSlowLane', updateSlowLane); }, state.slowPollInterval);
-
-    document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) {
-            _runSafely('updateVisuals', () => updateVisuals({ cacheBust: true }));
-            _runSafely('updateAll', updateAll);
-        }
+    document.addEventListener('dashboard:status', (event) => renderBrainStatus(event.detail));
+    document.addEventListener('dashboard:costs', (event) => renderCosts(event.detail));
+    document.addEventListener('dashboard:position', (event) => {
+        renderPosition(event.detail);
+        updateLifecyclePanel();
     });
-
-    document.addEventListener('analysis-complete', () => {
-        console.log('Analysis complete, refreshing...');
-        _runSafely('updateVisuals', () => updateVisuals({ cacheBust: true }));
-        _runSafely('updateFastLane', updateFastLane);
-        _runSafely('updateSlowLane', updateSlowLane);
+    document.addEventListener('dashboard:price', (event) => {
+        updatePositionPrice(Number(event.detail && event.detail.current_price));
     });
-
     document.addEventListener('brain-lifecycle-update', (event) => {
         updateLifecycleDisplay(event.detail);
-        if (event.detail && ['rebuilt', 'error'].includes(event.detail.status)) {
-            _runSafely('updateFastLane', updateFastLane);
-            _runSafely('updateSlowLane', updateSlowLane);
-        }
     });
 
-    document.addEventListener('brain-state-updated', () => {
-        _runSafely('updateFastLane', updateFastLane);
-        _runSafely('updateSlowLane', updateSlowLane);
-    });
-
-    document.addEventListener('trade-closed-detected', () => {
-        _runSafely('refreshBrainPanels', refreshBrainPanels);
-    });
+    _safeInit('initWebSocket', initWebSocket);
 
     console.log('Dashboard App Initialized');
 }

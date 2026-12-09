@@ -40,8 +40,9 @@ pip install -r requirements-mcp.txt          # mcp>=1.9,<2 — 2.x moves FastMCP
 python -m src.mcp_tools.history_server --db data/trading/trade_history.db
 ```
 
-`--db` defaults to `data/trading/trade_history.db`; nothing else is configurable, and there is no
-network listener — the transport is stdio, started by the client.
+`--db` is required and must point at the bot's ledger — `data/trading/trade_history.db` with the
+default `[directories] data_dir`, otherwise `<data_dir>/trading/trade_history.db`. Nothing else is
+configurable, and there is no network listener — the transport is stdio, started by the client.
 
 ## Client configuration
 

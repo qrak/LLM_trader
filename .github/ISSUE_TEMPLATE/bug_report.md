@@ -17,7 +17,7 @@ labels: bug
 
 - Failing test or gate, verbatim: `python -m pytest tests -q -k <name>`
 - The cycle that misbehaved: the dashboard's last prompt, the raw response, and the decision
-- `python --version`, the OS, the `provider` and `timeframe` from `config/config.ini`
+- `python --version`, the OS, the `provider` from `config/models.ini` and the `timeframe` from `config/trading.ini`
 
 ## Checklist
 

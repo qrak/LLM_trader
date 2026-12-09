@@ -10,11 +10,11 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
-        href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap"
+        href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap"
         rel="stylesheet">
-    <link rel="stylesheet" href="/css/style.css?v=7.35">
-    <link rel="stylesheet" href="admin.css?v=3">
-    <script src="admin.js?v=3" defer></script>
+    <link rel="stylesheet" href="/css/style.css?v=9.2">
+    <link rel="stylesheet" href="admin.css?v=4">
+    <script src="admin.js?v=6" defer></script>
 </head>
 
 <body class="settings-desk">
@@ -25,7 +25,7 @@
             <span class="settings-brand-mark" aria-hidden="true">⚙</span>
             <div>
                 <h1>Settings &amp; docs</h1>
-                <p>Semantic Signal · local control room</p>
+                <p>Semantic Signal · control room</p>
             </div>
         </div>
         <div class="settings-topbar-actions">
@@ -38,19 +38,18 @@
     <div class="settings-shell">
         <nav class="settings-nav" aria-label="Settings navigation">
             <div class="settings-nav-group" role="tablist" aria-orientation="vertical">
+                <button id="nav-docs" class="settings-nav-btn" type="button" role="tab" aria-selected="false"
+                    aria-controls="view-docs">Documentation</button>
                 <button id="nav-settings" class="settings-nav-btn" type="button" role="tab"
                     aria-selected="false" aria-controls="view-settings">Settings</button>
                 <button id="nav-keys" class="settings-nav-btn" type="button" role="tab" aria-selected="false"
                     aria-controls="view-keys">API keys</button>
-                <button id="nav-docs" class="settings-nav-btn" type="button" role="tab" aria-selected="false"
-                    aria-controls="view-docs">Documentation</button>
             </div>
             <details id="settings-sections-group" class="settings-nav-group" open hidden>
                 <summary class="settings-nav-title">Jump to a section</summary>
                 <div id="settings-section-nav"></div>
             </details>
             <div id="docs-group" class="settings-nav-group" hidden>
-                <p class="settings-nav-title">Documentation</p>
                 <div id="docs-nav"></div>
             </div>
         </nav>
@@ -60,7 +59,7 @@
                 <div class="settings-view-head">
                     <div>
                         <h2>Settings</h2>
-                        <p class="settings-muted">config/config.ini — every key is restart-scoped.</p>
+                        <p class="settings-muted">Every key is restart-scoped.</p>
                     </div>
                 </div>
                 <div class="settings-toolbar">
@@ -123,3 +122,5 @@
 </body>
 
 </html>
+
+

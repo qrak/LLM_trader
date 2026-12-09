@@ -213,7 +213,7 @@ def test_ev_section_treats_invalid_inference_cost_as_zero(ev_formatter, bad_cost
         (
             NO_CHANGE_24h,
             ["24h:", "Range$100.00-200.00"],
-            ["Δ", "Vol:"],
+            ["Δ↑", "Δ↓", "Vol:"],
         ),
     ],
     ids=["partial-period-label", "full-period-label", "no-change-no-volume"],
@@ -239,12 +239,12 @@ def test_market_period_metrics_names_the_frame_and_the_daily_row(market_formatte
         {**FULL_7d, "90d": PARTIAL_30d["30d"]}, "4h"
     )
 
-    assert frame_only.startswith("## Period Metrics (windows of 4h candles)\n")
+    assert frame_only.startswith("## Period Metrics (windows of 4h candles;")
     assert with_daily.startswith(
-        "## Period Metrics (windows of 4h candles; the 180d row uses daily candles)\n"
+        "## Period Metrics (windows of 4h candles; the 180d row uses daily candles; Δ per row compares the first and last close inside that window, so N candles span N-1 intervals)\n"
     )
     assert with_short_history.startswith(
-        "## Period Metrics (windows of 4h candles; the 90d row uses daily candles)\n"
+        "## Period Metrics (windows of 4h candles; the 90d row uses daily candles; Δ per row compares the first and last close inside that window, so N candles span N-1 intervals)\n"
     )
 
 
@@ -299,16 +299,16 @@ def test_market_period_metrics_compresses_indicator_changes(market_formatter, in
             [101.0, 102.0, 103.0, 102.0, 105.0, 106.0, 107.0, 106.0, 109.0, 110.0],
             None,
             "↑RISING (8G/2R, +8.9%)",
-            "→STABLE (+0%)",
+            "→AT 9-bar average (+0%)",
         ),
-        ([100.0] * 10, [100.0] * 10, None, "→FLAT (10G/0R, +0.0%)", "→STABLE (+0%)"),
-        ([110.0] * 10, [100.0 - 2 * i for i in range(10)], None, "↓FALLING (0G/10R, -18.0%)", "→STABLE (+0%)"),
+        ([100.0] * 10, [100.0] * 10, None, "→FLAT (10G/0R, +0.0%)", "→AT 9-bar average (+0%)"),
+        ([110.0] * 10, [100.0 - 2 * i for i in range(10)], None, "↓FALLING (0G/10R, -18.0%)", "→AT 9-bar average (+0%)"),
         (
             [100.0] * 10,
             list(np.linspace(100.0, 200.0, 10)),
             list(np.linspace(1000.0, 2000.0, 10)),
             "↑RISING (10G/0R, +100.0%)",
-            "↑INCREASING (+38%)",
+            "↑ABOVE 9-bar average (+38%)",
         ),
     ],
     ids=["legacy-rising", "flat", "falling", "rising-volume-surge"],
@@ -323,7 +323,7 @@ def test_price_action_classifies_close_and_volume_trends(
     assert "### Price Action:" in result
     assert "- Price:100.00" in result
     assert f"Close Trend (10 bars): {expected_close_trend}" in result
-    assert f"- Volume: {expected_volume_trend}" in result
+    assert f"- Volume (last closed candle): {expected_volume_trend}" in result
     assert "(NORMAL)" in result
 
 
@@ -334,7 +334,17 @@ def test_price_action_volume_trend_uses_the_window_mean_not_two_candles(technica
 
     result = technical_formatter.format_price_action_section(context, {})
 
-    assert "- Volume: ↓DECLINING (-84%)" in result
+    assert "- Volume (last closed candle): ↓BELOW 9-bar average (-84%)" in result
+
+
+def test_price_action_volume_baseline_matches_the_closed_candle_ratio_window(technical_formatter):
+
+    volumes = [4000.0] * 3 + [1000.0] * 21
+    context = price_action_context(candles([100.0] * 24, [100.0] * 24, volumes=volumes))
+
+    result = technical_formatter.format_price_action_section(context, {})
+
+    assert "- Volume (last closed candle): →AT 20-bar average (+0%)" in result
 
 
 def test_price_action_falls_back_on_short_history_and_guards_zero_baselines(technical_formatter):
@@ -349,7 +359,7 @@ def test_price_action_falls_back_on_short_history_and_guards_zero_baselines(tech
     zeroed = candles([0.0] * 5, [0.0] * 5, volumes=[0.0] * 5)
     zero_result = technical_formatter.format_price_action_section(price_action_context(zeroed), {})
     assert "→FLAT (5G/0R, +0.0%)" in zero_result
-    assert "→STABLE (+0%)" in zero_result
+    assert "→AT 4-bar average (+0%)" in zero_result
 
 
 @pytest.mark.parametrize(
@@ -411,6 +421,19 @@ def test_price_action_drops_non_finite_candles_before_scoring(technical_formatte
         assert "nan" not in result.lower()
         assert "Close Trend (4 bars): ↑RISING (4G/0R, +3.0%)" in result
         assert "(NORMAL)" in result
+
+
+def test_volume_obv_uses_two_closed_candles_from_the_same_series(technical_formatter):
+
+    for origin in (-18_000.0, 5_000.0):
+        section = technical_formatter.format_volume_section(
+            {"obv": origin}, {"obv": np.array([origin, origin + 1_714.11])}
+        )
+        assert "OBV change (last closed candle): +1714.11" in section
+
+    for history in ([np.nan, 1_714.11], [1_000.0, np.inf], [1_714.11]):
+        section = technical_formatter.format_volume_section({}, {"obv": np.array(history)})
+        assert "OBV change" not in section
 
 
 def test_closed_candle_volume_ratio_uses_the_previous_bars_only(technical_formatter):
@@ -502,20 +525,22 @@ def test_technical_prompt_uses_history_only_for_temporal_context(technical_forma
     assert "[40." not in result
     assert "Distances from live price" in result
     assert "1× ATR stop floor from live price: LONG SL at or below 100.00, SHORT SL at or above 110.00 (ATR 5.00000000)" in result
-    assert "Support:100.00 (-5.00000000; -4.76%; -1.00 ATR)" in result
+    assert "Support:100.00 (-5.00; -4.76%; -1.00 ATR)" in result
     assert "Resistance:105.00 (0.00; +0.00%; 0.00 ATR)" in result
-    assert "Retested S/R (120 bars): Support:95.00 (-10.00; -9.52%; -2.00 ATR), Resistance:112.00 (+7.00000000; +6.67%; +1.40 ATR)" in result
-    assert "Rolling candle low/high = Donchian (20 bars): Support:100.00 (-5.00000000; -4.76%; -1.00 ATR), Resistance:105.00 (0.00; +0.00%; 0.00 ATR)" in result
+    assert "Retested S/R (120 bars): Support:95.00 (-10.00; -9.52%; -2.00 ATR), Resistance:112.00 (+7.00; +6.67%; +1.40 ATR)" in result
+    assert "Rolling candle low/high = Donchian (20 bars): Support:100.00 (-5.00; -4.76%; -1.00 ATR), Resistance:105.00 (0.00; +0.00%; 0.00 ATR)" in result
     assert "Donchian (20 bars): U:" not in result
     assert result.count("Retested S/R (120 bars)") == 1
     assert "Live price position in Donchian (20 bars): 112.5%" in result
     assert "R2:117.50 (+12.50; +11.90%; +2.50 ATR)" in result
-    assert "S2:97.50 (-7.50000000; -7.14%; -1.50 ATR)" in result
+    assert "S2:97.50 (-7.50; -7.14%; -1.50 ATR)" in result
     assert "R1:N/A" in result
+    assert "Classic pivot (derived from the last closed candle's high, low and close, so they describe the next candle rather than the candle that produced them)" in result
+    assert "Fibonacci pivot (derived from the last closed candle's high, low and close, so they describe the next candle rather than the candle that produced them)" in result
 
     context.technical_data["atr"] = float("inf")
     levels = technical_formatter.format_key_levels_section(context.technical_data, context.current_price)
-    assert "Support:100.00 (-5.00000000; -4.76%)" in levels
+    assert "Support:100.00 (-5.00; -4.76%)" in levels
     assert " ATR)" not in levels
     assert "1× ATR stop floor" not in levels
     invalid_range = {**context.technical_data, "donchian_lower": 104.0}
@@ -752,6 +777,21 @@ def test_order_book_without_a_timestamp_omits_the_snapshot_line(market_formatter
 
     assert "Snapshot Timestamp" not in text
     assert "Unavailable" not in text
+
+
+def test_the_delta_basis_line_only_promises_deltas_that_are_shown(market_formatter):
+    live = {"snapshot_context": {"is_live_snapshot": True}}
+
+    without_delta = market_formatter.format_microstructure_snapshot_notice("BTC/USDC", "4h", live)
+    with_delta = market_formatter.format_microstructure_snapshot_notice(
+        "BTC/USDC", "4h",
+        {**live, "order_book": {"delta_from_previous_snapshot": {"imbalance": 0.12, "bid_depth": 1.5, "ask_depth": -0.7}}},
+    )
+
+    assert "no comparable previous snapshot" in without_delta
+    assert "Changes compare only against the immediately previous analysis snapshot" not in without_delta
+    assert "Changes compare only against the immediately previous analysis snapshot" in with_delta
+    assert "no comparable previous snapshot" not in with_delta
 
 
 def test_the_trading_costs_section_is_protected_from_budget_trimming(ev_formatter):

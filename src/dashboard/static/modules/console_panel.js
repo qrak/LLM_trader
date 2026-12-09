@@ -3,8 +3,9 @@ import { escapeHtml } from './html_utils.js?v=1.0';
 
 let ws = null;
 let reconnectTimer = null;
-let activePage = 'live';
-let pagesLoaded = false;
+let activeView = 'live';
+let todayDate = null;
+let pendingDate = null;
 let currentRange = null;
 let rangeList = [];
 let activeTerm = '';
@@ -37,15 +38,16 @@ function connect() {
     ws.onopen = () => {
         updateBadge('connected', 'Connected');
         if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-        if (!pagesLoaded) loadPages();
+        if (pendingDate) {
+            sendPageRequest(pendingDate);
+        } else if (activeView !== 'live') {
+            sendPageRequest(activeView);
+        }
     };
 
     ws.onmessage = (event) => {
         try {
-            const msg = JSON.parse(event.data);
-            if (msg.type === 'log') {
-                appendLine(msg.line);
-            }
+            handleMessage(JSON.parse(event.data));
         } catch (e) {  }
     };
 
@@ -57,6 +59,19 @@ function connect() {
     ws.onerror = () => {
         ws.close();
     };
+}
+
+function handleMessage(msg) {
+    if (msg.type === 'pages') {
+        todayDate = msg.today || null;
+        renderPageButtons(msg.days || []);
+    } else if (msg.type === 'page') {
+        pendingDate = null;
+        if (msg.date !== activeView) return;
+        renderDay(msg);
+    } else if (msg.type === 'log') {
+        if (activeView === 'live' || activeView === todayDate) appendLine(msg.line);
+    }
 }
 
 function scheduleReconnect() {
@@ -92,7 +107,6 @@ function createLineElement(line) {
 }
 
 function appendLine(line) {
-    if (activePage !== 'live') return;
     if (!passesLevelFilter(line)) return;
 
     const el = container();
@@ -203,7 +217,8 @@ function refreshFind() {
     const el = container();
     if (!el || !term) {
         updateFindState();
-        if (!term && wasActive && activePage === 'live' && autoscroll()?.checked && el) {
+        if (!term && wasActive && (activeView === 'live' || activeView === todayDate)
+            && autoscroll()?.checked && el) {
             el.scrollTop = el.scrollHeight;
         }
         return;
@@ -250,65 +265,70 @@ function applyFilter() {
 }
 
 
-async function loadPages() {
-    try {
-        const res = await fetch('/api/console/pages');
-        const data = await res.json();
-        renderPageButtons(data.pages || []);
-        pagesLoaded = true;
-    } catch (e) {
-        console.error('Failed to load console pages', e);
+function sendPageRequest(date) {
+    if (!date) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+        pendingDate = date;
+        connect();
+        return;
     }
+    pendingDate = null;
+    ws.send(JSON.stringify({ type: 'page', date }));
 }
 
-function renderPageButtons(pages) {
+function renderPageButtons(days) {
     const nav = pageNav();
     if (!nav) return;
 
     nav.querySelectorAll('.console-page-btn:not([data-page="live"])').forEach(b => b.remove());
 
-    pages.forEach((p, i) => {
-        if (i === 0) return;
+    days.forEach(day => {
         const btn = document.createElement('button');
         btn.className = 'toolbar-btn console-page-btn';
-        btn.dataset.page = String(p.page);
-        btn.title = p.date;
-        btn.textContent = p.date.slice(5);
-        btn.addEventListener('click', () => switchPage(p.page));
+        btn.dataset.page = day.date;
+        btn.title = day.date.replace(/_/g, '-');
+        btn.textContent = day.label === 'Today' ? 'Today' : day.date.slice(5).replace('_', '-');
+        btn.classList.toggle('active', day.date === activeView);
+        btn.addEventListener('click', () => switchView(day.date));
         nav.appendChild(btn);
     });
 }
 
-async function switchPage(page) {
-    activePage = String(page);
-
-    pageNav()?.querySelectorAll('.console-page-btn').forEach(b => {
-        b.classList.toggle('active', String(b.dataset.page) === activePage);
-    });
-
+function renderDay(msg) {
     const el = container();
     if (!el) return;
-    el.innerHTML = '<div class="empty-state"><div class="spinner"></div><div class="empty-state-text">Loading…</div></div>';
+    if (msg.error) {
+        el.innerHTML = `<div class="empty-state"><div class="empty-state-text">${escapeHtml(msg.error)}</div></div>`;
+        rangeList = [];
+        currentRange = null;
+        updateFindState();
+        return;
+    }
+    el.innerHTML = '';
+    (msg.lines || []).forEach(line => el.appendChild(createLineElement(line)));
+    applyFilter();
+    if (!searchTerm()) el.scrollTop = el.scrollHeight;
+}
 
-    if (page === 'live') {
+function switchView(view) {
+    activeView = view;
+
+    pageNav()?.querySelectorAll('.console-page-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.page === activeView);
+    });
+
+    if (view === 'live') {
         connect();
         return;
     }
 
-    if (ws) { ws.close(); ws = null; }
-
-    try {
-        const res = await fetch(`/api/console/page/${page}`);
-        if (!res.ok) throw new Error('Page not found');
-        const data = await res.json();
-        el.innerHTML = '';
-        data.lines.forEach(line => el.appendChild(createLineElement(line)));
-        applyFilter();
-        if (!searchTerm()) el.scrollTop = el.scrollHeight;
-    } catch (e) {
-        el.innerHTML = `<div class="empty-state"><div class="empty-state-text">Failed to load: ${escapeHtml(e.message)}</div></div>`;
-        updateFindState();
-    }
+    const el = container();
+    if (!el) return;
+    el.innerHTML = '<div class="empty-state"><div class="spinner"></div><div class="empty-state-text">Loading…</div></div>';
+    rangeList = [];
+    currentRange = null;
+    updateFindState();
+    sendPageRequest(view);
 }
 
 
@@ -360,7 +380,7 @@ export function initConsolePanel() {
 
     const observer = new MutationObserver(() => {
         const tab = document.getElementById('tab-console');
-        if (tab && tab.classList.contains('active') && activePage === 'live') {
+        if (tab && tab.classList.contains('active') && activeView === 'live') {
             connect();
         }
     });

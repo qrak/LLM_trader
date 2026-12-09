@@ -25,7 +25,7 @@ git clone https://github.com/qrak/LLM_trader.git && cd LLM_trader
 python -m venv .venv && source .venv/bin/activate  # or .venv\Scripts\Activate.ps1 on Windows
 pip install --no-compile -r requirements.txt -c constraints.txt
 python -m playwright install chromium  # browser for the dashboard chart renderer
-cp config/config.ini.example config/config.ini  # tracked template; edit provider if needed
+for f in config/*.ini.example; do cp "$f" "${f%.example}"; done  # tracked templates; edit provider if needed
 cp keys.env.example keys.env  # optional; alternatively set your selected provider key in the OS environment
 python start.py               # dashboard at http://localhost:8000
 ```
@@ -103,21 +103,23 @@ Only the selected provider needs its key. OpenRouter-hosted Google or DeepSeek m
 needs no key at all.
 
 The local settings desk (`http://localhost:8000/admin/`) writes `keys.env` without ever displaying a
-stored value. It is loopback-only and every change needs a restart. Process environment variables
-still take precedence over the file.
+stored value. It is reachable from the machine itself and from WireGuard peers
+(`http://10.0.0.1:8000/admin/`), never from the plain LAN or the tunnel, and every change needs a
+restart. Process environment variables still take precedence over the file.
 
 ## Local settings desk
 
 While the bot runs, open `http://localhost:8000/admin/` on the same machine:
 
-- **Settings** edits every key present in `config/config.ini`, with the file's own comments as help.
+- **Settings** edits every key present in the four `config/*.ini` files, with the files' own comments as help.
   The candidate is validated with the loader before an atomic write; a stale file returns `409`.
 - **API keys** shows only whether a key is set and where it comes from; values never reach the page.
 - **Documentation** renders `docs/README.md`, the setup/configuration/features/state-machine pages,
   this project's README and `CONTRIBUTING.md`.
 
-The desk requires a loopback client, a local `Host` and, when present, a local `Origin`; tunnel and
-LAN requests get `403`. There is no login or session. Every key is `restart`-scoped: click
+The desk requires a loopback or WireGuard client (`10.0.0.0/24`), a `Host` that is local, in the peer
+network or the machine name, and, when present, a same-origin `Origin`; LAN-only, tunnel and foreign
+requests get `403`. There is no login or session. Every key is `restart`-scoped: click
 **Restart bot** in the desk (it polls until the bot is back), or press `Shift+R` in the bot console,
 and check the `Effective configuration: ...` startup line. Full contract and troubleshooting:
 [SETTINGS_PANEL.md](SETTINGS_PANEL.md).
@@ -129,6 +131,7 @@ and check the `Effective configuration: ...` startup line. Full contract and tro
 | `DEEPSEEK_API_KEY` | Only for `deepseek` | DeepSeek official API |
 | `OPENCODE_API_KEY` | Only for `opencode` | OpenCode Go subscription (or Console credits — the same key, the endpoint comes from `opencode_base_url`) |
 | `COMMANDCODE_API_KEY` | Only for `commandcode` | Command Code GOAT subscription; the same key authenticates the CLI and the Provider API at `commandcode_base_url` |
+| `META_AI_API_KEY` | Only for `meta` | Meta Model API key from the dashboard, format `LLM_...`; sent as `Authorization: Bearer` |
 | `CUSTOM_API_KEY` | Only for a `custom` endpoint that requires a key | Sent as `Authorization: Bearer` (openai protocol) or `x-api-key` (anthropic protocol) |
 | `BOT_TOKEN_DISCORD` | If used | Discord notifications |
 | `MAIN_CHANNEL_ID` | If used | Discord notification channel |

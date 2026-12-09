@@ -25,8 +25,12 @@ class AlternativeMeAPI:
         self.data_dir = data_dir
         self.update_interval = timedelta(hours=cache_update_hours)
         self.fear_greed_cache_file = os.path.join(data_dir, "fear_greed_index.json")
+        self.fear_greed_history_file = os.path.join(data_dir, "fear_greed_history.json")
         self.last_update: datetime | None = None
         self.current_index: dict[str, Any] | None = None
+        self.history: list[dict[str, Any]] = []
+        self.history_update: datetime | None = None
+        self.history_limit = 0
         self.session: aiohttp.ClientSession | None = None
 
         os.makedirs(data_dir, exist_ok=True)
@@ -37,7 +41,7 @@ class AlternativeMeAPI:
 
         if await asyncio.to_thread(os.path.exists, self.fear_greed_cache_file):
             try:
-                cached_data = await asyncio.to_thread(self._read_cache_file)
+                cached_data = await asyncio.to_thread(self._read_cache_file, self.fear_greed_cache_file)
                 if "timestamp" in cached_data and "data" in cached_data:
                     loaded_time = datetime.fromisoformat(cached_data["timestamp"])
                     if loaded_time.tzinfo is None:
@@ -48,14 +52,32 @@ class AlternativeMeAPI:
             except Exception as e:  # noqa: BLE001
                 self.logger.error("Error loading Fear & Greed cache: %s", e)
 
-    def _read_cache_file(self) -> dict[str, Any]:
+        if await asyncio.to_thread(os.path.exists, self.fear_greed_history_file):
+            try:
+                cached_history = await asyncio.to_thread(
+                    self._read_cache_file, self.fear_greed_history_file
+                )
+                if "timestamp" in cached_history and "data" in cached_history:
+                    loaded_time = datetime.fromisoformat(cached_history["timestamp"])
+                    if loaded_time.tzinfo is None:
+                        loaded_time = loaded_time.replace(tzinfo=timezone.utc)
+                    self.history_update = loaded_time
+                    self.history = list(cached_history["data"])
+                    self.history_limit = int(cached_history.get("limit", len(self.history)))
+                    self.logger.debug(
+                        "Loaded %s Fear & Greed history rows from cache", len(self.history)
+                    )
+            except Exception as e:  # noqa: BLE001
+                self.logger.error("Error loading Fear & Greed history cache: %s", e)
 
-        with open(self.fear_greed_cache_file, encoding="utf-8") as f:
+    def _read_cache_file(self, path: str) -> dict[str, Any]:
+
+        with open(path, encoding="utf-8") as f:
             return json.load(f)
 
-    def _write_cache_file(self, data: dict[str, Any]) -> None:
+    def _write_cache_file(self, path: str, data: dict[str, Any]) -> None:
 
-        with open(self.fear_greed_cache_file, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
 
     @retry_async(max_retries=3, initial_delay=2, backoff_factor=2, max_delay=30)
@@ -92,7 +114,9 @@ class AlternativeMeAPI:
                         "data": result
                     }
 
-                    await asyncio.to_thread(self._write_cache_file, cache_data)
+                    await asyncio.to_thread(
+                        self._write_cache_file, self.fear_greed_cache_file, cache_data
+                    )
 
                     self.last_update = current_time
                     self.current_index = result
@@ -119,6 +143,9 @@ class AlternativeMeAPI:
     async def get_historical_fear_greed(self, days: int = 30) -> list[dict[str, Any]]:
 
         limit = min(max(days, 1), 365)
+        if self._history_is_fresh(limit):
+            self.logger.debug("Using cached Fear & Greed history from %s", self.history_update)
+            return [dict(item) for item in self.history[:limit]]
         url = self.FEAR_GREED_HISTORY_URL.format(limit=limit)
 
         if self.session is None or self.session.closed:
@@ -139,13 +166,37 @@ class AlternativeMeAPI:
                         })
 
                     history.sort(key=lambda x: x["timestamp"], reverse=True)
-                    return history
+                    await self._store_history(history, limit)
+                    return [dict(item) for item in history[:limit]]
 
                 self.logger.warning("Invalid Fear & Greed History API response format")
             else:
                 self.logger.error("Fear & Greed History API request failed with status %s", resp.status)
 
+        if self.history:
+            self.logger.warning("Using cached Fear & Greed history as fallback after API failure")
+            return [dict(item) for item in self.history[:limit]]
         return []
+
+    def _history_is_fresh(self, limit: int) -> bool:
+
+        if not self.history or self.history_update is None or self.history_limit < limit:
+            return False
+        return datetime.now(timezone.utc) - self.history_update < self.update_interval
+
+    async def _store_history(self, history: list[dict[str, Any]], limit: int) -> None:
+
+        self.history = history[:limit]
+        self.history_limit = limit
+        self.history_update = datetime.now(timezone.utc)
+        payload = {
+            "timestamp": self.history_update.isoformat(),
+            "limit": limit,
+            "data": self.history,
+        }
+        await asyncio.to_thread(
+            self._write_cache_file, self.fear_greed_history_file, payload
+        )
 
     async def close(self) -> None:
 

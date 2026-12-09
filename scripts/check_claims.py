@@ -138,8 +138,11 @@ def check_texts(root: Path, claims: dict, files: tuple[str, ...]) -> list[str]:
         body = read_text(path)
         if not body:
             continue
+        scanned = re.sub(
+            r"<!-- bench:start -->.*?<!-- bench:end -->", "", body, flags=re.DOTALL,
+        ) if relative == "README.md" else body
         for token in stale:
-            if token in body:
+            if token in scanned:
                 problems.append(f"{relative}: stale value {token!r} — run scripts/claims_report.py and update the text")
         if relative == "README.md":
             problems += check_rows(body, claims, relative)

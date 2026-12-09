@@ -1791,123 +1791,36 @@ class TestTradingMemoryContext:
             assert "Executor evidence confirms this command" in context
             assert "operator reconstruction" not in context
 
-    @pytest.mark.parametrize(
-        ("entry", "close", "expected_label", "expected_line", "expected_total", "win_rate"),
-        [
-            pytest.param(
-                {
-                    "timestamp": datetime(2026, 4, 14, 12, 0, tzinfo=timezone.utc),
-                    "action": "BUY",
-                    "price": 72000.0,
-                    "quantity": 0.001,
-                    "reasoning": "Entered long on breakout.",
-                },
-                {
-                    "timestamp": datetime(2026, 4, 14, 20, 0, tzinfo=timezone.utc),
-                    "action": "CLOSE_LONG",
-                    "price": 74286.53,
-                    "quantity": 0.001,
-                    "reasoning": "Position closed: stop_loss. P&L: +3.30%. Fee: $0.0426",
-                },
-                "profit-protecting stop",
-                "- [2026-04-14 20:00 UTC] CLOSE_LONG @ $74,286.53 (Conf: HIGH) - "
-                "Position closed: profit-protecting stop. P&L: +3.30%. Fee: $0.0426",
-                "- Total P&L: $+2.29 (+3.18%)",
-                "100.0% (1/1 trades)",
-                id="profitable-stop",
-            ),
-            pytest.param(
-                {
-                    "timestamp": datetime(2026, 4, 14, 12, 0, tzinfo=timezone.utc),
-                    "action": "SELL",
-                    "price": 72000.0,
-                    "quantity": 0.001,
-                    "reasoning": "Entered short on breakdown.",
-                },
-                {
-                    "timestamp": datetime(2026, 4, 14, 20, 0, tzinfo=timezone.utc),
-                    "action": "CLOSE_SHORT",
-                    "price": 72720.0,
-                    "quantity": 0.001,
-                    "reasoning": "Position closed: stop_loss. P&L: -1.00%. Fee: $0.0426",
-                },
-                "loss-cutting stop",
-                "- [2026-04-14 20:00 UTC] CLOSE_SHORT @ $72,720.00 (Conf: HIGH) - "
-                "Position closed: loss-cutting stop. P&L: -1.00%. Fee: $0.0426",
-                "- Total P&L: $-0.72 (-1.00%)",
-                "0.0% (0/1 trades)",
-                id="losing-stop",
-            ),
-            pytest.param(
-                {
-                    "timestamp": datetime(2026, 4, 14, 12, 0, tzinfo=timezone.utc),
-                    "action": "BUY",
-                    "price": 100.0,
-                    "quantity": 1.0,
-                    "quote_amount": 100.0,
-                    "reasoning": "Entered long.",
-                },
-                {
-                    "timestamp": datetime(2026, 4, 14, 20, 0, tzinfo=timezone.utc),
-                    "action": "CLOSE_LONG",
-                    "price": 100.0,
-                    "quantity": 1.0,
-                    "quote_amount": 100.0,
-                    "reasoning": "Position closed: stop_loss. P&L: +0.00%. Fee: $0.0000",
-                },
-                "breakeven stop",
-                "- [2026-04-14 20:00 UTC] CLOSE_LONG @ $100.00 (Conf: HIGH) - "
-                "Position closed: breakeven stop. P&L: +0.00%. Fee: $0.0000",
-                "- Total P&L: $+0.00 (+0.00%)",
-                "0.0% (0/1 trades)",
-                id="flat-stop",
-            ),
-            pytest.param(
-                {
-                    "timestamp": datetime(2026, 4, 14, 12, 0, tzinfo=timezone.utc),
-                    "action": "BUY",
-                    "price": 100.0,
-                    "quantity": 1.0,
-                    "quote_amount": 100.0,
-                    "reasoning": "Entered long.",
-                },
-                {
-                    "timestamp": datetime(2026, 4, 14, 20, 0, tzinfo=timezone.utc),
-                    "action": "CLOSE_LONG",
-                    "price": 110.0,
-                    "quantity": 1.0,
-                    "quote_amount": 100.0,
-                    "reasoning": "Position closed: take_profit. P&L: +10.00%. Fee: $0.0000",
-                },
-                "take profit",
-                "- [2026-04-14 20:00 UTC] CLOSE_LONG @ $110.00 (Conf: HIGH) - "
-                "Position closed: take profit. P&L: +10.00%. Fee: $0.0000",
-                "- Total P&L: $+10.00 (+10.00%)",
-                "100.0% (1/1 trades)",
-                id="take-profit-reason",
-            ),
-        ],
-    )
-    def test_close_outcomes_are_labelled_and_rendered(
-        self,
-        entry: dict[str, Any],
-        close: dict[str, Any],
-        expected_label: str,
-        expected_line: str,
-        expected_total: str,
-        win_rate: str,
-    ) -> None:
 
-        history = [_decision(**entry), _decision(**close)]
+    def test_the_summary_reports_performance_without_replaying_decisions(self) -> None:
+
+        history = [
+            _decision(
+                timestamp=datetime(2026, 4, 14, 12, 0, tzinfo=timezone.utc),
+                action="BUY",
+                price=100.0,
+                quantity=1.0,
+                quote_amount=100.0,
+                reasoning="Entered long.",
+            ),
+            _decision(
+                timestamp=datetime(2026, 4, 14, 20, 0, tzinfo=timezone.utc),
+                action="CLOSE_LONG",
+                price=110.0,
+                quantity=1.0,
+                quote_amount=100.0,
+                reasoning="Position closed: take_profit. P&L: +10.00%. Fee: $0.0000",
+            ),
+        ]
 
         summary = TradingMemory(decisions=history).get_context_summary(full_history=history)
 
-        assert "## Recent Trading History (Last 5 Decisions):" in summary
-        assert expected_line in summary
-        assert expected_label in summary
-        assert expected_total in summary
-        assert f"- Win Rate: {win_rate}" in summary
+        assert "## Recent Trading History" not in summary
+        assert "CLOSE_LONG @" not in summary
         assert "## Overall Performance (1 Total Closed Trades):" in summary
+        assert "- Total P&L: $+10.00 (+10.00%)" in summary
+        assert "- Win Rate: 100.0% (1/1 trades)" in summary
+
 
     def test_total_pnl_uses_capital_not_the_sum_of_trade_returns(self) -> None:
 
@@ -2173,16 +2086,3 @@ class TestTemplateManagerPreviousAnalysis:
         }
         assert manager._extract_previous_analysis("no json block at all") is None
 
-
-def test_recent_history_drops_retired_ev_statements_from_stored_reasoning() -> None:
-
-    history = [_decision(action="SELL", price=61272.76, quantity=0.0047, reasoning='(1) Confirmed rejection below supply. (3) Watch 60694 break toward 58600. P(win) 0.53 setup estimate; EV approx +1.99 USD on a 0.0047 BTC position, above the 1.82 threshold. (5) EV: P(win) 0.40, reward $28.48, risk $13.95, fee $0.68, EV +$2.34. (7) so the with-trend short is the +EV play.')]
-
-    summary = TradingMemory(decisions=history).get_context_summary(full_history=history)
-
-    assert "(1) Confirmed rejection below supply." in summary
-    assert "(3) Watch 60694 break toward 58600." in summary
-    assert "P(win) 0.53 setup estimate;" in summary
-    assert "the with-trend short is the preferred play" in summary
-    for fragment in ("EV", "threshold", "$2.34"):
-        assert fragment not in summary
