@@ -6,8 +6,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from src.utils.data_utils import get_indicator_value
-
 SCIENTIFIC_NOTATION_THRESHOLD = 1e-7
 CRYPTO_DUST_THRESHOLD = 1e-5
 MICRO_VALUE_THRESHOLD = 1e-4
@@ -76,12 +74,18 @@ class FormatUtils:
             return f"{val:.2f}"
         return "N/A"
 
-    def fmt_ta(self, td: dict, key: str, precision: int | None = None, default: str = "N/A") -> str:
+    @staticmethod
+    def compact(val: float | None) -> str:
 
-        val = get_indicator_value(td, key)
-        if isinstance(val, (int, float)) and not math.isnan(val):
-            return self.fmt(val, precision)
-        return default
+        if val is None or not math.isfinite(val):
+            return "N/A"
+        if round(abs(val), 2) < 1e6:
+            return f"{val:,.2f}"
+        for size, unit in ((1e6, "M"), (1e9, "B")):
+            scaled = val / size
+            if round(abs(scaled), 2) < 1000:
+                return f"{scaled:.2f}{unit}"
+        return f"{val / 1e12:.2f}T"
 
     def format_current_time(self, format_str: str = "%Y-%m-%d %H:%M:%S") -> str:
 
@@ -124,7 +128,7 @@ class FormatUtils:
 
         try:
             return datetime.fromtimestamp(timestamp_ms / 1000, tz=timezone.utc)
-        except (ValueError, TypeError, OSError):
+        except (ValueError, TypeError, OSError, OverflowError):
             return None
 
     def get_supertrend_direction_string(self, direction) -> str:
@@ -134,15 +138,3 @@ class FormatUtils:
         if direction < 0:
             return "Bearish"
         return "Neutral"
-
-    def format_cmf_interpretation(self, td: dict) -> str:
-
-        cmf_val = get_indicator_value(td, "cmf")
-        if isinstance(cmf_val, (int, float)):
-            if cmf_val > 0.1:
-                return " [Accumulation phase]"
-            if cmf_val < -0.1:
-                return " [Distribution phase]"
-            return " [Neutral]"
-        return ""
-

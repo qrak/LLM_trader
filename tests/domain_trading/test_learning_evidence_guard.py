@@ -478,8 +478,6 @@ class TestMarketEvidenceQuarantine:
         history = restarted.load_trade_history()
         assert len(history) == 2
         assert StatisticsCalculator.calculate_from_history(history).total_trades == 0
-        memory = TradingMemoryService(null_logger(), restarted)
-        assert "Overall Performance" not in memory.get_context_summary()
 
 
 class TestProvenExitTeachesOnce:

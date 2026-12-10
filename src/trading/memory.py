@@ -26,30 +26,14 @@ class TradingMemoryService:
         self.vector_memory = vector_memory
         self.initial_capital = initial_capital
         self.memory = self._build_memory_from_history()
-        self._cached_context_summary: str = ""
-        self._cached_trade_count: int = -1
 
     def add_decision(self, decision: TradeDecision) -> None:
 
         self.memory.add_decision(decision)
-        self._cached_trade_count = -1
 
     def refresh_from_history(self) -> None:
 
         self.memory = self._build_memory_from_history()
-        self._cached_trade_count = -1
-
-    def get_context_summary(self) -> str:
-
-        current_count = len(self.memory.decisions)
-        if current_count != self._cached_trade_count:
-            full_history_dicts = self.persistence.load_trade_history()
-            full_history = [TradeDecision.from_dict(d) for d in full_history_dicts]
-            self._cached_context_summary = self.memory.get_context_summary(
-                full_history, initial_capital=self.initial_capital
-            )
-            self._cached_trade_count = current_count
-        return self._cached_context_summary
 
     def _build_memory_from_history(self) -> TradingMemory:
 

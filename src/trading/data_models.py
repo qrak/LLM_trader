@@ -4,7 +4,7 @@ import json
 import math
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 
 from src.utils.data_utils import SerializableMixin
@@ -276,95 +276,11 @@ class TradingMemory(SerializableMixin):
     decisions: list[TradeDecision] = field(default_factory=list)
     max_decisions: int = 10
 
-    @staticmethod
-    def _decision_key(decision: TradeDecision) -> str:
-
-        return f"{decision.timestamp.isoformat()}|{decision.action}|{decision.price:.8f}"
-
-    @staticmethod
-    def _extract_close_reason(reasoning: str) -> str | None:
-
-        prefix = "Position closed: "
-        if not reasoning.startswith(prefix):
-            return None
-        remainder = reasoning[len(prefix):]
-        return remainder.split(".", 1)[0].strip() or None
-
-
     def add_decision(self, decision: TradeDecision) -> None:
 
         self.decisions.append(decision)
         if len(self.decisions) > self.max_decisions:
             self.decisions.pop(0)
-
-    def get_context_summary(
-        self,
-        full_history: list["TradeDecision"] | None = None,
-        initial_capital: float | None = None,
-    ) -> str:
-
-        if not self.decisions:
-            return ""
-
-        lines = []
-
-        history_to_analyze = full_history if full_history else self.decisions
-        def _ensure_utc(dt: datetime) -> datetime:
-            if dt.tzinfo is None:
-                return dt.replace(tzinfo=timezone.utc)
-            return dt
-        if full_history is not None and full_history is not self.decisions:
-            history_to_analyze = sorted(history_to_analyze, key=lambda x: _ensure_utc(x.timestamp))
-        total_pnl_quote = 0.0
-        sum_trade_pnl_pct = 0.0
-        total_entry_quote = 0.0
-        closed_trades = 0
-        winning_trades = 0
-        close_pnl_by_key: dict[str, float] = {}
-
-        open_position = None
-        for decision in history_to_analyze:
-            if decision.action in ENTRY_SIGNALS:
-                open_position = decision
-            elif decision.action in EXIT_SIGNALS and open_position:
-                if not closed_trade_is_eligible(
-                        open_position.execution_quality, decision.execution_quality, decision.reasoning):
-                    open_position = None
-                    continue
-                if open_position.action in LONG_ENTRY_SIGNALS:
-                    pnl_pct = ((decision.price - open_position.price) / open_position.price) * 100
-                    pnl_quote = (decision.price - open_position.price) * open_position.quantity
-                else:
-                    pnl_pct = ((open_position.price - decision.price) / open_position.price) * 100
-                    pnl_quote = (open_position.price - decision.price) * open_position.quantity
-
-                if is_paper_execution(decision.execution_quality):
-                    quantity = decision.quantity or open_position.quantity
-                    notional = quantity * open_position.price or open_position.quote_amount
-                    pnl_pct, pnl_quote = paper_pnl_after_fees(
-                        pnl_pct, pnl_pct / 100 * notional, notional, recorded_fees(open_position.fee, decision.fee),
-                    )
-                total_pnl_quote += pnl_quote
-                sum_trade_pnl_pct += pnl_pct
-                total_entry_quote += open_position.quote_amount or (open_position.price * open_position.quantity)
-                closed_trades += 1
-                if pnl_pct > 0:
-                    winning_trades += 1
-                close_pnl_by_key[self._decision_key(decision)] = pnl_pct
-                open_position = None
-
-        if closed_trades > 0:
-            pnl_pct_basis = initial_capital if initial_capital is not None else total_entry_quote
-            total_pnl_pct = (total_pnl_quote / pnl_pct_basis) * 100 if pnl_pct_basis > 0 else 0.0
-            avg_pnl_pct = sum_trade_pnl_pct / closed_trades
-            win_rate = (winning_trades / closed_trades) * 100
-            lines.append("")
-            lines.append(f"## Overall Performance ({closed_trades} Total Closed Trades):")
-            lines.append(f"- Total P&L: ${total_pnl_quote:+,.2f} ({total_pnl_pct:+.2f}%)")
-            lines.append(f"- Average P&L per Trade: {avg_pnl_pct:+.2f}%")
-            lines.append(f"- Win Rate: {win_rate:.1f}% ({winning_trades}/{closed_trades} trades)")
-
-        return "\n".join(lines)
 
 @dataclass(frozen=True)
 class LocalExitRequest:

@@ -94,19 +94,19 @@ def test_earlier_cycles_are_the_first_block_cut_and_the_last_cycle_stays():
                 "response": "```json\n" + json.dumps({"analysis": {"signal": "HOLD", "confidence": 70,
                                                                    "key_levels": {"support": [1.0] * 2}}}) + "\n```"}]
     latest = "```json\n" + json.dumps({"analysis": {"signal": "HOLD", "confidence": 72, "reasoning": "LAST_THESIS"}}) + "\n```"
-    system = TemplateManager(make_config(), null_logger()).build_system_prompt(
-        "BTC/USDC", previous_response=latest, earlier_responses=earlier * 400,
+    history = TemplateManager(make_config(), null_logger()).build_history_section(
+        previous_response=latest, earlier_responses=earlier * 400,
     )
-    messages = [{"role": "system", "content": system}, {"role": "user", "content": "## Raw OHLCV\nrows\n## Technical (4h)\nx"}]
+    messages = [{"role": "system", "content": "rules"}, {"role": "user", "content": "## Raw OHLCV\nrows\n## Last data\nx\n" + history}]
     counter = TokenCounter()
     policy = PromptBudgetPolicy(
         counter, null_logger(), context_windows={"deepseek/small": 1_000_000},
         request_max_tokens=PromptBudgetPolicy(counter, null_logger()).count_messages(messages) - 1,
     )
     reduced = policy.prepare_messages(messages, "deepseek", "small", {"max_tokens": 128})
-    assert "[Prompt budget: optional earlier cycles omitted.]" in reduced[0]["content"]
-    assert "### EARLIER CYCLES" not in reduced[0]["content"]
-    assert "LAST_THESIS" in reduced[0]["content"] and "## Raw OHLCV" in reduced[1]["content"]
+    assert "[Prompt budget: optional earlier cycles omitted.]" in reduced[1]["content"]
+    assert "### EARLIER CYCLES" not in reduced[1]["content"]
+    assert "LAST_THESIS" in reduced[1]["content"] and "## Raw OHLCV" in reduced[1]["content"]
 
 
 def test_forged_or_duplicate_headers_cannot_delete_protected_context():
@@ -258,7 +258,7 @@ def test_long_previous_reasoning_survives_when_the_whole_request_fits(structured
     assert counter.count_tokens(text) > 16000
     previous = "```json\n" + json.dumps({"analysis": {"signal": "HOLD", "confidence": 70, "reasoning": text}}) + "\n```" if structured else text
     template = TemplateManager(config, null_logger())
-    messages = [{"role": "system", "content": template.build_system_prompt("BTC/USDC", previous_response=previous)}]
+    messages = [{"role": "system", "content": template.build_history_section(previous_response=previous)}]
     logger = MagicMock()
     policy = PromptBudgetPolicy(counter, logger)
     model_config = {"max_tokens": 65536}
@@ -280,7 +280,7 @@ async def test_oversized_previous_python_feedback_is_not_silently_discarded_or_s
     config.get_model_config = lambda model: {"max_tokens": 128}
     previous = "R/R validation of previous cycle: rejected entry; corrected R/R 1.20.\n"
     previous += "Closed-candle evidence and tactical invalidation details. " * 2000
-    system = TemplateManager(config, null_logger()).build_system_prompt("BTC/USDC", previous_response=previous)
+    system = TemplateManager(config, null_logger()).build_history_section(previous_response=previous)
     messages = [{"role": "system", "content": system}]
     policy = PromptBudgetPolicy(TokenCounter(), null_logger(), context_windows={"deepseek/small": 10000})
     client = MagicMock()

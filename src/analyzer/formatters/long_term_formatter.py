@@ -20,46 +20,14 @@ class LongTermFormatter:
 
         if not long_term_data:
             return ""
-
-        sections = []
-
-        sma_section = self._format_sma_section(long_term_data)
-        if sma_section:
-            sections.append(sma_section)
-
-        volume_sma_section = self._format_volume_sma_section(long_term_data)
-        if volume_sma_section:
-            sections.append(volume_sma_section)
-
-        if current_price:
-            price_position_section = self._format_price_position_section(long_term_data, current_price)
-            if price_position_section:
-                sections.append(price_position_section)
-
-        daily_indicators_section = self._format_daily_indicators_section(long_term_data)
-        if daily_indicators_section:
-            sections.append(daily_indicators_section)
-
-        adx_section = self._format_adx_section(long_term_data)
-        if adx_section:
-            sections.append(adx_section)
-
-        if current_price:
-            ichimoku_section = self._format_ichimoku_section(long_term_data, current_price)
-            if ichimoku_section:
-                sections.append(ichimoku_section)
-
-        if "macro_trend" in long_term_data:
-            macro_trend_section = self._format_macro_trend_section(
-                long_term_data["macro_trend"], long_term_data.get("sma_values")
-            )
-            if macro_trend_section:
-                sections.append(macro_trend_section)
-
-        if sections:
-            return "\n\n".join(sections)
-
-        return ""
+        lines = [
+            *self._daily_indicator_lines(long_term_data),
+            *self._sma_position_lines(long_term_data, current_price),
+            *self._cloud_lines(long_term_data, current_price),
+            *self._macro_lines(long_term_data),
+            *self._volume_sma_lines(long_term_data),
+        ]
+        return "\n".join(f"- {line}" for line in lines)
 
     SMA_PERIODS = (20, 50, 100, 200)
     VOLUME_SMA_PERIODS = (20, 50)
@@ -71,160 +39,82 @@ class LongTermFormatter:
             return float(value)
         return None
 
-    def _format_items_for_periods(self, values: dict, periods: tuple,
-                                  format_fn, item_template: str) -> list[str]:
+    @staticmethod
+    def _zone(value: float, low: float, high: float) -> str:
 
-        items = []
-        for period in periods:
-            value = self._measurement(values.get(period))
-            if value is not None:
-                items.append(item_template.format(period=period, value=format_fn(value)))
-        return items
+        return "oversold" if value < low else "overbought" if value > high else "neutral"
 
-    def _format_sma_section(self, long_term_data: dict) -> str:
+    def _daily_indicator_lines(self, data: dict) -> list[str]:
 
-        items = self._format_items_for_periods(
-            long_term_data.get("sma_values") or {},
-            self.SMA_PERIODS,
-            self.format_utils.fmt,
-            "SMA{period}: {value}"
-        )
-        return "## Simple Moving Averages (Daily):\n" + " | ".join(items) if items else ""
+        lines = []
+        rsi = self._measurement(data.get("daily_rsi"))
+        if rsi is not None:
+            lines.append(f"RSI(14) daily: {rsi:.2f} | zone {self._zone(rsi, 30, 70)} (oversold <30, overbought >70)")
+        stoch = self._measurement(data.get("daily_stoch_k"))
+        if stoch is not None:
+            lines.append(f"Stochastic %K daily: {stoch:.2f} | zone {self._zone(stoch, 20, 80)} (oversold <20, overbought >80)")
+        line = self._measurement(data.get("daily_macd_line"))
+        signal = self._measurement(data.get("daily_macd_signal"))
+        if line is not None and signal is not None:
+            side = "above" if line > signal else "below" if line < signal else "at"
+            sign = "above zero" if line > 0 else "below zero" if line < 0 else "at zero"
+            lines.append(f"MACD daily: line {line:.2f} | signal {signal:.2f} | line {side} signal, {sign}")
+        adx = self._measurement(data.get("daily_adx"))
+        if adx is not None:
+            strength = (
+                "weak/no trend" if adx < 25 else "strong trend" if adx < 50
+                else "very strong trend" if adx < 75 else "extremely strong trend"
+            )
+            lines.append(f"ADX(14) daily: {adx:.2f} = {strength} (<25 weak, 25-50 strong, 50-75 very strong)")
+        return lines
 
-    def _format_volume_sma_section(self, long_term_data: dict) -> str:
+    def _sma_position_lines(self, data: dict, price: float | None) -> list[str]:
 
-        items = self._format_items_for_periods(
-            long_term_data.get("volume_sma_values") or {},
-            self.VOLUME_SMA_PERIODS,
-            self.format_utils.fmt,
-            "Vol SMA{period}: {value}"
-        )
-        return "## Volume Moving Averages (Daily):\n" + " | ".join(items) if items else ""
-
-    def _format_price_position_section(self, long_term_data: dict, current_price: float) -> str:
-
-        sma_values = long_term_data.get("sma_values") or {}
+        sma_values = data.get("sma_values") or {}
         items = []
         for period in self.SMA_PERIODS:
-            sma_value = self._measurement(sma_values.get(period))
-            if sma_value:
-                percentage = ((current_price - sma_value) / sma_value) * 100
-                if round(percentage, 2) == 0:
-                    items.append(f"SMA{period}: at")
-                    continue
-                direction = "above" if percentage > 0 else "below"
-                items.append(f"SMA{period}: {abs(percentage):.2f}% {direction}")
+            sma = self._measurement(sma_values.get(period))
+            if sma and price:
+                items.append(f"SMA{period} daily {(price - sma) / sma * 100:+.2f}%")
+        return ["live price vs " + " | ".join(items)] if items else []
 
-        return "## Price Position vs SMAs (Daily):\n" + " | ".join(items) if items else ""
+    def _cloud_lines(self, data: dict, price: float | None) -> list[str]:
 
-    def _format_daily_indicators_section(self, long_term_data: dict) -> str:
+        span_a = self._measurement(data.get("daily_ichimoku_span_a"))
+        span_b = self._measurement(data.get("daily_ichimoku_span_b"))
+        if span_a is None or span_b is None or not price:
+            return []
+        position = "above" if price > max(span_a, span_b) else "below" if price < min(span_a, span_b) else "inside"
+        return [f"live price vs Ichimoku cloud daily: {position}"]
 
-        indicator_items = []
+    def _macro_lines(self, data: dict) -> list[str]:
 
-        rsi_val = self._measurement(long_term_data.get("daily_rsi"))
-        if rsi_val is not None:
-            rsi_status = "Overbought" if rsi_val > 70 else "Oversold" if rsi_val < 30 else "Neutral"
-            indicator_items.append(f"Daily RSI: {self.format_utils.fmt(rsi_val)} ({rsi_status})")
+        macro = data.get("macro_trend") or {}
+        if not macro:
+            return []
+        parts = [f"macro trend (daily SMAs): {macro.get('trend_direction', 'Neutral')}"]
+        change = self._measurement(macro.get("long_term_price_change_pct"))
+        if change is not None:
+            parts.append(f"365D price change {change:+.2f}%")
+        parts.append(f"SMA alignment {macro.get('sma_alignment', 'Mixed')}")
+        pair = self._daily_sma_pair_distance(data.get("sma_values"))
+        relation = macro.get("sma_50_vs_200", "Neutral")
+        parts.append(f"SMA50 daily vs SMA200 daily: {relation}" + (f" ({pair:+.2f}%)" if pair is not None else ""))
+        if macro.get("golden_cross"):
+            parts.append("golden cross detected")
+        elif macro.get("death_cross"):
+            parts.append("death cross detected")
+        return [" | ".join(parts)]
 
-        macd_line = self._measurement(long_term_data.get("daily_macd_line"))
-        macd_signal = self._measurement(long_term_data.get("daily_macd_signal"))
-        if macd_line is not None and macd_signal is not None:
-            side = "above" if macd_line > macd_signal else "below" if macd_line < macd_signal else "at"
-            sign = "above zero" if macd_line > 0 else "below zero" if macd_line < 0 else "at zero"
-            indicator_items.append(
-                f"Daily MACD: {self.format_utils.fmt(macd_line)} vs signal {self.format_utils.fmt(macd_signal)} "
-                f"({side} signal, {sign})"
-            )
+    def _volume_sma_lines(self, data: dict) -> list[str]:
 
-        stoch_val = self._measurement(long_term_data.get("daily_stoch_k"))
-        if stoch_val is not None:
-            stoch_status = "Overbought" if stoch_val > 80 else "Oversold" if stoch_val < 20 else "Neutral"
-            indicator_items.append(f"Daily Stoch: {self.format_utils.fmt(stoch_val)} ({stoch_status})")
-
-        if indicator_items:
-            return "## Daily Indicators:\n" + " | ".join(indicator_items)
-        return ""
-
-    def _format_adx_section(self, long_term_data: dict) -> str:
-
-        adx_val = self._measurement(long_term_data.get("daily_adx"))
-        if adx_val is None:
-            return ""
-
-        if adx_val < 25:
-            strength = "Weak/No Trend"
-        elif adx_val < 50:
-            strength = "Strong Trend"
-        elif adx_val < 75:
-            strength = "Very Strong Trend"
-        else:
-            strength = "Extremely Strong Trend"
-
-        return f"## Trend Strength (Daily ADX): {self.format_utils.fmt(adx_val)} ({strength})"
-
-    def _format_ichimoku_section(self, long_term_data: dict, current_price: float) -> str:
-
-        ichimoku_items = []
-
-        tenkan = self._measurement(long_term_data.get("daily_ichimoku_conversion"))
-        if tenkan is not None:
-            ichimoku_items.append(f"Tenkan: {self.format_utils.fmt(tenkan)}")
-
-        kijun = self._measurement(long_term_data.get("daily_ichimoku_base"))
-        if kijun is not None:
-            ichimoku_items.append(f"Kijun: {self.format_utils.fmt(kijun)}")
-
-        span_a = self._measurement(long_term_data.get("daily_ichimoku_span_a"))
-        span_b = self._measurement(long_term_data.get("daily_ichimoku_span_b"))
-        if span_a is not None and span_b is not None:
-            cloud_top = max(span_a, span_b)
-            cloud_bottom = min(span_a, span_b)
-
-            if current_price > cloud_top:
-                cloud_position = "Above Cloud (Bullish)"
-            elif current_price < cloud_bottom:
-                cloud_position = "Below Cloud (Bearish)"
-            else:
-                cloud_position = "Inside Cloud (Neutral)"
-
-            ichimoku_items.append(f"Cloud Position: {cloud_position}")
-
-        if ichimoku_items:
-            return "## Ichimoku Analysis (Daily):\n" + " | ".join(ichimoku_items)
-        return ""
-
-    def _format_macro_trend_section(self, macro_trend: dict, sma_values: dict | None = None) -> str:
-
-        if not macro_trend:
-            return ""
-
-        trend_direction = macro_trend.get("trend_direction", "Neutral")
-        sma_alignment = macro_trend.get("sma_alignment", "Mixed")
-        sma_50_vs_200 = macro_trend.get("sma_50_vs_200", "Neutral")
-        price_above_200sma = macro_trend.get("price_above_200sma", False)
-        golden_cross = macro_trend.get("golden_cross", False)
-        death_cross = macro_trend.get("death_cross", False)
-        long_term_price_change_pct = self._measurement(macro_trend.get("long_term_price_change_pct"))
-
-        pair_distance = self._daily_sma_pair_distance(sma_values)
-        pair_suffix = f" (SMA50 {pair_distance:+.2f}% vs SMA200)" if pair_distance is not None else ""
-
-        status_parts = []
-        status_parts.append(f"Trend: {trend_direction}")
-
-        if long_term_price_change_pct is not None:
-            status_parts.append(f"365D Change: {long_term_price_change_pct:+.2f}%")
-
-        status_parts.append(f"SMA Alignment: {sma_alignment}")
-        status_parts.append(f"Daily 50vs200 SMA: {sma_50_vs_200}{pair_suffix}")
-        status_parts.append(f"Price>200SMA: {'✓' if price_above_200sma else '✗'}")
-
-        if golden_cross:
-            status_parts.append("Golden Cross Detected")
-        elif death_cross:
-            status_parts.append("Death Cross Detected")
-
-        return f"## Macro Trend Analysis (daily SMAs; 365D price change):\n{' | '.join(status_parts)}"
+        values = data.get("volume_sma_values") or {}
+        items = [
+            f"volume SMA{period} daily {self.format_utils.fmt(value)}"
+            for period in self.VOLUME_SMA_PERIODS
+            if (value := self._measurement(values.get(period))) is not None
+        ]
+        return [" | ".join(items)] if items else []
 
     @classmethod
     def _daily_sma_pair_distance(cls, sma_values: dict | None) -> float | None:
@@ -241,47 +131,31 @@ class LongTermFormatter:
 
         if not weekly_macro:
             return ""
-
-        trend = weekly_macro.get("trend_direction", "Neutral")
-        confidence = weekly_macro.get("confidence_score", 0)
-        cycle_phase = weekly_macro.get("cycle_phase")
-        distance = weekly_macro.get("distance_from_200w_sma_pct")
-
-        lines = ["## Weekly Macro Trend (200W SMA Analysis):"]
-        lines.append(f"  • Weekly trend (closed weekly candles only): **{trend}** (Confidence: {confidence}%)")
-
-        if cycle_phase:
-            lines.append(f"  • Market Cycle Phase: {cycle_phase}")
+        lines = [(
+            f"weekly trend (closed weekly candles only): {weekly_macro.get('trend_direction', 'Neutral')} "
+            f"(confidence {weekly_macro.get('confidence_score', 0)}%)"
+        )]
+        if weekly_macro.get("cycle_phase"):
+            lines.append(f"market cycle phase: {weekly_macro['cycle_phase']}")
         sma_200w = weekly_macro.get("sma_200w")
-        live_distance = (
-            (current_price - sma_200w) / sma_200w * 100 if current_price and sma_200w else None
-        )
+        distance = weekly_macro.get("distance_from_200w_sma_pct")
+        readings = []
+        if current_price and sma_200w:
+            readings.append(f"live price {(current_price - sma_200w) / sma_200w * 100:+.1f}%")
         if distance is not None and sma_200w:
-            readings = [f"last closed weekly close {distance:+.1f}%"]
-            if live_distance is not None:
-                readings.insert(0, f"live price {live_distance:+.1f}%")
-            lines.append(f"  • Distance from 200W SMA {self.format_utils.fmt(sma_200w)}: {'; '.join(readings)}")
-        if live_distance is not None:
-            lines.append(f"  • Live price vs 200W SMA: {'Above' if live_distance > 0 else 'Below'}")
-        elif weekly_macro.get("price_above_200w_sma") is not None:
-            status = "Above" if weekly_macro["price_above_200w_sma"] else "Below"
-            lines.append(f"  • Last closed weekly close vs 200W SMA: {status}")
-
-        if weekly_macro.get("golden_cross"):
-            weeks = weekly_macro.get("golden_cross_weeks_ago", 0)
-            date = weekly_macro.get("golden_cross_date", "N/A")
-            lines.append(f"  • Golden Cross: {weeks} weeks ago ({date})")
-        if weekly_macro.get("death_cross"):
-            weeks = weekly_macro.get("death_cross_weeks_ago", 0)
-            date = weekly_macro.get("death_cross_date", "N/A")
-            lines.append(f"  • Death Cross: {weeks} weeks ago ({date})")
-
-        if weekly_macro.get("multi_year_trend"):
-            mt = weekly_macro["multi_year_trend"]
-            years = mt.get("years_analyzed", 0)
-            pct = mt.get("price_change_pct", 0)
-            start = mt.get("start_date", "N/A")
-            end = mt.get("end_date", "N/A")
-            lines.append(f"  • {years:.1f}-Year Trend: {pct:+.1f}% ({start} to {end})")
-
-        return "\n".join(lines)
+            readings.append(f"last closed weekly close {distance:+.1f}%")
+        if readings:
+            lines.append("vs SMA200 weekly: " + " | ".join(readings))
+        for key, label in (("golden_cross", "golden cross"), ("death_cross", "death cross")):
+            if weekly_macro.get(key):
+                lines.append(
+                    f"weekly {label}: {weekly_macro.get(key + '_weeks_ago', 0)} weeks ago "
+                    f"({weekly_macro.get(key + '_date', 'N/A')})"
+                )
+        trend = weekly_macro.get("multi_year_trend")
+        if trend:
+            lines.append(
+                f"{trend.get('years_analyzed', 0):.1f}-year price change {trend.get('price_change_pct', 0):+.1f}% "
+                f"({trend.get('start_date', 'N/A')} to {trend.get('end_date', 'N/A')})"
+            )
+        return "\n".join(f"- {line}" for line in lines)

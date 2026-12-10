@@ -11,6 +11,7 @@ from src.analyzer.prompts.prompt_text import (
     ANALYSIS_STEPS_RETESTED,
     ANALYSIS_STEPS_TAIL,
     ANALYTICAL_FRAMEWORK_LINES,
+    DATA_DICTIONARY_LINES,
     DECISION_RULES,
     FULL_REPORT_SECTIONS,
     RESPONSE_TEMPLATE,
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
 
 
 class TemplateManager:
-    PROMPT_VERSION = "trading-analysis-prompt-v2.37"
+    PROMPT_VERSION = "trading-analysis-prompt-v2.41"
     RESPONSE_CONTRACT_VERSION = "trading-analysis-response-v1"
     PROMPT_VARIANT = "decision-gated"
     NARRATIVE_TARGET_TOKENS = {  # noqa: RUF012
@@ -434,14 +435,9 @@ class TemplateManager:
                     parts.append(f"{label}: {', '.join(str(v) for v in values[:2])}")
         return parts
 
-    def build_system_prompt(self, symbol: str, timeframe: str | None = None, previous_response: str | None = None,
-                            performance_context: str | None = None, brain_context: str | None = None,
-                            last_analysis_time: str | None = None,
-                            indicator_delta_alert: str = "",
+    def build_system_prompt(self, symbol: str, timeframe: str | None = None,
                             dynamic_thresholds: dict[str, Any] | None = None,
-                            model_verbosity: str | None = None,
-                            earlier_responses: list[dict[str, Any]] | None = None) -> str:
-        # pylint: disable=too-many-arguments
+                            model_verbosity: str | None = None) -> str:
 
         timeframe = self._normalise_timeframe(timeframe or self.config.TIMEFRAME)
         thresholds = apply_defaults(dynamic_thresholds)
@@ -500,13 +496,6 @@ class TemplateManager:
 
         header_lines.extend(self._build_timeframe_context(timeframe).splitlines())
 
-        if last_analysis_time:
-            header_lines.extend([
-                "## Temporal Context",
-                f"Last analysis: {last_analysis_time}",
-                "",
-            ])
-
         if self.config.RESEARCH_TEAM_ENABLED:
             header_lines.extend([
                 "## Bull vs Bear Debate Protocol",
@@ -553,13 +542,8 @@ class TemplateManager:
             ),
             "",
             *ADVERSARIAL_AND_TERMINOLOGY_LINES,
+            *DATA_DICTIONARY_LINES,
         ])
-
-        if performance_context:
-            header_lines.extend([
-                "",
-                performance_context.strip(),
-            ])
 
         sl_tightening_pct = thresholds.get("sl_tightening_pct", None)
         sl_tightening_source = thresholds.get("sl_tightening_source", "config")
@@ -605,6 +589,19 @@ class TemplateManager:
             "- BIAS TO ACTION: a setup that clears the gates on the latest closed candle must be taken THIS cycle. Do not skip a valid setup to wait for more confirmation.",
         ])
 
+        return "\n".join(header_lines)
+
+    def build_history_section(
+        self,
+        timeframe: str | None = None,
+        previous_response: str | None = None,
+        brain_context: str | None = None,
+        last_analysis_time: str | None = None,
+        earlier_responses: list[dict[str, Any]] | None = None,
+    ) -> str:
+
+        timeframe = self._normalise_timeframe(timeframe or self.config.TIMEFRAME)
+        header_lines: list[str] = []
         if brain_context:
             header_lines.extend([
                 "",
@@ -635,6 +632,7 @@ class TemplateManager:
                 header_lines.extend([
                     "",
                     "## PREVIOUS ANALYSIS CONTEXT",
+                    *([f"- Last analysis: {last_analysis_time}"] if last_analysis_time else []),
                 ])
                 if earlier_responses:
                     header_lines.extend(self._format_earlier_cycles(earlier_responses, prior_analysis, timeframe))
@@ -645,8 +643,6 @@ class TemplateManager:
                         "Use the corrected arithmetic; never copy the previous incorrect ratio. Reassess with current prices and levels.",
                         "",
                     ])
-                if indicator_delta_alert:
-                    header_lines.append(indicator_delta_alert)
                 if decision_snapshot:
                     header_lines.extend([
                         decision_snapshot,
@@ -660,14 +656,14 @@ class TemplateManager:
                     ])
                 header_lines.extend([
                     "### DETERMINISTIC TIME CHECK",
-                    f"- **Current Time**: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')} UTC",
+                    "- **Current Time**: Analysis Time in ## Trading Context",
                     "- **Relevance**: Previous reasoning must be verified against current data. If previous claims (e.g., 'approaching' events) contradict the current clock or were based on now-outdated milestones, ignore or correct them.",
                     f"- **Relevance Window**: Only consider an event 'imminent' if it occurs within the next 2 full candles (Window: {window_minutes} minutes).",
                     "",
                     "Use prior context only as a hypothesis to retest. If current evidence changed, reverse or downgrade the old view without preserving it for consistency.",
                 ])
 
-        return "\n".join(header_lines)
+        return "\n".join(header_lines).strip()
 
     def build_decision_rules(
         self,

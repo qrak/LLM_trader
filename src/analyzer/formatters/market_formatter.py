@@ -62,22 +62,22 @@ class MarketFormatter:
         currency_symbol = "$" if quote_currency in ["USD", "USDT", "USDC"] else f"{quote_currency} "
         return f"{currency_symbol}{self.format_utils.fmt(value, precision=2)}"
 
-    def format_microstructure_snapshot_notice(self, symbol: str, timeframe: str, microstructure: dict[str, Any]) -> str:
+    def format_microstructure_snapshot_notice(self, timeframe: str, microstructure: dict[str, Any]) -> str:
 
         snapshot_context = microstructure.get("snapshot_context", {})
         if not snapshot_context.get("is_live_snapshot"):
             return ""
 
-        lines = [f"## {symbol} Live Microstructure Snapshot Notice:"]
-        lines.append("  • Scope: Point-in-time exchange snapshot captured during this analysis cycle")
-        lines.append(f"  • Timeframe Guardrail: Not aggregated over the configured {timeframe} timeframe")
+        lines = ["### Snapshot Scope"]
+        lines.append("- Scope: Point-in-time exchange snapshot captured during this analysis cycle")
+        lines.append(f"- Timeframe Guardrail: Not aggregated over the configured {timeframe} timeframe")
         delta = (microstructure.get("order_book") or {}).get("delta_from_previous_snapshot")
         if delta and delta.get("imbalance") is not None:
             lines.append(
-                "  • Delta Basis: Changes compare only against the immediately previous analysis snapshot for this symbol"
+                "- Delta Basis: Changes compare only against the immediately previous analysis snapshot for this symbol"
             )
         else:
-            lines.append("  • Delta Basis: no comparable previous snapshot for this symbol, so no deltas are shown")
+            lines.append("- Delta Basis: no comparable previous snapshot for this symbol, so no deltas are shown")
         return "\n".join(lines)
 
 
@@ -143,29 +143,29 @@ class MarketFormatter:
         vwap = ticker_data.get("VWAP")
         last = ticker_data.get("LAST")
         if vwap:
-            lines.append(f"  • VWAP (24h): ${self.format_utils.fmt(vwap, precision=2)}")
+            lines.append(f"- VWAP (24h): ${self.format_utils.fmt(vwap, precision=2)}")
         if last and vwap:
             vwap_diff = (last - vwap) / vwap * 100
             direction = "above" if vwap_diff >= 0 else "below"
-            lines.append(f"  • Current Price vs VWAP: {vwap_diff:+.2f}% ({direction})")
+            lines.append(f"- Current Price vs VWAP: {vwap_diff:+.2f}% ({direction})")
 
         bid = ticker_data.get("BID")
         ask = ticker_data.get("ASK")
         if bid and ask:
             spread = ask - bid
             spread_pct = (spread / bid * 100) if bid > 0 else 0
-            lines.append(f"  • Bid/Ask Spread: ${spread:.2f} ({spread_pct:.3f}%)")
+            lines.append(f"- Bid/Ask Spread: ${spread:.2f} ({spread_pct:.3f}%)")
             lines.append(
-                f"    - Best Bid: ${self.format_utils.fmt(bid, precision=2)} | "
+                f"- Best Bid: ${self.format_utils.fmt(bid, precision=2)} | "
                 f"Best Ask: ${self.format_utils.fmt(ask, precision=2)}"
             )
 
         volume = ticker_data.get("VOLUME24HOUR")
         quote_volume = ticker_data.get("QUOTEVOLUME24HOUR")
         if volume:
-            lines.append(f"  • 24h Volume: {self.format_utils.fmt(volume, precision=2)} {symbol.split('/')[0]}")
+            lines.append(f"- 24h Volume: {self.format_utils.fmt(volume, precision=2)} {symbol.split('/')[0]}")
         if quote_volume:
-            lines.append(f"  • 24h Quote Volume: ${self.format_utils.fmt(quote_volume)}")
+            lines.append(f"- 24h Quote Volume: ${self.format_utils.fmt(quote_volume)}")
 
         bid_volume = ticker_data.get("BIDVOLUME")
         ask_volume = ticker_data.get("ASKVOLUME")
@@ -173,7 +173,7 @@ class MarketFormatter:
             total_depth = bid_volume + ask_volume
             bid_pct = (bid_volume / total_depth * 100) if total_depth > 0 else 0
             lines.append(
-                f"  • Liquidity at Best Levels: {self.format_utils.fmt(bid_volume + ask_volume, precision=2)} "
+                f"- Liquidity at Best Levels: {self.format_utils.fmt(bid_volume + ask_volume, precision=2)} "
                 f"({bid_pct:.1f}% bid / {100-bid_pct:.1f}% ask)"
             )
 
@@ -184,10 +184,10 @@ class MarketFormatter:
             range_pct = (range_size / low * 100) if low > 0 else 0
             position_in_range = ((last - low) / range_size * 100) if range_size > 0 else 50
             lines.append(
-                f"  • 24h Range: ${self.format_utils.fmt(low, precision=2)} - "
+                f"- 24h Range: ${self.format_utils.fmt(low, precision=2)} - "
                 f"${self.format_utils.fmt(high, precision=2)} ({range_pct:.2f}% range)"
             )
-            lines.append(f"  • Current Position in Range: {position_in_range:.1f}%")
+            lines.append(f"- Current Position in Range: {position_in_range:.1f}%")
 
         return "\n".join(lines)
 
@@ -196,85 +196,32 @@ class MarketFormatter:
 
         if not market_metrics:
             return ""
-
+        frame_labels = {label for label, _target in MarketMetricsCalculator.PERIODS}
         rows: list[str] = []
-
         for period, period_data in market_metrics.items():
-            if not period_data:
-                continue
-            metrics = period_data.get("metrics", {})
+            metrics = (period_data or {}).get("metrics") or {}
             if not metrics:
                 continue
-
+            unit = timeframe if period in frame_labels else "daily"
+            count = metrics.get("data_points")
+            span = f"{count} closed {unit} candles" if count else f"{unit} candles"
             parts = []
-            avg_price = metrics.get("avg_price")
-            lowest_price = metrics.get("lowest_price")
-            highest_price = metrics.get("highest_price")
-            last_price = metrics.get("last_price")
-            price_change_percent = metrics.get("price_change_percent")
-
-            if avg_price:
-                parts.append(f"Avg${self.format_utils.fmt(avg_price)}")
-            if lowest_price and highest_price:
-                parts.append(f"Range${self.format_utils.fmt(lowest_price)}-{self.format_utils.fmt(highest_price)}")
-                if last_price and highest_price > lowest_price:
-                    position = (last_price - lowest_price) / (highest_price - lowest_price) * 100
-                    parts.append(f"RangePos:{position:.0f}%")
-            if price_change_percent is not None:
-                direction = "\u2191" if price_change_percent >= 0 else "\u2193"
-                parts.append(f"\u0394{direction}{self.format_utils.fmt(abs(price_change_percent), 2)}%")
-
-            total_volume = metrics.get("total_volume")
-            if total_volume:
-                parts.append(f"Vol:{self.format_utils.fmt(total_volume)}")
-
-            if "indicator_changes" in period_data:
-                ind_parts = self._format_indicator_changes_compressed(period_data["indicator_changes"])
-                if ind_parts:
-                    parts.append(ind_parts)
-
+            change = metrics.get("price_change_percent")
+            if change is not None:
+                parts.append(f"close change first->last {change:+.2f}%")
+            low, high, last = metrics.get("lowest_price"), metrics.get("highest_price"), metrics.get("last_price")
+            if low and high and last and high > low:
+                parts.append(f"last close position in window range {(last - low) / (high - low) * 100:.0f}%")
+            if metrics.get("avg_price"):
+                parts.append(f"average close {self.format_utils.fmt(metrics['avg_price'])}")
+            if metrics.get("total_volume"):
+                parts.append(f"volume {self.format_utils.fmt(metrics['total_volume'])}")
             if parts:
-                period_label = str(metrics.get("period") or period)
-                rows.append(f"\n{period_label}: {' | '.join(parts)}")
-
+                label = str(metrics.get("period") or period)
+                rows.append(f"- {label} ({span}): " + " | ".join(parts))
         if not rows:
             return ""
-        source = f"windows of {timeframe} candles"
-        frame_labels = {label for label, _target in MarketMetricsCalculator.PERIODS}
-        daily_rows = [name for name in market_metrics if name not in frame_labels]
-        if daily_rows:
-            source += f"; the {', '.join(daily_rows)} row uses daily candles"
-        basis = "Δ per row compares the first and last close inside that window, so N candles span N-1 intervals"
-        return f"## Period Metrics ({source}; {basis})" + "".join(rows)
-
-    def _format_indicator_changes_compressed(self, indicator_changes: dict) -> str:
-
-        if not indicator_changes:
-            return ""
-
-        parts = []
-        rsi_change = indicator_changes.get("rsi_change")
-        if rsi_change is not None and abs(rsi_change) > 0.1:
-            direction = "\u2191 " if rsi_change >= 0 else "\u2193 "
-            parts.append(f"RSI {direction}{self.format_utils.fmt(abs(rsi_change), 2)}")
-
-        macd_change = indicator_changes.get("macd_line_change")
-        if macd_change is not None and abs(macd_change) > 1:
-            direction = "\u2191 " if macd_change >= 0 else "\u2193 "
-            parts.append(f"MACD {direction}{self.format_utils.fmt(abs(macd_change), 2)}")
-
-        adx_change = indicator_changes.get("adx_change")
-        if adx_change is not None and abs(adx_change) > 0.5:
-            direction = "\u2191 " if adx_change >= 0 else "\u2193 "
-            parts.append(f"ADX {direction}{self.format_utils.fmt(abs(adx_change), 2)}")
-
-        stoch_change = indicator_changes.get("stoch_k_change")
-        if stoch_change is not None and abs(stoch_change) > 1:
-            direction = "\u2191 " if stoch_change >= 0 else "\u2193 "
-            parts.append(f"Stoch {direction}{self.format_utils.fmt(abs(stoch_change), 2)}")
-
-        return " ".join(parts) if parts else ""
-
+        return "### Windows (window high and low are rows of the Price Level Ladder)\n" + "\n".join(rows)
 
     def format_order_book_depth(self, order_book: dict, symbol: str, timeframe: str) -> str:
 
@@ -284,13 +231,13 @@ class MarketFormatter:
         base_currency = symbol.split("/")[0] if "/" in symbol else ""
         quote_currency = symbol.split("/")[1] if "/" in symbol else ""
 
-        lines = [f"## {symbol} Live Order Book Snapshot:"]
+        lines = ["### Order Book"]
         if order_book.get("timestamp"):
-            lines.append(f"  • Snapshot Timestamp: {self._format_snapshot_timestamp(order_book.get('timestamp'))}")
+            lines.append(f"- Snapshot Timestamp: {self._format_snapshot_timestamp(order_book.get('timestamp'))}")
         levels_analyzed = order_book.get("levels_analyzed")
         if levels_analyzed:
             lines.append(
-                f"  • Visible Levels Analyzed: {levels_analyzed} per side "
+                f"- Visible Levels Analyzed: {levels_analyzed} per side "
                 f"(live snapshot, not {timeframe} aggregation)"
             )
 
@@ -301,7 +248,7 @@ class MarketFormatter:
         total_depth = bid_depth + ask_depth
         if spread is not None and spread_pct is not None:
             lines.append(
-                f"  • Spread & Depth: {self._format_quote_value(spread, quote_currency)} ({spread_pct:.3f}%) | "
+                f"- Spread & Depth: {self._format_quote_value(spread, quote_currency)} ({spread_pct:.3f}%) | "
                 f"Total Depth: {self.format_utils.fmt(total_depth)} {base_currency} "
                 f"({self.format_utils.fmt(bid_depth)} bid / {self.format_utils.fmt(ask_depth)} ask)"
             )
@@ -312,7 +259,7 @@ class MarketFormatter:
         if imbalance is not None:
             top_10_str = f" | Top 10 Imbalance: {top_10.get('imbalance', 0):+.3f}" if top_10 else ""
             lines.append(
-                f"  • Imbalance: {imbalance:+.3f} ({self._format_order_book_sentiment(imbalance)}){top_10_str}"
+                f"- Imbalance: {imbalance:+.3f} ({self._format_order_book_sentiment(imbalance)}){top_10_str}"
             )
 
         largest_bid_wall = order_book.get("largest_bid_wall")
@@ -329,12 +276,12 @@ class MarketFormatter:
                     f"Ask Wall: {self.format_utils.fmt(largest_ask_wall.get('amount', 0))} {base_currency} @ "
                     f"{self._format_quote_value(largest_ask_wall.get('price', 0), quote_currency)}"
                 )
-            lines.append(f"  • Liquidity Walls: {' | '.join(walls)}")
+            lines.append(f"- Liquidity Walls: {' | '.join(walls)}")
 
         delta = order_book.get("delta_from_previous_snapshot")
         if delta and delta.get("imbalance") is not None:
             lines.append(
-                f"  • Snapshot Delta: Imbalance {self._format_signed_number(delta.get('imbalance'))} | "
+                f"- Snapshot Delta: Imbalance {self._format_signed_number(delta.get('imbalance'))} | "
                 f"Bid Depth {self._format_signed_number(delta.get('bid_depth'))} | "
                 f"Ask Depth {self._format_signed_number(delta.get('ask_depth'))} {base_currency}"
             )
@@ -348,16 +295,16 @@ class MarketFormatter:
 
         base_currency = symbol.split("/")[0] if "/" in symbol else ""
 
-        lines = [f"## {symbol} Recent Trade Flow:"]
+        lines = ["### Recent Trades"]
 
         total_trades = trades.get("total_trades", 0)
         velocity = trades.get("trade_velocity")
         time_span = trades.get("time_span_minutes")
         if total_trades:
             time_context = f" (last {time_span:.1f} min)" if time_span else ""
-            lines.append(f"  • Total Recent Trades: {total_trades}{time_context}")
+            lines.append(f"- Total Recent Trades: {total_trades}{time_context}")
         if velocity:
-            lines.append(f"  • Trade Velocity: {velocity:.2f} trades/minute")
+            lines.append(f"- Trade Velocity: {velocity:.2f} trades/minute")
 
         buy_volume = trades.get("buy_volume", 0)
         sell_volume = trades.get("sell_volume", 0)
@@ -365,11 +312,11 @@ class MarketFormatter:
         buy_pressure = trades.get("buy_pressure_percent")
 
         if buy_volume and sell_volume:
-            lines.append(f"  • Buy Volume: {self.format_utils.fmt(buy_volume)} {base_currency}")
-            lines.append(f"  • Sell Volume: {self.format_utils.fmt(sell_volume)} {base_currency}")
+            lines.append(f"- Buy Volume: {self.format_utils.fmt(buy_volume)} {base_currency}")
+            lines.append(f"- Sell Volume: {self.format_utils.fmt(sell_volume)} {base_currency}")
 
         if buy_sell_ratio:
-            lines.append(f"  • Buy/Sell Ratio: {buy_sell_ratio:.2f}")
+            lines.append(f"- Buy/Sell Ratio: {buy_sell_ratio:.2f}")
 
         if buy_pressure is not None:
             if buy_pressure > 60:
@@ -382,11 +329,11 @@ class MarketFormatter:
                 sentiment = "Moderate Selling"
             else:
                 sentiment = "Balanced"
-            lines.append(f"  • Buy Pressure: {buy_pressure:.1f}% ({sentiment})")
+            lines.append(f"- Buy Pressure: {buy_pressure:.1f}% ({sentiment})")
 
         avg_trade_size = trades.get("avg_trade_size")
         if avg_trade_size:
-            lines.append(f"  • Average Trade Size: {self.format_utils.fmt(avg_trade_size)} {base_currency}")
+            lines.append(f"- Average Trade Size: {self.format_utils.fmt(avg_trade_size)} {base_currency}")
 
         return "\n".join(lines)
 

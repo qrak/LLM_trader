@@ -20,6 +20,7 @@ from src.analyzer.formatters import (
     MarketFormatter,
     MarketOverviewFormatter,
     OhlcvTableFormatter,
+    PriceLevelLadderFormatter,
     TechnicalFormatter,
 )
 from src.analyzer.prompts.prompt_builder import PromptBuilder
@@ -238,16 +239,18 @@ def test_trading_provisioning_connects_saved_lessons_to_the_analysis_prompt(
         ohlcv_formatter=OhlcvTableFormatter(formatter),
         timeframe_validator=TimeframeValidator,
         template_manager=TemplateManager(root.config, root.logger, TimeframeValidator),
+        level_ladder_formatter=PriceLevelLadderFormatter(formatter),
     )
     context = brain.get_context(MarketSnapshot(adx=19.49, trend_direction="BEARISH"))
     assert "Brain context reduced" not in context
     snapshot = AnalysisContext(symbol="BTC/USDC", current_price=82000.0)
-    prompt = builder.build_system_prompt(
-        "BTC/USDC", snapshot, brain_context=context,
+    system_prompt = builder.build_system_prompt(
+        "BTC/USDC", snapshot,
         dynamic_thresholds={**brain.get_dynamic_thresholds(), "adx_weak_threshold": 22, "adx_strong_threshold": 20},
         pattern_quality=75,
     )
-    user_prompt = builder.build_prompt(snapshot)
+    user_prompt = builder.build_prompt(snapshot, history=builder.template_manager.build_history_section(brain_context=context))
+    prompt = system_prompt + "\n" + user_prompt
     assert "emit BUY for a long or SELL for a short" in prompt
     assert "ADX < 20: weak" in prompt and "ADX >= 20: strong" in prompt
     assert ": developing —" not in prompt

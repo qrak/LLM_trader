@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-12-10 — Prompt v2.41: safe trimming and robust market-data formatting
+
+- Invalid live prices and ATR no longer produce misleading distances or stop floors; zero retested levels are reported as absent.
+- Invalid candle timestamps are skipped, and compact market amounts reject non-finite values and carry rounding into the next suffix.
+- Removing optional OHLCV or news preserves adjacent untrusted blocks and canonical market data. News trimming uses the enclosing block's nonce.
+
+## 2026-12-10 — Prompt v2.40: readable market-state numbers
+
+Layout-only change on top of v2.39; `PROMPT_VERSION` → `trading-analysis-prompt-v2.40`.
+
+- Market-wide USD amounts print with T/B/M suffixes (`$1.76T` instead of `$1759216149507.09`) through `FormatUtils.compact`; the Data Dictionary says so.
+- Market Overview sub-blocks are real `###` headings instead of `- ## …` list items; DEX volume and protocol fees carry their 24h basis on the line.
+- Snapshot notice, order book and recent trades are one `## <symbol> Live Microstructure` section with three `###` blocks.
+- Fear & Greed is one line plus one line of seven daily values instead of nine lines.
+- The five "not in prompt" numbers of the v2.39 replay were all truncations of printed prices (e.g. 47,486 for 47486.79); the probe now accepts truncation.
+- Replay on 55 rebuildable cycles (20.11–10.12, DeepSeek V4.1 Flash via commandcode): reading quiz v2.37 795/880 → v2.40 878/880. An "AT live price" ladder marker (within 0.05 ATR) was tried and dropped: 872/880, the model applied it inconsistently.
+
+## 2026-12-10 — Prompt v2.39: one MARKET DATA layout for numbers, history moved to the user prompt
+
+Layout-only change; no signal, sizing or execution logic change. `PROMPT_VERSION` → `trading-analysis-prompt-v2.39`. Takes effect at the next bot restart.
+
+- System prompt is static and gains a `## Data Dictionary`; brain, risk profile and previous analysis moved to the user prompt.
+- `## MARKET DATA`: Last Closed Candle, Regime Inputs, one Indicators table (now | previous cycle | 12-candle change | zone with thresholds), one Price Level Ladder (every level once, sorted, live price in place, source timeframe labelled), Windows, Higher Timeframe, Detected Patterns.
+- Removed duplicates: Overall Performance summary, Portfolio Status, Indicator Changes, Period Metrics indicator deltas; `## TRADING COSTS` keeps only the fee line.
+- Replay on the four 2026-12-10 cycles (3 samples per arm, v2.37 → v2.39): reading quiz 176/192 → 192/192, nearest support/resistance 13/24 → 24/24, numbers not in the prompt 9/139 → 5/206, contract errors 1 → 0, repeat disagreement 1/4 → 0/4; prompt tokens +3.04%.
+
 ## 2026-12-09 — Prompt v2.37: one HOLD reassessment level, MACD hist count is not the 12-bar direction
 
 Two recurring model errors from the 09:00 and 13:00 cycles of 2026-12-09. No signal, sizing or execution logic change; `PROMPT_VERSION` → `trading-analysis-prompt-v2.37`. Takes effect at the next bot restart.

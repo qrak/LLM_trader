@@ -12,11 +12,13 @@ from src.utils.indicator_classifier import resolve_scalar
 
 if TYPE_CHECKING:
     from src.config.loader import Config
+    from src.utils.format_utils import FormatUtils
 
 
 class EVFrameworkFormatter:
-    def __init__(self, config: Config) -> None:
+    def __init__(self, config: Config, format_utils: FormatUtils) -> None:
         self._config = config
+        self._format_utils = format_utils
 
     def ev_inputs(self, current_capital: float, inference_cost_usd: float = 0.0) -> EVInputs:
 
@@ -36,32 +38,13 @@ class EVFrameworkFormatter:
             inference_cost_usd=inference_cost,
         )
 
-    def build_ev_framework_section(self, inputs: EVInputs) -> str:
+    def build_fee_line(self, inputs: EVInputs) -> str:
 
-        starting_capital = float(self._config.DEMO_QUOTE_CAPITAL)
-        pnl = inputs.capital - starting_capital
-        pnl_pct = (pnl / starting_capital) * 100 if starting_capital > 0 else 0.0
         side_fee_pct = inputs.fee_percent * 100
-        round_trip_pct = side_fee_pct * 2
-        lines = [
-            "",
-            "## TRADING COSTS",
-            "",
-            "### Portfolio Status",
-            f"- Starting Capital: ${starting_capital:,.2f}",
-            f"- Current Capital: ${inputs.capital:,.2f}",
-            f"- Realized P&L: ${pnl:+,.2f} ({pnl_pct:+.2f}%)",
-            f"- Round-trip trading fee: {round_trip_pct:.3f}% of position notional ({side_fee_pct:.3f}% per side)",
-            "",
-            "### Scenario Inputs",
-            "- ev_scenarios records the sides you evaluated; a scenario is not an order.",
-            (
-                "- Put the scenario win estimate in ev_scenarios.p_win: the chance of reaching TP before SL. "
-                "Base it on confluences, regime and structure. Brain's historical win rate and sample size are not p_win."
-            ),
-            "",
-        ]
-        return "\n".join(lines)
+        return (
+            f"- Round-trip trading fee: {side_fee_pct * 2:.3f}% of position notional "
+            f"({side_fee_pct:.3f}% per side)"
+        )
 
     def build_payoff_table(self, inputs: EVInputs, price: float | None, indicators: dict) -> str:
 
@@ -79,6 +62,7 @@ class EVFrameworkFormatter:
         support = get_indicator_value(indicators, "pivot_s1")
         resistance = get_indicator_value(indicators, "pivot_r1")
         rows = []
+        fmt = self._format_utils.fmt
         calculator = EVCalculator()
         for side, direction, stop_pivot, target in (
             ("LONG", 1, support, resistance),
@@ -98,19 +82,13 @@ class EVFrameworkFormatter:
             break_even = (result.gross_loss + result.cost) / span
             evs = " | ".join(f"{result.net_ev + (p - scenario.p_win) * span:+.2f}" for p in (0.35, 0.45, 0.55))
             rows.append(
-                f"| {side} | {price:.8g} | {stop:.8g} | {target:.8g} | {scenario.risk_reward:.2f} "
+                f"| {side} | {fmt(price)} | {fmt(stop)} | {fmt(target)} | {scenario.risk_reward:.2f} "
                 f"| {size * 100:g}% | {evs} | {break_even:.2%} |"
             )
         if not rows:
             return ""
         return "\n".join((
-            "## PAYOFF TABLE (computed)",
-            "Illustrative only, not entry setups: analysis reference entry, classic S1/R1 targets, SL at least 1 ATR away, size at profile cap.",
-            "Net EV in quote currency includes round-trip fees and estimated inference cost. Break-even p is for net EV=0.",
-            (
-                "The probabilities are examples, not estimates. These numbers apply only to these levels and size; "
-                "use them as context, not an entry rule. Do not recompute or reuse them for different scenarios."
-            ),
+            "## PAYOFF TABLE (computed; reference scenarios, see Data Dictionary)",
             "| Side | Entry | SL | TP | R/R | Size | EV at 35% | EV at 45% | EV at 55% | Break-even p |",
             "|---|---|---|---|---|---|---|---|---|---|",
             *rows,

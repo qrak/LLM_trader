@@ -1792,84 +1792,8 @@ class TestTradingMemoryContext:
             assert "operator reconstruction" not in context
 
 
-    def test_the_summary_reports_performance_without_replaying_decisions(self) -> None:
+    def test_window_rolls_over(self) -> None:
 
-        history = [
-            _decision(
-                timestamp=datetime(2026, 4, 14, 12, 0, tzinfo=timezone.utc),
-                action="BUY",
-                price=100.0,
-                quantity=1.0,
-                quote_amount=100.0,
-                reasoning="Entered long.",
-            ),
-            _decision(
-                timestamp=datetime(2026, 4, 14, 20, 0, tzinfo=timezone.utc),
-                action="CLOSE_LONG",
-                price=110.0,
-                quantity=1.0,
-                quote_amount=100.0,
-                reasoning="Position closed: take_profit. P&L: +10.00%. Fee: $0.0000",
-            ),
-        ]
-
-        summary = TradingMemory(decisions=history).get_context_summary(full_history=history)
-
-        assert "## Recent Trading History" not in summary
-        assert "CLOSE_LONG @" not in summary
-        assert "## Overall Performance (1 Total Closed Trades):" in summary
-        assert "- Total P&L: $+10.00 (+10.00%)" in summary
-        assert "- Win Rate: 100.0% (1/1 trades)" in summary
-
-
-    def test_total_pnl_uses_capital_not_the_sum_of_trade_returns(self) -> None:
-
-        history = [
-            _decision(
-                timestamp=datetime(2026, 4, 14, 12, 0, tzinfo=timezone.utc),
-                action="BUY",
-                price=100.0,
-                quantity=1.0,
-                quote_amount=100.0,
-                reasoning="Entered long.",
-            ),
-            _decision(
-                timestamp=datetime(2026, 4, 14, 13, 0, tzinfo=timezone.utc),
-                action="CLOSE_LONG",
-                price=110.0,
-                quantity=1.0,
-                quote_amount=100.0,
-                reasoning="Position closed: take_profit. P&L: +10.00%. Fee: $0.0000",
-            ),
-            _decision(
-                timestamp=datetime(2026, 4, 14, 14, 0, tzinfo=timezone.utc),
-                action="BUY",
-                price=100.0,
-                quantity=20.0,
-                quote_amount=2000.0,
-                reasoning="Entered long.",
-            ),
-            _decision(
-                timestamp=datetime(2026, 4, 14, 15, 0, tzinfo=timezone.utc),
-                action="CLOSE_LONG",
-                price=99.0,
-                quantity=20.0,
-                quote_amount=2000.0,
-                reasoning="Position closed: stop_loss. P&L: -1.00%. Fee: $0.0000",
-            ),
-        ]
-
-        summary = TradingMemory(decisions=history).get_context_summary(
-            full_history=history, initial_capital=10000.0
-        )
-
-        assert "- Total P&L: $-10.00 (-0.10%)" in summary
-        assert "- Average P&L per Trade: +4.50%" in summary
-        assert "- Win Rate: 50.0% (1/2 trades)" in summary
-
-    def test_window_rolls_over_and_empty_memory_summarizes_to_nothing(self) -> None:
-
-        assert TradingMemory().get_context_summary() == ""
         memory = TradingMemory(max_decisions=2)
         for hour in range(4):
             memory.add_decision(

@@ -197,10 +197,6 @@ async def test_a_paper_trade_with_a_gross_gain_is_a_net_loss_everywhere(tmp_path
     assert summary is not None and summary["winning_trades"] == 0
     assert summary["last_closed_trade"]["pnl_pct"] == pytest.approx(pnl)
     assert summary["net_pnl"] == pytest.approx(pnl)
-    memory = TradingMemory()
-    for decision in (entry, close):
-        memory.add_decision(decision)
-    assert "-0.05%" in memory.get_context_summary()
     brain = MagicMock(_trade_count=0, _reflection_interval=5)
     brain.experience_recorder.record_closed_trade.return_value = pnl
     evidence = PaperExitEvidence(100.1, 1, "paper-1", fee=close.fee)
@@ -223,4 +219,4 @@ def test_the_paper_prompt_context_has_no_executor_wording(tmp_path: Path) -> Non
     assert "- SHORT BTC/USDT at " in context
     assert "executor" not in context.lower()
     assert "Execution proof" not in context
-    assert "state:" not in context
+    assert "state:" not in context

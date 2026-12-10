@@ -170,8 +170,7 @@ def test_previous_snapshot_labels_the_configured_frame(build_config):
         },
     })
 
-    prompt = manager.build_system_prompt(
-        "BTC/USDC", previous_response=f"1) MARKET STRUCTURE: prior\n```json\n{prior}\n```"
+    prompt = manager.build_history_section(previous_response=f"1) MARKET STRUCTURE: prior\n```json\n{prior}\n```"
     )
 
     assert "- Trend: BULLISH | 6h: 70 | daily: 55 | alignment: ALIGNED" in prompt
@@ -190,6 +189,7 @@ def prompt_builder_arguments(config: Config) -> dict:
         "ohlcv_formatter": MagicMock(),
         "timeframe_validator": TimeframeValidator,
         "template_manager": TemplateManager(config, null_logger(), TimeframeValidator),
+        "level_ladder_formatter": MagicMock(),
     }
 
 

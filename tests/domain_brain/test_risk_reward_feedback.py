@@ -58,15 +58,14 @@ async def test_bad_hold_ratio_is_corrected_and_reaches_only_next_prompt(tmp_path
     loaded = persistence.load_previous_response()
     assert loaded is not None
     template = TemplateManager(cast(Any, make_config()), logger)
-    next_prompt = template.build_system_prompt("BTC/USDC", previous_response=loaded["response"])
+    next_prompt = template.build_history_section(previous_response=loaded["response"])
     assert next_prompt.count("### R/R FEEDBACK (previous cycle)") == 1
     assert next_prompt.count("model reward/risk/R/R 654/370/0.62, computed 654.00/370.00/1.77") == 1
     assert "R/R=0.62" not in next_prompt
     persistence.save_previous_response("11) RISK/REWARD: N/A\n```json\n{\"analysis\":{\"signal\":\"HOLD\"}}\n```")
     following_data = persistence.load_previous_response()
     assert following_data is not None
-    following = template.build_system_prompt(
-        "BTC/USDC", previous_response=following_data["response"]
+    following = template.build_history_section(previous_response=following_data["response"]
     )
     assert "R/R FEEDBACK" not in following
 
@@ -224,7 +223,7 @@ async def test_rr_feedback_survives_both_response_contracts(tmp_path, reply_shap
     loaded = persistence.load_previous_response()
     assert loaded is not None
     template = TemplateManager(cast(Any, make_config()), logger)
-    next_prompt = template.build_system_prompt("BTC/USDC", previous_response=loaded["response"])
+    next_prompt = template.build_history_section(previous_response=loaded["response"])
     assert next_prompt.count("### R/R FEEDBACK (previous cycle)") == 1
     assert "R/R=0.62" not in next_prompt
     assert f"12) DECISION: {signal}" in next_prompt

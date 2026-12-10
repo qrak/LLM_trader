@@ -29,6 +29,7 @@ from src.trading.data_models import TradeDecision
 from src.trading.executor_handler import ExecutorHandler
 from src.trading.executor_reconciliation import PositionIntentLedger
 from src.trading.lifecycle import INTENT_ACTION_ENTRY, INTENT_PENDING
+from src.utils.format_utils import FormatUtils
 from src.utils.graceful_shutdown_manager import GracefulShutdownManager
 from src.utils.keyboard_handler import KeyboardHandler
 from src.utils.time_utils import day_stamp
@@ -159,7 +160,6 @@ def trading_check_bot(**overrides: Any) -> SimpleNamespace:
     trading_strategy.reconcile_local_position = AsyncMock(return_value=None)
     trading_strategy.get_position_context = MagicMock(return_value="position context")
     memory_service = MagicMock()
-    memory_service.get_context_summary = MagicMock(return_value="memory")
     statistics_service = MagicMock()
     statistics_service.get_context = MagicMock(return_value="stats")
     brain_service = MagicMock()
@@ -1090,7 +1090,7 @@ def test_inference_usage_without_storage_is_no_measurement() -> None:
 
 async def test_analysis_context_shares_one_ev_snapshot() -> None:
     harness = trading_check_bot()
-    harness.bot.ev_formatter = EVFrameworkFormatter(make_config())
+    harness.bot.ev_formatter = EVFrameworkFormatter(make_config(), FormatUtils())
     capital = MagicMock(side_effect=[9000.0, 8000.0])
     harness.bot.statistics_service.get_current_capital = capital
     harness.bot._recent_inference_costs = deque([0.10, 0.30], maxlen=20)
@@ -1100,13 +1100,12 @@ async def test_analysis_context_shares_one_ev_snapshot() -> None:
     capital.assert_called_once_with(10000.0)
     assert context["ev_inputs"].capital == 9000.0
     assert context["ev_inputs"].inference_cost_usd == pytest.approx(0.20)
-    assert "Current Capital: $9,000.00" in context["ev_context"]
-    assert "Inference cost" not in context["ev_context"]
+    assert "ev_context" not in context
 
 
 def test_ev_diagnostics_are_computed_from_the_prompt_cost_snapshot() -> None:
     harness = trading_check_bot()
-    harness.bot.ev_formatter = EVFrameworkFormatter(make_config())
+    harness.bot.ev_formatter = EVFrameworkFormatter(make_config(), FormatUtils())
     harness.bot.statistics_service.get_current_capital = MagicMock(return_value=10070.78)
     harness.bot._recent_inference_costs = deque([0.0116], maxlen=20)
     inputs = harness.bot._ev_inputs()
@@ -1137,7 +1136,7 @@ def test_ev_diagnostics_are_computed_from_the_prompt_cost_snapshot() -> None:
 
 def test_ev_diagnostics_skip_an_unusable_scenario_without_a_calculation() -> None:
     harness = trading_check_bot()
-    harness.bot.ev_formatter = EVFrameworkFormatter(make_config())
+    harness.bot.ev_formatter = EVFrameworkFormatter(make_config(), FormatUtils())
     inputs = harness.bot._ev_inputs()
 
     assert harness.bot._ev_diagnostics(inputs, [{"side": "LONG", "entry_price": 1.0}]) is None

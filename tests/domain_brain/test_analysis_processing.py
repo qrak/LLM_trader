@@ -986,12 +986,12 @@ async def test_the_engine_hands_the_computed_alignment_to_the_prompt():
     processor.compute_timeframe_alignment = MagicMock(return_value="ALIGNED")
     from src.analyzer.formatters.ev_formatter import EVFrameworkFormatter
 
-    formatter = EVFrameworkFormatter(config)
+    formatter = EVFrameworkFormatter(config, FormatUtils())
     builder.ev_formatter = formatter
     await engine._generate_ai_analysis(None, None, ev_inputs=formatter.ev_inputs(10000.0))
 
     first_prompt = manager.send_prompt.await_args_list[0].kwargs["prompt"]
-    assert first_prompt.count("## PAYOFF TABLE (computed)") == 1
+    assert first_prompt.count("## PAYOFF TABLE (computed") == 1
     system_message = manager.send_prompt.call_args.kwargs["system_message"]
     assert '"timeframe_alignment": "ALIGNED"' in system_message
     assert "copy the system-computed value shown in the JSON template" in system_message

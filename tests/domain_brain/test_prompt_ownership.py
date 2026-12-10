@@ -22,11 +22,16 @@ REMOVED_RESTATEMENTS = (
 )
 
 SECTION_LEVELS = {
-    "Levels": "###",
-    "Volume": "###",
+    "Last Closed Candle": "###",
+    "Regime Inputs": "###",
+    "Indicators": "###",
+    "Price Level Ladder": "###",
+    "Windows": "###",
+    "Higher Timeframe": "###",
     "Detected Patterns": "###",
     "Raw OHLCV": "##",
-    "Period Metrics": "##",
+    "TRADING COSTS": "##",
+    "PAYOFF TABLE": "##",
 }
 
 VERBOSITIES = ("low", "medium", "high", "full")
