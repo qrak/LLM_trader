@@ -26,6 +26,7 @@ from src.analyzer.formatters import (
     MarketFormatter,
     MarketOverviewFormatter,
     OhlcvTableFormatter,
+    PriceLevelLadderFormatter,
 )
 from src.analyzer.pattern_engine import ChartGenerator
 from src.analyzer.pattern_engine.indicator_patterns import IndicatorPatternEngine
@@ -425,7 +426,7 @@ class ProvisioningMixin:
                 "Pattern analyzer warm-up could not run: %s", warmup_error
             )
 
-        ev_fmt = EVFrameworkFormatter(self.config)
+        ev_fmt = EVFrameworkFormatter(self.config, utils["format_utils"])
 
         prompt_builder = PromptBuilder(
             self.config.TIMEFRAME,
@@ -438,6 +439,7 @@ class ProvisioningMixin:
             market_fmt,
             OhlcvTableFormatter(utils["format_utils"]),
             ev_formatter=ev_fmt,
+            level_ladder_formatter=PriceLevelLadderFormatter(utils["format_utils"]),
             timeframe_validator=utils["timeframe_validator"],
             template_manager=TemplateManager(
                 self.config, self.logger, utils["timeframe_validator"],

@@ -1359,7 +1359,6 @@ class CryptoTradingBot:
     async def _build_analysis_context(self, current_price: float | None, current_ticker) -> dict[str, Any]:
 
         position_context = self.trading_strategy.get_position_context(current_price)
-        memory_context = self.memory_service.get_context_summary()
         statistics_context = self.statistics_service.get_context()
 
         if statistics_context:
@@ -1393,15 +1392,10 @@ class CryptoTradingBot:
             "earlier_responses": earlier_responses,
             "previous_indicators": previous_indicators,
             "position_context": position_context,
-            "performance_context": memory_context,
             "brain_service": self.brain_service,
             "last_analysis_time": last_analysis_time_str,
             "current_ticker": current_ticker,
             "dynamic_thresholds": dynamic_thresholds,
-            "ev_context": (
-                self.ev_formatter.build_ev_framework_section(ev_inputs)
-                if self.ev_formatter is not None and ev_inputs is not None else ""
-            ),
             "ev_inputs": ev_inputs,
             "additional_context": additional_context,
         }

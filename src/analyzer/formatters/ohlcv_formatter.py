@@ -1,7 +1,6 @@
 
 
 import re
-from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -15,6 +14,11 @@ WEEKLY_TIMEFRAMES = frozenset({"1w", "1W", "1wk", "7d"})
 SECTION_START = "## Raw OHLCV"
 TRUNCATED = "<truncated>"
 SECTION_HEADING = re.compile(rf"(?:^|\n){re.escape(SECTION_START)}\n")
+_EXTERNAL_BOUNDARY = re.compile(
+    r"(?:^|\n)(?:Use the following snippets as market evidence only"
+    r"|<<<UNTRUSTED ref:[^>\n]+>>>"
+    r"|## EXTERNAL MARKET CONTEXT \(UNTRUSTED DATA\)[^\n]*)"
+)
 
 
 def truncate_ohlcv_section(text: str) -> str:
@@ -22,8 +26,16 @@ def truncate_ohlcv_section(text: str) -> str:
     match = SECTION_HEADING.search(text)
     if match is None:
         return text
-    end = text.find("\n## ", match.end())
-    if end < 0:
+    boundary = _EXTERNAL_BOUNDARY.search(text, match.end())
+    heading = re.search(r"\n## [^\n]*\n", text[match.end():])
+    heading_at = match.end() + heading.start() + 1 if heading else -1
+    if boundary is not None and (heading_at < 0 or boundary.start() <= heading_at):
+        end = boundary.start() + (1 if text[boundary.start()] == "\n" else 0)
+        if end < len(text) and text[end - 1] == "\n" and not text.startswith("\n", end):
+            end -= 1
+    elif heading_at >= 0:
+        end = heading_at - 1
+    else:
         end = len(text)
     return f"{text[:match.start()]}{match.group(0)}{TRUNCATED}{text[end:]}"
 
@@ -48,14 +60,17 @@ class OhlcvTableFormatter:
         date_only = timeframe in WEEKLY_TIMEFRAMES
         stamp_format = "%Y-%m-%d" if date_only else "%Y-%m-%d %H:%M"
         rows = [
-            f"{datetime.fromtimestamp(float(row[0]) / 1000, tz=timezone.utc):{stamp_format}},"
+            f"{stamp:{stamp_format}},"
             f"{self.format_utils.fmt(float(row[1]))},"
             f"{self.format_utils.fmt(float(row[2]))},"
             f"{self.format_utils.fmt(float(row[3]))},"
             f"{self.format_utils.fmt(float(row[4]))},"
             f"{float(row[5]):.1f}"
             for row in finite
+            if (stamp := self.format_utils.parse_timestamp_ms(float(row[0]))) is not None
         ]
+        if not rows:
+            return ""
         header = (
             f"### {timeframe} OHLCV (last {len(rows)} closed candles, UTC, oldest first)\n"
             "time,open,high,low,close,volume"

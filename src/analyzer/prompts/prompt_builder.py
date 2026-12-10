@@ -16,6 +16,7 @@ from ..formatters import (
     MarketFormatter,
     MarketOverviewFormatter,
     OhlcvTableFormatter,
+    PriceLevelLadderFormatter,
     TechnicalFormatter,
 )
 from ..market_metrics_calculator import MarketMetricsCalculator
@@ -45,6 +46,7 @@ class PromptBuilder:
         ev_formatter: EVFrameworkFormatter | None = None,
         timeframe_validator: Any = None,
         template_manager: TemplateManager | None = None,
+        level_ladder_formatter: PriceLevelLadderFormatter | None = None,
     ) -> None:
 
         self.logger = logger
@@ -81,6 +83,9 @@ class PromptBuilder:
         if ohlcv_formatter is None:
             raise ValueError("ohlcv_formatter is required for PromptBuilder")
         self.ohlcv_formatter = ohlcv_formatter
+        if level_ladder_formatter is None:
+            raise ValueError("level_ladder_formatter is required for PromptBuilder")
+        self.level_ladder_formatter = level_ladder_formatter
 
     def build_prompt(
         self,
@@ -90,103 +95,43 @@ class PromptBuilder:
         position_context: str | None = None,
         *,
         ev_inputs: EVInputs | None = None,
+        history: str = "",
     ) -> str:
 
         self.context = context
+        return self.assemble({
+            "trading_context": self.build_trading_context(context),
+            "ohlcv": self.ohlcv_formatter.format_section(context, self.timeframe),
+            "external": self.build_external_context(additional_context),
+            "history": history,
+            "account": self.build_account_section(position_context, ev_inputs),
+            "market_state": self.build_market_state(context),
+            "market_data": self.build_market_data(context, previous_indicators),
+            "payoff": (
+                self.ev_formatter.build_payoff_table(ev_inputs, context.current_price, context.technical_data)
+                if self.ev_formatter is not None and ev_inputs is not None else ""
+            ),
+        })
 
-        sections = [
-            self.build_trading_context(context),
-        ]
+    SECTION_ORDER = (
+        "trading_context", "ohlcv", "external", "history", "account",
+        "market_state", "market_data", "payoff",
+    )
+    TASK = (
+        "## TASK\n"
+        "Based on all the data above, perform a fresh analysis following the numbered Analysis Steps. "
+        "Re-derive model-scored confluence from CURRENT indicators. "
+        "Treat any previous thesis as a hypothesis to retest against current evidence, not a template to repeat. "
+        "If the current data contradicts the prior view, change the decision accordingly."
+    )
 
-        if position_context:
-            sections.append(f"## CURRENT POSITION & PERFORMANCE\n{position_context.strip()}")
+    def assemble(self, blocks: dict[str, str]) -> str:
 
-        sections.append(self.build_sentiment_section(context.sentiment))
+        return "\n\n".join(filter(None, [*(blocks.get(name, "") for name in self.SECTION_ORDER), self.TASK]))
 
-        if context.market_overview:
-            sections.append(self.overview_formatter.format_market_overview(
-                context.market_overview,
-                analyzed_symbol=context.symbol
-            ))
+    def build_external_context(self, additional_context: str | None) -> str:
 
-            coin_data = context.market_overview.get("coin_data", {})
-            if coin_data and context.symbol:
-                base_symbol = context.symbol.split("/")[0]
-                ticker_info = coin_data.get(base_symbol)
-                if ticker_info:
-                    ticker_section = self.market_formatter.format_ticker_data(ticker_info, context.symbol)
-                    if ticker_section:
-                        sections.append(ticker_section)
-
-        microstructure = context.market_microstructure or {}
-        if microstructure:
-            snapshot_notice = self.market_formatter.format_microstructure_snapshot_notice(
-                context.symbol,
-                self.timeframe,
-                microstructure
-            )
-            if snapshot_notice:
-                sections.append(snapshot_notice)
-
-            if microstructure.get("order_book"):
-                ob_section = self.market_formatter.format_order_book_depth(
-                    microstructure["order_book"],
-                    context.symbol,
-                    self.timeframe
-                )
-                if ob_section:
-                    sections.append(ob_section)
-
-            if microstructure.get("recent_trades"):
-                trades_section = self.market_formatter.format_trade_flow(
-                    microstructure["recent_trades"], context.symbol
-                )
-                if trades_section:
-                    sections.append(trades_section)
-
-        sections.append(self.market_formatter.format_funding_rate(microstructure.get("funding_rate")))
-
-        coin_details_section = self.build_coin_details_section(
-            context.coin_details
-        )
-        if coin_details_section:
-            sections.append(coin_details_section)
-
-        ohlcv_section = self.ohlcv_formatter.format_section(context, self.timeframe)
-        if ohlcv_section:
-            sections.append(ohlcv_section)
-        sections.append(self.technical_analysis_formatter.format_technical_analysis(context, self.timeframe))
-
-        sections.append(self.build_market_period_metrics_section(context.market_metrics))
-
-        if previous_indicators:
-            prev_section = self.build_previous_indicators_section(
-                previous_indicators,
-                context.technical_data
-            )
-            if prev_section:
-                sections.append(prev_section)
-
-        long_term_sections = []
-
-        if context.long_term_data:
-            daily_section = self.long_term_formatter.format_long_term_analysis(
-                context.long_term_data,
-                context.current_price or 0.0
-            )
-            if daily_section:
-                long_term_sections.append(daily_section)
-
-        if context.weekly_macro_indicators and "weekly_macro_trend" in context.weekly_macro_indicators:
-            weekly_section = self.long_term_formatter._format_weekly_macro_section(
-                context.weekly_macro_indicators["weekly_macro_trend"], context.current_price
-            )
-            if weekly_section:
-                long_term_sections.append(weekly_section)
-
-        if long_term_sections:
-            sections.append("\n\n".join(long_term_sections))
-
+        sections = []
         if additional_context:
             clean_context, quarantined = sanitize_external_text(additional_context)
             if quarantined and self.logger is not None:
@@ -194,7 +139,6 @@ class PromptBuilder:
                     "Quarantined %d instruction-like line(s) in external context", quarantined
                 )
             sections.append(wrap_untrusted(clean_context, make_nonce(), header=None))
-
         if self.custom_instructions:
             custom_context = "\n".join(self.custom_instructions)
             clean_context, quarantined = sanitize_external_text(
@@ -205,23 +149,75 @@ class PromptBuilder:
                     "Quarantined %d instruction-like line(s) in external context", quarantined
                 )
             sections.append(wrap_untrusted(clean_context, make_nonce()))
+        return "\n\n".join(sections)
 
+    def build_account_section(self, position_context: str | None, ev_inputs: EVInputs | None) -> str:
+
+        sections = []
+        if position_context:
+            sections.append(position_context.strip())
         if self.ev_formatter is not None and ev_inputs is not None:
-            sections.append(self.ev_formatter.build_payoff_table(
-                ev_inputs, context.current_price, context.technical_data,
+            sections.append(f"## TRADING COSTS\n{self.ev_formatter.build_fee_line(ev_inputs)}")
+        return "\n\n".join(sections)
+
+    def build_market_state(self, context: AnalysisContext) -> str:
+
+        sections = [self.build_sentiment_section(context.sentiment)]
+        if context.market_overview:
+            sections.append(self.overview_formatter.format_market_overview(
+                context.market_overview,
+                analyzed_symbol=context.symbol
             ))
+            coin_data = context.market_overview.get("coin_data", {})
+            if coin_data and context.symbol:
+                ticker_info = coin_data.get(context.symbol.split("/")[0])
+                if ticker_info:
+                    sections.append(self.market_formatter.format_ticker_data(ticker_info, context.symbol))
+        microstructure = context.market_microstructure or {}
+        if microstructure:
+            formatter = self.market_formatter
+            parts = [formatter.format_microstructure_snapshot_notice(self.timeframe, microstructure)]
+            if microstructure.get("order_book"):
+                parts.append(formatter.format_order_book_depth(
+                    microstructure["order_book"], context.symbol, self.timeframe
+                ))
+            if microstructure.get("recent_trades"):
+                parts.append(formatter.format_trade_flow(microstructure["recent_trades"], context.symbol))
+            body = "\n\n".join(part for part in parts if part)
+            if body:
+                sections.append(f"## {context.symbol} Live Microstructure (point-in-time snapshot)\n{body}")
+        sections.append(self.market_formatter.format_funding_rate(microstructure.get("funding_rate")))
+        sections.append(self.build_coin_details_section(context.coin_details))
+        return "\n\n".join(section.strip() for section in sections if section and section.strip())
 
-        sections.append(
-            "## TASK\n"
-            "Based on all the data above, perform a fresh analysis following the numbered Analysis Steps. "
-            "Re-derive model-scored confluence from CURRENT indicators. "
-            "Treat any previous thesis as a hypothesis to retest against current evidence, not a template to repeat. "
-            "If the current data contradicts the prior view, change the decision accordingly."
-        )
+    def build_market_data(self, context: AnalysisContext, previous_indicators: dict | None) -> str:
 
-        final_prompt = "\n\n".join(filter(None, sections))
+        technical = self.technical_analysis_formatter
+        blocks = [
+            technical.format_technical_analysis(context, self.timeframe, previous_indicators),
+            self.level_ladder_formatter.format_ladder(context, self.timeframe),
+            self.build_market_period_metrics_section(context.market_metrics),
+            self.build_higher_timeframe_section(context),
+            technical.format_detected_patterns(context, self.timeframe),
+        ]
+        body = "\n\n".join(block for block in blocks if block)
+        return f"## MARKET DATA (canonical numbers; each value appears once)\n\n{body}" if body else ""
 
-        return final_prompt
+    def build_higher_timeframe_section(self, context: AnalysisContext) -> str:
+
+        lines = []
+        if context.long_term_data:
+            daily = self.long_term_formatter.format_long_term_analysis(
+                context.long_term_data, context.current_price or 0.0
+            )
+            if daily:
+                lines.append(daily)
+        weekly = (context.weekly_macro_indicators or {}).get("weekly_macro_trend")
+        if weekly:
+            text = self.long_term_formatter._format_weekly_macro_section(weekly, context.current_price)
+            if text:
+                lines.append(text)
+        return "### Higher Timeframe (daily and weekly)\n" + "\n".join(lines) if lines else ""
 
     def _supplied_windows(self) -> str:
 
@@ -309,13 +305,14 @@ class PromptBuilder:
             return ""
 
         historical_data = sentiment_data.get("historical", [])
-        sentiment_section = f"""
-        ## Market Sentiment
-        - Current Fear & Greed Index: {sentiment_data.get('fear_greed_index', 'N/A')}
-        - Classification: {sentiment_data.get('value_classification', 'N/A')}"""
+        sentiment_section = (
+            "## Market Sentiment\n"
+            f"- Fear & Greed Index now: {sentiment_data.get('fear_greed_index', 'N/A')} "
+            f"({sentiment_data.get('value_classification', 'N/A')}; 0 = extreme fear, 100 = extreme greed)"
+        )
 
         if historical_data:
-            sentiment_section += "\n\n        ### Historical Fear & Greed (Last 7 days):"
+            daily = []
             for day in historical_data:
                 ts = day["timestamp"]
                 if isinstance(ts, (int, float)):
@@ -324,7 +321,8 @@ class PromptBuilder:
                     date_str = ts.strftime("%Y-%m-%d")
                 else:
                     date_str = str(ts)
-                sentiment_section += f"\n    - {date_str}: {day['value']} ({day['value_classification']})"
+                daily.append(f"{date_str} {day['value']}")
+            sentiment_section += "\n- Daily values, newest first: " + " | ".join(daily)
 
         return sentiment_section
 
@@ -337,124 +335,6 @@ class PromptBuilder:
         if not coin_details:
             return ""
         return self.market_formatter.format_coin_details_section(coin_details)
-
-    @staticmethod
-    def _resolve_indicator_value(raw_val: Any) -> float | None:
-
-        if raw_val is None:
-            return None
-        if isinstance(raw_val, (list, tuple, np.ndarray)):
-            raw_val = raw_val[-1] if len(raw_val) > 0 else None
-        if raw_val is None:
-            return None
-        try:
-            return float(raw_val)
-        except (ValueError, TypeError):
-            return None
-
-    def build_previous_indicators_section(
-        self, previous_indicators: dict[str, Any], current_indicators: dict[str, Any]
-    ) -> str:
-
-        if not previous_indicators or not current_indicators:
-            return ""
-
-        lines = [f"## Indicator Changes ({self.timeframe}, previous cycle → current cycle):", ""]
-        key_indicators = [
-            ("rsi", "RSI"),
-            ("macd_line", "MACD Line"),
-            ("macd_signal", "MACD Signal"),
-            ("macd_hist", "MACD Histogram"),
-            ("ppo", "PPO"),
-            ("stoch_k", "Stochastic %K"),
-            ("stoch_d", "Stochastic %D"),
-            ("williams_r", "Williams %R"),
-            ("tsi", "TSI"),
-            ("roc_14", "ROC"),
-            ("mfi", "MFI"),
-            ("adx", "ADX"),
-            ("plus_di", "+DI"),
-            ("minus_di", "-DI"),
-            ("trix", "TRIX"),
-            ("vortex_plus", "Vortex VI+"),
-            ("vortex_minus", "Vortex VI-"),
-            ("net_flow_ratio", "Net Flow Ratio"),
-            ("cci", "CCI"),
-            ("cmf", "Chaikin MF"),
-            ("atr", "ATR"),
-            ("atr_percent", "ATR%"),
-            ("bb_percent_b", "BB %B"),
-            ("choppiness", "Choppiness"),
-            ("sma_20", "20 SMA"),
-            ("sma_50", "50 SMA"),
-            ("sma_200", "200 SMA"),
-            ("linreg_slope", "LinReg Slope"),
-            ("linreg_r2", "LinReg R²"),
-        ]
-        zero_cross_indicators = {
-            "macd_line", "macd_hist", "macd_signal", "roc_14", "cci", "cmf",
-            "trix", "tsi", "ppo", "linreg_slope", "coppock", "kst",
-        }
-
-        changes = []
-        for key, label in key_indicators:
-            prev_val = self._resolve_indicator_value(previous_indicators.get(key))
-            curr_val = self._resolve_indicator_value(current_indicators.get(key))
-            if prev_val is None or curr_val is None:
-                continue
-            line = self._format_indicator_change(
-                label, prev_val, curr_val, key in zero_cross_indicators, key == "net_flow_ratio"
-            )
-            if line:
-                changes.append(line)
-
-        if not changes:
-            lines.append("No significant indicator changes observed since last analysis.")
-        else:
-            lines.extend(changes)
-            lines.append("")
-            lines.append("(Note: Indicators with < 1.0% change or specific zero-cross logic are filtered)")
-
-        lines.append("")
-        lines.append(
-            "INTERPRETATION: Look for trend continuation (momentum building) vs reversal (divergence, exhaustion)."
-        )
-        return "\n".join(lines)
-
-    def _format_indicator_change(
-        self,
-        label: str,
-        prev_val: float,
-        curr_val: float,
-        is_zero_cross_type: bool,
-        is_delta_only: bool,
-    ) -> str | None:
-        diff = curr_val - prev_val
-        abs_prev = abs(prev_val)
-        if abs(diff) < 0.000001:
-            return None
-
-        crossed_zero = prev_val * curr_val < 0
-        arrow = "↑" if diff > 0 else "↓"
-        sign = "+" if diff > 0 else ""
-        prec = 2 if abs(curr_val) >= 1 else 4
-        val_str = f"{prev_val:.{prec}f} → {curr_val:.{prec}f}"
-
-        if is_delta_only:
-            return f"- {label}: {val_str} ({arrow} Δ{diff:+.4f})"
-
-        if is_zero_cross_type and (crossed_zero or abs_prev < 0.1):
-            desc = f"({arrow} zero-cross)" if crossed_zero else f"({arrow} Δ{diff:+.4f})"
-            return f"- {label}: {val_str} {desc}"
-
-        if abs_prev > 0.0001:
-            change_pct = (diff / abs_prev) * 100
-            if abs(change_pct) >= 1.0:
-                return f"- {label}: {val_str} ({arrow} {sign}{change_pct:.1f}%)"
-        else:
-            return f"- {label}: {prev_val:.4f} → {curr_val:.4f} ({arrow} Δ{diff:+.4f})"
-        return None
-
 
     def get_prompt_metadata(self) -> dict[str, str]:
 
@@ -482,7 +362,7 @@ class PromptBuilder:
 
         if not has_untrusted_context_rule:
             warnings.append("Missing untrusted external context rule in system prompt")
-        if self._previous_context_contains_stale_prompt_rules(system_prompt):
+        if self._previous_context_contains_stale_prompt_rules(prompt):
             warnings.append("Previous analysis context contains stale prompt instructions")
 
         return {
@@ -525,59 +405,36 @@ class PromptBuilder:
         self,
         symbol: str,
         context: AnalysisContext,
-        previous_response: str | None = None,
-        performance_context: str | None = None,
-        brain_context: str | None = None,
-        last_analysis_time: str | None = None,
         dynamic_thresholds: dict[str, Any] | None = None,
         model_verbosity: str | None = None,
-        ev_context: str | None = None,
         *,
         pattern_quality: int | None = None,
         timeframe_alignment: str | None = None,
-        earlier_responses: list[dict[str, Any]] | None = None,
     ) -> str:
 
         self.context = context
-
         eff_verbosity = model_verbosity or self.config.MODEL_VERBOSITY
-
         base_prompt = self.template_manager.build_system_prompt(
             symbol,
             self.timeframe,
-            previous_response,
-            performance_context,
-            brain_context,
-            last_analysis_time,
-            indicator_delta_alert="",
             dynamic_thresholds=dynamic_thresholds,
             model_verbosity=eff_verbosity,
-            earlier_responses=earlier_responses,
         )
-
-        if ev_context:
-            base_prompt += ev_context
-
-        has_retested_support_resistance = self._has_retested_support_resistance()
-
         analysis_steps = self.template_manager.build_analysis_steps(
             symbol,
-            has_retested_support_resistance,
+            self._has_retested_support_resistance(),
             self._supplied_windows()
         )
-
         decision_rules = self.template_manager.build_decision_rules(
             model_verbosity=eff_verbosity,
             dynamic_thresholds=dynamic_thresholds
         )
-
         response_template = self.template_manager.build_response_template(
             model_verbosity=eff_verbosity,
             timeframe=self.timeframe,
             pattern_quality=pattern_quality,
             timeframe_alignment=timeframe_alignment,
         )
-
         return f"{base_prompt}\n\n{decision_rules}\n\n{analysis_steps}\n\n{response_template}"
 
     def add_custom_instruction(self, instruction: str) -> None:

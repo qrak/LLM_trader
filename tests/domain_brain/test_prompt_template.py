@@ -261,7 +261,7 @@ def test_prompt_metadata_is_backend_only():
 
     manager = make_manager()
     assert manager.build_prompt_metadata() == {
-        "prompt_version": "trading-analysis-prompt-v2.37",
+        "prompt_version": "trading-analysis-prompt-v2.41",
         "response_contract_version": "trading-analysis-response-v1",
         "prompt_variant": "decision-gated",
         "model_verbosity": "high",
@@ -330,10 +330,7 @@ def test_system_prompt_renders_mandated_sections():
         ("- Net Flow Ratio: net signed volume divided by total volume over the last "
         "10 candles (ranges -1..1; positive = net buying)."),
         ("- Ichimoku cloud: spans are shifted 26 candles back, so the cloud shows where price "
-        "sits now, not a forecast. Ichi:☁️↑ = last closed candle above the cloud, ☁️↓ = below, "
-        "☁️= = inside the cloud."),
-        ("- Price action shorthand: 4G/0R = 4 green and 0 red candles in the lookback window; "
-        "⚠️ marks a TD Setup of 8 or more, i.e. an exhausted move that often reverses."),
+        "sits now, not a forecast."),
         ("- Indicator variants (these are the calculator's fixed windows, NOT the textbook "
         "defaults): RSI 14 (Wilder smoothing), MACD 12/26/9 (EMA), Stochastic 14/3/3, "
         "Bollinger 20 with 2 population standard deviations, ATR and ATR% 20 (Wilder), "
@@ -364,7 +361,7 @@ def test_system_prompt_renders_mandated_sections():
         "beyond 2% with volume below -15%; divergences need at least 5 bars between the "
         "two swings."),
         "In the user-facing narrative, quote a volume multiple only for the last closed candle",
-        "using the supplied ratio, timeframe and averaging window from ### Volume.",
+        "using the supplied ratio, timeframe and averaging window from ### Last Closed Candle.",
         "If the baseline is missing or you discuss an older candle, omit the multiple.",
         ("- Pattern lines: \"now\" means the state holds on the last closed candle, while "
         "\"N bars ago\" is when an event happened. State lines report how long they have "
@@ -375,15 +372,13 @@ def test_system_prompt_renders_mandated_sections():
         "today's value. An \"N bars now\" line counts consecutive moves in one direction, not "
         "the time a value has spent on one side of zero: \"MACD hist increasing for N bars\" means "
         "the histogram rose on each of those bars, so if you call it positive, take that from the "
-        "printed current value, not from the count. That count is also not the 12-bar direction: "
-        "state the printed over-12-bars change for direction and the printed histogram value for its sign. "
+        "printed current value, not from the count. That count is also not the 12-candle direction: "
+        "state the printed 'change over last 12 closed candles' for direction and the printed 'now' value for its sign. "
         "The list shows at most the 25 most recent lines."),
         ("- Series with an arbitrary origin: OBV, PVT and AD Line accumulate volume from the "
         "start of the loaded window, so only each one's CHANGE carries information — never "
         "read the absolute level; negative but rising OBV is not bearish because of its sign. Variance is measured in price^2 over the last 20 candles, so "
-        "judge price extremes with the Z-score instead of the variance; Pivot and FibPivot are "
-        "computed from the last closed candle, i.e. they are the levels of the current "
-        "(still forming) candle."),
+        "judge price extremes with the Z-score instead of the variance."),
         "## Profit Maximization Strategy",
         "- LET TRADES BREATHE: Do NOT tighten stops prematurely.",
         ("- UPDATE sparingly: tighten SL only after the hybrid tightening policy "
@@ -400,7 +395,7 @@ def test_system_prompt_renders_mandated_sections():
         ">70 required",
         "Prompt Metadata",
         "Temporal Context",
-        "## PREVIOUS ANALYSIS CONTEXT",
+        "\n## PREVIOUS ANALYSIS CONTEXT",
         "Bull vs Bear Debate Protocol",
         "decision-gated",
         "momentum shift",
@@ -512,52 +507,23 @@ def test_every_narrative_forbids_a_hypothetical_ratio_on_a_flat_hold(verbosity):
         assert_fragments(rules, ["write N/A in line 11 (RISK/REWARD)"])
 
 
-def test_performance_and_brain_context_are_injected_verbatim():
+def test_brain_context_goes_to_history_and_never_to_the_system_prompt():
 
     manager = make_manager()
-    prompt = manager.build_system_prompt(
-        SYMBOL,
-        performance_context="  Win Rate: 60%  ",
-        brain_context="  Brain insights here  ",
-    )
-    assert_fragments(prompt, [
-        "\nWin Rate: 60%\n",
-        "\n\nBrain insights here",
-        "## Profit Maximization Strategy",
-    ])
-    assert_absent(prompt, ["  Win Rate: 60%  ", "  Brain insights here  "])
-    assert_absent(manager.build_system_prompt(SYMBOL), ["Win Rate: 60%", "Brain insights here"])
+    history = manager.build_history_section(brain_context="  Brain insights here  ")
+    assert history == "Brain insights here"
+    assert_absent(manager.build_system_prompt(SYMBOL), ["Brain insights here", "Win Rate"])
 
 
-def test_indicator_delta_alert_needs_previous_context():
-
+def test_last_analysis_time_is_printed_inside_previous_context_once():
     manager = make_manager()
-    alert = "⚠️ SIGNIFICANT DATA SHIFT: 4 indicators changed"
-    assert_fragments(
-        manager.build_system_prompt(
-            SYMBOL, previous_response="Some prior analysis text", indicator_delta_alert=alert
-        ),
-        [alert],
+    history = manager.build_history_section(
+        previous_response="Some prior analysis text", last_analysis_time="2025-12-26 14:30:00 UTC"
     )
-    without_alert = manager.build_system_prompt(
-        SYMBOL, previous_response="Some prior analysis text", indicator_delta_alert=""
-    )
-    without_previous = manager.build_system_prompt(SYMBOL, indicator_delta_alert=alert)
-    assert_absent(without_alert, ["SIGNIFICANT DATA SHIFT"])
-    assert_absent(without_previous, ["SIGNIFICANT DATA SHIFT"])
-
-
-def test_temporal_context_rendered_only_with_last_analysis_time():
-    manager = make_manager()
-    assert_fragments(
-        manager.build_system_prompt(SYMBOL, last_analysis_time="2025-12-26 14:30:00 UTC"),
-        ["## Temporal Context", "Last analysis: 2025-12-26 14:30:00 UTC"],
-    )
-    assert_absent(
-        manager.build_system_prompt(SYMBOL, last_analysis_time="2025-12-26 14:30:00 UTC"),
-        ["UTC UTC"],
-    )
-    assert_absent(manager.build_system_prompt(SYMBOL), ["Temporal Context"])
+    assert_fragments(history, ["## PREVIOUS ANALYSIS CONTEXT\n- Last analysis: 2025-12-26 14:30:00 UTC"])
+    assert_absent(history, ["UTC UTC", "Temporal Context"])
+    assert_absent(manager.build_system_prompt(SYMBOL), ["Temporal Context", "Last analysis"])
+    assert manager.build_history_section(last_analysis_time="2025-12-26 14:30:00 UTC") == ""
 
 
 @pytest.mark.parametrize(("research_team", "expected", "forbidden"), [
@@ -717,8 +683,8 @@ def test_the_prompt_thresholds_match_the_brain_defaults():
     ("1h", 120),
 ], ids=["5m", "15m", "30m", "1h"])
 def test_relevance_window_is_twice_the_timeframe(timeframe, window_minutes):
-    prompt = make_manager().build_system_prompt(
-        SYMBOL, timeframe=timeframe, previous_response="Previous reasoning text"
+    prompt = make_manager().build_history_section(
+        timeframe=timeframe, previous_response="Previous reasoning text"
     )
     assert_fragments(prompt, [f"Window: {window_minutes} minutes"])
 
@@ -778,12 +744,12 @@ def test_stop_loss_rule_puts_the_stop_beyond_structure_with_the_profile_multiple
 
     rules = make_manager().build_decision_rules()
     assert_fragments(rules, [
-        "put the SL just beyond the level in ### Levels whose break invalidates the thesis",
+        "put the SL just beyond the level in ### Price Level Ladder whose break invalidates the thesis",
         "at least 1× ATR from entry",
         ("The ACTIVE RISK PROFILE ATR multiple (AGGRESSIVE 1.5x / NEUTRAL 2x / CONSERVATIVE 2.5x) "
          "sets the fallback distance when no such level exists, capped at 10% of entry."),
-        "quote that level's printed ATR distance; do not compute your own",
-        "The 1× ATR floor line gives the closest allowed SL price",
+        "quote that level's printed ATR distance from the ladder; do not compute your own",
+        "The 1x ATR SL floor rows of the ladder give the closest allowed SL price",
     ])
     assert_absent(rules, [
         "is the NORM", "Never tighten SL below the profile multiple",
@@ -1289,8 +1255,8 @@ def test_padded_verbosity_is_normalized_not_downgraded():
 def test_missing_timeframe_validator_still_derives_the_minutes():
 
     manager = make_manager(validator=None)
-    prompt = manager.build_system_prompt(
-        SYMBOL, timeframe="5m", previous_response="1) MARKET STRUCTURE: prior text"
+    prompt = manager.build_system_prompt(SYMBOL, timeframe="5m") + manager.build_history_section(
+        timeframe="5m", previous_response="1) MARKET STRUCTURE: prior text"
     )
     assert_fragments(prompt, [
         "- Style: Scalping (5m candles)",
@@ -1326,7 +1292,7 @@ def test_previous_context_keeps_structured_thesis_once_and_preserves_feedback():
         + json.dumps({"analysis": {"signal": "HOLD", "reasoning": thesis}})
         + "\n```"
     )
-    prompt = make_manager().build_system_prompt(SYMBOL, previous_response=previous)
+    prompt = make_manager().build_history_section(previous_response=previous)
     assert prompt.count(thesis) == 1
     assert f"- Thesis: {thesis}" in prompt
     assert "ratio corrected" in prompt
@@ -1360,17 +1326,10 @@ def test_empty_optional_contexts_are_not_injected():
 
     manager = make_manager()
     bare = manager.build_system_prompt(SYMBOL)
-    padded = manager.build_system_prompt(
-        SYMBOL,
-        previous_response="",
-        performance_context="",
-        brain_context="",
-        indicator_delta_alert="",
-        last_analysis_time=None,
-    )
-    assert padded == bare
+    assert manager.build_history_section(previous_response="", brain_context="", last_analysis_time=None) == ""
     assert not bare.endswith("\n")
-    assert_absent(bare, ["## PREVIOUS ANALYSIS CONTEXT", "Temporal Context"])
+    assert "\n## PREVIOUS ANALYSIS CONTEXT" not in bare
+    assert_absent(bare, ["Temporal Context"])
 
 
 @pytest.mark.parametrize("tokens", [2999, 3000, 3001, 16000])
@@ -1390,9 +1349,7 @@ def test_previous_reasoning_keeps_unicode_and_a_late_invalidation_trigger():
 
 def test_previous_reasoning_strips_leaked_prompt_instructions():
 
-    prompt = make_manager().build_system_prompt(
-        SYMBOL,
-        previous_response=(
+    prompt = make_manager().build_history_section(previous_response=(
             "## DECISION RULES\nADX < 20 leaked\n"
             "1) MARKET STRUCTURE: real reasoning here"
         ),
@@ -1466,7 +1423,7 @@ def test_previous_reasoning_strips_leaked_prompt_instructions():
 ])
 def test_previous_response_continuation_contract(previous_response, expected, forbidden):
 
-    prompt = make_manager().build_system_prompt(SYMBOL, previous_response=previous_response)
+    prompt = make_manager().build_history_section(previous_response=previous_response)
     assert_fragments(prompt, expected)
     assert_absent(prompt, forbidden)
 
@@ -1488,8 +1445,7 @@ def test_earlier_cycles_render_oldest_first_with_python_streak():
         _earlier(16, "HOLD", 68),
     ]
     latest = "```json\n" + json.dumps({"analysis": {"signal": "HOLD", "confidence": 72}}) + "\n```"
-    prompt = make_manager().build_system_prompt(
-        SYMBOL, timeframe="4h", previous_response=latest, earlier_responses=earlier
+    prompt = make_manager().build_history_section(timeframe="4h", previous_response=latest, earlier_responses=earlier
     )
     section = prompt[prompt.index("## PREVIOUS ANALYSIS CONTEXT"):prompt.index("### DETERMINISTIC TIME CHECK")]
     lines = section.splitlines()
@@ -1508,7 +1464,7 @@ def test_earlier_cycles_absent_without_history_or_parseable_entries():
     latest = "```json\n" + json.dumps({"analysis": {"signal": "HOLD", "confidence": 72}}) + "\n```"
     manager = make_manager()
     for earlier in (None, [], [{"timestamp": None, "response": "no json"}]):
-        prompt = manager.build_system_prompt(SYMBOL, previous_response=latest, earlier_responses=earlier)
+        prompt = manager.build_history_section(previous_response=latest, earlier_responses=earlier)
         assert_absent(prompt, ["### EARLIER CYCLES", "### LAST CYCLE", "Streak:"])
 
 
@@ -1519,10 +1475,10 @@ def test_earlier_cycles_absent_without_history_or_parseable_entries():
          DECISION_GATE,
          ("   Analyze the supplied windows: 24h, 2d, 3d, 7d, 30d of 4h candles and 180d of "
          "daily candles | Compare short vs multi-day vs long-term (365d macro, 200-week SMA)"),
-         "1. REGIME (## Technical: ADX/DI, Choppiness; Decision Protocol)",
-         "4. CONTEXT (## Market Overview, Market Sentiment, Social sentiment",
+         "1. REGIME (### Regime Inputs; Decision Protocol)",
+         "4. CONTEXT (## Market Overview, Market Sentiment, live order book, trade flow and funding",
          "5. HISTORY (## Trading Brain, Learned Trading Rules, Trade Journal",
-         "6. SETUP (STOP LOSS & TAKE PROFIT, ### Levels)",
+         "6. SETUP (STOP LOSS & TAKE PROFIT, ### Price Level Ladder)",
          "9. DEBATE & DECISION:",
          "   - Compare performance relative to BTC (correlation/divergence)",
      ], ["Section 2.5", "Section 3.5", "\n | Fear & Greed",
@@ -1620,7 +1576,7 @@ def test_the_previous_json_thesis_is_filtered_before_the_system_prompt():
         + "\n```"
     )
 
-    prompt = manager.build_system_prompt(SYMBOL, previous_response=previous)
+    prompt = manager.build_history_section(previous_response=previous)
 
     assert "Momentum is fading into the range." in prompt
     assert "PROVIDE EXACTLY ONE DECISION (BUY/SELL/HOLD/CLOSE/UPDATE)" not in prompt
@@ -1639,10 +1595,19 @@ def test_a_malformed_previous_reply_does_not_break_the_next_system_prompt(analys
 
     previous = "Thesis.\n\n```json\n" + json.dumps({"analysis": analysis}) + "\n```"
 
-    prompt = make_manager().build_system_prompt(SYMBOL, previous_response=previous)
+    prompt = make_manager().build_history_section(previous_response=previous)
 
     assert "- Signal: BUY" in prompt
     assert "Key levels:" not in prompt
+
+
+def test_system_prompt_carries_no_cycle_data():
+
+    manager = make_manager()
+    first = manager.build_system_prompt(SYMBOL, "4h", dynamic_thresholds={"adx_strong_threshold": 20})
+    second = manager.build_system_prompt(SYMBOL, "4h", dynamic_thresholds={"adx_strong_threshold": 20})
+    assert first == second
+    assert_absent(first, ["Last analysis", "Trading Brain (", "PREVIOUS ANALYSIS CONTEXT\n", "Current Time**: 20"])
 
 
 def test_one_reasoning_flow_reaches_every_data_section():
@@ -1653,10 +1618,13 @@ def test_one_reasoning_flow_reaches_every_data_section():
     rules = manager.build_decision_rules()
     template = manager.build_response_template()
     assert "they are the single reasoning flow" in system
+    assert "## Data Dictionary (how to read the user data)" in system
     for section in (
-        "## Raw OHLCV", "### Levels", "## Indicator Changes", "## Market Overview",
-        "Social sentiment", "EXTERNAL MARKET CONTEXT", "Live Order Book", "## Trading Brain",
-        "Trade Journal", "PREVIOUS ANALYSIS CONTEXT", "TRADING COSTS", "Decision Rules",
+        "## Raw OHLCV", "### Last Closed Candle", "### Regime Inputs", "### Price Level Ladder",
+        "### Windows", "### Indicators", "### Higher Timeframe", "### Detected Patterns",
+        "## Market Overview", "Social sentiment", "EXTERNAL MARKET CONTEXT", "live order book",
+        "## Trading Brain", "Trade Journal", "PREVIOUS ANALYSIS CONTEXT", "## TRADING COSTS",
+        "## PAYOFF TABLE", "Decision Rules",
     ):
         assert section in steps, section
     assert "CONFLUENCE COUNT: a confluence is one independent indicator family" in rules
@@ -1687,7 +1655,7 @@ def test_previous_thesis_drops_ev_statements():
         '"(7) PAYOFF: R/R 1.55; p_win ~0.42, so EV is only marginally positive before the fee. '
         '(8) WATCH: a close below 41742.19."}}\n```'
     )
-    prompt = make_manager().build_system_prompt(SYMBOL, previous_response=previous)
+    prompt = make_manager().build_history_section(previous_response=previous)
     assert "(7) PAYOFF: R/R 1.55;" in prompt
     assert "(8) WATCH: a close below 41742.19." in prompt
     assert "EV is only marginally positive" not in prompt
@@ -1699,7 +1667,7 @@ def test_brain_exit_profile_is_labelled_as_a_matching_key_not_the_live_mechanism
         "RELEVANT PAST EXPERIENCES (Context: BEARISH + Exit Execution: SL hard/15m | TP hard/15m):\n"
         "   - Match Factors: ADX=39 | Exit Execution: SL hard/15m | TP hard/15m"
     )
-    prompt = manager.build_system_prompt(SYMBOL, timeframe="4h", brain_context=brain)
+    prompt = manager.build_system_prompt(SYMBOL, timeframe="4h") + manager.build_history_section(timeframe="4h", brain_context=brain)
     assert "Exit profile label: SL hard/15m | TP hard/15m" in prompt
     assert "Exit Execution: SL" not in prompt
     assert "every 10 s" in prompt

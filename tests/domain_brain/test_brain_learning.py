@@ -16,6 +16,7 @@ from src.analyzer.formatters import (
     MarketFormatter,
     MarketOverviewFormatter,
     OhlcvTableFormatter,
+    PriceLevelLadderFormatter,
     TechnicalFormatter,
 )
 from src.analyzer.prompts.prompt_builder import PromptBuilder
@@ -635,6 +636,7 @@ def test_closed_trades_round_trip_through_chroma_to_dashboard_and_prompt(tmp_pat
         ohlcv_formatter=OhlcvTableFormatter(formatter),
         timeframe_validator=TimeframeValidator,
         template_manager=TemplateManager(config, logger, TimeframeValidator),
+        level_ladder_formatter=PriceLevelLadderFormatter(formatter),
     )
     assert brain.get_dynamic_thresholds()["safe_mae_pct"] == 0
     assert brain.get_dynamic_thresholds()["safe_mae_sample_count"] == 0

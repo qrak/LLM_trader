@@ -79,10 +79,8 @@ def test_a_marker_only_phantom_is_dropped_by_the_calculator_and_the_prompt() -> 
     ]
 
     stats = StatisticsCalculator.calculate_from_history(history, 10000.0)
-    summary = TradingMemory(decisions=decisions(history)).get_context_summary()
 
     assert stats.total_trades == 0
-    assert "Total Closed Trades" not in summary
 
 
 def test_a_close_filled_at_a_different_quantity_books_the_fill() -> None:
@@ -98,13 +96,10 @@ def test_every_consumer_agrees_on_which_pairs_are_closed_trades() -> None:
     history = mixed_history()
 
     stats = StatisticsCalculator.calculate_from_history(history, 10000.0)
-    summary = TradingMemory(decisions=decisions(history)).get_context_summary()
     notified = notifier_stats(history)
 
     assert stats.total_trades == 2
     assert stats.winning_trades == 1
-    assert "2 Total Closed Trades" in summary
-    assert "(1/2 trades)" in summary
     assert notified["closed_trades"] == 2
     assert notified["winning_trades"] == 1
     assert notified["last_closed_trade"]["outcome"] == "BREAKEVEN"

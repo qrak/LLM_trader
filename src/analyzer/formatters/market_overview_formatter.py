@@ -49,7 +49,7 @@ class MarketOverviewFormatter:
         market_cap_data = market_overview.get("market_cap", {})
         if "total_usd" in market_cap_data:
             market_cap = market_cap_data["total_usd"]
-            sections.append(f"Total Market Cap: ${self.format_utils.fmt(market_cap)}")
+            sections.append(f"Total Market Cap: ${self.format_utils.compact(market_cap)}")
 
         dominance_data = market_overview.get("dominance", {})
         if "btc" in dominance_data:
@@ -63,7 +63,7 @@ class MarketOverviewFormatter:
         volume_data = market_overview.get("volume", {})
         total_volume = volume_data.get("total_usd", 0)
         if total_volume:
-            sections.append(f"Total Market Volume (24h at source snapshot): ${self.format_utils.fmt(total_volume)}")
+            sections.append(f"Total Market Volume (24h at source snapshot): ${self.format_utils.compact(total_volume)}")
 
         if "change_24h" in market_cap_data:
             change = market_cap_data["change_24h"]
@@ -114,7 +114,7 @@ class MarketOverviewFormatter:
                 sections.append(fundamentals_summary)
 
         if sections:
-            return "## Market Overview:\n" + "\n".join([f"- {section}" for section in sections])
+            return "## Market Overview\n" + "\n".join(section if section.startswith("###") else f"- {section}" for section in sections)
 
         return ""
 
@@ -123,7 +123,7 @@ class MarketOverviewFormatter:
         if not fundamentals:
             return ""
 
-        lines = ["## On-Chain Fundamentals (DefiLlama):"]
+        lines = ["### On-Chain Fundamentals (DefiLlama)"]
 
         macro = fundamentals.get("macro", {})
         if macro:
@@ -132,9 +132,9 @@ class MarketOverviewFormatter:
             stable_change = macro.get("stablecoins_24h_change", 0)
 
             if tvl:
-                lines.append(f"  • TVL: ${self.format_utils.fmt(tvl)}")
+                lines.append(f"- TVL: ${self.format_utils.compact(tvl)}")
             if stables:
-                lines.append(f"  • Dry Powder (Stablecoins): ${self.format_utils.fmt(stables)} ({stable_change:+.1f}%)")
+                lines.append(f"- Dry Powder (Stablecoins): ${self.format_utils.compact(stables)} ({stable_change:+.1f}%)")
 
         activity_lines = []
         dex_data = fundamentals.get("dex_volumes", {})
@@ -142,28 +142,27 @@ class MarketOverviewFormatter:
             dex_vol = dex_data.get("total_24h", 0)
             dex_change = dex_data.get("change_1d", 0)
             top_dex = dex_data.get("top_protocols", [])
-            top_dex_str = f" (Top: {top_dex[0].get('name')} ${self.format_utils.fmt(top_dex[0].get('total24h', 0))})" if top_dex else ""
-            activity_lines.append(f"    - DEX Volume: ${self.format_utils.fmt(dex_vol)}{top_dex_str} | 24h Change: {dex_change:+.1f}%")
+            top_dex_str = f" (Top: {top_dex[0].get('name')} ${self.format_utils.compact(top_dex[0].get('total24h', 0))})" if top_dex else ""
+            activity_lines.append(f"- DEX Volume (24h): ${self.format_utils.compact(dex_vol)}{top_dex_str} | 24h Change: {dex_change:+.1f}%")
 
         fees_data = fundamentals.get("fees", {})
         if fees_data and fees_data.get("total_24h_fees"):
             fees = fees_data.get("total_24h_fees", 0)
             top_earner = fees_data.get("top_earners", [])
-            top_earner_str = f" (Top: {top_earner[0].get('name')} ${self.format_utils.fmt(top_earner[0].get('total24h', 0))})" if top_earner else ""
-            activity_lines.append(f"    - Protocol Fees: ${self.format_utils.fmt(fees)}{top_earner_str}")
+            top_earner_str = f" (Top: {top_earner[0].get('name')} ${self.format_utils.compact(top_earner[0].get('total24h', 0))})" if top_earner else ""
+            activity_lines.append(f"- Protocol Fees (24h): ${self.format_utils.compact(fees)}{top_earner_str}")
 
         if activity_lines:
-            lines.append("  • Activity (24h):")
-            lines.extend(activity_lines)
+            lines.extend(line.replace("    - ", "- ", 1) for line in activity_lines)
 
         options_data = fundamentals.get("options", {})
         if options_data and options_data.get("notional_volume_24h", 0) > 0:
             notional = options_data.get("notional_volume_24h", 0)
             premium = options_data.get("premium_volume_24h", 0)
-            lines.append("  • Smart Money (Options):")
-            lines.append(f"    - Notional Volume: ${self.format_utils.fmt(notional)}")
+            lines.append("- Options (24h):")
+            lines.append(f"- Options Notional Volume: ${self.format_utils.compact(notional)}")
             if premium > 0:
-                lines.append(f"    - Premium Volume: ${self.format_utils.fmt(premium)}")
+                lines.append(f"- Options Premium Volume: ${self.format_utils.compact(premium)}")
 
         return "\n".join(lines)
 
@@ -180,27 +179,27 @@ class MarketOverviewFormatter:
         circ_supply = coin_data.get("circulating_supply", 0)
         max_supply = coin_data.get("max_supply")
 
-        lines = [f"## {symbol} ({name}) Market Position:"]
+        lines = [f"### {symbol} ({name}) Market Position"]
 
         if rank and market_cap and total_market_cap:
             market_share = (market_cap / total_market_cap * 100) if total_market_cap > 0 else 0
-            lines.append(f"  • Rank: #{rank} | Market Cap: ${self.format_utils.fmt(market_cap)} ({market_share:.2f}% of total)")
+            lines.append(f"- Rank: #{rank} | Market Cap: ${self.format_utils.compact(market_cap)} ({market_share:.2f}% of total)")
 
         if coin_volume and total_volume:
             volume_share = (coin_volume / total_volume * 100) if total_volume > 0 else 0
-            lines.append(f"  • 24h Volume: ${self.format_utils.fmt(coin_volume)} ({volume_share:.2f}% of total market volume)")
+            lines.append(f"- 24h Volume: ${self.format_utils.compact(coin_volume)} ({volume_share:.2f}% of total market volume)")
 
         if circ_supply:
             if max_supply:
                 supply_pct = (circ_supply / max_supply * 100)
-                lines.append(f"  • Supply: {self.format_utils.fmt(circ_supply)} circulating / {self.format_utils.fmt(max_supply)} max ({supply_pct:.1f}%)")
+                lines.append(f"- Supply: {self.format_utils.compact(circ_supply)} circulating / {self.format_utils.compact(max_supply)} max ({supply_pct:.1f}%)")
             else:
-                lines.append(f"  • Circulating Supply: {self.format_utils.fmt(circ_supply)} (no max supply)")
+                lines.append(f"- Circulating Supply: {self.format_utils.compact(circ_supply)} (no max supply)")
 
         mcap_change_24h = coin_data.get("market_cap_change_percentage_24h", 0)
         if mcap_change_24h:
             direction = "UP" if mcap_change_24h >= 0 else "DOWN"
-            lines.append(f"  • Market Cap 24h Change ({direction}): {mcap_change_24h:+.2f}%")
+            lines.append(f"- Market Cap 24h Change ({direction}): {mcap_change_24h:+.2f}%")
 
         return "\n".join(lines)
 
@@ -209,7 +208,7 @@ class MarketOverviewFormatter:
         if not top_coins:
             return ""
 
-        lines = ["## Top Coins Status (Market Leaders):"]
+        lines = ["### Top Coins Status (Market Leaders)"]
         for coin in top_coins:
             symbol = coin.get("symbol", "?").upper()
             name = coin.get("name", symbol)
@@ -231,7 +230,7 @@ class MarketOverviewFormatter:
                 except (ValueError, TypeError):
                     pass
 
-            line_parts = [f"  • #{rank} {symbol} ({name}): ${price:,.2f}"]
+            line_parts = [f"- #{rank} {symbol} ({name}): ${price:,.2f}"]
 
             momentum_parts = []
             if change_1h:
@@ -270,22 +269,22 @@ class MarketOverviewFormatter:
             defi_vol = float(defi_data.get("trading_volume_24h", 0))
 
             lines = [
-                "## DeFi Market:",
-                f"  • DeFi Market Cap: ${self.format_utils.fmt(defi_mcap)}",
-                f"  • DeFi Dominance: {defi_dom:.2f}%"
+                "### DeFi Market",
+                f"- DeFi Market Cap: ${self.format_utils.compact(defi_mcap)}",
+                f"- DeFi Dominance: {defi_dom:.2f}%"
             ]
 
             if total_market_cap > 0:
                 defi_pct_of_total = (defi_mcap / total_market_cap * 100)
-                lines.append(f"  • DeFi % of Total Market: {defi_pct_of_total:.2f}%")
+                lines.append(f"- DeFi % of Total Market: {defi_pct_of_total:.2f}%")
 
             if defi_vol > 0:
-                lines.append(f"  • 24h DeFi Volume: ${self.format_utils.fmt(defi_vol)}")
+                lines.append(f"- 24h DeFi Volume: ${self.format_utils.compact(defi_vol)}")
 
             top_coin = defi_data.get("top_coin_name")
             top_coin_dom = defi_data.get("top_coin_defi_dominance")
             if top_coin and top_coin_dom:
-                lines.append(f"  • Top DeFi Asset: {top_coin} ({top_coin_dom:.1f}% of DeFi)")
+                lines.append(f"- Top DeFi Asset: {top_coin} ({top_coin_dom:.1f}% of DeFi)")
 
             return "\n".join(lines)
         except (ValueError, TypeError) as e:

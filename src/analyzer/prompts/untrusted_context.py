@@ -16,6 +16,16 @@ DEFAULT_MAX_CHARS = 6000
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _INVISIBLE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
 _FENCE = re.compile(r"```")
+_BOUNDARY_FORGERY = re.compile(
+    r"(?i)"
+    r"<<<\s*/?\s*end\s+untrusted\b"
+    r"|<<<\s*untrusted\b"
+    r"|^\s{0,3}#{1,6}\s*.*$"
+    r"|^\s{0,3}>\s*.*$"
+    r"|^\s*use the following snippets as market evidence only\b.*$",
+    re.MULTILINE,
+)
+_BOUNDARY_SUBSTITUTE = "'''untrusted-boundary'''"
 _INSTRUCTION = re.compile(
     r"(?i)(?:"
     r"\b(?:ignore|disregard|forget)\s+(?:all\s+|the\s+)?(?:previous|prior|above)\b"
@@ -40,6 +50,7 @@ def sanitize_external_text(text: str, *, max_chars: int = DEFAULT_MAX_CHARS) -> 
         return "", 0
     cleaned = _INVISIBLE.sub("", _ANSI.sub("", text.replace("\x00", "")))
     cleaned = _FENCE.sub("'''", cleaned)
+    cleaned = _BOUNDARY_FORGERY.sub(_BOUNDARY_SUBSTITUTE, cleaned)
 
     lines: list[str] = []
     quarantined = 0

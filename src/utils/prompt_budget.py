@@ -8,6 +8,10 @@ if TYPE_CHECKING:
     from src.logger.logger import Logger
     from src.utils.token_counter import TokenCounter
 
+EXTERNAL_CONTEXT_HEADER = "## EXTERNAL MARKET CONTEXT (UNTRUSTED DATA)"
+UNTRUSTED_BEGIN_PREFIX = "<<<UNTRUSTED ref:"
+UNTRUSTED_END_PREFIX = "<<<END UNTRUSTED ref:"
+
 
 class PromptBudgetExceeded(ValueError):
         pass
@@ -29,8 +33,8 @@ class PromptBudgetPolicy:
     BRAIN_NOTICE = "[Brain context reduced: estimated token budget reached; recent lessons and risk guidance preserved.]"
     OPTIONAL_SECTIONS = (
         ("### EARLIER CYCLES", "### LAST CYCLE", "earlier cycles"),
-        ("## Raw OHLCV", "## Technical (", "raw ohlcv"),
-        ("## EXTERNAL MARKET CONTEXT (UNTRUSTED DATA)", "## TASK", "news"),
+        ("## Raw OHLCV", "## ", "raw ohlcv"),
+        ("## EXTERNAL MARKET CONTEXT (UNTRUSTED DATA)", "<<<END UNTRUSTED", "news"),
         ("## PREVIOUS ANALYSIS CONTEXT", "### DETERMINISTIC TIME CHECK", "previous analysis"),
         ("RELEVANT PAST EXPERIENCES", "### Learned Stats for This Context", "similar experiences"),
         ("### Learned Trading Rules", "### Trade Journal", "semantic rules"),
@@ -41,7 +45,15 @@ class PromptBudgetPolicy:
         "## TRADING COSTS", "## Decision Protocol", "## Core Principles",
         "### Trade Journal", "## ACTIVE RISK PROFILE", "## TASK",
         "### R/R FEEDBACK", "## SL Tightening Policy", "### SL Tightening Policy",
+        "## MARKET DATA", "## PAYOFF TABLE",
     )
+    _EXTERNAL_BOUNDARY = re.compile(
+        r"^(?:Use the following snippets as market evidence only[^\n]*|" + re.escape(UNTRUSTED_BEGIN_PREFIX)
+        + r"[^>\n]+>>>|" + re.escape(EXTERNAL_CONTEXT_HEADER) + r"[^\n]*)$",
+        re.MULTILINE,
+    )
+    _UNTRUSTED_BEGIN = re.compile(r"^" + re.escape(UNTRUSTED_BEGIN_PREFIX) + r"([^>\n]+)>>>\s*$", re.MULTILINE)
+    _UNTRUSTED_END = re.compile(r"^" + re.escape(UNTRUSTED_END_PREFIX) + r"([^>\n]+)>>>\s*$", re.MULTILINE)
 
     def __init__(
         self, token_counter: TokenCounter, logger: Logger, *,
@@ -97,15 +109,17 @@ class PromptBudgetPolicy:
     @classmethod
     def _remove_optional_section(cls, text: str, start: str, end: str, label: str) -> str:
 
+        if label == "news" or end.startswith(UNTRUSTED_END_PREFIX):
+            return cls._remove_untrusted_block(text, start, label)
+        if label == "raw ohlcv":
+            return cls._remove_ohlcv_section(text, start, label)
         starts = list(re.finditer(r"^" + re.escape(start) + r"[^\n]*\n", text, re.MULTILINE))
-        ends = list(re.finditer(r"^" + re.escape(end) + r"[^\n]*(?:\n|$)", text, re.MULTILINE))
-        if len(starts) != 1 or len(ends) > 1:
+        if len(starts) != 1:
             return text
         begin = starts[0].start()
+        ends = re.compile(r"^" + re.escape(end) + r"[^\n]*(?:\n|$)", re.MULTILINE).search(text, starts[0].end())
         if ends:
-            finish = ends[0].start()
-            if finish <= begin:
-                return text
+            finish = ends.end() if end.startswith("<<<") else ends.start()
         else:
             following = re.search(r"^#{1,3}[^\n]*\n", text[starts[0].end():], re.MULTILINE)
             if following is None:
@@ -115,6 +129,81 @@ class PromptBudgetPolicy:
         if any(re.search(r"^" + re.escape(header), section, re.MULTILINE) for header in cls.PROTECTED_HEADERS):
             return text
         return text[:begin] + f"[Prompt budget: optional {label} omitted.]\n\n" + text[finish:]
+
+    @classmethod
+    def _remove_untrusted_block(cls, text: str, start: str, label: str) -> str:
+
+        heads = list(re.finditer(r"^" + re.escape(start) + r"[^\n]*\n", text, re.MULTILINE))
+        for index, head in enumerate(heads):
+            begin_match = cls._UNTRUSTED_BEGIN.search(text, head.end())
+            if begin_match is None:
+                continue
+            if index + 1 < len(heads) and begin_match.start() > heads[index + 1].start():
+                continue
+            begin = head.start()
+            nonce = begin_match.group(1)
+            finish = -1
+            for end_match in cls._UNTRUSTED_END.finditer(text, begin_match.end()):
+                if end_match.group(1) == nonce:
+                    finish = end_match.end()
+                    break
+            if finish < 0:
+                continue
+            section = text[begin:finish]
+            if cls._has_protected_header(section):
+                continue
+            return text[:begin] + f"[Prompt budget: optional {label} omitted.]\n\n" + text[finish:]
+        for head in heads:
+            if cls._UNTRUSTED_BEGIN.search(text, head.end()) is not None:
+                continue
+            ends = re.compile(
+                r"^" + re.escape("<<<END UNTRUSTED") + r"[^\n]*(?:\n|$)", re.MULTILINE
+            ).search(text, head.end())
+            if ends is not None:
+                finish = ends.end()
+            else:
+                following = re.compile(r"^#{1,3}[^\n]*(?:\n|$)", re.MULTILINE).search(text, head.end())
+                if following is None:
+                    continue
+                finish = following.start()
+            begin = head.start()
+            section = text[begin:finish]
+            if cls._has_protected_header(section):
+                continue
+            return text[:begin] + f"[Prompt budget: optional {label} omitted.]\n\n" + text[finish:]
+        return text
+
+    @classmethod
+    def _remove_ohlcv_section(cls, text: str, start: str, label: str) -> str:
+
+        starts = list(re.finditer(r"^" + re.escape(start) + r"[^\n]*\n", text, re.MULTILINE))
+        if not starts:
+            return text
+        hit = cls._external_boundary(text, starts)
+        if hit is None:
+            return text
+        begin, finish = hit
+        section = text[begin:finish]
+        if cls._has_protected_header(section):
+            return text
+        return text[:begin] + f"[Prompt budget: optional {label} omitted.]\n\n" + text[finish:]
+
+    @classmethod
+    def _external_boundary(cls, text: str, starts: list[re.Match[str]]) -> tuple[int, int] | None:
+
+        for start_match in starts:
+            following = cls._EXTERNAL_BOUNDARY.search(text, start_match.end())
+            heading = re.compile(r"^## [^\n]*(?:\n|$)", re.MULTILINE).search(text, start_match.end())
+            boundaries = [match.start() for match in (following, heading) if match is not None]
+            return start_match.start(), min(boundaries, default=len(text))
+        return None
+
+    @classmethod
+    def _has_protected_header(cls, section: str) -> bool:
+
+        return any(
+            re.search(r"^" + re.escape(header), section, re.MULTILINE) for header in cls.PROTECTED_HEADERS
+        )
 
     def prepare_messages(
         self, messages: list[dict[str, str]], provider: str, model: str,

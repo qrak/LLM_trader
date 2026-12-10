@@ -161,13 +161,11 @@ class AnalysisEngine:
         previous_response: str | None = None,
         previous_indicators: dict[str, Any] | None = None,
         position_context: str | None = None,
-        performance_context: str | None = None,
         brain_service = None,
         earlier_responses: list[dict[str, Any]] | None = None,
         last_analysis_time: str | None = None,
         current_ticker: dict[str, Any] | None = None,
         dynamic_thresholds: dict[str, Any] | None = None,
-        ev_context: str | None = None,
         ev_inputs: EVInputs | None = None,
     ) -> dict[str, Any]:
 
@@ -235,9 +233,8 @@ class AnalysisEngine:
             try:
                 analysis_result = await self._generate_ai_analysis(
                     provider, model, additional_context, previous_response,
-                    previous_indicators, position_context, performance_context,
+                    previous_indicators, position_context,
                     brain_context, last_analysis_time, dynamic_thresholds,
-                    ev_context=ev_context,
                     ev_inputs=ev_inputs,
                     earlier_responses=earlier_responses,
                 )
@@ -452,11 +449,9 @@ class AnalysisEngine:
         previous_response: str | None = None,
         previous_indicators: dict[str, Any] | None = None,
         position_context: str | None = None,
-        performance_context: str | None = None,
         brain_context: str | None = None,
         last_analysis_time: str | None = None,
         dynamic_thresholds: dict[str, Any] | None = None,
-        ev_context: str | None = None,
         ev_inputs: EVInputs | None = None,
         earlier_responses: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
@@ -469,15 +464,16 @@ class AnalysisEngine:
         system_prompt = self.prompt_builder.build_system_prompt(
             self.symbol,
             self.context,
-            previous_response,
-            performance_context,
-            brain_context,
-            last_analysis_time,
             dynamic_thresholds,
-            ev_context=ev_context,
             pattern_quality=pattern_quality,
             timeframe_alignment=timeframe_alignment,
-            earlier_responses=earlier_responses,
+        )
+        history = self.prompt_builder.template_manager.build_history_section(
+            self.prompt_builder.timeframe,
+            previous_response,
+            brain_context,
+            last_analysis_time,
+            earlier_responses,
         )
         prompt = self.prompt_builder.build_prompt(
             context=self.context,
@@ -485,6 +481,7 @@ class AnalysisEngine:
             previous_indicators=previous_indicators,
             position_context=position_context,
             ev_inputs=ev_inputs,
+            history=history,
         )
         assert self.prompt_builder is not None
         prompt_metadata = self.prompt_builder.get_prompt_metadata()

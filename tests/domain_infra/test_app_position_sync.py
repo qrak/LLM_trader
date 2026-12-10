@@ -205,7 +205,6 @@ def harness(
     statistics_service.get_current_capital = MagicMock(return_value=10000.0)
     statistics_service.get_context = MagicMock(return_value="")
     memory_service = MagicMock()
-    memory_service.get_context_summary = MagicMock(return_value="")
     brain_service = MagicMock()
     brain_service.get_dynamic_thresholds = MagicMock(return_value={})
 
