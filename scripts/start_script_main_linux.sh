@@ -99,6 +99,12 @@ else
     echo "Skipping dependency installation (--skip-install provided)."
 fi
 
+# The chart renderer is Playwright; its browser build is not a pip package.
+echo "Ensuring the Playwright Chromium used for chart images is installed..."
+if ! "${PYTHON_BIN}" -m playwright install chromium; then
+    echo "WARNING: Playwright Chromium install failed; chart images will be missing."
+fi
+
 START_ARGS=()
 if [[ -n "${SYMBOL}" ]]; then
     START_ARGS+=("${SYMBOL}")

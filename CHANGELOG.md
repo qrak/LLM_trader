@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-12 — aarch64 hosts run the bot unchanged
+
+- No code path reads the CPU architecture: the only platform branches are `sys.platform` in `keyboard_handler.py` and `graceful_shutdown_manager.py`, plus the event-loop policy in `start.py`, and each one has a working POSIX path. Every native dependency publishes a `cp313` manylinux aarch64 wheel (torch, numba/llvmlite, numpy, pandas, chromadb, tokenizers, onnxruntime, tiktoken, aiohttp, pydantic-core, Pillow, grpcio, protobuf, greenlet, playwright) and Playwright ships an aarch64 driver wheel plus its arm64 Chromium build, so the install command does not change on a 64-bit ARM host.
+- The Linux and macOS launchers install the Playwright Chromium the chart renderer needs: after the dependency step, and a failed download warns instead of aborting the start. The Windows launcher already did this, before installing the packages, so a fresh host is no longer a case where chart images are silently missing.
+- `scripts/systemd/llm-trader.service` runs the launcher on a 24/7 Linux host. It keeps the exit-42 reload and the desk's **Restart bot** button, restarts only on a non-zero exit, and stops gracefully on SIGTERM without a confirmation prompt, because the bot reads a missing terminal and an unset `DISPLAY` as headless.
+- `docs/SETUP.md` gains the aarch64 section: 64-bit userland required, Python 3.13 from `uv`, `playwright install-deps` with root, the first-cycle compile of 116 cached `@njit` kernels, and the reason the embedding model stays put — `VectorMemoryService` re-creates a collection whose vectors do not match the new dimension, so a model swap deletes the closed-trade memory instead of migrating it.
+
 ## 2026-12-12 — Prompt v2.43: social section heading and same-day Fear & Greed
 
 - The social block keeps its `## Social sentiment (untrusted message evidence)` heading. Since v2.41 the untrusted-text sanitizer replaced every Markdown heading inside the block with `'''untrusted-boundary'''`, so the messages reached the prompt untitled while the system prompt pointed at a section of that name. The heading is now the wrapper's header, outside the sanitized text.

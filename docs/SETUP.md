@@ -9,7 +9,7 @@
 | **Disk** | 2 GB | 8+ GB (a fresh environment measures ≈1.6 GB with `--no-compile`, the embedding model ≈0.5 GB and the Playwright browser builds ≈0.7 GB; logs and trade data grow with runtime) |
 | **CPU** | 2 cores | 4+ cores |
 | **GPU** | Not required | Not required — embeddings run on CPU |
-| **OS** | Windows 10+, Linux, macOS | Linux (WSL2) |
+| **OS** | Windows 10+, Linux (x86-64 or aarch64), macOS | Linux |
 | **Internet** | Required (API calls) | Required |
 
 Python 3.12 or older will fail at import: the code uses 3.13 syntax and `asyncio` APIs.
@@ -41,10 +41,11 @@ and `scripts/run_all_tests.sh` pass the same flag.
 Development and the optional MCP server install from their own files:
 `pip install -r requirements-dev.txt` (pytest, ruff, pyright) and
 `pip install -r requirements-mcp.txt` (read-only trade-history MCP server; not needed by the bot).
-The chart renderer uses Playwright's Chromium build. Keep the explicit
-`python -m playwright install chromium` step after installing the Python dependencies: the Linux and
-macOS launchers do not install the browser, and the Windows launcher tries before installing Python
-packages (so its first attempt can fail in a fresh environment).
+The chart renderer uses Playwright's Chromium build, which is not a pip package. Every launcher
+installs it — the Windows one before the Python dependencies (so its first attempt can fail in a
+fresh environment), the Linux and macOS ones after that step — and a failed download warns instead
+of aborting the start, so the bot runs with chart images missing until the next start. A hand-started
+`python start.py` still needs the explicit `python -m playwright install chromium`.
 
 The first run provisions ChromaDB, the CoinGecko cache and the news database, and downloads the
 embedding model — expect a few minutes before the first analysis appears.
@@ -64,6 +65,40 @@ embedding model — expect a few minutes before the first analysis appears.
 Unless dependency installation is skipped, each launcher checks the direct requirements in
 `requirements.txt`. If that check finds a mismatch or fails, the launcher invokes pip, passing
 `constraints.txt` when present; the quick-start install above applies the constraints explicitly.
+
+## ARM (aarch64) Linux
+
+No code path reads the CPU architecture: the only platform branches are `sys.platform` in
+`src/utils/keyboard_handler.py` and `src/utils/graceful_shutdown_manager.py`, plus the event-loop
+policy in `start.py`, and each one falls through to a working POSIX path. The install is the same
+command as everywhere else — every native dependency pinned here publishes a `cp313` manylinux
+aarch64 wheel (torch, numba and llvmlite, numpy, pandas, chromadb, tokenizers, onnxruntime,
+tiktoken, aiohttp, pydantic-core, Pillow, grpcio, protobuf, greenlet, playwright) and Playwright
+ships its aarch64 driver wheel beside the arm64 Chromium build, so a 64-bit ARM host needs no
+compiler. A 32-bit (armhf) userland has none of those wheels and is not supported.
+
+- **Python 3.13** is the one prerequisite a distribution may not ship. `uv python install 3.13`
+  provides an aarch64 build from python-build-standalone.
+- **torch comes from PyPI as it is.** The `--index-url https://download.pytorch.org/whl/cpu` step in
+  `.github/workflows/tests.yml` only keeps the x86 test download small; the ARM install does not need
+  it.
+- **Chromium's system libraries are not a pip package**: run
+  `sudo python -m playwright install-deps chromium` once, with root, and the launcher's own browser
+  download then works. The launcher never calls it, because a start must not need root.
+- **The first analysis cycle compiles the numba kernels**: 116 `@njit(cache=True)` functions under
+  `src/indicators/` and `src/analyzer/pattern_engine/` are compiled on first use and cached in
+  `__pycache__` after that. A read-only checkout, or `PYTHONDONTWRITEBYTECODE=1`, makes every start
+  pay that compile again.
+- **Do not point the bot at an embedding model of a different width.** `VectorMemoryService`
+  re-creates a collection whose stored vectors do not match the new dimension, so a model swap
+  deletes the closed-trade memory instead of migrating it.
+- **8 GB is the comfortable size.** On a 4 GB board add a swap file before the first start: the
+  minimum in the table above covers the process, not the first Chromium render.
+- **24/7**: copy `scripts/systemd/llm-trader.service` into `/etc/systemd/system/`, set its
+  `WorkingDirectory`, `ExecStart` and `User`, then `systemctl enable --now llm-trader`. It runs the
+  launcher, so the desk's **Restart bot** button and the exit-42 reload keep working, and a stop
+  shuts the bot down gracefully without a confirmation prompt: `GracefulShutdownManager` treats a
+  missing terminal and an unset `DISPLAY` as headless.
 
 ## Runtime controls
 

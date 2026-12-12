@@ -1,0 +1,25 @@
+[Unit]
+Description=Semantic Signal trading bot (LLM_trader)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+# The launcher owns the reload contract (exit 42) and the dependency check, so the unit runs it,
+# not start.py. Edit the three lines below for the host; the repository, including .venv, must
+# belong to the service user because the launcher installs its own dependencies.
+WorkingDirectory=/opt/LLM_trader
+ExecStart=/bin/bash /opt/LLM_trader/scripts/start_script_main_linux.sh
+User=llmtrader
+Environment=PYTHONUNBUFFERED=1
+# Exit code 0 is the console's own quit key: stop, do not restart.
+Restart=on-failure
+RestartSec=30
+# SIGTERM reaches the whole cgroup and the bot shuts down gracefully without a confirmation
+# prompt, because it reads a missing terminal and DISPLAY as headless.
+TimeoutStopSec=90
+LimitNOFILE=8192
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

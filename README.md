@@ -75,7 +75,7 @@ python start.py               # dashboard at http://localhost:8000
 ```
 
 Python **3.13** only, ~3 GB of disk, one API key (or any local OpenAI- or Anthropic-compatible server). Platform launchers,
-Windows quirks and the full secret table: [docs/SETUP.md](docs/SETUP.md).
+ARM hosts, Windows quirks and the full secret table: [docs/SETUP.md](docs/SETUP.md).
 
 ## Learn more
 
