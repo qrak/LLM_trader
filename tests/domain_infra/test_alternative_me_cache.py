@@ -102,6 +102,30 @@ async def test_a_failed_fetch_keeps_the_previous_history(tmp_path):
     assert fallback == cached
 
 
+async def test_history_from_a_previous_utc_day_is_refetched(tmp_path):
+    payload = _history_payload()
+    for row in payload["data"]:
+        row["timestamp"] = str(int(row["timestamp"]) - 86_400)
+    session = _FakeSession(payload)
+    client = _client(tmp_path, session)
+
+    await client.get_historical_fear_greed(days=7)
+    await client.get_historical_fear_greed(days=7)
+
+    assert session.calls == 2
+
+
+async def test_current_index_from_a_previous_utc_day_is_refetched(tmp_path):
+    yesterday = int(datetime.now(timezone.utc).timestamp()) - 86_400
+    session = _FakeSession({"data": [{"value": "5", "value_classification": "Extreme Fear", "timestamp": str(yesterday)}]})
+    client = _client(tmp_path, session)
+
+    await client.get_fear_greed_index()
+    await client.get_fear_greed_index()
+
+    assert session.calls == 2
+
+
 async def test_history_survives_a_restart_without_a_request(tmp_path):
     first = AlternativeMeAPI(MagicMock(), data_dir=str(tmp_path))
     first.session = _FakeSession(_history_payload())

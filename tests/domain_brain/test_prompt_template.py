@@ -261,7 +261,7 @@ def test_prompt_metadata_is_backend_only():
 
     manager = make_manager()
     assert manager.build_prompt_metadata() == {
-        "prompt_version": "trading-analysis-prompt-v2.41",
+        "prompt_version": "trading-analysis-prompt-v2.43",
         "response_contract_version": "trading-analysis-response-v1",
         "prompt_variant": "decision-gated",
         "model_verbosity": "high",
@@ -1638,6 +1638,12 @@ def test_transitional_regime_covers_weak_adx_with_dominance():
 
     prompt = make_manager().build_system_prompt(SYMBOL, dynamic_thresholds={"adx_strong_threshold": 20})
     assert "(c) ADX < 20 with one DI leading the other by more than 5 points" in prompt
+
+
+def test_transitional_branch_follows_adx_level_not_slope():
+
+    prompt = make_manager().build_system_prompt(SYMBOL, dynamic_thresholds={"adx_strong_threshold": 20})
+    assert "The branch follows the printed ADX level, not its slope: ADX >= 20 is never (b) or (c)" in prompt
 
 
 @pytest.mark.parametrize("market_type", ["spot", "futures"])

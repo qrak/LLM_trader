@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlparse
 
 import aiohttp
+from bs4 import BeautifulSoup
 from trafilatura import extract
 
 from .rss_primitives import extract_html_body_text
@@ -133,7 +134,13 @@ class ArticleBodyEnricher:
                         continue
                     if resp.status != 200:
                         return None
-                    return self._extract_body(await resp.text(errors="replace"))
+                    html = await resp.text(errors="replace")
+                    if urlparse(url).hostname in {"www.coindesk.com", "coindesk.com"}:
+                        document = BeautifulSoup(html, "lxml").select_one(".article-content-wrapper > .document-body")
+                        if document is None:
+                            return None
+                        html = str(document)
+                    return self._extract_body(html)
             return None
         except Exception:  # noqa: BLE001
             return None

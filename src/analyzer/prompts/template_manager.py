@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 
 class TemplateManager:
-    PROMPT_VERSION = "trading-analysis-prompt-v2.41"
+    PROMPT_VERSION = "trading-analysis-prompt-v2.43"
     RESPONSE_CONTRACT_VERSION = "trading-analysis-response-v1"
     PROMPT_VARIANT = "decision-gated"
     NARRATIVE_TARGET_TOKENS = {  # noqa: RUF012
@@ -483,7 +483,7 @@ class TemplateManager:
             "## Decision Protocol",
             "- Classify regime first: trending, ranging, transitional, breakout, reversal, or unclear.",
             f"- TRENDING (ADX >= {adx_strong}, Choppiness < 38.2): trade with trend. HOLD only when the edge fails or the thesis is invalidated.",
-            f"- TRANSITIONAL (Choppiness 38.2-61.8): no clean regime — this is NOT an automatic HOLD. Classify it on ADX plus DI dominance, not on choppiness alone. (a) ADX >= {adx_strong} with one DI clearly leading the other and price closing on the leader's side of the 20 SMA: treat it as an early/developing trend and trade WITH it (weigh the payoff and costs in Decision Rules). (b) ADX < {adx_strong} with no directional dominance: the tape is undecided — HOLD in the middle of the recent range, but at a range boundary a mean-reversion entry against that boundary is valid (SL just beyond the boundary, TP at the opposite boundary). (c) ADX < {adx_strong} with one DI leading the other by more than 5 points: a developing bias, not a trend — location rules of (b) apply (HOLD in the middle of the range), but at a boundary an entry WITH the leading DI is the primary setup, and a mean-reversion entry against it counts that dominance as counter-evidence in the debate and the p_win estimate.",
+            f"- TRANSITIONAL (Choppiness 38.2-61.8): no clean regime — this is NOT an automatic HOLD. Classify it on ADX plus DI dominance, not on choppiness alone. (a) ADX >= {adx_strong} with one DI clearly leading the other and price closing on the leader's side of the 20 SMA: treat it as an early/developing trend and trade WITH it (weigh the payoff and costs in Decision Rules). (b) ADX < {adx_strong} with no directional dominance: the tape is undecided — HOLD in the middle of the recent range, but at a range boundary a mean-reversion entry against that boundary is valid (SL just beyond the boundary, TP at the opposite boundary). (c) ADX < {adx_strong} with one DI leading the other by more than 5 points: a developing bias, not a trend — location rules of (b) apply (HOLD in the middle of the range), but at a boundary an entry WITH the leading DI is the primary setup, and a mean-reversion entry against it counts that dominance as counter-evidence in the debate and the p_win estimate. The branch follows the printed ADX level, not its slope: ADX >= {adx_strong} is never (b) or (c), even while it is falling — name exactly one branch and weigh fading momentum in the debate and the p_win estimate instead.",
             "- RANGING (Choppiness > 61.8): DO NOT treat as a no-trade zone. Range boundaries provide natural entry/exit levels — mean-reversion trades at support/resistance are VALID. SL beyond the boundary and outside the entry ATR floor, TP at the opposite boundary. Weigh the payoff and costs in Decision Rules in every regime. When price is in range middle: HOLD (no edge).",
             "- BREAKOUT/REVERSAL: require volume + closed-candle confirmation. HOLD if unconfirmed or false breakout.",
             "- HOLD: flat when no setup passes; open when the thesis holds and no update is permitted.",

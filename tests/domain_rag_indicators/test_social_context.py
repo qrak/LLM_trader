@@ -13,6 +13,7 @@ import pytest
 from aiohttp import web
 
 from src.analyzer.prompts.template_manager import TemplateManager
+from src.analyzer.prompts.untrusted_context import sanitize_external_text
 from src.analyzer.sentiment_analyst import SocialSentimentAnalyst
 from src.app import CryptoTradingBot
 from src.managers.persistence_manager import PersistenceManager
@@ -70,7 +71,7 @@ def test_context_uses_recent_unique_messages_without_a_keyword_verdict(analyst):
     assert "states no price claim" in context.text
     assert '"id":1,"quote":"short verbatim excerpt"' in context.text
     assert "INSUFFICIENT_EVIDENCE" in context.text
-    assert "untrusted" in context.text
+    assert sanitize_external_text(context.text)[0] == context.text.strip()
     assert "2026-10-11 11:00" in context.text
     assert TokenCounter().count_tokens(context.text) <= 600
 
@@ -113,6 +114,46 @@ def test_empty_context_explicitly_requires_null_not_neutral(analyst, posts):
     assert "null" in context.text
     assert "HTTP 403" in context.text
     assert "Overall:" not in context.text
+
+
+def test_a_sample_whose_newest_message_is_over_two_hours_old_is_not_used(analyst):
+    context = analyst.build_context(
+        {
+            "posts": [
+                post("Bitcoin price is about to break out", 2.02),
+                post("Bitcoin dip is a buy", 5),
+            ]
+        },
+        now=NOW,
+    )
+
+    assert context.messages == ()
+    assert "No recent eligible social messages" in context.text
+    assert "stale sample suppressed" in context.text
+
+
+def test_a_sample_inside_two_hours_still_supplies_its_messages(analyst):
+    context = analyst.build_context(
+        {
+            "posts": [
+                post("Bitcoin price is about to break out", 1.99),
+                post("Bitcoin dip is a buy", 5),
+            ]
+        },
+        now=NOW,
+    )
+
+    assert len(context.messages) == 2
+
+
+def test_a_stale_sample_reports_the_fetch_error_instead_of_a_fresh_looking_sample(analyst):
+    analyst._last_error = "BTC.X: HTTP 403 (Cloudflare challenge)"
+    context = analyst.build_context(
+        {"posts": [post("Bitcoin price is about to break out", 3)]}, now=NOW
+    )
+
+    assert context.messages == ()
+    assert "HTTP 403 (Cloudflare challenge)" in context.text
 
 
 def test_titles_cannot_create_prompt_sections(analyst):
@@ -313,6 +354,30 @@ async def test_a_non_200_stream_reports_the_symbol_and_status(analyst, monkeypat
         await runner.cleanup()
 
     assert data == {"posts": [], "error": "BTC.X: HTTP 403"}
+
+
+@pytest.mark.skipif(CURL is None, reason="the StockTwits transport is curl")
+async def test_a_cloudflare_challenge_is_named_in_the_reported_error(analyst, monkeypatch):
+    async def handler(_request):
+        return web.Response(status=403, headers={"cf-mitigated": "challenge"})
+    app = web.Application()
+    app.router.add_get('/api/2/streams/symbol/{symbol}.json', handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, '127.0.0.1', 0)
+    await site.start()
+    port = runner.addresses[0][1]
+    monkeypatch.setattr(
+        analyst, 'STREAM_URL', f'http://127.0.0.1:{port}/api/2/streams/symbol/{{symbol}}.json'
+    )
+    monkeypatch.setattr(analyst, '_curl', CURL)
+    monkeypatch.setattr(analyst, 'CHALLENGE_RETRY_SECONDS', 0.0)
+    try:
+        data = await analyst.fetch_posts()
+    finally:
+        await runner.cleanup()
+
+    assert data == {"posts": [], "error": "BTC.X: HTTP 403 (Cloudflare challenge)"}
 
 
 async def test_rate_limit_exhaustion_is_reported_without_empty_success(analyst, monkeypatch):
@@ -549,6 +614,38 @@ async def test_failed_refresh_keeps_the_last_good_sample(analyst):
         await _stop_refresh(harness)
 
     assert harness.bot._social_posts is good
+
+
+async def test_a_failed_refresh_retries_after_ten_minutes(analyst):
+    delays = []
+    harness = _background_bot(analyst)
+
+    async def stop_before_sleeping(delay, **_kwargs):
+        delays.append(delay)
+        harness.bot.running = False
+
+    harness.bot._interruptible_sleep = stop_before_sleeping
+    analyst.fetch_posts = AsyncMock(side_effect=aiohttp.ClientError("offline"))
+    harness.bot._start_social_refresh()
+    await asyncio.wait_for(harness.bot._social_refresh_task, timeout=5)
+
+    assert delays == [600]
+
+
+async def test_a_successful_refresh_waits_the_full_thirty_minutes(analyst):
+    delays = []
+    harness = _background_bot(analyst)
+
+    async def stop_before_sleeping(delay, **_kwargs):
+        delays.append(delay)
+        harness.bot.running = False
+
+    harness.bot._interruptible_sleep = stop_before_sleeping
+    analyst.fetch_posts = AsyncMock(return_value={"posts": [post("Bitcoin rally resumes", 0)]})
+    harness.bot._start_social_refresh()
+    await asyncio.wait_for(harness.bot._social_refresh_task, timeout=5)
+
+    assert delays == [1800]
 
 
 async def test_no_refresh_task_without_social_sentiment(analyst):

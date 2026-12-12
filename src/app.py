@@ -63,6 +63,7 @@ EXCHANGE_WAIT_MAX_SECONDS = 300
 REFERENCE_TARGET_MAX_AGE_SECONDS = 60.0
 REFERENCE_TARGET_FUTURE_SKEW_SECONDS = 5.0
 SOCIAL_REFRESH_SECONDS = 1800
+SOCIAL_RETRY_SECONDS = 600
 SOCIAL_FIRST_SAMPLE_TIMEOUT = 180
 PRICE_BROADCAST_INTERVAL_SECONDS = 1.0
 
@@ -1321,6 +1322,7 @@ class CryptoTradingBot:
 
         while self.running:
             started = time.perf_counter()
+            delay = SOCIAL_RETRY_SECONDS
             try:
                 data = await self.sentiment_analyst.fetch_posts()
             except asyncio.CancelledError:
@@ -1331,13 +1333,14 @@ class CryptoTradingBot:
                 posts = data.get("posts") or []
                 if posts:
                     self._social_posts = data
+                    delay = SOCIAL_REFRESH_SECONDS
                 self.logger.debug(
                     "Social sample refreshed: %s posts in %.1fs",
                     len(posts), time.perf_counter() - started,
                 )
             finally:
                 self._social_first_sample.set()
-            await self._interruptible_sleep(SOCIAL_REFRESH_SECONDS, respect_force_analysis=False)
+            await self._interruptible_sleep(delay, respect_force_analysis=False)
 
     async def _social_sample(self) -> dict[str, Any]:
 

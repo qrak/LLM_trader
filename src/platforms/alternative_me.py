@@ -86,7 +86,8 @@ class AlternativeMeAPI:
         current_time = datetime.now(timezone.utc)
 
         if not force_refresh and self.last_update and self.current_index and \
-           current_time - self.last_update < self.update_interval:
+           current_time - self.last_update < self.update_interval and \
+           self._published_today(self.current_index.get("timestamp", 0)):
             self.logger.debug("Using cached Fear & Greed data from %s", self.last_update.isoformat())
             return self.current_index
 
@@ -182,7 +183,13 @@ class AlternativeMeAPI:
 
         if not self.history or self.history_update is None or self.history_limit < limit:
             return False
-        return datetime.now(timezone.utc) - self.history_update < self.update_interval
+        return datetime.now(timezone.utc) - self.history_update < self.update_interval and \
+            self._published_today(self.history[0]["timestamp"])
+
+    @staticmethod
+    def _published_today(timestamp: int) -> bool:
+
+        return datetime.fromtimestamp(int(timestamp), tz=timezone.utc).date() == datetime.now(timezone.utc).date()
 
     async def _store_history(self, history: list[dict[str, Any]], limit: int) -> None:
 

@@ -891,10 +891,10 @@ async def test_enricher_follows_a_redirect_between_public_pages():
     session.get = MagicMock(side_effect=[redirect, fake_response(200, f"<article><p>{body}</p></article>")])
     enricher = ArticleBodyEnricher(logger=null_logger())
 
-    extracted = await enricher._fetch_body_aiohttp(session, "https://www.coindesk.com/story")
+    extracted = await enricher._fetch_body_aiohttp(session, "https://publisher.example/story")
 
     assert extracted is not None and extracted.startswith("Bitcoin liquidity improved")
-    assert session.get.call_args.args[0] == "https://www.coindesk.com/story-final"
+    assert session.get.call_args.args[0] == "https://publisher.example/story-final"
 
 
 @pytest.mark.parametrize(
@@ -1323,13 +1323,33 @@ def fake_response(status: int, html: str) -> MagicMock:
     return response
 
 
+@pytest.mark.parametrize("has_document_body", [True, False])
+async def test_coindesk_enrichment_uses_only_the_primary_body(has_document_body):
+    body = "Goldman withdrew its Bitcoin Premium Income ETF registration before launch. " * 8
+    related = "Bitcoin fell as technology stocks sold off across Asian markets. " * 20
+    document = f'<div class="article-content-wrapper"><div class="document-body"><p>{body}</p></div></div>'
+    html = f"<main>{document if has_document_body else ''}<article><p>{related}</p></article></main>"
+    session = MagicMock()
+    session.get.return_value = fake_response(200, html)
+    item = {
+        "url": "https://www.coindesk.com/markets/goldman-etf",
+        "source_name": "coindesk",
+        "body_text": "Goldman withdrew the ETF.",
+        "body_source": "description",
+    }
+    enricher = ArticleBodyEnricher(logger=null_logger())
+
+    assert await enricher.enrich_items([item], session) == int(has_document_body)
+    assert item["body_text"] == (body.strip() if has_document_body else "Goldman withdrew the ETF.")
+
+
 async def test_enricher_fetches_pages_with_a_browser_user_agent():
     body = "Bitcoin liquidity improved across exchanges during the session. " * 12
     session = MagicMock()
     session.get = MagicMock(return_value=fake_response(200, f"<article><p>{body}</p></article>"))
     enricher = ArticleBodyEnricher(logger=null_logger())
 
-    extracted = await enricher._fetch_body_aiohttp(session, "https://www.coindesk.com/story")
+    extracted = await enricher._fetch_body_aiohttp(session, "https://publisher.example/story")
 
     assert extracted is not None
     assert extracted.startswith("Bitcoin liquidity improved")

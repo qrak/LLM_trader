@@ -22,6 +22,7 @@ from ..formatters import (
 from ..market_metrics_calculator import MarketMetricsCalculator
 from .template_manager import TemplateManager
 from .untrusted_context import (
+    SOCIAL_CONTEXT_HEADER,
     make_nonce,
     sanitize_external_text,
     wrap_untrusted,
@@ -138,7 +139,7 @@ class PromptBuilder:
                 self.logger.warning(
                     "Quarantined %d instruction-like line(s) in external context", quarantined
                 )
-            sections.append(wrap_untrusted(clean_context, make_nonce(), header=None))
+            sections.append(wrap_untrusted(clean_context, make_nonce(), header=SOCIAL_CONTEXT_HEADER))
         if self.custom_instructions:
             custom_context = "\n".join(self.custom_instructions)
             clean_context, quarantined = sanitize_external_text(

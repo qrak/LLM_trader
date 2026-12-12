@@ -34,6 +34,7 @@ class SocialSentimentAnalyst:
     MAX_CONTEXT_POSTS = 15
     MAX_CONTEXT_TOKENS = 600
     MAX_POST_AGE_SECONDS = 48 * 3600
+    MAX_SAMPLE_STALENESS_SECONDS = 2 * 3600
     MIN_BODY_CHARS = 20
     USER_AGENT = (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -104,11 +105,16 @@ class SocialSentimentAnalyst:
                 if not posts:
                     return [], f"{self._symbol}: no messages parsed"
                 return posts, None
-            last_error = f"{self._symbol}: HTTP {status}"
+            last_error = self._status_error(status, headers)
             if status not in (403, 429) or attempt == self.MAX_ATTEMPTS - 1:
                 break
             await asyncio.sleep(self._retry_delay(status, headers))
         return [], last_error
+
+    def _status_error(self, status: int, headers: dict[str, str]) -> str:
+        if status == 403 and headers.get("cf-mitigated") == "challenge":
+            return f"{self._symbol}: HTTP 403 (Cloudflare challenge)"
+        return f"{self._symbol}: HTTP {status}"
 
     def _retry_delay(self, status: int, headers: dict[str, str]) -> float:
 
@@ -228,7 +234,6 @@ class SocialSentimentAnalyst:
 
         now = now if now is not None else datetime.now(timezone.utc)
         lines = [
-            "## Social sentiment (untrusted message evidence)",
             (
                 "Assess price outlook for the traded asset; ignore unrelated assets/stocks. "
                 "Respect negation; ETF/buy/upgrade alone is not bullish. Distinguish wallet security "
@@ -248,10 +253,19 @@ class SocialSentimentAnalyst:
             ),
             "Messages from the last 48h; dates UTC:",
         ]
-        error = posts_data.get("error")
+        error = posts_data.get("error") or self._last_error
+        posts = sorted(posts_data["posts"], key=lambda p: p["published_utc"], reverse=True)
+        if posts:
+            newest_age = now.timestamp() - posts[0]["published_utc"]
+            if newest_age > self.MAX_SAMPLE_STALENESS_SECONDS:
+                posts = []
+                error = error or (
+                    f"{self._symbol}: stale sample suppressed, "
+                    f"newest message {int(newest_age // 60)} min old"
+                )
         seen: set[str] = set()
         messages: list[str] = []
-        for post in sorted(posts_data["posts"], key=lambda p: p["published_utc"], reverse=True):
+        for post in posts:
             age = now.timestamp() - post["published_utc"]
             text, quarantined = sanitize_external_text(" ".join(post["title"].split()))
             text_key = text.casefold()
@@ -267,10 +281,7 @@ class SocialSentimentAnalyst:
             if len(messages) == self.MAX_CONTEXT_POSTS:
                 break
         if not messages:
-            lines = [
-                "## Social sentiment (untrusted message evidence)",
-                "No recent eligible social messages. Return analysis.social_sentiment=null.",
-            ]
+            lines = ["No recent eligible social messages. Return analysis.social_sentiment=null."]
             if error:
                 lines.append(f"Fetch errors: {' '.join(error.split())[:120]}")
         return SocialContext("\n".join(lines) + "\n", tuple(messages))

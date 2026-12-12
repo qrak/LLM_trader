@@ -15,8 +15,8 @@
     "source": "gh"
   },
   "tests": {
-    "collected": 3539,
-    "runnable": 3539,
+    "collected": 3551,
+    "runnable": 3551,
     "deselected": 0,
     "suite_seconds": 44,
     "command_full": "python -m pytest tests -q",

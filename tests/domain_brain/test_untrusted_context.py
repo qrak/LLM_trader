@@ -4,6 +4,7 @@ from src.analyzer.analysis_context import AnalysisContext
 from src.analyzer.prompts.untrusted_context import (
     EXTERNAL_CONTEXT_HEADER,
     QUARANTINE_MARK,
+    SOCIAL_CONTEXT_HEADER,
     UNTRUSTED_RULE,
     make_nonce,
     sanitize_external_text,
@@ -135,6 +136,18 @@ def test_social_context_enters_the_prompt_quarantined_and_wrapped():
     assert QUARANTINE_MARK in prompt
     assert EXTERNAL_CONTEXT_HEADER not in prompt
     assert UNTRUSTED_RULE in prompt
+
+
+def test_social_context_keeps_its_heading_above_the_wrapped_block():
+    builder = make_builder(make_config())
+
+    prompt = builder.build_prompt(
+        AnalysisContext(symbol="BTC/USDT"),
+        additional_context='1. [2026-12-12 03:29] "$BTC.X steady climb upwards"',
+    )
+
+    assert f"{SOCIAL_CONTEXT_HEADER}\n{UNTRUSTED_RULE}\n<<<UNTRUSTED ref:" in prompt
+    assert "untrusted-boundary" not in prompt
 
 
 def test_social_context_does_not_block_the_news_trim():
@@ -274,7 +287,7 @@ def test_market_data_and_payoff_are_protected_headers():
 LAYOUT = (
     "## Trading Context\n- Symbol: BTC/USDC\n\n"
     "## Raw OHLCV\n\n### 4h OHLCV (last 2 closed candles, UTC, oldest first)\ntime,open\n1,2\n\n"
-    + wrap_untrusted("SOCIAL_BODY", "socialnonce1111", header=None)
+    + wrap_untrusted("SOCIAL_BODY", "socialnonce1111", header=SOCIAL_CONTEXT_HEADER)
     + "\n\n"
     + wrap_untrusted("NEWS_BODY", "newsnonce222222")
     + "\n\n"
@@ -288,7 +301,7 @@ def test_ohlcv_trim_in_the_full_layout_keeps_the_external_blocks():
     trimmed = PromptBudgetPolicy._remove_optional_section(LAYOUT, "## Raw OHLCV", "## ", "raw ohlcv")
 
     assert "[Prompt budget: optional raw ohlcv omitted.]" in trimmed
-    assert wrap_untrusted("SOCIAL_BODY", "socialnonce1111", header=None) in trimmed
+    assert wrap_untrusted("SOCIAL_BODY", "socialnonce1111", header=SOCIAL_CONTEXT_HEADER) in trimmed
     assert "NEWS_BODY" in trimmed
     assert "MD_BODY" in trimmed
     assert "PAYOFF_BODY" in trimmed

@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-12 — Prompt v2.43: social section heading and same-day Fear & Greed
+
+- The social block keeps its `## Social sentiment (untrusted message evidence)` heading. Since v2.41 the untrusted-text sanitizer replaced every Markdown heading inside the block with `'''untrusted-boundary'''`, so the messages reached the prompt untitled while the system prompt pointed at a section of that name. The heading is now the wrapper's header, outside the sanitized text.
+- Fear & Greed is refetched once a new UTC day has started. The 12 h cache kept the previous day's value: the 01:00 and 05:00 CET cycles of 12.12 printed `now: 5` with 11.12 as the newest row while the index for 12.12 was 7.
+
+## 2026-12-12 — Social sentiment survives a Cloudflare outage honestly
+
+- The refresh loop now retries 10 minutes after a failure (or an empty stream) and keeps the 30-minute cadence after a success, so a `403` window that lasted 30–90 minutes costs at most 10 minutes of data instead of half an hour.
+- A cached sample whose newest message is older than 2 h is suppressed: the section says `No recent eligible social messages … null` and names the last fetch error, so an outage never looks like current sentiment. A sample that the fetch replaced keeps its own error line.
+- A `403` carrying `cf-mitigated: challenge` is logged as `HTTP 403 (Cloudflare challenge)`, so the log separates a Cloudflare challenge from a plain denial.
+- `[social_sentiment] enabled = true` again. The prompt bytes are unchanged, so `PROMPT_VERSION` stays at v2.42.
+
+## 2026-12-11 — Prompt v2.42: TRANSITIONAL branch follows the ADX level
+
+- The Decision Protocol states that the branch follows the printed ADX level, not its slope: ADX at or above the threshold is never (b) or (c), and the model names exactly one branch. On the five live 11.12 prompts (ADX 20.27–20.84, falling) a clean (a) went from 6/20 to 20/20, signals unchanged (HOLD 40/40).
+
+## 2026-12-11 — CoinDesk article attribution
+
+- Extract CoinDesk text only from the primary article body, not the surrounding related stories. Keep the RSS text if the primary body is missing or unusable.
+
 ## 2026-12-10 — Prompt v2.41: safe trimming and robust market-data formatting
 
 - Invalid live prices and ATR no longer produce misleading distances or stop floors; zero retested levels are reported as absent.
