@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-12 — aarch64 install measured end to end
+
+- The whole stack runs on a phone-class ARM host (Android 14, Termux + proot Debian 13, Python 3.13.18 from `uv`): 3,551 tests pass in 344 s, and `ExchangeManager` resolves and serves a pair — 999 4h candles plus 82 indicator series in 32 s with the numba JIT included.
+- The docs now carry what that run measured: PyPI's aarch64 `torch` is the CUDA build (`2.14.1+cu130`) and inflates the environment to 6.4 GB while the CPU index publishes an aarch64 wheel, and pytest has to run as a non-root user because three tests assert that a read-only file rejects a write, which root ignores.
+
 ## 2026-12-12 — aarch64 hosts run the bot unchanged
 
 - No code path reads the CPU architecture: the only platform branches are `sys.platform` in `keyboard_handler.py` and `graceful_shutdown_manager.py`, plus the event-loop policy in `start.py`, and each one has a working POSIX path. Every native dependency publishes a `cp313` manylinux aarch64 wheel (torch, numba/llvmlite, numpy, pandas, chromadb, tokenizers, onnxruntime, tiktoken, aiohttp, pydantic-core, Pillow, grpcio, protobuf, greenlet, playwright) and Playwright ships an aarch64 driver wheel plus its arm64 Chromium build, so the install command does not change on a 64-bit ARM host.

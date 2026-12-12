@@ -79,9 +79,11 @@ compiler. A 32-bit (armhf) userland has none of those wheels and is not supporte
 
 - **Python 3.13** is the one prerequisite a distribution may not ship. `uv python install 3.13`
   provides an aarch64 build from python-build-standalone.
-- **torch comes from PyPI as it is.** The `--index-url https://download.pytorch.org/whl/cpu` step in
-  `.github/workflows/tests.yml` only keeps the x86 test download small; the ARM install does not need
-  it.
+- **torch from PyPI is the CUDA build, even here** (measured `2.14.1+cu130` on aarch64, where no GPU
+  can use it). Install the CPU build first, as CI does, and the resolver then sees `torch` satisfied:
+  `pip install --index-url https://download.pytorch.org/whl/cpu "torch~=2.14.0"`. The index publishes
+  `torch-2.14.1+cpu-cp313-cp313-manylinux_2_28_aarch64.whl`, and skipping this step is what turns a
+  ~1.6 GB environment into a 6.4 GB one.
 - **Chromium's system libraries are not a pip package**: run
   `sudo python -m playwright install-deps chromium` once, with root, and the launcher's own browser
   download then works. The launcher never calls it, because a start must not need root.
@@ -99,6 +101,14 @@ compiler. A 32-bit (armhf) userland has none of those wheels and is not supporte
   launcher, so the desk's **Restart bot** button and the exit-42 reload keep working, and a stop
   shuts the bot down gracefully without a confirmation prompt: `GracefulShutdownManager` treats a
   missing terminal and an unset `DISPLAY` as headless.
+
+Measured on an 8-core Snapdragon 888 phone (Android 14, Termux + proot Debian 13, Python 3.13.18
+from `uv`): the full install is 6.4 GB and took 5 minutes, `pytest tests -q -m "not integration"`
+gives 3,551 passed in 344 s, and a pair resolved through `ExchangeManager` returns 999 4h candles
+plus 82 indicator series in 32 s with the numba JIT included. Two things that run bites on: the
+distribution shipped Python 3.14, so the 3.13 came from `uv`; and pytest has to run as a non-root
+user (`proot-distro login -u <user>`), because three tests assert that a read-only file rejects a
+write and root ignores file permissions.
 
 ## Runtime controls
 
