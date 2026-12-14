@@ -182,3 +182,13 @@ safety_margin_percent = 10
 # Unknown targets are refused before sending, so add an entry for any other model with the
 # context actually served: for a local server the window loaded there, not an advertised maximum.
 [model_context_windows]
+
+# === Embedding backend ===
+[embedding]
+# torch = sentence-transformers (imports torch and transformers: about 20 s of startup and 0.5 GB of
+# RAM on a slow host); onnx = onnxruntime + tokenizers, the same BAAI/bge-base-en-v1.5 vectors with no
+# torch in the process. Any other value aborts startup.
+backend = torch
+# Directory holding model.onnx and tokenizer.json. scripts/prepare_embedding_onnx.py downloads them
+# and refuses to pass unless the ONNX vectors match torch at cosine >= 0.9999 (measured 0.99999994).
+onnx_dir = data/models/bge-base-en-v1.5-onnx

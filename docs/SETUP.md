@@ -14,16 +14,17 @@
 
 Python 3.12 or older will fail at import: the code uses 3.13 syntax and `asyncio` APIs.
 
-`curl` must be on `PATH` when the StockTwits sentiment source is enabled (`[social_sentiment] enabled = true`):
-the fetch shells out to it because Cloudflare answers a Python TLS fingerprint with `403 "Just a moment..."`.
-Without the binary the social section stays empty and startup logs one error naming it.
+The StockTwits sentiment source (`[social_sentiment] enabled = true`) fetches through `curl_cffi` with Chrome
+impersonation, because Cloudflare answers plain curl and Python TLS stacks with `403 "Just a moment..."` at times.
+It is an ordinary `requirements.txt` package with wheels for Windows, Linux (x86-64 and aarch64) and macOS; no
+system binary is needed.
 
 ## Quick start
 
 ```bash
 git clone https://github.com/qrak/LLM_trader.git && cd LLM_trader
 python -m venv .venv && source .venv/bin/activate  # or .venv\Scripts\Activate.ps1 on Windows
-pip install --no-compile -r requirements.txt -c constraints.txt
+pip install --no-compile -r requirements.txt -r requirements-torch.txt -c constraints.txt
 python -m playwright install chromium  # browser for the dashboard chart renderer
 for f in config/*.ini.example; do cp "$f" "${f%.example}"; done  # tracked templates; edit provider if needed
 cp keys.env.example keys.env  # optional; alternatively set your selected provider key in the OS environment
@@ -62,9 +63,13 @@ embedding model — expect a few minutes before the first analysis appears.
 | `scripts/cost_report.py` | Gross vs net P&L after recorded LLM inference cost |
 | `scripts/results_report.py` | Full ledger + inference cost + buy-and-hold benchmark (source of the README Results section) |
 
-Unless dependency installation is skipped, each launcher checks the direct requirements in
-`requirements.txt`. If that check finds a mismatch or fails, the launcher invokes pip, passing
-`constraints.txt` when present; the quick-start install above applies the constraints explicitly.
+Unless dependency installation is skipped, each launcher runs `scripts/check_requirements.py`,
+which checks `requirements.txt` and — only when `[embedding] backend = torch` — `requirements-torch.txt`.
+If that check finds a mismatch or fails, the launcher invokes pip with the same files (it asks the
+checker for the extra ones with `--extra-files`), passing `constraints.txt` when present; the
+quick-start install above applies the constraints explicitly. The split exists so a host on the onnx
+backend installs neither torch nor sentence-transformers: `requirements-torch.txt` is the only place
+they appear.
 
 ## ARM (aarch64) Linux
 
@@ -94,17 +99,25 @@ compiler. A 32-bit (armhf) userland has none of those wheels and is not supporte
 - **Do not point the bot at an embedding model of a different width.** `VectorMemoryService`
   re-creates a collection whose stored vectors do not match the new dimension, so a model swap
   deletes the closed-trade memory instead of migrating it.
+- **A weak CPU pays for the imports, not for the model.** On the phone-class host `import torch`
+  costs 8.5 s warm (15.1 s right after a reboot) and `import sentence_transformers` 17.8 s warm
+  (46.5 s cold), while loading the bge weights takes 4.9 s. Compiling bytecode is not a lever: the
+  `uv` install ships no `.pyc` and `compileall` changed the imports by less than a second. The lever
+  is `[embedding] backend = onnx` in `config/models.ini`: run `scripts/prepare_embedding_onnx.py`
+  once, then the process loads `onnxruntime` + `tokenizers` in about 0.5 s and needs no torch at
+  all (the same script refuses a backend whose vectors drift from torch below cosine 0.9999).
 - **8 GB is the comfortable size.** On a 4 GB board add a swap file before the first start: the
   minimum in the table above covers the process, not the first Chromium render.
 - **24/7**: copy `scripts/systemd/llm-trader.service` into `/etc/systemd/system/`, set its
   `WorkingDirectory`, `ExecStart` and `User`, then `systemctl enable --now llm-trader`. It runs the
   launcher, so the desk's **Restart bot** button and the exit-42 reload keep working, and a stop
-  shuts the bot down gracefully without a confirmation prompt: `GracefulShutdownManager` treats a
-  missing terminal and an unset `DISPLAY` as headless.
+  shuts the bot down gracefully without a confirmation prompt: a signal never asks, because the
+  question went through `input()` and blocked the event loop whenever stdin was a terminal with
+  nobody at it. The console `Ctrl+C` path keeps its dialog.
 
 Measured on an 8-core Snapdragon 888 phone (Android 14, Termux + proot Debian 13, Python 3.13.18
 from `uv`): the full install is 6.4 GB and took 5 minutes, `pytest tests -q -m "not integration"`
-gives 3,551 passed in 344 s, and a pair resolved through `ExchangeManager` returns 999 4h candles
+runs the whole suite in roughly 344 s (3,551 tests at that measurement, 3,568 now), and a pair resolved through `ExchangeManager` returns 999 4h candles
 plus 82 indicator series in 32 s with the numba JIT included. Two things that run bites on: the
 distribution shipped Python 3.14, so the 3.13 came from `uv`; and pytest has to run as a non-root
 user (`proot-distro login -u <user>`), because three tests assert that a read-only file rejects a

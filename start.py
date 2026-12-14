@@ -6,7 +6,6 @@ import faulthandler
 import hashlib
 import logging
 import os
-import shutil
 import sys
 import threading
 import time
@@ -152,7 +151,8 @@ class SingleInstanceLock:
 
 RELOAD_EXIT_CODE = 42
 ALREADY_RUNNING_EXIT_CODE = 3
-EXIT_THREAD_GRACE_SECONDS = 3.0
+EXIT_THREAD_GRACE_SECONDS = 8.0
+SHUTDOWN_COMPLETION_SECONDS = 20.0
 
 
 class CompositionRoot(ProvisioningMixin):
@@ -287,7 +287,6 @@ class CompositionRoot(ProvisioningMixin):
                 logger=self.logger,
                 token_counter=utils["token_counter"],
                 pair=self.config.CRYPTO_PAIR,
-                curl_path=self._resolve_curl(),
             ),
             "ev_formatter": analyzer["ev_formatter"],
             "executor_handler": ExecutorHandler(
@@ -301,16 +300,6 @@ class CompositionRoot(ProvisioningMixin):
         }
 
         return deps
-
-    def _resolve_curl(self) -> str | None:
-
-        curl_path = shutil.which("curl.exe") or shutil.which("curl")
-        if curl_path is None and self.config.SOCIAL_SENTIMENT_ENABLED:
-            self.logger.error(
-                "social_sentiment is enabled but no curl binary is on PATH — the StockTwits "
-                "stream cannot be fetched and the social section stays empty"
-            )
-        return curl_path
 
     async def run_async(self):
 
@@ -460,7 +449,6 @@ class CompositionRoot(ProvisioningMixin):
         self.shutdown_manager = GracefulShutdownManager(
             self.loop,
             logger=self.logger,
-            confirmation_callback=GracefulShutdownManager.show_exit_confirmation,
         )
         self.shutdown_manager.setup_signal_handlers()
 
@@ -489,6 +477,7 @@ class CompositionRoot(ProvisioningMixin):
                     )
                     break
 
+            self.loop.run_until_complete(self._finish_pending_shutdown())
             if self.shutdown_manager.reload_requested:
                 self.logger.info(
                     "Reload requested - completing graceful shutdown for in-place restart..."
@@ -507,11 +496,20 @@ class CompositionRoot(ProvisioningMixin):
             except Exception as e:  # noqa: BLE001
                 self.logger.error("Error closing event loop: %s", e)
 
-        if exit_code == RELOAD_EXIT_CODE:
-            self._arm_exit_diagnostics()
-            self._finish_exit(exit_code)
+        self._arm_exit_diagnostics()
+        self._finish_exit(exit_code)
 
         return exit_code
+
+    async def _finish_pending_shutdown(self) -> None:
+
+        if not self.shutdown_manager or not self.shutdown_manager.is_shutting_down:
+            return
+        if not await self.shutdown_manager.wait_for_shutdown(SHUTDOWN_COMPLETION_SECONDS):
+            self.logger.warning(
+                "Shutdown callbacks did not finish within %.0f s",
+                SHUTDOWN_COMPLETION_SECONDS,
+            )
 
     def _arm_exit_diagnostics(self) -> None:
 

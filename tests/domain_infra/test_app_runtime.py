@@ -5,6 +5,7 @@ import io
 import json
 import logging
 import os
+import signal
 import sys
 import tempfile
 from collections import deque
@@ -53,7 +54,7 @@ def shutdown_manager() -> GracefulShutdownManager:
 async def test_initialize_wires_executor_cleanup_into_real_shutdown(reload_requested, client_created, earlier_cleanup_fails):
     loop = MagicMock()
     loop.shutdown_asyncgens = AsyncMock()
-    manager = GracefulShutdownManager(loop=loop, logger=MagicMock(), confirmation_callback=lambda: True)
+    manager = GracefulShutdownManager(loop=loop, logger=MagicMock())
     handler = ExecutorHandler(MagicMock(), SimpleNamespace(DATA_DIR="data"), MagicMock())
     client = handler._get_client() if client_created else None
     close = AsyncMock(wraps=handler.close)
@@ -80,8 +81,52 @@ async def test_initialize_wires_executor_cleanup_into_real_shutdown(reload_reque
         await handler.close()
 
 
-def wait_bot() -> CryptoTradingBot:
+async def test_shutdown_abandons_a_hanging_callback_and_runs_the_rest():
+    loop = MagicMock()
+    loop.shutdown_asyncgens = AsyncMock()
+    manager = GracefulShutdownManager(loop=loop, logger=MagicMock())
+    manager.CALLBACK_TIMEOUT_SECONDS = 0.05
+    ran: list[str] = []
 
+    async def hangs():
+        await asyncio.sleep(3600)
+
+    async def after_hang():
+        ran.append("after")
+
+    manager.register_shutdown_callback(hangs)
+    manager.register_shutdown_callback(after_hang)
+
+    await asyncio.wait_for(manager.shutdown_gracefully(), timeout=5.0)
+
+    assert ran == ["after"]
+    assert manager.logger.error.called
+
+
+async def test_signal_shutdown_is_awaited_and_never_asks_for_confirmation():
+    manager = GracefulShutdownManager(loop=asyncio.get_running_loop(), logger=MagicMock())
+    assert await manager.wait_for_shutdown(0.01) is True
+
+    release = asyncio.Event()
+    finished: list[str] = []
+
+    async def waits():
+        await release.wait()
+        finished.append("done")
+
+    manager.register_shutdown_callback(waits)
+    manager.handle_signal(signal.SIGTERM)
+    await asyncio.sleep(0)
+
+    assert await manager.wait_for_shutdown(0.05) is False
+    assert finished == []
+
+    release.set()
+    assert await manager.wait_for_shutdown(5.0) is True
+    assert finished == ["done"]
+
+
+def wait_bot() -> CryptoTradingBot:
     services = MagicMock()
     services.logger = MagicMock()
     services.config = MagicMock()
@@ -777,7 +822,7 @@ class _ScriptedKeyboard(KeyboardHandler):
 async def test_quit_key_runs_every_shutdown_callback(monkeypatch):
     monkeypatch.setattr("src.utils.keyboard_handler.sys.stdin", _NoTty())
     manager = GracefulShutdownManager(
-        loop=asyncio.get_running_loop(), logger=MagicMock(), confirmation_callback=lambda: True
+        loop=asyncio.get_running_loop(), logger=MagicMock()
     )
     bot = trading_check_bot(
         shutdown_manager=manager, keyboard_handler=_ScriptedKeyboard(["q"]), discord_notifier=None
@@ -1174,9 +1219,45 @@ async def test_save_analysis_data_persists_the_system_prompt() -> None:
     })
 
     harness.bot.persistence.async_save_previous_response.assert_awaited_once_with(
-        "raw text", None, "user prompt"
+        "raw text", None, "user prompt", "BTC/USDC", "4h"
     )
     harness.bot.persistence.save_system_prompt.assert_called_once_with("system prompt")
+
+
+async def test_analysis_context_scopes_history_to_the_current_pair() -> None:
+    harness = trading_check_bot()
+    harness.bot.current_symbol = "ETH/USDT"
+    harness.bot.current_timeframe = "1h"
+    harness.bot.persistence.async_load_previous_response = AsyncMock(return_value={
+        "response": "eth cycle",
+        "symbol": "ETH/USDT",
+        "timeframe": "1h",
+        "earlier_responses": [
+            {"response": "eth older", "symbol": "ETH/USDT", "timeframe": "1h", "timestamp": "t1"},
+            {"response": "btc cycle", "symbol": "BTC/USDC", "timeframe": "4h", "timestamp": "t2"},
+            {"response": "legacy", "timestamp": "t3"},
+        ],
+    })
+
+    context = await CryptoTradingBot._build_analysis_context(harness.bot, None, None)
+
+    assert context["previous_response"] == "eth cycle"
+    assert [entry["response"] for entry in context["earlier_responses"]] == ["eth older"]
+
+
+async def test_analysis_context_ignores_a_previous_cycle_from_another_pair() -> None:
+    harness = trading_check_bot()
+    harness.bot.persistence.async_load_previous_response = AsyncMock(return_value={
+        "response": "eth cycle",
+        "symbol": "ETH/USDT",
+        "timeframe": "1h",
+        "earlier_responses": [{"response": "eth older", "symbol": "ETH/USDT", "timeframe": "1h"}],
+    })
+
+    context = await CryptoTradingBot._build_analysis_context(harness.bot, None, None)
+
+    assert context["previous_response"] is None
+    assert context["earlier_responses"] == []
 
 
 def test_the_saved_system_prompt_lands_on_disk(tmp_path) -> None:

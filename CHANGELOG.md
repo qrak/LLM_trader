@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-12-13 — StockTwits fetch goes through curl_cffi Chrome impersonation
+
+- `SocialSentimentAnalyst._get` calls `curl_cffi.requests.get(url, impersonate="chrome")` instead of shelling out to `curl.exe`; `curl_cffi==0.16.3` joins `requirements.txt` (wheels for Windows, Linux x86-64/aarch64, macOS). The probe ran 0.17.1, but 0.17 needs `cffi>=2.1.1` while `ccxt==4.5.94` pins `cffi==2.0.0` (`pip install -r requirements.txt` → `ResolutionImpossible`), so the pin stays on the newest 0.16 release until ccxt moves; a second probe checks 0.16.3 against the next challenge window. `start.py._resolve_curl`, the `curl_path` argument, the hand-set User-Agent and the curl header parser are gone, and so are their two tests.
+- Evidence: a 108-round probe every 15 min (2026-12-12 04:25 → 2026-12-13 06:56) got `403` with `cf-mitigated: challenge` on 19 rounds for `curl.exe` + browser User-Agent (a 4.5 h window 22:25–02:56 plus three single blips), 1 round for curl with `Accept`/`Accept-Language`, and 0 for `curl_cffi` — 108/108, including all 19 rounds curl failed. The bot's own log shows the same window (`HTTP 403 (Cloudflare challenge)` 23:06–23:57 and 02:18–02:48).
+- The real-HTTP tests now run through `curl_cffi` against a local server, so they no longer skip on a host without curl.
+
+## 2026-12-12 — Previous-cycle history is scoped to the current pair and timeframe
+
+- `previous_response.json` stamps every saved cycle with `symbol` and `timeframe`, and `PersistenceManager.scope_previous_response()` runs in `_build_analysis_context`: a last cycle saved for another instrument is ignored, and earlier cycles whose stamps do not match are dropped. Before, a pair switch kept rendering the old instrument's levels in `### EARLIER CYCLES` and the streak line counted both — an ETH/USDT 1h prompt carried BTC/USDC ~47 000 levels after the phone switched pairs.
+- The PC's BTC/USDC prompts are unchanged because their stamps always match; `PROMPT_VERSION` stays v2.43 (template text untouched, only the history input after a pair or timeframe change).
+
+## 2026-12-12 — torch is optional: the install and the tests follow `[embedding] backend`
+
+- `torch` and `sentence-transformers` moved out of `requirements.txt` into `requirements-torch.txt`. Every launcher (Windows, Linux, macOS, `run_all_tests.sh`) and CI ask `scripts/check_requirements.py --extra-files`, which prints that file only when `config/models.ini` says `[embedding] backend = torch`; an onnx host installs neither package, and a start no longer pulls torch back in.
+- The suite no longer needs torch either: the two modules that built a real `SentenceTransformer("all-MiniLM-L6-v2")` for their vector-memory fixtures now use `HashingEmbedder` from `tests/conftest.py` (a deterministic crc32 bag-of-words, 32 dims, unit norm). They never tested embedding quality, they needed vectors; 152 tests in those modules went from a 22 MB model download to 5.7 s flat.
+- CI installs the torch file explicitly, after its CPU-only torch step, because the tracked templates carry `backend = torch`.
+
+## 2026-12-12 — the embedding backend is switchable, so a slow host can drop torch
+
+- `[embedding] backend` in `config/models.ini` picks the embedder: `torch` (unchanged, `sentence-transformers`) or `onnx` (`OnnxEmbedder` with `onnxruntime` + `tokenizers`, CLS pooling plus L2 norm). The PC stays on `torch`; a host that cannot afford the torch and transformers import switches to `onnx`.
+- Verified equivalence: on eight bot-shaped texts the ONNX path reproduces the torch vectors with min cosine 0.99999994 and max absolute difference 2.2e-7, and `OnnxEmbedder` matches `SentenceTransformer.encode` exactly (`allclose` at 1e-6). Both return normalized 768-dim vectors, so nothing downstream changes.
+- `scripts/prepare_embedding_onnx.py` downloads `model.onnx` and `tokenizer.json` and refuses to pass below cosine 0.9999, so a bad export cannot be enabled silently.
+- `get_best_device()` no longer imports torch at module level and falls back to `cpu` when torch is absent; the ONNX path never calls it. This is what keeps torch out of the process — the module-level import had made the switch pointless.
+- Measured on the phone (Snapdragon 888, Termux + proot Debian 13), where the imports dominate the start: `import torch` 8.5 s warm (15.1 s cold) and `sentence_transformers` 17.8 s warm (46.5 s cold) against 0.5 s for the ONNX session. Bytecode compilation is not the lever: the venv shipped no `.pyc` at all, `compileall` of 2353 + 2983 files changed the imports by less than nothing (8.48 → 8.87 s, 17.77 → 19.06 s).
+
+## 2026-12-12 — stopping the bot no longer hangs
+
+- A signal-triggered shutdown no longer asks for confirmation. The prompt ran through `input()`, which blocks the event loop forever when stdin is a terminal with no human on the other end (tmux under proot, a systemd unit, any scripted `pkill`), so the process looked immortal. The interactive `Ctrl+C` path in `start.py` keeps its dialog.
+- Every shutdown callback is bounded: `CALLBACK_TIMEOUT_SECONDS = 15`, `CALLBACK_BUDGET_SECONDS = 60`, and the log names the callback that was abandoned. `app.shutdown` bounds the market-stream and Discord stops at 5 s each.
+- The stuck-thread force-exit in `start.py` now runs for every exit, not only the reload path, and waits 8 s instead of 3. The Discord client's non-daemon `_connection_worker_thread` was keeping the interpreter alive after a clean stop.
+- Measured on the phone (Android 14, Termux + proot Debian 13): `SIGTERM` logged `Signal 15 received; shutting down without confirmation`, ran the 11 callbacks, and the process was gone 3 s later without any console input.
+
 ## 2026-12-12 — aarch64 install measured end to end
 
 - The whole stack runs on a phone-class ARM host (Android 14, Termux + proot Debian 13, Python 3.13.18 from `uv`): 3,551 tests pass in 344 s, and `ExchangeManager` resolves and serves a pair — 999 4h candles plus 82 indicator series in 32 s with the numba JIT included.
@@ -9,7 +41,7 @@
 
 - No code path reads the CPU architecture: the only platform branches are `sys.platform` in `keyboard_handler.py` and `graceful_shutdown_manager.py`, plus the event-loop policy in `start.py`, and each one has a working POSIX path. Every native dependency publishes a `cp313` manylinux aarch64 wheel (torch, numba/llvmlite, numpy, pandas, chromadb, tokenizers, onnxruntime, tiktoken, aiohttp, pydantic-core, Pillow, grpcio, protobuf, greenlet, playwright) and Playwright ships an aarch64 driver wheel plus its arm64 Chromium build, so the install command does not change on a 64-bit ARM host.
 - The Linux and macOS launchers install the Playwright Chromium the chart renderer needs: after the dependency step, and a failed download warns instead of aborting the start. The Windows launcher already did this, before installing the packages, so a fresh host is no longer a case where chart images are silently missing.
-- `scripts/systemd/llm-trader.service` runs the launcher on a 24/7 Linux host. It keeps the exit-42 reload and the desk's **Restart bot** button, restarts only on a non-zero exit, and stops gracefully on SIGTERM without a confirmation prompt, because the bot reads a missing terminal and an unset `DISPLAY` as headless.
+- `scripts/systemd/llm-trader.service` runs the launcher on a 24/7 Linux host. It keeps the exit-42 reload and the desk's **Restart bot** button, restarts only on a non-zero exit, and stops on SIGTERM without a prompt, because the signal path never asks for confirmation.
 - `docs/SETUP.md` gains the aarch64 section: 64-bit userland required, Python 3.13 from `uv`, `playwright install-deps` with root, the first-cycle compile of 116 cached `@njit` kernels, and the reason the embedding model stays put — `VectorMemoryService` re-creates a collection whose vectors do not match the new dimension, so a model swap deletes the closed-trade memory instead of migrating it.
 
 ## 2026-12-12 — Prompt v2.43: social section heading and same-day Fear & Greed

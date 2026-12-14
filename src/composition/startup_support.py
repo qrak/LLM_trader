@@ -7,7 +7,6 @@ import os
 import warnings
 from pathlib import Path
 
-import torch
 from rich.align import Align
 from rich.console import Console
 from rich.panel import Panel
@@ -60,6 +59,10 @@ def configure_hf_hub_auth() -> None:
     os.environ["HUGGINGFACE_HUB_TOKEN"] = token
 def get_best_device() -> str:
 
+    try:
+        import torch
+    except ImportError:
+        return "cpu"
     if torch.cuda.is_available():
         return "cuda"
     if torch.backends.mps.is_available():

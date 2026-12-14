@@ -3,8 +3,8 @@
 import asyncio
 import signal
 import sys
+import time
 import warnings
-from collections.abc import Callable
 
 try:
     import tkinter as tk
@@ -16,18 +16,20 @@ except ImportError:
 
 
 class GracefulShutdownManager:
+    CALLBACK_TIMEOUT_SECONDS = 15.0
+    CALLBACK_BUDGET_SECONDS = 60.0
+
     def __init__(
         self,
         loop: asyncio.AbstractEventLoop,
         logger=None,
-        confirmation_callback: Callable[[], bool] | None = None,
     ):
         self.loop = loop
         self.logger = logger
-        self.confirmation_callback = confirmation_callback
         self._callbacks = []
         self._shutting_down = False
         self._reload_requested = False
+        self._shutdown_task: asyncio.Task[None] | None = None
 
     @property
     def is_shutting_down(self) -> bool:
@@ -55,19 +57,29 @@ class GracefulShutdownManager:
 
     def _request_shutdown(self):
         if self.loop.is_running() and not self.loop.is_closed():
-            self.loop.call_soon_threadsafe(
-                lambda: self.loop.create_task(self.shutdown_gracefully())
-            )
+            self.loop.call_soon_threadsafe(self._start_shutdown_task)
 
-    def _confirm_shutdown(self) -> bool:
-        if not self.confirmation_callback:
+    def _start_shutdown_task(self):
+        if self._shutdown_task is None:
+            self._shutdown_task = self.loop.create_task(self.shutdown_gracefully())
+
+    async def wait_for_shutdown(self, timeout: float) -> bool:
+
+        task = self._shutdown_task
+        if task is None:
             return True
         try:
-            return bool(self.confirmation_callback())
-        except Exception as exc:  # noqa: BLE001
-            if self.logger:
-                self.logger.warning("Confirmation callback failed: %s", exc)
-            return True
+            await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
+        except asyncio.TimeoutError:
+            return False
+        return True
+
+    def _log_shutdown(self, message: str, *args) -> None:
+
+        if self.logger:
+            self.logger.error(message, *args)
+        else:
+            print(message % args if args else message)
 
     def register_shutdown_callback(self, callback):
 
@@ -78,22 +90,10 @@ class GracefulShutdownManager:
             return
 
         if self.logger:
-            self.logger.info("Signal %s received. Asking for confirmation...", sig)
+            self.logger.info("Signal %s received; shutting down without confirmation...", sig)
         else:
-            print(f"Received signal {sig}, asking for confirmation...")
-
-        if self._confirm_shutdown():
-            if self.logger:
-                self.logger.info(
-                    "User confirmed shutdown. Initiating graceful shutdown..."
-                )
-            else:
-                print("User confirmed shutdown, initiating...")
-            self._request_shutdown()
-        elif self.logger:
-            self.logger.info("User cancelled shutdown. Continuing operation...")
-        else:
-            print("User cancelled shutdown. Continuing operation...")
+            print(f"Received signal {sig}, shutting down without confirmation...")
+        self._request_shutdown()
 
     async def shutdown_gracefully(self):
 
@@ -114,18 +114,30 @@ class GracefulShutdownManager:
             else:
                 print(f"Executing {len(self._callbacks)} shutdown callbacks...")
 
-            for callback in self._callbacks:
+            budget_deadline = time.monotonic() + self.CALLBACK_BUDGET_SECONDS
+            for index, callback in enumerate(self._callbacks, start=1):
+                label = getattr(callback, "__qualname__", None) or repr(callback)
+                remaining = budget_deadline - time.monotonic()
+                if remaining <= 0:
+                    self._log_shutdown(
+                        "Shutdown callback budget of %.0f s exhausted; %s callbacks skipped",
+                        self.CALLBACK_BUDGET_SECONDS,
+                        len(self._callbacks) - index + 1,
+                    )
+                    break
+                timeout = min(self.CALLBACK_TIMEOUT_SECONDS, remaining)
                 try:
                     if asyncio.iscoroutinefunction(callback):
-                        await callback()
+                        await asyncio.wait_for(callback(), timeout=timeout)
                     else:
                         callback()
+                except asyncio.TimeoutError:
+                    self._log_shutdown(
+                        "Shutdown callback %s/%s %s exceeded %.1f s and was abandoned; continuing",
+                        index, len(self._callbacks), label, timeout,
+                    )
                 except Exception as e:  # noqa: BLE001
-                    error_msg = f"Error in shutdown callback {callback}: {e}"
-                    if self.logger:
-                        self.logger.error(error_msg)
-                    else:
-                        print(error_msg)
+                    self._log_shutdown("Error in shutdown callback %s: %s", label, e)
 
         remaining = [
             t

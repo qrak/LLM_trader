@@ -525,3 +525,26 @@ def test_duplicate_section_across_files_is_rejected(tmp_path):
     assert "Duplicate section [general]" in str(info.value)
     assert "first.ini" in str(info.value) and "second.ini" in str(info.value)
 
+def test_embedding_backend_is_exposed_in_the_settings_desk():
+    root = ROOT_DIR
+    editor = SettingsEditor(
+        config_paths=[
+            root / "config" / name
+            for name in (
+                "trading.ini.example",
+                "models.ini.example",
+                "research.ini.example",
+                "app.ini.example",
+            )
+        ],
+        keys_path=root / "config" / "keys.env.example",
+    )
+
+    sections = {section["name"]: section for section in editor.read_config()["sections"]}
+    embedding = sections["embedding"]
+    backend = next(key for key in embedding["keys"] if key["key"] == "backend")
+
+    assert embedding["title"] == "Embedding backend"
+    assert backend["type"] == "enum"
+    assert backend["options"] == ["torch", "onnx"]
+    assert "onnxruntime" in backend["help"]

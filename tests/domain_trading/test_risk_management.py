@@ -15,7 +15,6 @@ from unittest.mock import ANY, MagicMock, PropertyMock
 
 import chromadb
 import pytest
-from sentence_transformers import SentenceTransformer
 
 from src.managers.risk_manager import RiskManager
 from src.trading.brain import TradingBrainService
@@ -30,6 +29,7 @@ from src.trading.vector_memory import VectorMemoryService
 from src.utils.prompt_budget import PromptBudgetPolicy
 from src.utils.token_counter import TokenCounter
 from tests.conftest import (
+    HashingEmbedder,
     make_config,
     mock_brain,
     mock_extractor,
@@ -211,7 +211,7 @@ def chroma_client() -> chromadb.ClientAPI:
     return client
 
 
-def opened_vector_memory(embedding_model: SentenceTransformer) -> VectorMemoryService:
+def opened_vector_memory(embedding_model: HashingEmbedder) -> VectorMemoryService:
 
     service = VectorMemoryService(
         logger=MagicMock(),
@@ -257,19 +257,19 @@ def store_block(
 
 
 @pytest.fixture(scope="module")
-def embedding_model() -> SentenceTransformer:
+def embedding_model() -> HashingEmbedder:
 
-    return SentenceTransformer("all-MiniLM-L6-v2")
+    return HashingEmbedder()
 
 
 @pytest.fixture
-def vector_memory(embedding_model: SentenceTransformer) -> VectorMemoryService:
+def vector_memory(embedding_model: HashingEmbedder) -> VectorMemoryService:
 
     return opened_vector_memory(embedding_model)
 
 
 @pytest.fixture
-def saturated_vector_memory(embedding_model: SentenceTransformer) -> VectorMemoryService:
+def saturated_vector_memory(embedding_model: HashingEmbedder) -> VectorMemoryService:
 
     service = opened_vector_memory(embedding_model)
     guards = [

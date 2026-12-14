@@ -9,7 +9,7 @@ truth for key names and validation — if this page and the loader disagree, the
 | File | Sections |
 |------|----------|
 | `config/trading.ini` | `[general]`, `[risk_management]`, `[executor_api]`, `[demo_trading]`, `[exchanges]`, `[decisions_gate]` |
-| `config/models.ini` | `[ai_providers]`, `[model_config]`, `[prompt_budget]`, `[model_context_windows]` |
+| `config/models.ini` | `[ai_providers]`, `[model_config]`, `[prompt_budget]`, `[model_context_windows]`, `[embedding]` |
 | `config/research.ini` | `[rag]`, `[research_team]`, `[social_sentiment]` |
 | `config/app.ini` | `[dashboard]`, `[directories]`, `[debug]`, `[cooldowns]` |
 
@@ -139,6 +139,26 @@ counter. Upgrading tiktoken does not supply those tokenizers or pricing. Recorde
 comes from the provider API (including Google thinking tokens); OpenRouter cost comes from its
 generation endpoint when available. Google/DeepSeek dollar figures are rate-table estimates,
 not invoice reconciliation; the current calculation does not apply cache-hit discounts.
+
+## Embedding backend
+
+The brain embeds trade records and queries with `BAAI/bge-base-en-v1.5`. The backend swaps how those
+weights are loaded, not the vectors they produce.
+
+| key | default | meaning |
+|---|---|---|
+| `[embedding] backend` | `torch` | `torch` loads `sentence-transformers`, which imports torch and transformers (about 20 s of startup and 0.5 GB of RAM on a slow host). `onnx` loads `OnnxEmbedder` (`onnxruntime` + `tokenizers`) and keeps torch out of the process. Both return normalized 768-dim vectors. Any other value aborts startup. |
+| `[embedding] onnx_dir` | `<data_dir>/models/bge-base-en-v1.5-onnx` | Directory holding `model.onnx` and `tokenizer.json`. `scripts/prepare_embedding_onnx.py` fetches them and refuses to pass unless the ONNX vectors match torch at cosine ≥ 0.9999 (measured 0.99999994). |
+
+Pooling is CLS plus L2 normalization, exactly as the model's own `1_Pooling/config.json` declares, and
+the ONNX export has to keep it. Both backends produce a 768-dim vector either way, so a mismatch in
+pooling would change nothing visible while quietly degrading recall.
+
+The backend also decides what is installed: `torch` needs `requirements-torch.txt` (torch and
+sentence-transformers, ~1.6 GB), `onnx` needs nothing beyond `requirements.txt`, because `chromadb`
+already pulls `onnxruntime` and `tokenizers`. Every launcher and CI ask
+`scripts/check_requirements.py --extra-files`, which prints the torch file only when the config says
+torch, so switching backends is a config edit plus a restart.
 
 ## Billing windows (`config/peak_rates.json`)
 

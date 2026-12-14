@@ -4,7 +4,7 @@ import asyncio
 import os
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import Any, ClassVar
 
 import aiohttp
 import chromadb
@@ -118,9 +118,6 @@ from src.utils.peak_rates import PeakRates
 from src.utils.prompt_budget import PromptBudgetPolicy
 from src.utils.timeframe_validator import TimeframeValidator
 from src.utils.token_counter import CostStorage, ModelPricing, TokenCounter
-
-if TYPE_CHECKING:
-    from sentence_transformers import SentenceTransformer
 
 
 class ProvisioningMixin:
@@ -498,7 +495,12 @@ class ProvisioningMixin:
             journal_path=Path(self.config.DATA_DIR) / "trading" / "decisions_gate.jsonl",
         )
 
-    def _load_embedding_model(self, device: str) -> "SentenceTransformer":
+    def _load_embedding_model(self, device: str) -> Any:
+
+        if self.config.EMBEDDING_BACKEND == "onnx":
+            from src.trading.onnx_embedder import OnnxEmbedder
+
+            return OnnxEmbedder(self.config.EMBEDDING_ONNX_DIR)
 
         from sentence_transformers import SentenceTransformer
 
@@ -539,13 +541,14 @@ class ProvisioningMixin:
         )
         chroma_client = chromadb.PersistentClient(path=brain_path)
 
-        embed_device = get_best_device()
+        embed_backend = self.config.EMBEDDING_BACKEND
+        embed_device = get_best_device() if embed_backend == "torch" else "cpu"
         self.logger.info(
-            "  -> Loading SentenceTransformer embedding model ('%s') on %s...",
-            EMBEDDING_MODEL, embed_device,
+            "  -> Loading embedding model ('%s') backend=%s device=%s...",
+            EMBEDDING_MODEL, embed_backend, embed_device,
         )
         embedding_model = self._load_embedding_model(embed_device)
-        self.logger.info("  -> SentenceTransformer embedding model loaded successfully")
+        self.logger.info("  -> Embedding model loaded successfully (backend=%s)", embed_backend)
         timeframe = self.config.TIMEFRAME
         timeframe_minutes = self.config.TIMEFRAME_MINUTES
 

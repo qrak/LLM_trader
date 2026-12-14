@@ -476,7 +476,9 @@ class PersistenceManager:
         self,
         response: str,
         technical_data: dict[str, Any] | None = None,
-        prompt: str | None = None
+        prompt: str | None = None,
+        symbol: str | None = None,
+        timeframe: str | None = None,
     ) -> None:
 
         try:
@@ -489,6 +491,8 @@ class PersistenceManager:
             data_to_save = {
                 "response": response_dict,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
+                "symbol": symbol,
+                "timeframe": timeframe,
                 "earlier_responses": self._earlier_responses_after_save(),
             }
 
@@ -509,17 +513,26 @@ class PersistenceManager:
         if not current or not current.get("response"):
             return []
         earlier = current.get("earlier_responses") or []
-        earlier.append({"timestamp": current.get("timestamp"), "response": current["response"]})
+        earlier.append({
+            "timestamp": current.get("timestamp"),
+            "symbol": current.get("symbol"),
+            "timeframe": current.get("timeframe"),
+            "response": current["response"],
+        })
         return earlier[-self.EARLIER_RESPONSES_LIMIT:]
 
     async def async_save_previous_response(
         self,
         response: str,
         technical_data: dict[str, Any] | None = None,
-        prompt: str | None = None
+        prompt: str | None = None,
+        symbol: str | None = None,
+        timeframe: str | None = None,
     ) -> None:
 
-        await asyncio.to_thread(self.save_previous_response, response, technical_data, prompt)
+        await asyncio.to_thread(
+            self.save_previous_response, response, technical_data, prompt, symbol, timeframe
+        )
 
     def save_system_prompt(self, system_prompt: str) -> None:
 
@@ -590,6 +603,8 @@ class PersistenceManager:
                     "response": text_analysis,
                     "technical_indicators": technical_indicators if technical_indicators else None,
                     "timestamp": data.get("timestamp"),
+                    "symbol": data.get("symbol"),
+                    "timeframe": data.get("timeframe"),
                     "earlier_responses": [
                         entry for entry in earlier
                         if isinstance(entry, dict) and isinstance(entry.get("response"), str)
@@ -598,6 +613,25 @@ class PersistenceManager:
         except Exception as e:  # noqa: BLE001
             self.logger.error("Error loading previous response: %s", e)
             return None
+
+    @staticmethod
+    def scope_previous_response(
+        data: dict[str, Any] | None, symbol: str | None, timeframe: str | None
+    ) -> dict[str, Any] | None:
+
+        if not data or not symbol or not timeframe:
+            return data
+        if data.get("symbol") not in (None, symbol):
+            return None
+        if data.get("timeframe") not in (None, timeframe):
+            return None
+        scoped = dict(data)
+        scoped["earlier_responses"] = [
+            entry
+            for entry in data.get("earlier_responses") or []
+            if entry.get("symbol") == symbol and entry.get("timeframe") == timeframe
+        ]
+        return scoped
 
     def save_last_analysis_time(self, timestamp: datetime | None = None) -> None:
 

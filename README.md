@@ -1,7 +1,7 @@
 # Semantic Signal — an LLM trading agent that reads the market as text and keeps memory of its closed trades
 
 [![Python 3.13](https://img.shields.io/badge/python-3.13-blue?logo=python&logoColor=white)](https://www.python.org)
-[![Tests](https://img.shields.io/badge/tests-3%2C551-brightgreen)](tests)
+[![Tests](https://img.shields.io/badge/tests-3%2C568-brightgreen)](tests)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE.md)
 [![tests](https://github.com/qrak/LLM_trader/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/qrak/LLM_trader/actions/workflows/tests.yml)
 [![CodeQL](https://github.com/qrak/LLM_trader/actions/workflows/codeql.yml/badge.svg?branch=master)](https://github.com/qrak/LLM_trader/actions/workflows/codeql.yml)
@@ -68,7 +68,7 @@ Method, per-trade table and limits: [`results/bench/report.md`](results/bench/re
 ```bash
 git clone https://github.com/qrak/LLM_trader.git && cd LLM_trader
 python -m venv .venv && source .venv/bin/activate  # Windows: .venv\Scripts\Activate.ps1
-pip install --no-compile -r requirements.txt -c constraints.txt
+pip install --no-compile -r requirements.txt -r requirements-torch.txt -c constraints.txt  # drop the second file for [embedding] backend = onnx
 for f in config/*.ini.example; do cp "$f" "${f%.example}"; done  # tracked templates; edit provider if needed
 cp keys.env.example keys.env  # or export one provider key; `provider = custom` on a local server needs none
 python start.py               # dashboard at http://localhost:8000
@@ -82,10 +82,10 @@ ARM hosts, Windows quirks and the full secret table: [docs/SETUP.md](docs/SETUP.
 - [Features and implementation](docs/FEATURES.md) · [Configuration](docs/CONFIGURATION.md) · [Local settings panel](docs/SETTINGS_PANEL.md)
 - [Contributing](CONTRIBUTING.md) · [Agent instructions](AGENTS.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
-Test suite: 3,551 collected.
+Test suite: 3,568 collected.
 
 ```bash
-python -m pytest tests -q  # 3,551 tests, ~44 s
+python -m pytest tests -q  # 3,568 tests, ~35 s
 ```
 
 ## License

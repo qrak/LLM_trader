@@ -69,10 +69,16 @@ if [[ "${SKIP_INSTALL}" != "true" ]]; then
         "${PIP_BIN}" install --upgrade pip
         # --no-compile: bytecode is written on first import instead of eagerly for every
         # installed module, which keeps the environment smaller at rest (see docs/SETUP.md).
+        pip_args=(-r "${REPO_ROOT}/requirements.txt")
+        # requirements-torch.txt is installed only for `[embedding] backend = torch`.
+        extra="$("${PYTHON_BIN}" "${REPO_ROOT}/scripts/check_requirements.py" --extra-files)"
+        if [[ -n "${extra}" ]]; then
+            pip_args+=(-r "${extra}")
+        fi
         if [[ -f "${REPO_ROOT}/constraints.txt" ]]; then
-            "${PIP_BIN}" install --no-compile -r "${REPO_ROOT}/requirements.txt" -c "${REPO_ROOT}/constraints.txt"
+            "${PIP_BIN}" install --no-compile "${pip_args[@]}" -c "${REPO_ROOT}/constraints.txt"
         else
-            "${PIP_BIN}" install --no-compile -r "${REPO_ROOT}/requirements.txt"
+            "${PIP_BIN}" install --no-compile "${pip_args[@]}"
         fi
     else
         echo "No requirements.txt found; skipping pip install."

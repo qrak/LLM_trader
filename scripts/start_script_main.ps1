@@ -62,6 +62,14 @@ if ($LASTEXITCODE -ne 0) {
 # --no-compile keeps the environment smaller at rest: bytecode is written on first
 # import instead of eagerly for every installed module (see docs/SETUP.md).
 $PipInstallArgs = @('--no-compile', '-r', $RequirementsPath)
+# requirements-torch.txt exists only for `[embedding] backend = torch`; the checker reads the config
+# and prints it, so an onnx host never pulls torch back in.
+$ExtraRequirements = @(& python (Join-Path $RepoRoot 'scripts\check_requirements.py') --extra-files)
+foreach ($extraFile in $ExtraRequirements) {
+    if ($extraFile) {
+        $PipInstallArgs += @('-r', $extraFile)
+    }
+}
 if (Test-Path $ConstraintsPath) {
     $PipInstallArgs += @('-c', $ConstraintsPath)
 }
@@ -69,7 +77,7 @@ if (Test-Path $ConstraintsPath) {
 if (-not $SkipInstall) {
     if (Test-Path $RequirementsPath) {
         Write-Output "Checking installed packages against requirements.txt (version-aware)..."
-        $missing = @(& python (Join-Path $RepoRoot 'scripts\check_requirements.py') $RequirementsPath)
+        $missing = @(& python (Join-Path $RepoRoot 'scripts\check_requirements.py'))
         if ($LASTEXITCODE -ne 0) {
             Write-Output "Requirement check failed (exit $LASTEXITCODE); running pip install to be safe."
             python -m pip install --upgrade pip

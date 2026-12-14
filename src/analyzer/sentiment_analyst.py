@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-import subprocess
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html import unescape
 from typing import TYPE_CHECKING, Any
 
+from curl_cffi import requests as browser_http
 from pydantic import ValidationError
 
 from src.analyzer.prompts.untrusted_context import sanitize_external_text
@@ -36,11 +36,7 @@ class SocialSentimentAnalyst:
     MAX_POST_AGE_SECONDS = 48 * 3600
     MAX_SAMPLE_STALENESS_SECONDS = 2 * 3600
     MIN_BODY_CHARS = 20
-    USER_AGENT = (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/120.0.0.0 Safari/537.36"
-    )
+    IMPERSONATE = "chrome"
     RETRY_AFTER_SECONDS = 30.0
     CHALLENGE_RETRY_SECONDS = 5.0
     MAX_RETRY_DELAY_SECONDS = 120.0
@@ -52,12 +48,10 @@ class SocialSentimentAnalyst:
         logger: Logger,
         token_counter: TokenCounter,
         pair: str = DEFAULT_PAIR,
-        curl_path: str | None = None,
     ) -> None:
         self.logger = logger
         self._token_counter = token_counter
         self._symbol = self.symbol_for_pair(pair)
-        self._curl = curl_path
         self._last_error: str | None = None
 
     @classmethod
@@ -144,53 +138,9 @@ class SocialSentimentAnalyst:
 
     def _get(self, url: str) -> tuple[int, dict[str, str], str]:
 
-        if not self._curl:
-            raise ConnectionError("curl is not available")
-        try:
-            completed = subprocess.run(
-                [
-                    self._curl, "-sS", "--max-time", str(int(self.REQUEST_TIMEOUT_SECONDS)),
-                    "-A", self.USER_AGENT, "-D", "-", url,
-                ],
-                capture_output=True,
-                timeout=self.REQUEST_TIMEOUT_SECONDS + 5,
-                check=False,
-            )
-        except subprocess.TimeoutExpired as error:
-            raise ConnectionError("curl timed out") from error
-        if completed.returncode != 0:
-            message = completed.stderr.decode("utf-8", "replace").strip()
-            raise ConnectionError(message or f"curl exited {completed.returncode}")
-        return self._split_http_response(completed.stdout)
-
-    @classmethod
-    def _split_http_response(cls, raw: bytes) -> tuple[int, dict[str, str], str]:
-
-        segments = raw.split(b"\r\n\r\n")
-        status = 0
-        headers: dict[str, str] = {}
-        index = 0
-        while index < len(segments) and segments[index].startswith(b"HTTP/"):
-            status, headers = cls._parse_header_block(segments[index])
-            index += 1
-        body = b"\r\n\r\n".join(segments[index:]).decode("utf-8", "replace")
-        return status, headers, body
-
-    @staticmethod
-    def _parse_header_block(block: bytes) -> tuple[int, dict[str, str]]:
-
-        lines = block.decode("latin-1").splitlines()
-        try:
-            status = int(lines[0].split()[1])
-        except (IndexError, ValueError):
-            status = 0
-        headers: dict[str, str] = {}
-        for line in lines[1:]:
-            if ":" not in line:
-                continue
-            key, _, value = line.partition(":")
-            headers[key.strip().lower()] = value.strip()
-        return status, headers
+        response = browser_http.get(url, impersonate=self.IMPERSONATE, timeout=self.REQUEST_TIMEOUT_SECONDS)
+        headers = {key.lower(): value for key, value in response.headers.items() if value is not None}
+        return response.status_code, headers, response.text
 
     def _parse_stream(self, payload: Any, limit: int) -> list[dict[str, Any]]:
 

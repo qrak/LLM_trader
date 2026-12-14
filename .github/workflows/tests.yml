@@ -34,7 +34,9 @@ jobs:
         # resolver in the next step sees `torch` already satisfied.
         run: pip install --index-url https://download.pytorch.org/whl/cpu "torch~=2.14.0"
       - name: Install dependencies
-        run: pip install -r requirements.txt -c constraints.txt -r requirements-dev.txt
+        # requirements-torch.txt holds torch and sentence-transformers: CI runs the tracked
+        # templates, whose [embedding] backend is torch, so the file applies here.
+        run: pip install -r requirements.txt -r requirements-torch.txt -c constraints.txt -r requirements-dev.txt
       - name: Seed config from the tracked templates (no secrets)
         run: |
           for template in config/*.ini.example; do cp "$template" "${template%.example}"; done

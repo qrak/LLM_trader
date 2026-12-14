@@ -108,7 +108,9 @@ class BinanceTradeStream:
         if task is not None and not task.done():
             task.cancel()
             try:
-                await task
+                await asyncio.wait_for(task, timeout=5.0)
+            except asyncio.TimeoutError:
+                self.logger.warning("Binance trade stream did not stop within 5 s; abandoning it")
             except asyncio.CancelledError:
                 pass
         if self._owns_session and self._session is not None and not self._session.closed:

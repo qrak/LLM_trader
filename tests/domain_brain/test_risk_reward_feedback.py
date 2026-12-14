@@ -96,6 +96,51 @@ def test_pre_history_file_loads_with_no_earlier_responses(tmp_path):
     assert [entry["response"] for entry in after["earlier_responses"]] == ["old"]
 
 
+def test_previous_response_history_is_stamped_with_pair_and_timeframe(tmp_path):
+    persistence = PersistenceManager(MagicMock(), data_dir=str(tmp_path / "trading"))
+    persistence.save_previous_response("btc cycle", symbol="BTC/USDC", timeframe="4h")
+    persistence.save_previous_response("eth cycle", symbol="ETH/USDT", timeframe="1h")
+    loaded = persistence.load_previous_response()
+    assert loaded is not None
+    assert (loaded["symbol"], loaded["timeframe"]) == ("ETH/USDT", "1h")
+    stamped = loaded["earlier_responses"][-1]
+    assert (stamped["symbol"], stamped["timeframe"]) == ("BTC/USDC", "4h")
+    assert stamped["response"] == "btc cycle"
+
+
+def test_scope_previous_response_keeps_only_the_current_pair(tmp_path):
+    persistence = PersistenceManager(MagicMock(), data_dir=str(tmp_path / "trading"))
+    persistence.save_previous_response("btc cycle", symbol="BTC/USDC", timeframe="4h")
+    persistence.save_previous_response("eth older", symbol="ETH/USDT", timeframe="1h")
+    persistence.save_previous_response("eth cycle", symbol="ETH/USDT", timeframe="1h")
+    loaded = persistence.load_previous_response()
+    assert loaded is not None
+
+    scoped = PersistenceManager.scope_previous_response(loaded, "ETH/USDT", "1h")
+    assert scoped is not None
+    assert scoped["response"] == "eth cycle"
+    assert [entry["response"] for entry in scoped["earlier_responses"]] == ["eth older"]
+    assert PersistenceManager.scope_previous_response(loaded, "BTC/USDC", "4h") is None
+    assert PersistenceManager.scope_previous_response(loaded, "ETH/USDT", "4h") is None
+
+
+def test_scope_previous_response_drops_unstamped_legacy_history(tmp_path):
+    persistence = PersistenceManager(MagicMock(), data_dir=str(tmp_path / "trading"))
+    persistence.previous_response_file.write_text(
+        json.dumps({
+            "response": {"text_analysis": "old"},
+            "timestamp": "2026-12-04T16:00:00+00:00",
+            "earlier_responses": [{"response": "legacy", "timestamp": "2026-12-03T16:00:00+00:00"}],
+        }), encoding="utf-8")
+    loaded = persistence.load_previous_response()
+    assert loaded is not None
+
+    scoped = PersistenceManager.scope_previous_response(loaded, "ETH/USDT", "1h")
+    assert scoped is not None
+    assert scoped["response"] == "old"
+    assert scoped["earlier_responses"] == []
+
+
 @pytest.mark.parametrize("quoted", [0.62, float("nan")])
 def test_wrong_trade_ratio_is_corrected_without_changing_the_trade(quoted):
     response = {"analysis": {"signal": "SELL", "entry_price": 84380.0,

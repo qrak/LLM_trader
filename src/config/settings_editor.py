@@ -65,6 +65,7 @@ class SettingsEditor:
         "debug": "Debug",
         "cooldowns": "Cooldowns",
         "decisions_gate": "Decisions gate",
+        "embedding": "Embedding backend",
     }
 
     ENUMS = {  # noqa: RUF012
@@ -87,6 +88,9 @@ class SettingsEditor:
         },
         "decisions_gate": {
             "mode": ("off", "shadow", "size"),
+        },
+        "embedding": {
+            "backend": ("torch", "onnx"),
         },
     }
 

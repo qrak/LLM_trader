@@ -17,7 +17,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import chromadb
 import httpx
 import pytest
-from sentence_transformers import SentenceTransformer
 
 from src.managers.persistence_manager import PersistenceManager
 from src.trading.data_models import MarketConditions, Position, TradeDecision
@@ -34,6 +33,7 @@ from src.trading.stop_loss_tightening_policy import StopLossTighteningPolicy
 from src.trading.trading_strategy import TradingStrategy
 from src.trading.vector_memory import VectorMemoryService
 from tests.conftest import (
+    HashingEmbedder,
     make_config,
     make_market_conditions,
     make_position,
@@ -203,13 +203,13 @@ def _store_block(service: VectorMemoryService, **overrides: Any) -> bool:
 
 
 @pytest.fixture(scope="module")
-def embedding_model() -> SentenceTransformer:
+def embedding_model() -> HashingEmbedder:
 
-    return SentenceTransformer("all-MiniLM-L6-v2")
+    return HashingEmbedder()
 
 
 @pytest.fixture
-def blocked_memory(embedding_model: SentenceTransformer) -> VectorMemoryService:
+def blocked_memory(embedding_model: HashingEmbedder) -> VectorMemoryService:
 
     client = chromadb.Client(
         chromadb.config.Settings(anonymized_telemetry=False, allow_reset=True, is_persistent=False)

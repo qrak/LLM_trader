@@ -26,6 +26,7 @@ DataFetcher → AnalysisEngine → ProviderOrchestrator → UnifiedParser
 | Component | File | Responsibility | Must not |
 |---|---|---|---|
 | Brain (`TradingBrainService`) | `src/trading/brain.py` | Outcome-aware enricher: vector memory, reflection, calibration, confidence and rules injected into the prompt | Call an LLM, execute a trade or compute an indicator |
+| Embedding backend | `src/trading/onnx_embedder.py`, `src/composition/provisioners.py` | `[embedding] backend` picks `sentence-transformers` or the torch-free `OnnxEmbedder` for the same 768-dim bge vectors | Change the model, the pooling or the dimension without re-verifying recall |
 | Analysis engine | `src/analyzer/analysis_engine.py` | Market data, 50+ indicators, patterns, prompt assembly, chart render for humans | Attach an image or a second model pass |
 | RAG engine | `src/rag/rag_engine.py` | RSS news, article enrichment, fundamentals, relevance scoring, context retrieval | Call an LLM |
 | Risk manager | `src/managers/risk_manager.py` | SL/TP scaling, sizing, signal validation, frictions | Reject on R:R (enforced in the strategy) |
@@ -67,7 +68,7 @@ Per cycle, `CostStorage` is snapshotted before and after the LLM work and the de
 
 ### 3.3 Shutdown
 
-`GracefulShutdownManager`: SIGINT/SIGTERM → drain active analysis → persist state → close providers → flush logs. The keyboard handler stops manually with state preservation.
+`GracefulShutdownManager`: SIGINT/SIGTERM → drain active analysis → persist state → close providers → flush logs. A signal never asks for confirmation; only the console `Ctrl+C` path does. Each callback is bounded (15 s, 60 s total) and named in the log when abandoned, and an exit that still has non-daemon threads is forced after 8 s. The keyboard handler stops manually with state preservation.
 
 ## 4. State and data
 
@@ -238,6 +239,7 @@ No comments, no docstrings, no bare string standing in for one. A `#` comment in
 - Keep an optimisation self-contained (well under 50 lines), behaviour-preserving and safe under the event loop and threads.
 - Ask before adding a dependency, changing queue sizes or thread boundaries, touching the core loop (`src/app.py`, `start.py`), or changing ChromaDB schemas or embedding logic.
 - Bumping an existing pin is allowed with the full suite, `ruff` and `pyright` green in the same change; the venv version and the `requirements.txt` line move together, and a deliberate hold keeps a comment naming the conflict (`CONTRIBUTING.md`, "Dependency Changes").
+- `torch` and `sentence-transformers` live in `requirements-torch.txt`, never in `requirements.txt`: they are installed only for `[embedding] backend = torch`, and every installer asks `scripts/check_requirements.py --extra-files` for that file. Moving them back into `requirements.txt` puts a ~1.6 GB torch back on hosts that run the onnx backend, and a test that imports `SentenceTransformer` at module level makes the suite unrunnable there — use `HashingEmbedder` from `tests/conftest.py` when a test only needs vectors.
 
 ### 10.8 Dead code and deletion
 

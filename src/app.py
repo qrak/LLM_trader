@@ -453,7 +453,10 @@ class CryptoTradingBot:
         self.running = False
 
         if self._market_stream is not None:
-            await self._market_stream.stop()
+            try:
+                await asyncio.wait_for(self._market_stream.stop(), timeout=5.0)
+            except asyncio.TimeoutError:
+                self.logger.warning("Market stream stop timed out after 5 s; continuing shutdown")
             self._market_stream = None
 
         pending_tasks = [task for task in self._active_tasks if task is not asyncio.current_task()]
@@ -469,7 +472,9 @@ class CryptoTradingBot:
 
         if self.discord_notifier:
             try:
-                await self.discord_notifier.shutdown()
+                await asyncio.wait_for(self.discord_notifier.shutdown(), timeout=5.0)
+            except asyncio.TimeoutError:
+                self.logger.warning("Discord notifier shutdown timed out after 5 s; continuing shutdown")
             except Exception as e:  # noqa: BLE001
                 self.logger.warning("Error shutting down Discord notifier: %s", e)
 
@@ -1368,6 +1373,9 @@ class CryptoTradingBot:
             position_context = f"{position_context}\n\n{statistics_context}"
 
         previous_data = await self.persistence.async_load_previous_response()
+        previous_data = PersistenceManager.scope_previous_response(
+            previous_data, self.current_symbol, self.current_timeframe
+        )
         previous_response = previous_data.get("response") if previous_data else None
         previous_indicators = previous_data.get("technical_indicators") if previous_data else None
         earlier_responses = (previous_data or {}).get("earlier_responses") or []
@@ -1492,7 +1500,13 @@ class CryptoTradingBot:
         if raw_response:
             technical_data = result.get("technical_data")
             generated_prompt = result.get("generated_prompt")
-            await self.persistence.async_save_previous_response(raw_response, technical_data, generated_prompt)
+            await self.persistence.async_save_previous_response(
+                raw_response,
+                technical_data,
+                generated_prompt,
+                self.current_symbol,
+                self.current_timeframe,
+            )
         generated_system_prompt = result.get("generated_system_prompt")
         if generated_system_prompt:
             await asyncio.to_thread(self.persistence.save_system_prompt, generated_system_prompt)

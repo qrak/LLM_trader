@@ -3,7 +3,7 @@
 import asyncio
 import contextlib
 import json
-import shutil
+import socket
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -25,7 +25,6 @@ from tests.conftest import make_config, make_position, null_logger
 from tests.domain_infra.test_app_runtime import trading_check_bot
 
 NOW = datetime(2026, 10, 11, 12, tzinfo=timezone.utc)
-CURL = shutil.which("curl.exe") or shutil.which("curl")
 
 
 @pytest.fixture
@@ -294,12 +293,11 @@ async def test_application_resets_social_evidence_when_disabled_or_fetch_fails(a
     analyst.fetch_posts.assert_not_awaited()
 
 
-@pytest.mark.skipif(CURL is None, reason="the StockTwits transport is curl")
 async def test_real_http_stream_retry_and_message_contract(analyst, monkeypatch):
     calls = []
     async def handler(request):
         calls.append(request.query["limit"])
-        assert request.headers["User-Agent"] == analyst.USER_AGENT
+        assert "Chrome/" in request.headers["User-Agent"]
         if len(calls) == 1:
             return web.Response(status=429, headers={"Retry-After": "0"})
         return web.json_response({"messages": [
@@ -318,7 +316,6 @@ async def test_real_http_stream_retry_and_message_contract(analyst, monkeypatch)
     monkeypatch.setattr(
         analyst, 'STREAM_URL', f'http://127.0.0.1:{port}/api/2/streams/symbol/{{symbol}}.json'
     )
-    monkeypatch.setattr(analyst, '_curl', CURL)
     try:
         data = await analyst.fetch_posts()
     finally:
@@ -332,7 +329,6 @@ async def test_real_http_stream_retry_and_message_contract(analyst, monkeypatch)
     assert data["posts"][0]["published_utc"] == int((NOW - timedelta(hours=1)).timestamp())
 
 
-@pytest.mark.skipif(CURL is None, reason="the StockTwits transport is curl")
 async def test_a_non_200_stream_reports_the_symbol_and_status(analyst, monkeypatch):
     async def handler(_request):
         return web.Response(status=403)
@@ -346,7 +342,6 @@ async def test_a_non_200_stream_reports_the_symbol_and_status(analyst, monkeypat
     monkeypatch.setattr(
         analyst, 'STREAM_URL', f'http://127.0.0.1:{port}/api/2/streams/symbol/{{symbol}}.json'
     )
-    monkeypatch.setattr(analyst, '_curl', CURL)
     monkeypatch.setattr(analyst, 'CHALLENGE_RETRY_SECONDS', 0.0)
     try:
         data = await analyst.fetch_posts()
@@ -356,7 +351,6 @@ async def test_a_non_200_stream_reports_the_symbol_and_status(analyst, monkeypat
     assert data == {"posts": [], "error": "BTC.X: HTTP 403"}
 
 
-@pytest.mark.skipif(CURL is None, reason="the StockTwits transport is curl")
 async def test_a_cloudflare_challenge_is_named_in_the_reported_error(analyst, monkeypatch):
     async def handler(_request):
         return web.Response(status=403, headers={"cf-mitigated": "challenge"})
@@ -370,7 +364,6 @@ async def test_a_cloudflare_challenge_is_named_in_the_reported_error(analyst, mo
     monkeypatch.setattr(
         analyst, 'STREAM_URL', f'http://127.0.0.1:{port}/api/2/streams/symbol/{{symbol}}.json'
     )
-    monkeypatch.setattr(analyst, '_curl', CURL)
     monkeypatch.setattr(analyst, 'CHALLENGE_RETRY_SECONDS', 0.0)
     try:
         data = await analyst.fetch_posts()
@@ -406,24 +399,19 @@ async def test_a_broken_connection_is_reported_instead_of_raising(analyst, monke
     assert data["error"] == "BTC.X: timed out"
 
 
-async def test_a_missing_curl_binary_is_reported_once(analyst):
-    data = await analyst.fetch_posts()
-    assert data == {"posts": [], "error": "BTC.X: curl is not available"}
-    assert analyst.logger.warning.call_count == 1
-
-
-def test_the_final_header_block_wins_over_a_proxy_handshake(analyst):
-    raw = (
-        b"HTTP/1.1 200 Connection established\r\n\r\n"
-        b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 7\r\n\r\n"
-        b'{"messages": []}\r\n\r\nnot a header'
+async def test_an_unreachable_stream_is_reported_once_through_the_real_transport(analyst, monkeypatch):
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    monkeypatch.setattr(
+        analyst, 'STREAM_URL', f'http://127.0.0.1:{port}/api/2/streams/symbol/{{symbol}}.json'
     )
 
-    status, headers, body = analyst._split_http_response(raw)
+    data = await analyst.fetch_posts()
 
-    assert status == 429
-    assert headers == {"retry-after": "7"}
-    assert body == '{"messages": []}\r\n\r\nnot a header'
+    assert data["posts"] == []
+    assert data["error"].startswith("BTC.X: ")
+    assert analyst.logger.warning.call_count == 1
 
 
 def test_retry_after_accepts_http_dates_and_caps_the_wait(analyst):

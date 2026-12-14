@@ -591,6 +591,23 @@ class Config:
         return self.get_config("directories", "data_dir", "data")
 
     @property
+    def EMBEDDING_BACKEND(self):
+        backend = str(self.get_config("embedding", "backend", "torch")).strip().lower()
+        if backend not in ("torch", "onnx"):
+            raise ValueError(
+                f"[embedding] backend must be 'torch' or 'onnx', got {backend!r}"
+            )
+        return backend
+
+    @property
+    def EMBEDDING_ONNX_DIR(self):
+        return self.get_config(
+            "embedding",
+            "onnx_dir",
+            os.path.join(str(self.DATA_DIR), "models", "bge-base-en-v1.5-onnx"),
+        )
+
+    @property
     def DASHBOARD_ENABLED(self):
         return self.get_config("dashboard", "enabled", True)
 

@@ -21,8 +21,8 @@ enabled = false
 # with at most two request attempts, a 403 retried once after 5 s, a 429 after
 # Retry-After capped at 120 s, and a repeated identical failure is logged once
 # instead of every cycle. A 403 that carries cf-mitigated: challenge is logged as a
-# Cloudflare challenge. The request runs through curl, which must be on PATH
-# (startup logs one error when it is missing). Reddit was the previous source and is
+# Cloudflare challenge. The request runs through curl_cffi with Chrome impersonation
+# (a requirements.txt package, no system binary). Reddit was the previous source and is
 # gone: since 2026-11-13 it answers 404 (RSS), 403 (JSON) and a login redirect (HTML)
 # to every anonymous client, and API access now needs manual approval.
 # A background task refreshes the sample and the cycle only reads the last one; the
