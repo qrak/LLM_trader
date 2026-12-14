@@ -261,7 +261,7 @@ def test_prompt_metadata_is_backend_only():
 
     manager = make_manager()
     assert manager.build_prompt_metadata() == {
-        "prompt_version": "trading-analysis-prompt-v2.43",
+        "prompt_version": "trading-analysis-prompt-v2.44",
         "response_contract_version": "trading-analysis-response-v1",
         "prompt_variant": "decision-gated",
         "model_verbosity": "high",
@@ -755,6 +755,37 @@ def test_stop_loss_rule_puts_the_stop_beyond_structure_with_the_profile_multiple
         "is the NORM", "Never tighten SL below the profile multiple",
         "Structural levels may be WIDER than the profile multiple",
     ])
+
+
+def test_one_take_profit_rule_owns_boundary_fades_and_nearest_levels():
+
+    prompt = render(make_manager())
+    assert_fragments(prompt, [
+        ("A mean-reversion entry at a range boundary (RANGING, or TRANSITIONAL (b)/(c) at a boundary) targets "
+         "the opposite boundary of that range."),
+        "Any other entry: TP at resistance/Fib levels (LONG) or support/Fib levels (SHORT)",
+        "TP per the boundary-fade rule in Decision Rules",
+    ])
+    assert_absent(prompt, ["TP at the opposite boundary"])
+
+
+def test_key_levels_keep_the_ladder_role_of_each_level():
+
+    assert_fragments(render(make_manager()), [
+        "key_levels takes each level's role from its current ### Price Level Ladder label",
+        "never from whether it sits above or below price",
+        ("goes to the other side only if the latest closed row confirms the role flip and the reasoning says so; "
+         "otherwise leave it out"),
+    ])
+
+
+def test_close_names_the_closed_candle_that_invalidated_the_thesis():
+
+    steps = make_manager().build_analysis_steps(SYMBOL)
+    assert "for CLOSE, state the invalidation that fired and quote the closed-candle row that confirms it" in steps
+    assert "nearness to TP or a live order-flow reading alone is not a confirmed invalidation" in steps
+    assert "for CLOSE, state the trigger that fired." not in steps
+    assert DECISION_GATE in steps
 
 
 def test_hold_has_one_definition_across_the_prompt():

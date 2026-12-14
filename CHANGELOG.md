@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-14 — Prompt v2.44: one TP rule, ladder roles in key_levels, CLOSE names its closed-candle evidence
+
+Three wording fixes from the ETH/USDT 1h phone cycles of 2026-12-14. No signal, sizing, EV, SL/TP clamp, breakeven or execution change; the model still decides and nothing is vetoed in code. `PROMPT_VERSION` → `trading-analysis-prompt-v2.44`. Takes effect at the next bot restart.
+
+- The TP rule in Decision Rules said "the nearest such level is the target" while the RANGING and TRANSITIONAL (b) regime lines said "TP at the opposite boundary". The Decision Rules sentence now owns both cases — a mean-reversion entry at a range boundary targets the opposite boundary, any other entry takes the nearest resistance/support or Fib level with the TRENDING waypoint exception unchanged — and the regime lines point to it.
+- 08:00: `key_levels.support` carried 1484.12, which the ladder labels "retested resistance" above price, and the 09:00 history rendered it as `S: 1484.12`. KEY LEVELS now says key_levels takes each level's role from its ladder label, never from its side of price; a level crosses sides only when the latest closed row confirms the flip and the reasoning says so, otherwise it is left out.
+- 11:00: the open SHORT was closed for "edge spent" (0.34 ATR to TP, bid-heavy live tape) while the entry's invalidation (a 1h close above 1489.35) had not fired. Step 6 now asks a CLOSE to state the invalidation that fired and quote the closed-candle row that confirms it; nearness to TP or a live order-flow reading alone is not a confirmed invalidation. The Decision Gate text is unchanged.
+- Not changed: the social citation validator (`SentimentAnalyst.validate_assessment`) already rejects an out-of-range id or a quote missing from its message (it discarded the 08:00 assessment); the 09:00 and 12:00 citations audited as "missing ids" were inside 7- and 5-message samples.
+
 ## 2026-12-13 — StockTwits fetch goes through curl_cffi Chrome impersonation
 
 - `SocialSentimentAnalyst._get` calls `curl_cffi.requests.get(url, impersonate="chrome")` instead of shelling out to `curl.exe`; `curl_cffi==0.16.3` joins `requirements.txt` (wheels for Windows, Linux x86-64/aarch64, macOS). The probe ran 0.17.1, but 0.17 needs `cffi>=2.1.1` while `ccxt==4.5.94` pins `cffi==2.0.0` (`pip install -r requirements.txt` → `ResolutionImpossible`), so the pin stays on the newest 0.16 release until ccxt moves; a second probe checks 0.16.3 against the next challenge window. `start.py._resolve_curl`, the `curl_path` argument, the hand-set User-Agent and the curl header parser are gone, and so are their two tests.
