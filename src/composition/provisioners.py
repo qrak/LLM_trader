@@ -500,7 +500,9 @@ class ProvisioningMixin:
         if self.config.EMBEDDING_BACKEND == "onnx":
             from src.trading.onnx_embedder import OnnxEmbedder
 
-            return OnnxEmbedder(self.config.EMBEDDING_ONNX_DIR)
+            return OnnxEmbedder(
+                self.config.EMBEDDING_ONNX_DIR, self.config.EMBEDDING_ONNX_IDLE_RELEASE_SECONDS
+            )
 
         from sentence_transformers import SentenceTransformer
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-15 — Optional idle release of the ONNX embedding session
+
+The ONNX session is the largest block of the ARM bot's memory. `[embedding] onnx_idle_release_seconds` (empty by default, so nothing changes until a host sets it) drops the session after that many seconds without an embedding, returns the freed heap with `malloc_trim(0)` on Linux and reloads the session on the next `encode()`. Vectors, model, prompt, Brain and signals are unchanged.
+
+- Offline benchmark on the Xiaomi 11T Pro (ETH/USDT 1h, 3 runs each, PSS after 60 s idle): ONNX session alone 738 MiB, Numba indicators with JIT 290 MiB, ChromaDB 74 MiB. With the release at 2 s the median fell from 951 to 365 MiB, the 24-cycle run drifted +3 MiB and every cycle digest matched the session kept loaded. Cost: the reload raises VmHWM from 954 to 1 227 MiB for about a second and adds about 1 s to a cycle that embeds. Releasing without `malloc_trim` saved nothing, because glibc kept the freed heap.
+- Combined on the phone with glibc `MALLOC_MMAP_THRESHOLD_=1048576` (3 runs, release at 2 s): median PSS after idle 364 MiB, sampled peak 862 MiB, VmHWM 893 MiB, cycle p95 2.3 s, identical cycle digests. The environment variable also removed the reload spike seen without it (VmHWM 1 227 MiB → 893 MiB). Deployed on the phone with release at 120 s; live idle process after startup: PSS 573 MiB and no swap (929 MiB PSS before), with `MALLOC_MMAP_THRESHOLD_=1048576` present in the Python environment.
+- Tests: `tests/domain_trading/test_onnx_embedder.py` covers release and reload with the same vector, the default keep-loaded path and the config validation.
+
 ## 2026-12-15 — Evidence re-tests, positive expectancy and minute-level EV settlement
 
 Read-only audit of `551d2ed` reproduced stale best-practice confirmations, a selected-family Holm bias, a losing pattern with high win rate, inaccurate prompt counters, a stale dashboard script and EV settlement on too-coarse candles with unclosed bars accepted. This change fixes those defects; no signal, sizing, SL/TP, EV threshold or executor payload changes, and no bot was restarted.

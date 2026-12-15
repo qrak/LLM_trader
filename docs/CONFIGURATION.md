@@ -149,6 +149,7 @@ weights are loaded, not the vectors they produce.
 |---|---|---|
 | `[embedding] backend` | `torch` | `torch` loads `sentence-transformers`, which imports torch and transformers (about 20 s of startup and 0.5 GB of RAM on a slow host). `onnx` loads `OnnxEmbedder` (`onnxruntime` + `tokenizers`) and keeps torch out of the process. Both return normalized 768-dim vectors. Any other value aborts startup. |
 | `[embedding] onnx_dir` | `<data_dir>/models/bge-base-en-v1.5-onnx` | Directory holding `model.onnx` and `tokenizer.json`. `scripts/prepare_embedding_onnx.py` fetches them and refuses to pass unless the ONNX vectors match torch at cosine ≥ 0.9999 (measured 0.99999994). |
+| `[embedding] onnx_idle_release_seconds` | empty | With the `onnx` backend, drop the ONNX session after this many seconds without an embedding and reload it on the next one. The session is the largest block of the bot's memory (about 640 MB PSS measured on the ARM phone) and reloads in about 1 s, so a host short of RAM sets it; empty keeps the session loaded for the life of the process. Must be > 0. |
 
 Pooling is CLS plus L2 normalization, exactly as the model's own `1_Pooling/config.json` declares, and
 the ONNX export has to keep it. Both backends produce a 768-dim vector either way, so a mismatch in

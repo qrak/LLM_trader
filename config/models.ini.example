@@ -192,3 +192,6 @@ backend = torch
 # Directory holding model.onnx and tokenizer.json. scripts/prepare_embedding_onnx.py downloads them
 # and refuses to pass unless the ONNX vectors match torch at cosine >= 0.9999 (measured 0.99999994).
 onnx_dir = data/models/bge-base-en-v1.5-onnx
+# Seconds of embedding inactivity after which the ONNX session is dropped and reloaded on the next
+# encode. Empty keeps it loaded. The session holds about 640 MB on ARM and reloads in about 1 s.
+onnx_idle_release_seconds =

@@ -608,6 +608,18 @@ class Config:
         )
 
     @property
+    def EMBEDDING_ONNX_IDLE_RELEASE_SECONDS(self) -> float | None:
+        raw = str(self.get_config("embedding", "onnx_idle_release_seconds", "")).strip()
+        if not raw:
+            return None
+        seconds = float(raw)
+        if not seconds > 0:
+            raise ValueError(
+                f"[embedding] onnx_idle_release_seconds must be > 0 or empty, got {raw!r}"
+            )
+        return seconds
+
+    @property
     def DASHBOARD_ENABLED(self):
         return self.get_config("dashboard", "enabled", True)
 
