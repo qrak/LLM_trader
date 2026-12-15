@@ -1,6 +1,7 @@
 
 
 from collections import Counter
+from datetime import datetime, timezone
 from typing import Any
 
 from src.logger.logger import Logger
@@ -74,6 +75,16 @@ class BrainReflectionEngine:
             if len(win_metas) < 5:
                 self.logger.debug("Not enough winning trades for reflection (need 5+)")
                 return
+            baseline_win_rate, closed_count = self._closed_win_rate(all_metas)
+            if closed_count < self.BASELINE_MIN_CLOSED_TRADES or not 0.0 < baseline_win_rate < 1.0:
+                self.logger.debug(
+                    "Best-practice reflection skipped: baseline needs %s+ closed trades and a rate inside (0, 1), "
+                    "got %s closed at %.0f%%",
+                    self.BASELINE_MIN_CLOSED_TRADES,
+                    closed_count,
+                    baseline_win_rate * 100,
+                )
+                return
 
             def build_win_key(meta: dict[str, Any]) -> str:
                 regime = meta.get("market_regime", "NEUTRAL")
@@ -89,6 +100,7 @@ class BrainReflectionEngine:
             pattern_counts = Counter(build_win_key(meta) for meta in win_metas)
             if not pattern_counts:
                 return
+            candidates: list[dict[str, Any]] = []
             for pattern_key, win_count in pattern_counts.most_common():
                 if win_count < 3:
                     self.logger.debug(
@@ -109,6 +121,36 @@ class BrainReflectionEngine:
                         pattern_key, f"{metrics['win_rate']:.0%}", metrics["wins"], metrics["total"],
                     )
                     continue
+                p_value = self.analyzer.binomial_tail(
+                    metrics["total"], metrics["wins"], baseline_win_rate
+                )
+                candidates.append({
+                    "pattern_key": pattern_key,
+                    "win_count": win_count,
+                    "group_metas": group_metas,
+                    "metrics": metrics,
+                    "avg_surprise": avg_surprise,
+                    "p_value": p_value,
+                })
+            thresholds = self.analyzer.holm_bonferroni_alpha(
+                [candidate["p_value"] for candidate in candidates]
+            )
+            tested_at = datetime.now(timezone.utc).isoformat()
+            for candidate, threshold in zip(candidates, thresholds):
+                pattern_key = candidate["pattern_key"]
+                if threshold is None:
+                    self.logger.debug(
+                        "Pattern %s rejected: p=%.4f is not significant against the %.0f%% baseline "
+                        "after Holm correction",
+                        pattern_key,
+                        candidate["p_value"],
+                        baseline_win_rate * 100,
+                    )
+                    continue
+                win_count = candidate["win_count"]
+                group_metas = candidate["group_metas"]
+                metrics = candidate["metrics"]
+                avg_surprise = candidate["avg_surprise"]
                 sample_meta = group_metas[0] if group_metas else {}
                 direction = sample_meta.get("direction", "UNKNOWN")
                 regime = sample_meta.get("market_regime", "NEUTRAL")
@@ -118,7 +160,8 @@ class BrainReflectionEngine:
                 rule_text = (
                     f"{direction} trades perform well in {regime} market with {adx_level}. "
                     f"Exit profile: {exit_profile}. "
-                    f"({win_count} wins, {losses} losses — {metrics['win_rate']:.0%} win rate"
+                    f"({win_count} wins, {losses} losses — {metrics['win_rate']:.0%} win rate "
+                    f"vs {baseline_win_rate:.0%} baseline, n={metrics['total']}"
                 )
                 if avg_surprise > 0:
                     flag = " ⚠️ high surprise" if avg_surprise > 1.5 else ""
@@ -136,6 +179,10 @@ class BrainReflectionEngine:
                         direction=direction,
                         regime=regime,
                         adx_bucket=self.analyzer.adx_bucket_for_meta(sample_meta),
+                        evidence_baseline_win_rate=round(baseline_win_rate * 100, 1),
+                        evidence_p_value=candidate["p_value"],
+                        evidence_alpha=threshold,
+                        evidence_tested_at=tested_at,
                     ),
                 )
                 self.logger.info("Reflection complete: stored best-practice rule '%s'", rule_text)
@@ -341,4 +388,3 @@ class BrainReflectionEngine:
                 self.logger.info("AI mistake reflection complete: stored rule '%s'", rule_id)
         except Exception as e:  # noqa: BLE001
             self.logger.warning("AI mistake reflection failed: %s", e)
-

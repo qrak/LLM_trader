@@ -51,8 +51,12 @@ function ruleCard(rule) {
     const pnlClass = averagePnl !== null && Number(averagePnl) < 0 ? 'rule-meta-negative' : '';
     const scope = [rule.direction, rule.regime, rule.adx_bucket].filter(Boolean);
     const scopeLabel = scope.length ? String(scope.join(' · ')).replace(/_/g, ' ') : 'global';
-    const mismatch = rule.scope_matches_now === false
-        ? '<span class="rule-scope is-mismatch">scope mismatch</span>' : '';
+    let statusBadge = '';
+    if (rule.prompt_exclusion === 'evidence') {
+        statusBadge = '<span class="rule-scope is-mismatch">brak potwierdzenia statystycznego — nie trafia do promptu</span>';
+    } else if (rule.prompt_exclusion === 'scope') {
+        statusBadge = '<span class="rule-scope is-mismatch">poza zakresem — nie trafia do promptu</span>';
+    }
     return `
         <article class="rule-card">
             <div class="rule-head">
@@ -64,7 +68,7 @@ function ruleCard(rule) {
             ${detailBlock('Fix', rule.recommended_adjustment)}
             <div class="rule-meta">
                 <span class="rule-scope">${escapeHtml(scopeLabel)}</span>
-                ${mismatch}
+                ${statusBadge}
                 <span class="rule-win-rate">${winRate !== null ? `${winRate}% win rate` : 'win rate --'}</span>
                 ${averagePnl !== null ? `<span class="${pnlClass}">${averagePnl >= 0 ? '+' : ''}${averagePnl}% avg P&amp;L</span>` : ''}
                 ${profitFactor !== null && Number(profitFactor) < 90 ? `<span>PF ${escapeHtml(profitFactor)}</span>` : ''}

@@ -117,7 +117,7 @@ compiler. A 32-bit (armhf) userland has none of those wheels and is not supporte
 
 Measured on an 8-core Snapdragon 888 phone (Android 14, Termux + proot Debian 13, Python 3.13.18
 from `uv`): the full install is 6.4 GB and took 5 minutes, `pytest tests -q -m "not integration"`
-runs the whole suite in roughly 344 s (3,551 tests at that measurement, 3,568 now), and a pair resolved through `ExchangeManager` returns 999 4h candles
+runs the whole suite in roughly 344 s (3,551 tests at that measurement, 3,601 now), and a pair resolved through `ExchangeManager` returns 999 4h candles
 plus 82 indicator series in 32 s with the numba JIT included. Two things that run bites on: the
 distribution shipped Python 3.14, so the 3.13 came from `uv`; and pytest has to run as a non-root
 user (`proot-distro login -u <user>`), because three tests assert that a read-only file rejects a

@@ -757,6 +757,47 @@ async def test_get_active_rules_leaves_the_scope_unknown_without_a_live_snapshot
     assert rules[0]["scope_matches_now"] is None
 
 
+async def test_get_active_rules_marks_which_rules_reach_the_prompt(tmp_path):
+    state = DashboardState()
+    state.set_cached("brain_status", {"trend": "BEARISH", "adx": 40})
+    vector_memory = MagicMock()
+    vector_memory.get_active_rules.return_value = [
+        {
+            "rule_id": "legacy-best-practice",
+            "text": "Legacy best practice",
+            "metadata": {"rule_type": "best_practice", "regime": "BEARISH", "adx_bucket": "HIGH_ADX"},
+        },
+        {
+            "rule_id": "out-of-scope",
+            "text": "Other regime anti-pattern",
+            "metadata": {"rule_type": "anti_pattern", "regime": "BULLISH"},
+        },
+        {
+            "rule_id": "supported",
+            "text": "Supported best practice",
+            "metadata": {
+                "rule_type": "best_practice",
+                "regime": "BEARISH",
+                "adx_bucket": "HIGH_ADX",
+                "evidence_p_value": 0.01,
+                "evidence_alpha": 0.05,
+            },
+        },
+    ]
+    router = brain_router(hard_exit_config(tmp_path), state=state, vector_memory=vector_memory)
+
+    rules = await router.get_active_rules()
+
+    assert {
+        rule["rule_id"]: (rule["prompt_included"], rule["prompt_exclusion"], rule["evidence_supported"])
+        for rule in rules
+    } == {
+        "legacy-best-practice": (False, "evidence", False),
+        "out-of-scope": (False, "scope", True),
+        "supported": (True, None, True),
+    }
+
+
 async def test_get_current_position_recomputes_missing_distance_percentages(tmp_path):
     entry_price, stop_loss, take_profit = 69009.78, 69350.00, 65612.00
     position = make_position(
@@ -1928,6 +1969,7 @@ def test_dashboard_scripts_reference_the_new_bindings():
     main_js = (STATIC_DIR / "main.js").read_text(encoding="utf-8")
     websocket_js = (STATIC_DIR / "modules" / "websocket.js").read_text(encoding="utf-8")
     position_js = (STATIC_DIR / "modules" / "position_panel.js").read_text(encoding="utf-8")
+    rules_js = (STATIC_DIR / "modules" / "rules_panel.js").read_text(encoding="utf-8")
 
     for reference in (
         "overview-sl-policy",
@@ -1945,6 +1987,11 @@ def test_dashboard_scripts_reference_the_new_bindings():
         "updateLifecyclePanel",
     ):
         assert reference in main_js
+    assert "rules_panel.js?v=1.4" in main_js
+    assert "brak potwierdzenia statystycznego — nie trafia do promptu" in rules_js
+    assert "poza zakresem — nie trafia do promptu" in rules_js
+    assert "rule.prompt_exclusion === 'evidence'" in rules_js
+    assert "rule.prompt_exclusion === 'scope'" in rules_js
     assert "brain_rebuild_completed" in websocket_js
     assert "dashboard:position" in position_js
     assert "updatePositionPrice" in position_js

@@ -1,6 +1,6 @@
 import { initPerformanceChart } from './modules/performance_chart.js?v=6.3';
 import { initDecisionPanel } from './modules/decision_panel.js?v=3.5';
-import { initRulesPanel } from './modules/rules_panel.js?v=1.3';
+import { initRulesPanel } from './modules/rules_panel.js?v=1.4';
 import { initLogViewer } from './modules/log_viewer.js?v=5.3';
 import { initPriceChart } from './modules/price_chart.js?v=2.9';
 import { initVectorPanel } from './modules/vector_panel.js?v=6.0';

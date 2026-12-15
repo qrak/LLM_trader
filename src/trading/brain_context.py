@@ -12,7 +12,7 @@ from src.utils.indicator_classifier import (
 from src.utils.prompt_budget import PromptBudgetPolicy
 
 from .brain_exit_profiles import ExitProfileResolver
-from .brain_patterns import rule_scope_matches
+from .brain_patterns import rule_evidence_supported, rule_scope_matches
 from .data_models import MarketSnapshot
 from .regime_risk_profile import RegimeRiskProfileSelector
 from .threshold_defaults import apply_defaults
@@ -21,6 +21,8 @@ from .vector_memory import VectorMemoryService
 
 class BrainContextProvider:
     STATS_CACHE_TTL_SECONDS = 300
+    RULE_PROMPT_LIMIT = 3
+    RULE_CANDIDATE_LIMIT = 9
 
     def __init__(
         self,
@@ -155,27 +157,40 @@ class BrainContextProvider:
         rule_context = f"{snapshot.trend_direction} + {adx_label} + {snapshot.volatility_level} Volatility"
         rules_served = 0
         rules_scope_matched = 0
+        rules_evidence_withheld = 0
+        rules_scope_suppressed = 0
         semantic_rules = self.vector_memory.get_relevant_rules(
             current_context=rule_context,
-            n_results=3,
+            n_results=self.RULE_CANDIDATE_LIMIT,
         )
         if semantic_rules:
+            eligible_rules = []
+            for rule in semantic_rules:
+                meta = rule.get("metadata") or {}
+                if not rule_evidence_supported(meta):
+                    rules_evidence_withheld += 1
+                    continue
+                scope_matches = self._rule_scope_matches(meta, snapshot)
+                if scope_matches is False:
+                    rules_scope_suppressed += 1
+                    continue
+                eligible_rules.append((rule, scope_matches))
+            eligible_rules.sort(key=lambda item: not item[1])
+            rendered_rules = eligible_rules[:self.RULE_PROMPT_LIMIT]
+        else:
+            rendered_rules = []
+        if rendered_rules:
             begin = len(lines)
             lines.extend([
                 "### Learned Trading Rules (relevant to current conditions):",
             ])
-            scored_rules = [
-                (rule, self._rule_scope_matches(rule.get("metadata", {}), snapshot))
-                for rule in semantic_rules
-            ]
-            scored_rules.sort(key=lambda item: not item[1])
-            rules_served = len(scored_rules)
+            rules_served = len(rendered_rules)
             rules_scope_matched = sum(
                 1
-                for rule, matches in scored_rules
+                for rule, matches in rendered_rules
                 if matches and any((rule.get("metadata") or {}).get(key) for key in ("regime", "adx_bucket"))
             )
-            for rule, scope_matches in scored_rules:
+            for rule, _scope_matches in rendered_rules:
                 meta = rule.get("metadata", {})
                 rule_type = meta.get("rule_type", "best_practice")
                 type_tags = {
@@ -200,8 +215,7 @@ class BrainContextProvider:
                 if final_score is not None:
                     evidence_bits.append(f"score: {float(final_score):.0f}%")
                 evidence_text = f" ({', '.join(evidence_bits)})" if evidence_bits else ""
-                mismatch = "" if scope_matches else "scope mismatch "
-                lines.append(f"- {mismatch}{condition_text}{type_tag}{rule_text}{evidence_text}")
+                lines.append(f"- {condition_text}{type_tag}{rule_text}{evidence_text}")
                 failure = meta.get("failure_reason")
                 if failure:
                     lines.append(f"  → Why it failed: {failure}")
@@ -234,11 +248,14 @@ class BrainContextProvider:
         if self.logger:
             self.logger.info(
                 "Brain recall: trades=%s rules_active=%s rules_served=%s rules_scope_matched=%s "
+                "rules_evidence_withheld=%s rules_scope_suppressed=%s "
                 "blocked=%s journal=%s brain_tokens=%s",
                 exp_count,
                 self.vector_memory.semantic_rule_count,
                 rules_served,
                 rules_scope_matched,
+                rules_evidence_withheld,
+                rules_scope_suppressed,
                 bool(blocked_feedback),
                 bool(journal_context),
                 brain_tokens,
@@ -457,4 +474,3 @@ class BrainContextProvider:
         if key not in self._stats_cache:
             self._stats_cache[key] = compute_fn()
         return self._stats_cache[key]
-

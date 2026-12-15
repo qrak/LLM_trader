@@ -125,7 +125,14 @@ rules annotated with a **surprise ratio** — `|realized − expected| / max(|ex
 expected is the take-profit distance — so the model can discount lucky or unlucky outcomes. Rules persist in vector memory and are ranked by a weighted
 blend — semantic similarity 55%, evidence 25%, timeframe-aware freshness 15% minus a
 contradiction penalty 5% — so a stale rule can lose its slot to a fresher, slightly less similar
-one.
+one. A **best-practice** rule must also clear a one-sided binomial test above the closed-trade
+WIN/LOSS baseline, with Holm–Bonferroni correction across the candidates of that reflection at
+α = 0.05; its text cites the baseline and group size, and its metadata carries the raw p-value and
+applied threshold. Active best-practice rules stored before this evidence existed remain visible
+as history but are withheld from the prompt until re-stored with passing evidence. At prompt build,
+candidates that fail the evidence gate or fall outside their declared regime/ADX scope are withheld
+(not rendered as `scope mismatch`), and `Brain recall:` logs the served, evidence-withheld and
+scope-suppressed counts separately.
 
 ## Claim validation
 
@@ -138,6 +145,16 @@ closed trade teaches the brain. A **TRADING COSTS** section — current capital,
 the round-trip fee — sits next to the closed-trade performance statistics; expected value is not a
 prompt rule but is measured after the decision from `ev_scenarios` (`ev_diagnostics`), and the entry gate enforces the
 stricter of the configured R/R floor and the brain's learned threshold.
+
+`scripts/ev_outcome_report.py` reads a cycles metrics file offline and resolves every recorded
+LONG/SHORT scenario from `ev_diagnostics` against forward candles at 24h, 3d and 7d horizons, so
+decisions that stayed HOLD are evaluated too. It reports per side the number of analyses,
+scenarios, take-profit/stop-loss outcomes, horizon expiries and missing data, mean model `p_win`
+against the TP rate and the Brier score over resolved scenarios only, with HOLD split by
+`clears_threshold`. A bar touching both levels resolves as stop-loss; a scenario without a hit
+and without full candle coverage is missing data, not a failure. Candles come from public Binance
+klines or a frozen `--candles` snapshot that reproduces the report byte for byte. Scenarios within
+one analysis are correlated and the report makes no claim of independent trials or account P&L.
 
 `resolve_entry_rr_floor(config, thresholds)` in `rr_policy.py` is the single policy for that
 floor; the brain can only raise it, never lower it.
@@ -207,8 +224,9 @@ the post-mortem archive from
 `GET /api/brain/post-mortems` — one card per closed trade (verdict, symbol, P&L, close reason, the
 lesson and a full-analysis disclosure) with an FTS5 search box; the newest five are the ones the
 prompt carries. Below it sit **Active rules** (the learned rule cards from the pushed `/api/brain/rules` payload, each
-with the direction, regime and ADX bucket it was learned in, and a `scope mismatch` chip when the
-live snapshot falls outside that scope) and **Blocked attempts** (guard, direction, R:R, when). The
+with the direction, regime and ADX bucket it was learned in, and a status chip when the rule does
+not reach the prompt: `brak potwierdzenia statystycznego — nie trafia do promptu` or
+`poza zakresem — nie trafia do promptu`) and **Blocked attempts** (guard, direction, R:R, when). The
 dashboard has per-client rate limits and a loopback-only trust rule for `CF-Connecting-IP`.
 
 The Overview opens with **Price & trades** for the pair in `config/trading.ini`

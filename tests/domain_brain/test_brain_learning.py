@@ -125,6 +125,19 @@ LOSS_META = {
     "close_reason": "stop_loss",
 }
 
+SUPPORTED_RULE_EVIDENCE = {
+    "evidence_baseline_win_rate": 50.0,
+    "evidence_p_value": 0.01,
+    "evidence_alpha": 0.05,
+    "evidence_tested_at": "2026-12-15T00:00:00+00:00",
+}
+
+
+def other_regime_losses(count: int) -> list[dict]:
+
+    return [dict(LOSS_META) for _ in range(count)]
+
+
 MISTAKE_META = {
     "outcome": "LOSS",
     "market_regime": "NEUTRAL",
@@ -872,7 +885,9 @@ def test_reflection_engine_swallows_storage_errors_and_corrupted_metadata():
     assert brain.vector_memory.store_semantic_rule.called is False
     assert brain.logger.warning.call_args.args[0] == "Reflection failed: %s"
 
-    brain.vector_memory.get_trade_metadatas.return_value = [{"outcome": "WIN", "pnl_pct": "not-a-number"}] * 10
+    brain.vector_memory.get_trade_metadatas.return_value = (
+        [{"outcome": "WIN", "pnl_pct": "not-a-number"}] * 10 + other_regime_losses(10)
+    )
 
     brain.trigger_reflection()
 
@@ -883,7 +898,7 @@ def test_reflection_engine_swallows_storage_errors_and_corrupted_metadata():
     assert corrupted["metadata"]["avg_pnl_pct"] == 0.0
 
     brain.vector_memory.store_semantic_rule.reset_mock()
-    brain.vector_memory.get_trade_metadatas.return_value = [{"outcome": "WIN"}] * 10
+    brain.vector_memory.get_trade_metadatas.return_value = [{"outcome": "WIN"}] * 10 + other_regime_losses(10)
 
     brain.trigger_reflection()
 
@@ -924,7 +939,7 @@ def test_track_position_update_forwards_evaluation_and_timeframe(evaluation):
 def test_best_practice_reflection_stores_rule_with_metrics_and_exit_profile():
     brain = learning_brain(exit_execution_context=HARD_15M)
     losses = [dict(LOSS_META, market_regime="BULLISH", adx_at_entry=30, close_reason="stop_loss", pnl_pct=-1.0) for _ in range(4)]
-    brain.vector_memory.get_trade_metadatas.return_value = [dict(WIN_META)] * 6 + losses
+    brain.vector_memory.get_trade_metadatas.return_value = [dict(WIN_META)] * 6 + losses + other_regime_losses(20)
 
     brain.trigger_reflection()
 
@@ -934,7 +949,7 @@ def test_best_practice_reflection_stores_rule_with_metrics_and_exit_profile():
     assert rule["rule_text"] == (
         "LONG trades perform well in BULLISH market with High ADX. "
         "Exit profile: SL hard/15m | TP hard/15m. "
-        "(6 wins, 4 losses — 60% win rate)"
+        "(6 wins, 4 losses — 60% win rate vs 20% baseline, n=10)"
     )
     metadata = rule["metadata"]
     assert metadata["rule_type"] == "best_practice"
@@ -947,12 +962,18 @@ def test_best_practice_reflection_stores_rule_with_metrics_and_exit_profile():
     assert metadata["dominant_exit_profile"] == "SL hard/15m | TP hard/15m"
     assert metadata["dominant_stop_loss_interval"] == "15m"
     assert metadata["dominant_take_profit_interval"] == "15m"
+    assert metadata["evidence_baseline_win_rate"] == pytest.approx(20.0)
+    assert metadata["evidence_p_value"] < 0.05
+    assert metadata["evidence_alpha"] == pytest.approx(0.05)
+    assert metadata["evidence_tested_at"]
 
 
 def test_reflection_stores_every_qualifying_pattern_not_only_the_top_one():
     brain = learning_brain(exit_execution_context=HARD_15M)
     short_win = dict(WIN_META, direction="SHORT", market_regime="BEARISH", adx_at_entry=30)
-    brain.vector_memory.get_trade_metadatas.return_value = [dict(WIN_META)] * 4 + [short_win] * 4
+    brain.vector_memory.get_trade_metadatas.return_value = (
+        [dict(WIN_META)] * 4 + [short_win] * 4 + other_regime_losses(16)
+    )
 
     brain.trigger_reflection()
 
@@ -967,7 +988,13 @@ def test_reflection_stores_every_qualifying_pattern_not_only_the_top_one():
     ("trigger", "metas", "expected_stored", "expected_prefix"),
     [
         pytest.param("trigger_reflection", [dict(WIN_META)] * 4, False, "", id="four-wins"),
-        pytest.param("trigger_reflection", [dict(WIN_META)] * 5, True, "rule_best_", id="five-wins"),
+        pytest.param(
+            "trigger_reflection",
+            [dict(WIN_META)] * 5 + other_regime_losses(15),
+            True,
+            "rule_best_",
+            id="five-wins",
+        ),
         pytest.param(
             "trigger_reflection",
             [dict(WIN_META)] * 5 + [dict(LOSS_META, market_regime="BULLISH", adx_at_entry=30, pnl_pct=-1.0)] * 4,
@@ -977,7 +1004,9 @@ def test_reflection_stores_every_qualifying_pattern_not_only_the_top_one():
         ),
         pytest.param(
             "trigger_reflection",
-            [dict(WIN_META)] * 6 + [dict(LOSS_META, market_regime="BULLISH", adx_at_entry=30, pnl_pct=-1.0)] * 4,
+            [dict(WIN_META)] * 6
+            + [dict(LOSS_META, market_regime="BULLISH", adx_at_entry=30, pnl_pct=-1.0)] * 4
+            + other_regime_losses(20),
             True,
             "rule_best_",
             id="win-rate-exactly-sixty",
@@ -1324,7 +1353,11 @@ def test_loss_reflection_stays_silent_on_the_2026_10_history():
 @pytest.mark.parametrize(
     ("trigger", "metas"),
     [
-        pytest.param("trigger_reflection", [dict(WIN_META)] * 6, id="best-practice"),
+        pytest.param(
+            "trigger_reflection",
+            [dict(WIN_META)] * 6 + other_regime_losses(14),
+            id="best-practice",
+        ),
         pytest.param("trigger_loss_reflection", [dict(LOSS_META)] * 5, id="loss-pattern"),
         pytest.param("trigger_ai_mistake_reflection", ai_mistake_cohort(), id="ai-mistake"),
     ],
@@ -1647,6 +1680,7 @@ def test_brain_renders_the_declared_scope_of_a_rule():
                 "direction": "SHORT",
                 "regime": "BEARISH",
                 "adx_bucket": "HIGH_ADX",
+                **SUPPORTED_RULE_EVIDENCE,
             },
             "text": "SHORT trades perform well in BEARISH market with High ADX",
         },
@@ -1664,7 +1698,12 @@ def test_brain_recall_telemetry_reports_what_reached_the_prompt():
     brain.vector_memory.get_relevant_rules.return_value = [
         {
             "similarity": 85,
-            "metadata": {"rule_type": "best_practice", "regime": "BEARISH", "adx_bucket": "HIGH_ADX"},
+            "metadata": {
+                "rule_type": "best_practice",
+                "regime": "BEARISH",
+                "adx_bucket": "HIGH_ADX",
+                **SUPPORTED_RULE_EVIDENCE,
+            },
             "text": "SHORT trades perform well in BEARISH market",
         },
         {
@@ -1679,11 +1718,13 @@ def test_brain_recall_telemetry_reports_what_reached_the_prompt():
 
     message, *arguments = brain.logger.info.call_args.args
     assert message.startswith("Brain recall: trades=")
-    assert arguments[:6] == [7, 4, 2, 1, True, False]
-    assert arguments[6] > 0
+    assert arguments[:6] == [7, 4, 1, 1, 0, 1]
+    assert arguments[6] is True
+    assert arguments[7] is False
+    assert arguments[8] > 0
 
 
-def test_a_rule_learned_in_another_regime_is_flagged_and_ranked_last():
+def test_a_rule_learned_in_another_regime_is_left_out_of_the_prompt():
     brain = learning_brain(trade_count=5)
     brain.vector_memory.get_relevant_rules.return_value = [
         {
@@ -1693,15 +1734,239 @@ def test_a_rule_learned_in_another_regime_is_flagged_and_ranked_last():
         },
         {
             "similarity": 80,
-            "metadata": {"rule_type": "best_practice", "regime": "BEARISH", "adx_bucket": "HIGH_ADX"},
+            "metadata": {
+                "rule_type": "best_practice",
+                "regime": "BEARISH",
+                "adx_bucket": "HIGH_ADX",
+                **SUPPORTED_RULE_EVIDENCE,
+            },
             "text": "SHORT trades perform well in BEARISH market",
         },
     ]
 
     context = brain.get_context(MarketSnapshot(adx=40, trend_direction="BEARISH"))
 
-    assert "- scope mismatch [BULLISH] [⚠️ AVOID]" in context
-    assert context.index("SHORT trades perform well") < context.index("LONG trades in BULLISH")
+    assert "SHORT trades perform well" in context
+    assert "LONG trades in BULLISH" not in context
+    assert "scope mismatch" not in context
+
+
+@pytest.mark.parametrize(
+    ("group_wins", "group_losses", "stored"),
+    [
+        pytest.param(8, 5, False, id="observed-eight-of-thirteen-above-fifty-two-percent-baseline"),
+        pytest.param(8, 0, True, id="eight-straight-wins-against-same-baseline"),
+    ],
+)
+def test_best_practice_rule_requires_significance_above_closed_trade_baseline(group_wins, group_losses, stored):
+    brain = learning_brain(exit_execution_context=HARD_15M)
+    other_wins = [
+        dict(WIN_META, direction="SHORT", market_regime="BULLISH"),
+        dict(WIN_META, direction="SHORT", market_regime="BEARISH"),
+        dict(WIN_META, direction="SHORT", market_regime="NEUTRAL"),
+        dict(WIN_META, direction="LONG", market_regime="BEARISH"),
+        dict(WIN_META, direction="LONG", market_regime="SIDEWAYS"),
+    ]
+    group_wins_list = [dict(WIN_META)] * group_wins
+    group_losses_list = [dict(LOSS_META, market_regime="BULLISH", adx_at_entry=30)] * group_losses
+    other_losses = [dict(LOSS_META)] * (12 - group_losses)
+    brain.vector_memory.get_trade_metadatas.return_value = (
+        group_wins_list + other_wins + group_losses_list + other_losses
+    )
+
+    brain.trigger_reflection()
+
+    if not stored:
+        brain.vector_memory.store_semantic_rule.assert_not_called()
+        return
+    rule = brain.vector_memory.store_semantic_rule.call_args.kwargs
+    assert rule["rule_id"] == "rule_best_long_bullish_high_adx_sl_hard_15m_tp_hard_15m"
+    assert "100% win rate vs 52% baseline, n=8" in rule["rule_text"]
+    assert rule["metadata"]["evidence_baseline_win_rate"] == pytest.approx(52.0)
+    assert rule["metadata"]["evidence_p_value"] == pytest.approx(0.52**8)
+    assert rule["metadata"]["evidence_alpha"] == pytest.approx(0.05)
+
+
+def test_holm_correction_withholds_two_groups_that_only_pass_uncorrected():
+    brain = learning_brain(exit_execution_context=HARD_15M)
+    short_win = dict(WIN_META, direction="SHORT", market_regime="BEARISH", adx_at_entry=30)
+    brain.vector_memory.get_trade_metadatas.return_value = (
+        [dict(WIN_META)] * 3 + [short_win] * 3 + other_regime_losses(14)
+    )
+
+    brain.trigger_reflection()
+
+    brain.vector_memory.store_semantic_rule.assert_not_called()
+    rejected = [
+        entry.args[0]
+        for entry in brain.logger.debug.call_args_list
+        if entry.args[0].startswith("Pattern %s rejected: p=")
+    ]
+    assert len(rejected) == 2
+    assert TradePatternAnalyzer.holm_bonferroni_alpha([0.03, 0.04]) == [None, None]
+    assert TradePatternAnalyzer.holm_bonferroni_alpha([0.01, 0.04]) == [0.025, 0.05]
+    assert TradePatternAnalyzer.holm_bonferroni_alpha([0.01, 0.06]) == [0.025, None]
+
+
+@pytest.mark.parametrize(
+    ("meta", "snapshot", "included", "withheld", "suppressed"),
+    [
+        pytest.param(
+            {"rule_type": "best_practice", "regime": "BEARISH", "adx_bucket": "HIGH_ADX"},
+            MarketSnapshot(adx=40, trend_direction="BEARISH"),
+            False,
+            1,
+            0,
+            id="legacy-best-practice-without-evidence",
+        ),
+        pytest.param(
+            {"rule_type": "best_practice", **SUPPORTED_RULE_EVIDENCE},
+            MarketSnapshot(adx=20, trend_direction="BULLISH"),
+            True,
+            0,
+            0,
+            id="supported-rule-without-declared-scope",
+        ),
+        pytest.param(
+            {
+                "rule_type": "best_practice",
+                "direction": "SHORT",
+                "regime": "BEARISH",
+                "adx_bucket": "HIGH_ADX",
+                **SUPPORTED_RULE_EVIDENCE,
+            },
+            MarketSnapshot(adx=40, trend_direction="BEARISH"),
+            True,
+            0,
+            0,
+            id="matching-regime-and-adx",
+        ),
+        pytest.param(
+            {
+                "rule_type": "best_practice",
+                "regime": "BEARISH",
+                "adx_bucket": "HIGH_ADX",
+                **SUPPORTED_RULE_EVIDENCE,
+            },
+            MarketSnapshot(adx=40, trend_direction="BULLISH"),
+            False,
+            0,
+            1,
+            id="other-regime",
+        ),
+        pytest.param(
+            {
+                "rule_type": "best_practice",
+                "regime": "BEARISH",
+                "adx_bucket": "HIGH_ADX",
+                **SUPPORTED_RULE_EVIDENCE,
+            },
+            MarketSnapshot(adx=12, trend_direction="BEARISH"),
+            False,
+            0,
+            1,
+            id="other-adx-bucket",
+        ),
+        pytest.param(
+            {
+                "rule_type": "best_practice",
+                "regime": "BEARISH",
+                "adx_bucket": "HIGH_ADX",
+                **SUPPORTED_RULE_EVIDENCE,
+            },
+            MarketSnapshot(adx=0, trend_direction="BEARISH"),
+            True,
+            0,
+            0,
+            id="missing-current-adx-does-not-reject",
+        ),
+        pytest.param(
+            {"rule_type": "best_practice", "evidence_p_value": 0.2, "evidence_alpha": 0.05},
+            MarketSnapshot(adx=20, trend_direction="BULLISH"),
+            False,
+            1,
+            0,
+            id="evidence-above-alpha",
+        ),
+        pytest.param(
+            {"rule_type": "anti_pattern", "regime": "BULLISH"},
+            MarketSnapshot(adx=40, trend_direction="BEARISH"),
+            False,
+            0,
+            1,
+            id="loss-rule-outside-scope",
+        ),
+        pytest.param(
+            {"rule_type": "anti_pattern", "regime": "BEARISH"},
+            MarketSnapshot(adx=40, trend_direction="BEARISH"),
+            True,
+            0,
+            0,
+            id="loss-rule-without-evidence-still-served",
+        ),
+    ],
+)
+def test_rule_prompt_gates_and_counters(meta, snapshot, included, withheld, suppressed):
+    brain = learning_brain(trade_count=5)
+    brain.vector_memory.semantic_rule_count = 1
+    brain.vector_memory.get_relevant_rules.return_value = [
+        {
+            "rule_id": "rule-under-test",
+            "similarity": 80,
+            "metadata": {"text": "marker"},
+            "text": "Rule text marker",
+        }
+    ]
+    brain.vector_memory.get_relevant_rules.return_value[0]["metadata"] = {
+        **brain.vector_memory.get_relevant_rules.return_value[0]["metadata"],
+        **meta,
+    }
+
+    context = brain.get_context(snapshot)
+
+    assert ("Rule text marker" in context) is included
+    if included:
+        assert "scope mismatch" not in context
+    message, *arguments = brain.logger.info.call_args.args
+    assert message.startswith("Brain recall: trades=")
+    assert arguments[:6] == [5, 1, int(included), int(included and bool(meta.get("regime"))), withheld, suppressed]
+    brain.vector_memory.deactivate_semantic_rule.assert_not_called()
+    brain.vector_memory.store_semantic_rule.assert_not_called()
+
+
+def test_candidate_window_backfills_three_supported_rules_after_suppression():
+    brain = learning_brain(trade_count=5)
+    brain.vector_memory.semantic_rule_count = 5
+    suppressed = {
+        "similarity": 95,
+        "metadata": {"rule_type": "anti_pattern", "regime": "BULLISH"},
+        "text": "Suppressed rule marker",
+    }
+    supported = [
+        {
+            "similarity": 50 + index,
+            "metadata": {
+                "rule_type": "anti_pattern",
+                "regime": "BEARISH",
+                "direction": "SHORT",
+                "adx_bucket": "HIGH_ADX",
+            },
+            "text": f"Served rule {index}",
+        }
+        for index in range(4)
+    ]
+    brain.vector_memory.get_relevant_rules.return_value = [suppressed, *supported]
+
+    context = brain.get_context(MarketSnapshot(adx=40, trend_direction="BEARISH"))
+
+    assert "Suppressed rule marker" not in context
+    assert "Served rule 0" in context
+    assert "Served rule 1" in context
+    assert "Served rule 2" in context
+    assert "Served rule 3" not in context
+    message, *arguments = brain.logger.info.call_args.args
+    assert message.startswith("Brain recall: trades=")
+    assert arguments[:6] == [5, 5, 3, 3, 0, 1]
 
 
 def test_critical_feedback_survives_unicode_and_token_budget_truncation():
@@ -1772,7 +2037,7 @@ def test_large_brain_context_keeps_recent_lessons_without_growing_between_calls(
         current_atr_percentage=None, include_rules=False,
     )
     brain.vector_memory.get_relevant_rules.assert_called_with(
-        current_context="NEUTRAL + High ADX + MEDIUM Volatility", n_results=3,
+        current_context="NEUTRAL + High ADX + MEDIUM Volatility", n_results=9,
     )
     brain.logger.warning.assert_not_called()
 
@@ -1818,7 +2083,7 @@ def test_empty_brain_context_only_contains_the_regime_risk_profile():
     assert "CRITICAL FEEDBACK" not in context
     assert brain.vector_memory.get_relevant_rules.call_args.kwargs == {
         "current_context": "BULLISH + High ADX + MEDIUM Volatility",
-        "n_results": 3,
+        "n_results": 9,
     }
 
 

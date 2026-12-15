@@ -292,6 +292,21 @@ class TradePatternAnalyzer:
     SIGNIFICANCE_ALPHA = 0.05
 
     @staticmethod
+    def binomial_tail(trials: int, at_least: int, probability: float) -> float:
+
+        if trials <= 0 or at_least > trials:
+            return 0.0
+        if at_least <= 0:
+            return 1.0
+        if not 0.0 < probability < 1.0:
+            return 1.0 if probability <= 0.0 else 0.0
+        tail = sum(
+            math.comb(trials, hits) * probability**hits * (1.0 - probability) ** (trials - hits)
+            for hits in range(at_least, trials + 1)
+        )
+        return min(1.0, max(0.0, tail))
+
+    @staticmethod
     def is_significantly_worse(
         wins: int,
         losses: int,
@@ -302,11 +317,29 @@ class TradePatternAnalyzer:
         total = wins + losses
         if total <= 0 or not 0.0 < baseline_win_rate < 1.0:
             return False
-        tail = sum(
-            math.comb(total, hits) * baseline_win_rate**hits * (1.0 - baseline_win_rate) ** (total - hits)
-            for hits in range(wins + 1)
+        tail = TradePatternAnalyzer.binomial_tail(
+            total, total - wins, 1.0 - baseline_win_rate
         )
         return tail < alpha
+
+    @staticmethod
+    def holm_bonferroni_alpha(
+        p_values: list[float],
+        alpha: float = SIGNIFICANCE_ALPHA,
+    ) -> list[float | None]:
+
+        thresholds: list[float | None] = [None] * len(p_values)
+        total = len(p_values)
+        rejecting = True
+        for rank, index in enumerate(sorted(range(total), key=lambda position: p_values[position])):
+            if not rejecting:
+                break
+            threshold = alpha / (total - rank)
+            if p_values[index] <= threshold:
+                thresholds[index] = threshold
+            else:
+                rejecting = False
+        return thresholds
 
     def derive_failure_reason(self, metrics: dict[str, Any]) -> str:
 
@@ -396,3 +429,21 @@ def rule_scope_matches(meta: dict[str, Any], trend_direction: str, adx_bucket: s
     if declared_regime and current_regime and declared_regime != current_regime:
         return False
     return not (declared_bucket and current_bucket and declared_bucket != current_bucket)
+
+
+def rule_evidence_supported(meta: dict[str, Any]) -> bool:
+
+    if str(meta.get("rule_type") or "best_practice") != "best_practice":
+        return True
+    p_value = meta.get("evidence_p_value")
+    alpha = meta.get("evidence_alpha")
+    if p_value is None or alpha is None:
+        return False
+    try:
+        p_number = float(p_value)
+        alpha_number = float(alpha)
+    except (TypeError, ValueError):
+        return False
+    if not (math.isfinite(p_number) and math.isfinite(alpha_number)):
+        return False
+    return 0.0 <= p_number <= 1.0 and alpha_number > 0.0 and p_number <= alpha_number

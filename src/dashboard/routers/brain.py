@@ -18,7 +18,11 @@ from src.dashboard.decision_presenter import (
     extract_market_status,
     read_json_file,
 )
-from src.trading.brain_patterns import adx_bucket_for_value, rule_scope_matches
+from src.trading.brain_patterns import (
+    adx_bucket_for_value,
+    rule_evidence_supported,
+    rule_scope_matches,
+)
 from src.utils.indicator_classifier import (
     build_exit_execution_context,
     build_exit_execution_context_from_config,
@@ -155,6 +159,15 @@ class BrainRouter:
                     if live_adx is not None
                     else None
                 )
+                evidence_supported = rule_evidence_supported(meta)
+                mapped_rule["evidence_supported"] = evidence_supported
+                if not evidence_supported:
+                    mapped_rule["prompt_exclusion"] = "evidence"
+                elif rule_scope_matches(meta, live_trend, live_bucket) is False:
+                    mapped_rule["prompt_exclusion"] = "scope"
+                else:
+                    mapped_rule["prompt_exclusion"] = None
+                mapped_rule["prompt_included"] = mapped_rule["prompt_exclusion"] is None
                 rules.append(mapped_rule)
             self.dashboard_state.set_cached("rules", rules)
             return rules
