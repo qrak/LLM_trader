@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from src.logger.logger import Logger
@@ -67,6 +67,40 @@ class PromptBudgetPolicy:
         self.request_max_tokens = request_max_tokens
         self.context_windows = dict(self.DEFAULT_CONTEXT_WINDOWS if context_windows is None else context_windows)
         self.safety_margin_percent = safety_margin_percent
+        self.brain_rule_recall: dict[str, Any] | None = None
+
+    def track_brain_rule_recall(self, recall: dict[str, Any]) -> None:
+
+        self.brain_rule_recall = recall
+
+    def _refresh_brain_rule_recall(
+        self,
+        messages: list[dict[str, str]],
+        original_messages: list[dict[str, str]] | None = None,
+    ) -> None:
+
+        recall = self.brain_rule_recall
+        if recall is None:
+            return
+        rendered_lines = recall.get("rendered_lines") or {}
+        if original_messages is not None:
+            original_contents = [str(message.get("content", "")) for message in original_messages]
+            if not any(
+                line in content for line in rendered_lines.values() for content in original_contents
+            ):
+                return
+        contents = [str(message.get("content", "")) for message in messages]
+        previous = list(recall.get("served_rule_ids") or [])
+        served = [
+            rule_id for rule_id, line in rendered_lines.items()
+            if rule_id is not None and any(line in content for content in contents)
+        ]
+        recall["served_rule_ids"] = served
+        if served != previous:
+            self.logger.warning(
+                "Brain rule recall corrected after request budget: rules_served %d -> %d",
+                len(previous), len(served),
+            )
 
     def fit_brain(self, lines: list[str], optional_ranges: list[tuple[int, int]]) -> str:
         original = "\n".join(lines)
@@ -216,6 +250,7 @@ class PromptBudgetPolicy:
                 "Prompt budget fits %s/%s: estimated input=%d/%d tokens",
                 provider, model, original_tokens, limit,
             )
+            self._refresh_brain_rule_recall(messages, messages)
             return messages
         result = [dict(message) for message in messages]
         for start, end, label in self.OPTIONAL_SECTIONS:
@@ -227,7 +262,9 @@ class PromptBudgetPolicy:
                     "Prompt reduced for %s/%s: estimated tokens %d -> %d (input limit=%d)",
                     provider, model, original_tokens, tokens, limit,
                 )
+                self._refresh_brain_rule_recall(result, messages)
                 return result
+        self._refresh_brain_rule_recall([], messages)
         raise PromptBudgetExceeded(
             f"Protected request for {provider}/{model} exceeds {limit} estimated input tokens; request not sent"
         )

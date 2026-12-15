@@ -15,6 +15,7 @@ DEFAULT_CYCLES = REPO_ROOT / "data" / "trading" / "metrics" / "cycles.jsonl"
 BINANCE_KLINES = "https://api.binance.com/api/v3/klines"
 HORIZONS = (("24h_godz", 24 * 60), ("3d_godz", 3 * 24 * 60), ("7d_godz", 7 * 24 * 60))
 TIMEFRAME_MINUTES = {
+    "1m": 1,
     "5m": 5,
     "15m": 15,
     "30m": 30,
@@ -43,6 +44,18 @@ class CycleRow:
     ts_ms: int
     signal: str
     scenarios: tuple[EvScenario, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SettlementWindow:
+    bars: tuple[list[float], ...]
+    first_slot_ms: int
+    last_slot_ms: int
+    frame_ms: int
+    head_bar: list[float] | None
+    tail_bar: list[float] | None
+    head_required: bool
+    tail_required: bool
 
 
 class CycleMetricsReader:
@@ -148,9 +161,16 @@ class CycleMetricsReader:
 
 
 class CandleSeries:
-    def __init__(self, bars: list[list[float]]) -> None:
+    def __init__(
+        self,
+        bars: list[list[float]],
+        as_of_ms: int | None = None,
+        dropped_unclosed: int = 0,
+    ) -> None:
 
         self.bars: list[list[float]] = sorted(bars, key=lambda bar: bar[0])
+        self.as_of_ms = as_of_ms
+        self.dropped_unclosed = dropped_unclosed
 
     @staticmethod
     def normalize_bars(raw_bars: Any) -> tuple[list[list[float]], int]:
@@ -196,15 +216,42 @@ class CandleSeries:
             raise ValueError(f"{path}: snapshot symbol {snapshot_symbol} does not match {symbol}")
         if snapshot_frame and snapshot_frame != timeframe:
             raise ValueError(f"{path}: snapshot timeframe {snapshot_frame} does not match {timeframe}")
+        as_of_raw = payload.get("as_of")
+        if not isinstance(as_of_raw, str) or not as_of_raw.strip():
+            raise ValueError(f"{path}: snapshot has no as_of timestamp")
+        as_of_ms = CycleMetricsReader.parse_timestamp(as_of_raw)
         bars, invalid = cls.normalize_bars(payload.get("bars"))
-        return cls(bars), invalid
+        series = cls(bars, as_of_ms=as_of_ms)
+        frame_ms = TIMEFRAME_MINUTES[timeframe] * 60_000
+        return series.closed_copy(frame_ms), invalid
+
+    def closed_copy(self, frame_ms: int) -> CandleSeries:
+
+        if self.as_of_ms is None:
+            return self
+        closed: list[list[float]] = []
+        dropped = 0
+        for bar in self.bars:
+            if int(bar[0]) + frame_ms <= self.as_of_ms:
+                closed.append(bar)
+            else:
+                dropped += 1
+        return CandleSeries(closed, as_of_ms=self.as_of_ms, dropped_unclosed=self.dropped_unclosed + dropped)
 
     def save_snapshot(self, path: Path, symbol: str, timeframe: str, source: str) -> None:
 
+        frame_ms = TIMEFRAME_MINUTES[timeframe] * 60_000
+        as_of_ms = self.as_of_ms
+        if as_of_ms is None:
+            as_of_ms = max(
+                (int(bar[0]) + frame_ms for bar in self.bars),
+                default=int(datetime.now(timezone.utc).timestamp() * 1000),
+            )
         payload = {
             "symbol": symbol,
             "timeframe": timeframe,
             "source": source,
+            "as_of": datetime.fromtimestamp(as_of_ms / 1000, tz=timezone.utc).isoformat(),
             "bars": self.bars,
         }
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -222,20 +269,33 @@ class CandleSeries:
             unique[key] = bar
         return [unique[key] for key in sorted(unique)], duplicates
 
-    def window(self, ts_ms: int, horizon_minutes: int, frame_minutes: int) -> tuple[list[list[float]], bool, bool]:
+    def settlement_window(self, ts_ms: int, horizon_minutes: int, frame_minutes: int) -> SettlementWindow:
 
         window_end_ms = ts_ms + horizon_minutes * 60_000
         frame_ms = frame_minutes * 60_000
         first_slot = ((ts_ms + frame_ms - 1) // frame_ms) * frame_ms
-        last_slot = ((window_end_ms - 1) // frame_ms) * frame_ms
-        expected = (last_slot - first_slot) // frame_ms + 1 if last_slot >= first_slot else 0
-        bars = [bar for bar in self.bars if ts_ms <= int(bar[0]) < window_end_ms]
-        if not bars:
-            return [], True, False
-        coverage_end = int(max(int(bar[0]) + frame_ms for bar in bars))
-        covers_horizon = coverage_end >= window_end_ms
-        has_gap = len(bars) < expected
-        return bars, has_gap, covers_horizon
+        last_slot = ((window_end_ms - frame_ms) // frame_ms) * frame_ms
+        bars_by_open = {int(bar[0]): bar for bar in self.bars}
+        bars = tuple(
+            bars_by_open[slot]
+            for slot in range(first_slot, last_slot + 1, frame_ms)
+            if slot in bars_by_open
+        ) if last_slot >= first_slot else ()
+        head_required = ts_ms % frame_ms != 0
+        head_bar = bars_by_open.get((ts_ms // frame_ms) * frame_ms) if head_required else None
+        covered_end = last_slot + frame_ms if last_slot >= first_slot else ts_ms
+        tail_required = covered_end < window_end_ms
+        tail_bar = bars_by_open.get((window_end_ms // frame_ms) * frame_ms) if tail_required else None
+        return SettlementWindow(
+            bars=bars,
+            first_slot_ms=first_slot,
+            last_slot_ms=last_slot,
+            frame_ms=frame_ms,
+            head_bar=head_bar,
+            tail_bar=tail_bar,
+            head_required=head_required,
+            tail_required=tail_required,
+        )
 
 
 class BinanceCandleFetcher:
@@ -265,8 +325,11 @@ class BinanceCandleFetcher:
             if next_cursor <= cursor:
                 break
             cursor = next_cursor
+        as_of_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         normalized, _invalid = CandleSeries.normalize_bars(bars)
-        return CandleSeries(normalized)
+        in_range = [bar for bar in normalized if int(bar[0]) < end_ms]
+        closed = [bar for bar in in_range if int(bar[0]) + frame_ms <= as_of_ms]
+        return CandleSeries(closed, as_of_ms=as_of_ms, dropped_unclosed=len(in_range) - len(closed))
 
 
 class ScenarioEvaluator:
@@ -290,18 +353,23 @@ class ScenarioEvaluator:
         return None
 
     @classmethod
-    def outcome(
-        cls,
-        scenario: EvScenario,
-        bars: list[list[float]],
-        has_gap: bool,
-        covers_horizon: bool,
-    ) -> str:
+    def outcome(cls, scenario: EvScenario, window: SettlementWindow) -> str:
 
-        hit = cls.hit(scenario.side, scenario.stop_loss, scenario.take_profit, bars)
-        if hit is not None:
-            return hit
-        if has_gap or not covers_horizon or not bars:
+        def touches(bar: list[float]) -> bool:
+            return cls.hit(scenario.side, scenario.stop_loss, scenario.take_profit, [bar]) is not None
+
+        if window.head_required and (window.head_bar is None or touches(window.head_bar)):
+            return "missing_data"
+        bars_by_open = {int(bar[0]): bar for bar in window.bars}
+        if window.first_slot_ms <= window.last_slot_ms:
+            for slot in range(window.first_slot_ms, window.last_slot_ms + 1, window.frame_ms):
+                bar = bars_by_open.get(slot)
+                if bar is None:
+                    return "missing_data"
+                hit = cls.hit(scenario.side, scenario.stop_loss, scenario.take_profit, [bar])
+                if hit is not None:
+                    return hit
+        if window.tail_required and (window.tail_bar is None or touches(window.tail_bar)):
             return "missing_data"
         return "expired"
 
@@ -315,31 +383,40 @@ class EvOutcomeReport:
         timeframe: str,
         stats: dict[str, int],
         invalid_bars: int,
+        settlement_timeframe: str = "1m",
     ) -> None:
 
         self.rows = rows
         self.series = series
         self.symbol = symbol
         self.timeframe = timeframe
+        self.settlement_timeframe = settlement_timeframe
         self.stats = dict(stats)
         self.invalid_bars = invalid_bars
-        self.frame_minutes = TIMEFRAME_MINUTES[timeframe]
+        self.frame_minutes = TIMEFRAME_MINUTES[settlement_timeframe]
         self.records: list[dict[str, Any]] = []
         self.ignored_duplicates = 0
+        self.dropped_unclosed_bars = 0
         self._evaluate()
 
     def _evaluate(self) -> None:
 
         unique_bars, self.ignored_duplicates = self.series.deduplicated()
-        self.clean_series = CandleSeries(unique_bars)
+        source = CandleSeries(
+            unique_bars,
+            as_of_ms=self.series.as_of_ms,
+            dropped_unclosed=self.series.dropped_unclosed,
+        )
+        self.clean_series = source.closed_copy(self.frame_minutes * 60_000)
+        self.dropped_unclosed_bars = self.clean_series.dropped_unclosed
         for analysis_index, row in enumerate(self.rows):
             for scenario in row.scenarios:
                 outcomes = {}
                 for horizon_key, horizon_minutes in HORIZONS:
-                    bars, has_gap, covers_horizon = self.clean_series.window(
+                    window = self.clean_series.settlement_window(
                         row.ts_ms, horizon_minutes, self.frame_minutes
                     )
-                    outcomes[horizon_key] = ScenarioEvaluator.outcome(scenario, bars, has_gap, covers_horizon)
+                    outcomes[horizon_key] = ScenarioEvaluator.outcome(scenario, window)
                 self.records.append({
                     "analysis_index": analysis_index,
                     "signal": row.signal,
@@ -396,11 +473,19 @@ class EvOutcomeReport:
 
     def data(self) -> dict[str, Any]:
 
+        as_of = (
+            datetime.fromtimestamp(self.series.as_of_ms / 1000, tz=timezone.utc).isoformat()
+            if self.series.as_of_ms is not None
+            else None
+        )
         return {
             "symbol": self.symbol,
             "timeframe": self.timeframe,
+            "settlement_timeframe": self.settlement_timeframe,
+            "as_of": as_of,
             "rows": dict(sorted(self.stats.items())),
             "invalid_bars": self.invalid_bars,
+            "dropped_unclosed_bars": self.dropped_unclosed_bars,
             "ignored_duplicate_bars": self.ignored_duplicates,
             "evaluated_analyses": len(self.rows),
             "evaluated_scenarios": len(self.records),
@@ -448,12 +533,15 @@ class EvOutcomeReport:
         data = self.data()
         rows = data["rows"]
         lines = [
-            f"# Rozliczenie scenariuszy EV — {self.symbol} {self.timeframe}",
+            (
+                f"# Rozliczenie scenariuszy EV — {self.symbol} {self.timeframe} "
+                f"(rozliczenie {self.settlement_timeframe})"
+            ),
             "",
             (
                 f"Wiersze pliku: {rows.get('lines', 0)}; wiersze tej pary: {rows.get('symbol_rows', 0)}; "
                 f"analizy z co najmniej jednym poprawnym scenariuszem: {data['evaluated_analyses']}; "
-                f"scenariusze: {data['evaluated_scenarios']}."
+                f"scenariusze: {data['evaluated_scenarios']}; as_of źródła: {data['as_of']}."
             ),
             "",
             (
@@ -461,18 +549,23 @@ class EvOutcomeReport:
                 f"bez poprawnego ts {rows.get('missing_or_bad_ts', 0)}, zły JSON {rows.get('invalid_json', 0)}, "
                 f"inne symbole {rows.get('other_symbol_rows', 0)}. Nieprawidłowe scenariusze: "
                 f"{rows.get('invalid_scenarios', 0)}. Nieprawidłowe świece: {self.invalid_bars}; "
+                f"niezamknięte przed as_of (odrzucone): {data['dropped_unclosed_bars']}; "
                 f"zduplikowane świece (pierwsza zachowana): {data['ignored_duplicate_bars']}."
             ),
             "",
             (
-                "Okno liczone od znacznika decyzji `ts`: należą do niego świece otwarte w `[ts, ts + horyzont)`, "
-                "więc przy interwale innym niż 1h ostatnia świeca okna może wykraczać poza koniec horyzontu. "
-                "Horyzonty 24h/3d/7d są liczone w minutach i przez czas świecy. LONG jest rozstrzygnięty, gdy "
-                "`low <= SL` albo `high >= TP`; SHORT symetrycznie. Gdy jedna świeca dotyka obu poziomów, "
-                "rozstrzyga SL. `Po horyzoncie` to brak trafienia przy pełnym pokryciu świecami, `Brak danych` "
-                "to brak trafienia przy dziurze lub niepełnym pokryciu. Nierozstrzygnięte nie wchodzą do "
-                "średniego p_win, trafień TP ani Brier. Scenariusze z jednej analizy są skorelowane, a cykle "
-                "widzą częściowo tę samą przyszłość; mianownik to liczba scenariuszy, nie niezależnych prób."
+                f"Rozliczenie używa zamkniętych świec {self.settlement_timeframe} w pełni wewnątrz okna "
+                "`[ts, ts + horyzont]`: pierwszy pełny slot zaczyna się nie wcześniej niż `ts`, a ostatni kończy "
+                "nie później niż koniec horyzontu. Świeca częściowa na początku albo końcu okna jest sprawdzana: "
+                "jeśli dotknęłaby poziomu, wynik to `Brak danych`, bo z OHLC nie da się ustalić, czy trafienie "
+                "nastąpiło po decyzji i przed końcem horyzontu. Brak świecy w pełnym oknie przed pierwszym "
+                "trafieniem daje `Brak danych`; luka po już rozstrzygniętym trafieniu go nie zmienia. LONG jest "
+                "rozstrzygnięty, gdy `low <= SL` albo `high >= TP`; SHORT symetrycznie. Gdy jedna świeca dotyka "
+                "obu poziomów, rozstrzyga SL. `Po horyzoncie` to brak trafienia przy pełnym pokryciu świecami, "
+                "`Brak danych` to brak rozstrzygnięcia przy niejednoznacznej granicy, dziurze lub niepełnym "
+                "pokryciu. Nierozstrzygnięte nie wchodzą do średniego p_win, trafień TP ani Brier. Scenariusze "
+                "z jednej analizy są skorelowane, a cykle widzą częściowo tę samą przyszłość; mianownik to liczba "
+                "scenariuszy, nie niezależnych prób."
             ),
             "",
             "Scenariusz to diagnostyka modelowych poziomów i deklarowanego p_win, nie zlecenie ani wynik konta.",
@@ -499,7 +592,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--cycles", default=DEFAULT_CYCLES, type=Path)
     parser.add_argument("--symbol", default=None, help="np. BTC/USDC; wymagane dla pliku z wieloma symbolami")
-    parser.add_argument("--timeframe", default="4h", choices=sorted(TIMEFRAME_MINUTES))
+    parser.add_argument(
+        "--timeframe", default="4h", choices=sorted(TIMEFRAME_MINUTES),
+        help="interwał analizy (etykieta raportu)",
+    )
+    parser.add_argument(
+        "--settlement-timeframe", default="1m", choices=sorted(TIMEFRAME_MINUTES),
+        help="interwał świec do rozliczenia TP/SL (domyślnie 1m)",
+    )
     parser.add_argument("--candles", default=None, type=Path, help="zamrożony snapshot JSON zamiast pobierania")
     parser.add_argument("--save-candles", default=None, type=Path, help="zapisz pobrany snapshot świec do pliku")
     parser.add_argument("--out", default=None, type=Path, help="zapisz raport Markdown")
@@ -513,22 +613,25 @@ def main(argv: list[str] | None = None) -> int:
     if not rows:
         print("Brak analiz z poprawnymi scenariuszami EV.")
         return 1
+    settlement = args.settlement_timeframe
     if args.candles is not None:
-        series, invalid_bars = CandleSeries.load_snapshot(args.candles, symbol, args.timeframe)
+        series, invalid_bars = CandleSeries.load_snapshot(args.candles, symbol, settlement)
     else:
-        frame_ms = TIMEFRAME_MINUTES[args.timeframe] * 60_000
+        frame_ms = TIMEFRAME_MINUTES[settlement] * 60_000
         start_ms = (min(row.ts_ms for row in rows) // frame_ms) * frame_ms - frame_ms
         end_ms = max(row.ts_ms for row in rows) + max(minutes for _key, minutes in HORIZONS) * 60_000 + frame_ms
         try:
-            series = BinanceCandleFetcher.fetch(symbol, args.timeframe, start_ms, end_ms)
+            series = BinanceCandleFetcher.fetch(symbol, settlement, start_ms, end_ms)
         except Exception as error:  # noqa: BLE001
             parser.error(f"nie udało się pobrać świec z Binance: {error}")
         invalid_bars = 0
         if args.save_candles is not None:
-            series.save_snapshot(args.save_candles, symbol, args.timeframe, "binance-public-klines")
+            series.save_snapshot(args.save_candles, symbol, settlement, "binance-public-klines")
     if not series.bars:
         parser.error("brak świec w źródle")
-    report = EvOutcomeReport(rows, series, symbol, args.timeframe, stats, invalid_bars)
+    report = EvOutcomeReport(
+        rows, series, symbol, args.timeframe, stats, invalid_bars, settlement_timeframe=settlement
+    )
     markdown = report.markdown()
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)

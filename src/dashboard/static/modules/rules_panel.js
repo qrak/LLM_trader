@@ -56,6 +56,12 @@ function ruleCard(rule) {
         statusBadge = '<span class="rule-scope is-mismatch">brak potwierdzenia statystycznego — nie trafia do promptu</span>';
     } else if (rule.prompt_exclusion === 'scope') {
         statusBadge = '<span class="rule-scope is-mismatch">poza zakresem — nie trafia do promptu</span>';
+    } else if (rule.prompt_exclusion === 'limit') {
+        statusBadge = '<span class="rule-scope is-mismatch">poza limitem 3 reguł — nie trafia do ostatniego promptu</span>';
+    } else if (rule.prompt_exclusion === 'budget') {
+        statusBadge = '<span class="rule-scope is-mismatch">poza budżetem tokenów — nie trafia do ostatniego promptu</span>';
+    } else if (rule.prompt_exclusion === 'not_served') {
+        statusBadge = '<span class="rule-scope is-mismatch">brak zapisu z ostatniego promptu</span>';
     }
     return `
         <article class="rule-card">

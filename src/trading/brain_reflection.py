@@ -12,6 +12,7 @@ from .vector_memory import VectorMemoryService
 
 
 class BrainReflectionEngine:
+    PATTERN_MIN_CLOSED_TRADES = 3
     LOSS_PATTERN_MIN_LOSSES = 5
     ANTI_PATTERN_MIN_LOSS_RATE = 0.6
     BASELINE_MIN_CLOSED_TRADES = 10
@@ -71,20 +72,27 @@ class BrainReflectionEngine:
 
         try:
             all_metas = self.vector_memory.get_trade_metadatas(exclude_updates=True)
-            win_metas = [meta for meta in all_metas if meta.get("outcome") == "WIN"]
-            if len(win_metas) < 5:
-                self.logger.debug("Not enough winning trades for reflection (need 5+)")
-                return
-            baseline_win_rate, closed_count = self._closed_win_rate(all_metas)
-            if closed_count < self.BASELINE_MIN_CLOSED_TRADES or not 0.0 < baseline_win_rate < 1.0:
-                self.logger.debug(
-                    "Best-practice reflection skipped: baseline needs %s+ closed trades and a rate inside (0, 1), "
-                    "got %s closed at %.0f%%",
-                    self.BASELINE_MIN_CLOSED_TRADES,
-                    closed_count,
-                    baseline_win_rate * 100,
-                )
-                return
+            closed_metas = [
+                meta for meta in all_metas
+                if isinstance(meta, dict) and meta.get("outcome") in ("WIN", "LOSS")
+            ]
+            win_metas = [meta for meta in closed_metas if meta.get("outcome") == "WIN"]
+            baseline_win_rate, closed_count = self._closed_win_rate(closed_metas)
+            baseline_usable = (
+                len(win_metas) >= 5
+                and closed_count >= self.BASELINE_MIN_CLOSED_TRADES
+                and 0.0 < baseline_win_rate < 1.0
+            )
+            rule_count = self.vector_memory.semantic_rule_count
+            active_rules = self.vector_memory.get_active_rules(
+                n_results=max(1, rule_count)
+            ) if isinstance(rule_count, int) else self.vector_memory.get_active_rules()
+            existing_best_ids = {
+                rule.get("rule_id")
+                for rule in active_rules
+                if str((rule.get("metadata") or {}).get("rule_type") or "best_practice")
+                == "best_practice"
+            }
 
             def build_win_key(meta: dict[str, Any]) -> str:
                 regime = meta.get("market_regime", "NEUTRAL")
@@ -97,95 +105,158 @@ class BrainReflectionEngine:
                     self.exit_profiles.build_exit_profile_key(meta),
                 ])
 
-            pattern_counts = Counter(build_win_key(meta) for meta in win_metas)
-            if not pattern_counts:
-                return
-            candidates: list[dict[str, Any]] = []
-            for pattern_key, win_count in pattern_counts.most_common():
-                if win_count < 3:
-                    self.logger.debug(
-                        "Pattern %s rejected: only %s win occurrences (need 3+)", pattern_key, win_count
-                    )
-                    continue
-                group_metas = [meta for meta in all_metas if build_win_key(meta) == pattern_key]
+            groups: dict[str, list[dict[str, Any]]] = {}
+            for meta in closed_metas:
+                groups.setdefault(build_win_key(meta), []).append(meta)
+            total_wins = len(win_metas)
+            total_losses = closed_count - total_wins
+            evaluations: list[dict[str, Any]] = []
+            for pattern_key, group_metas in groups.items():
                 metrics = self.analyzer.compute_group_metrics(group_metas)
+                rest_wins = total_wins - metrics["wins"]
+                rest_losses = total_losses - metrics["losses"]
+                rest_total = rest_wins + rest_losses
+                rest_win_rate = rest_wins / rest_total if rest_total else 0.0
+                p_value = self.analyzer.fisher_exact_greater(
+                    metrics["wins"], metrics["losses"], rest_wins, rest_losses
+                )
                 surprise_values = [
                     float(m.get("surprise_ratio", 1.0))
                     for m in group_metas
                     if m.get("surprise_ratio") is not None
                 ]
                 avg_surprise = sum(surprise_values) / len(surprise_values) if surprise_values else 0.0
-                if metrics["win_rate"] < 0.6:
-                    self.logger.debug(
-                        "Pattern %s rejected: win rate %s < 60%% (%s/%s trades)",
-                        pattern_key, f"{metrics['win_rate']:.0%}", metrics["wins"], metrics["total"],
-                    )
-                    continue
-                p_value = self.analyzer.binomial_tail(
-                    metrics["total"], metrics["wins"], baseline_win_rate
-                )
-                candidates.append({
+                evaluations.append({
                     "pattern_key": pattern_key,
-                    "win_count": win_count,
                     "group_metas": group_metas,
                     "metrics": metrics,
                     "avg_surprise": avg_surprise,
                     "p_value": p_value,
+                    "rest_total": rest_total,
+                    "rest_win_rate": rest_win_rate,
                 })
+            family = [
+                evaluation for evaluation in evaluations
+                if evaluation["metrics"]["total"] >= self.PATTERN_MIN_CLOSED_TRADES
+            ]
             thresholds = self.analyzer.holm_bonferroni_alpha(
-                [candidate["p_value"] for candidate in candidates]
+                [evaluation["p_value"] for evaluation in family]
             )
+            threshold_by_key = {
+                evaluation["pattern_key"]: threshold
+                for evaluation, threshold in zip(family, thresholds)
+            }
             tested_at = datetime.now(timezone.utc).isoformat()
-            for candidate, threshold in zip(candidates, thresholds):
-                pattern_key = candidate["pattern_key"]
-                if threshold is None:
-                    self.logger.debug(
-                        "Pattern %s rejected: p=%.4f is not significant against the %.0f%% baseline "
-                        "after Holm correction",
-                        pattern_key,
-                        candidate["p_value"],
-                        baseline_win_rate * 100,
-                    )
+            for evaluation in evaluations:
+                pattern_key = evaluation["pattern_key"]
+                group_metas = evaluation["group_metas"]
+                metrics = evaluation["metrics"]
+                win_count = metrics["wins"]
+                losses = metrics["losses"]
+                total = metrics["total"]
+                rest_total = evaluation["rest_total"]
+                rest_win_rate = evaluation["rest_win_rate"]
+                p_value = evaluation["p_value"]
+                threshold = threshold_by_key.get(pattern_key)
+                reason = ""
+                if total < self.PATTERN_MIN_CLOSED_TRADES:
+                    reason = "closed sample below minimum"
+                elif win_count < 3:
+                    reason = "fewer than 3 wins"
+                elif metrics["win_rate"] < 0.6:
+                    reason = "win rate below 60%"
+                elif round(metrics["expectancy_pct"], 2) <= 0:
+                    reason = "expectancy not positive"
+                elif not baseline_usable:
+                    reason = "closed-trade baseline below minimum"
+                elif threshold is None:
+                    reason = "not significant after Holm correction"
+                passed = not reason
+                rule_id = f"rule_best_{self.exit_profiles.sanitize_rule_key(pattern_key)}"
+                if not passed and rule_id not in existing_best_ids:
+                    if total < self.PATTERN_MIN_CLOSED_TRADES:
+                        self.logger.debug(
+                            "Pattern %s rejected: only %s closed trades (need %s+)",
+                            pattern_key, total, self.PATTERN_MIN_CLOSED_TRADES,
+                        )
+                    elif win_count < 3:
+                        self.logger.debug(
+                            "Pattern %s rejected: only %s win occurrences (need 3+)", pattern_key, win_count
+                        )
+                    elif metrics["win_rate"] < 0.6:
+                        self.logger.debug(
+                            "Pattern %s rejected: win rate %s < 60%% (%s/%s trades)",
+                            pattern_key, f"{metrics['win_rate']:.0%}", win_count, total,
+                        )
+                    elif round(metrics["expectancy_pct"], 2) <= 0:
+                        self.logger.debug(
+                            "Pattern %s rejected: expectancy %.2f%% per trade is not positive",
+                            pattern_key, metrics["expectancy_pct"],
+                        )
+                    elif not baseline_usable:
+                        self.logger.debug(
+                            "Best-practice reflection skipped for %s: baseline needs %s+ closed trades, 5+ wins "
+                            "and a rate inside (0, 1), got %s closed at %.0f%%",
+                            pattern_key, self.BASELINE_MIN_CLOSED_TRADES, closed_count,
+                            baseline_win_rate * 100,
+                        )
+                    else:
+                        self.logger.debug(
+                            "Pattern %s rejected: p=%.4f is not significant against the %.0f%% "
+                            "win rate on the other %s trades after Holm correction",
+                            pattern_key, p_value, rest_win_rate * 100, rest_total,
+                        )
                     continue
-                win_count = candidate["win_count"]
-                group_metas = candidate["group_metas"]
-                metrics = candidate["metrics"]
-                avg_surprise = candidate["avg_surprise"]
-                sample_meta = group_metas[0] if group_metas else {}
+                sample_meta = group_metas[0]
                 direction = sample_meta.get("direction", "UNKNOWN")
                 regime = sample_meta.get("market_regime", "NEUTRAL")
-                adx_level = self.analyzer.adx_level_from_bucket(self.analyzer.adx_bucket_for_meta(sample_meta))
+                adx_bucket = self.analyzer.adx_bucket_for_meta(sample_meta)
+                adx_level = self.analyzer.adx_level_from_bucket(adx_bucket)
                 exit_profile = metrics["dominant_exit_profile"]
-                losses = metrics["losses"]
-                rule_text = (
-                    f"{direction} trades perform well in {regime} market with {adx_level}. "
-                    f"Exit profile: {exit_profile}. "
-                    f"({win_count} wins, {losses} losses — {metrics['win_rate']:.0%} win rate "
-                    f"vs {baseline_win_rate:.0%} baseline, n={metrics['total']}"
+                stats_text = (
+                    f"{win_count} wins, {losses} losses — {metrics['win_rate']:.0%} win rate vs "
+                    f"{rest_win_rate:.0%} on the other {rest_total} trades, n={total}, "
+                    f"expectancy {metrics['expectancy_pct']:+.2f}%/trade"
                 )
+                if passed:
+                    assert threshold is not None
+                    rule_text = (
+                        f"{direction} trades perform well in {regime} market with {adx_level}. "
+                        f"Exit profile: {exit_profile}. ({stats_text}, p={p_value:.4f}, "
+                        f"Holm threshold {threshold:.4f}"
+                    )
+                else:
+                    rule_text = (
+                        f"{direction} trades in {regime} market with {adx_level} are not confirmed as best practice "
+                        f"({reason}). Exit profile: {exit_profile}. ({stats_text}, p={p_value:.4f}"
+                    )
+                avg_surprise = evaluation["avg_surprise"]
                 if avg_surprise > 0:
                     flag = " ⚠️ high surprise" if avg_surprise > 1.5 else ""
                     rule_text += f", avg surprise: {avg_surprise:.2f}{flag}"
                 rule_text += ")"
-                rule_id = f"rule_best_{self.exit_profiles.sanitize_rule_key(pattern_key)}"
-                self.vector_memory.store_semantic_rule(
+                stored = self.vector_memory.store_semantic_rule(
                     rule_id=rule_id,
                     rule_text=rule_text,
                     metadata=self.analyzer.build_rule_metadata(
                         "best_practice",
                         pattern_key,
                         metrics,
-                        total_analyzed=len(win_metas),
+                        total_analyzed=total_wins,
                         direction=direction,
                         regime=regime,
-                        adx_bucket=self.analyzer.adx_bucket_for_meta(sample_meta),
-                        evidence_baseline_win_rate=round(baseline_win_rate * 100, 1),
-                        evidence_p_value=candidate["p_value"],
-                        evidence_alpha=threshold,
+                        adx_bucket=adx_bucket,
+                        evidence_method=self.analyzer.EVIDENCE_METHOD,
+                        evidence_baseline_win_rate=round(rest_win_rate * 100, 1),
+                        evidence_p_value=p_value,
+                        evidence_alpha=threshold if passed else 0.0,
                         evidence_tested_at=tested_at,
                     ),
                 )
-                self.logger.info("Reflection complete: stored best-practice rule '%s'", rule_text)
+                if passed:
+                    self.logger.info("Reflection complete: stored best-practice rule '%s'", rule_text)
+                elif stored:
+                    self.logger.info("Reflection retired rule evidence for %s: %s", rule_id, reason)
         except Exception as e:  # noqa: BLE001
             self.logger.warning("Reflection failed: %s", e)
 

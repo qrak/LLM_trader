@@ -126,10 +126,12 @@ LOSS_META = {
 }
 
 SUPPORTED_RULE_EVIDENCE = {
+    "evidence_method": "fisher_exact_one_sided",
     "evidence_baseline_win_rate": 50.0,
     "evidence_p_value": 0.01,
     "evidence_alpha": 0.05,
     "evidence_tested_at": "2026-12-15T00:00:00+00:00",
+    "expectancy_pct": 1.5,
 }
 
 
@@ -883,28 +885,26 @@ def test_reflection_engine_swallows_storage_errors_and_corrupted_metadata():
     brain.trigger_reflection()
 
     assert brain.vector_memory.store_semantic_rule.called is False
-    assert brain.logger.warning.call_args.args[0] == "Reflection failed: %s"
+    assert brain.logger.warning.call_args is None
 
+    brain.logger.debug.reset_mock()
     brain.vector_memory.get_trade_metadatas.return_value = (
         [{"outcome": "WIN", "pnl_pct": "not-a-number"}] * 10 + other_regime_losses(10)
     )
 
     brain.trigger_reflection()
 
-    corrupted = brain.vector_memory.store_semantic_rule.call_args.kwargs
-    assert corrupted["rule_id"] == "rule_best_unknown_neutral_low_adx_sl_unknown_unknown_tp_unknown_unknown"
-    assert "with Low ADX." in corrupted["rule_text"]
-    assert corrupted["metadata"]["win_rate"] == 100.0
-    assert corrupted["metadata"]["avg_pnl_pct"] == 0.0
+    assert brain.vector_memory.store_semantic_rule.called is False
+    assert any(
+        entry.args[0] == "Pattern %s rejected: expectancy %.2f%% per trade is not positive"
+        for entry in brain.logger.debug.call_args_list
+    )
 
-    brain.vector_memory.store_semantic_rule.reset_mock()
     brain.vector_memory.get_trade_metadatas.return_value = [{"outcome": "WIN"}] * 10 + other_regime_losses(10)
 
     brain.trigger_reflection()
 
-    blank = brain.vector_memory.store_semantic_rule.call_args.kwargs
-    assert blank["rule_id"] == "rule_best_unknown_neutral_low_adx_sl_unknown_unknown_tp_unknown_unknown"
-    assert blank["metadata"]["source_trades"] == 10
+    assert brain.vector_memory.store_semantic_rule.called is False
 
 
 @pytest.mark.parametrize("evaluation", [None, TIGHTENING], ids=["no-evaluation", "tightening-evaluation"])
@@ -949,7 +949,8 @@ def test_best_practice_reflection_stores_rule_with_metrics_and_exit_profile():
     assert rule["rule_text"] == (
         "LONG trades perform well in BULLISH market with High ADX. "
         "Exit profile: SL hard/15m | TP hard/15m. "
-        "(6 wins, 4 losses — 60% win rate vs 20% baseline, n=10)"
+        "(6 wins, 4 losses — 60% win rate vs 0% on the other 20 trades, n=10, "
+        "expectancy +0.80%/trade, p=0.0004, Holm threshold 0.0250)"
     )
     metadata = rule["metadata"]
     assert metadata["rule_type"] == "best_practice"
@@ -962,9 +963,10 @@ def test_best_practice_reflection_stores_rule_with_metrics_and_exit_profile():
     assert metadata["dominant_exit_profile"] == "SL hard/15m | TP hard/15m"
     assert metadata["dominant_stop_loss_interval"] == "15m"
     assert metadata["dominant_take_profit_interval"] == "15m"
-    assert metadata["evidence_baseline_win_rate"] == pytest.approx(20.0)
-    assert metadata["evidence_p_value"] < 0.05
-    assert metadata["evidence_alpha"] == pytest.approx(0.05)
+    assert metadata["evidence_method"] == "fisher_exact_one_sided"
+    assert metadata["evidence_baseline_win_rate"] == pytest.approx(0.0)
+    assert metadata["evidence_p_value"] == pytest.approx(0.00035366931918656057)
+    assert metadata["evidence_alpha"] == pytest.approx(0.025)
     assert metadata["evidence_tested_at"]
 
 
@@ -1781,10 +1783,11 @@ def test_best_practice_rule_requires_significance_above_closed_trade_baseline(gr
         return
     rule = brain.vector_memory.store_semantic_rule.call_args.kwargs
     assert rule["rule_id"] == "rule_best_long_bullish_high_adx_sl_hard_15m_tp_hard_15m"
-    assert "100% win rate vs 52% baseline, n=8" in rule["rule_text"]
-    assert rule["metadata"]["evidence_baseline_win_rate"] == pytest.approx(52.0)
-    assert rule["metadata"]["evidence_p_value"] == pytest.approx(0.52**8)
-    assert rule["metadata"]["evidence_alpha"] == pytest.approx(0.05)
+    assert "100% win rate vs 29% on the other 17 trades, n=8" in rule["rule_text"]
+    assert rule["metadata"]["evidence_baseline_win_rate"] == pytest.approx(29.4)
+    assert rule["metadata"]["evidence_p_value"] == pytest.approx(0.0011899313501144164)
+    assert rule["metadata"]["evidence_alpha"] == pytest.approx(0.025)
+    assert rule["metadata"]["evidence_method"] == "fisher_exact_one_sided"
 
 
 def test_holm_correction_withholds_two_groups_that_only_pass_uncorrected():
@@ -1806,6 +1809,244 @@ def test_holm_correction_withholds_two_groups_that_only_pass_uncorrected():
     assert TradePatternAnalyzer.holm_bonferroni_alpha([0.03, 0.04]) == [None, None]
     assert TradePatternAnalyzer.holm_bonferroni_alpha([0.01, 0.04]) == [0.025, 0.05]
     assert TradePatternAnalyzer.holm_bonferroni_alpha([0.01, 0.06]) == [0.025, None]
+
+
+def test_fisher_exact_greater_compares_the_group_with_the_other_trades():
+    assert TradePatternAnalyzer.fisher_exact_greater(8, 5, 5, 7) == pytest.approx(0.2771867007672634)
+    assert TradePatternAnalyzer.fisher_exact_greater(8, 0, 5, 12) == pytest.approx(0.0011899313501144164)
+    assert TradePatternAnalyzer.fisher_exact_greater(5, 0, 8, 12) == pytest.approx(0.02422360248447205)
+    assert TradePatternAnalyzer.fisher_exact_greater(0, 0, 5, 5) == 1.0
+    assert TradePatternAnalyzer.fisher_exact_greater(5, 0, 0, 0) == 1.0
+    assert TradePatternAnalyzer.fisher_exact_greater(0, 5, 5, 0) > 0.99
+
+
+def test_holm_family_includes_groups_that_fail_outcome_filters():
+    brain = learning_brain(exit_execution_context=HARD_15M)
+    group_a = [dict(WIN_META)] * 6
+    group_b = [
+        dict(WIN_META, market_regime="NEUTRAL", adx_at_entry=16),
+        dict(WIN_META, market_regime="NEUTRAL", adx_at_entry=16),
+        dict(WIN_META, market_regime="NEUTRAL", adx_at_entry=16),
+        dict(LOSS_META),
+        dict(LOSS_META),
+        dict(LOSS_META),
+    ]
+    group_c = [
+        dict(WIN_META, market_regime="BEARISH", adx_at_entry=22),
+        dict(WIN_META, market_regime="BEARISH", adx_at_entry=22),
+        dict(WIN_META, market_regime="BEARISH", adx_at_entry=22),
+        dict(LOSS_META, market_regime="BEARISH", adx_at_entry=22),
+        dict(LOSS_META, market_regime="BEARISH", adx_at_entry=22),
+        dict(LOSS_META, market_regime="BEARISH", adx_at_entry=22),
+    ]
+    brain.vector_memory.get_trade_metadatas.return_value = group_a + group_b + group_c
+
+    brain.trigger_reflection()
+
+    brain.vector_memory.store_semantic_rule.assert_not_called()
+    rejected = [
+        entry.args
+        for entry in brain.logger.debug.call_args_list
+        if entry.args[0].startswith("Pattern %s rejected: p=")
+    ]
+    assert len(rejected) == 1
+    assert rejected[0][1] == "LONG|BULLISH|HIGH_ADX|sl_hard_15m|tp_hard_15m"
+    assert rejected[0][2] == pytest.approx(0.049773755656108594)
+    assert "Holm correction" in rejected[0][0]
+
+
+@pytest.mark.parametrize(
+    ("pnl_win", "pnl_loss", "expectancy"),
+    [
+        pytest.param(1.0, -6.0, -0.4, id="eight-small-wins-two-large-losses"),
+        pytest.param(2.0, -1.5, 1.3, id="positive-expectancy"),
+    ],
+)
+def test_best_practice_requires_positive_expectancy_not_only_high_win_rate(pnl_win, pnl_loss, expectancy):
+    brain = learning_brain(exit_execution_context=HARD_15M)
+    group = [dict(WIN_META, pnl_pct=pnl_win)] * 8 + [
+        dict(LOSS_META, market_regime="BULLISH", adx_at_entry=30, pnl_pct=pnl_loss)
+    ] * 2
+    rest = [dict(WIN_META, direction="SHORT", market_regime="BEARISH")] * 2 + [
+        dict(LOSS_META, pnl_pct=-1.5)
+    ] * 13
+    brain.vector_memory.get_trade_metadatas.return_value = group + rest
+
+    brain.trigger_reflection()
+
+    assert TradePatternAnalyzer.fisher_exact_greater(8, 2, 2, 13) < 0.025
+    if expectancy < 0:
+        brain.vector_memory.store_semantic_rule.assert_not_called()
+        assert any(
+            entry.args[0] == "Pattern %s rejected: expectancy %.2f%% per trade is not positive"
+            for entry in brain.logger.debug.call_args_list
+        )
+    else:
+        stored = brain.vector_memory.store_semantic_rule.call_args
+        assert stored.kwargs["metadata"]["expectancy_pct"] == pytest.approx(expectancy)
+
+
+@pytest.mark.parametrize(
+    ("meta", "supported"),
+    [
+        pytest.param(SUPPORTED_RULE_EVIDENCE, True, id="fisher-positive-expectancy"),
+        pytest.param({**SUPPORTED_RULE_EVIDENCE, "expectancy_pct": -0.4}, False, id="negative-expectancy"),
+        pytest.param({**SUPPORTED_RULE_EVIDENCE, "expectancy_pct": 0.0}, False, id="zero-expectancy"),
+        pytest.param({k: v for k, v in SUPPORTED_RULE_EVIDENCE.items() if k != "evidence_method"}, False,
+                     id="legacy-binomial-evidence"),
+        pytest.param({k: v for k, v in SUPPORTED_RULE_EVIDENCE.items() if k != "expectancy_pct"}, False,
+                     id="missing-expectancy"),
+    ],
+)
+def test_rule_evidence_supported_requires_fisher_method_and_positive_expectancy(meta, supported):
+    from src.trading.brain_patterns import rule_evidence_supported
+
+    assert rule_evidence_supported({"rule_type": "best_practice", **meta}) is supported
+
+
+def test_a_rule_that_stops_passing_its_evidence_is_withheld_and_can_recover(tmp_path):
+    from src.trading.brain_patterns import rule_evidence_supported
+
+    logger = MagicMock()
+    embedding = MagicMock()
+    embedding.encode.return_value = np.array([1.0, 0.0, 0.0])
+    client = chromadb.PersistentClient(path=str(tmp_path / "brain"), settings=Settings(anonymized_telemetry=False))
+    memory = VectorMemoryService(logger, client, embedding, timeframe_minutes=240)
+    brain = TradingBrainService(
+        logger, MagicMock(), memory, timeframe_minutes=240,
+        prompt_budget=PromptBudgetPolicy(TokenCounter(), logger),
+    )
+    rest_wins = [dict(WIN_META, direction="SHORT", market_regime="BEARISH")] * 8
+    rest_losses = [dict(LOSS_META)] * 12
+    metas = [dict(WIN_META)] * 5 + rest_wins + rest_losses
+    memory.get_trade_metadatas = MagicMock(return_value=metas)
+    rule_id = "rule_best_long_bullish_high_adx_sl_unknown_unknown_tp_unknown_unknown"
+
+    brain.trigger_reflection()
+
+    first = {rule["rule_id"]: rule for rule in memory.get_active_rules(n_results=10)}[rule_id]
+    assert rule_evidence_supported(first["metadata"]) is True
+    assert first["metadata"]["wins"] == 5
+    assert first["metadata"]["losses"] == 0
+    assert "5 wins, 0 losses" in first["text"]
+    created_at = first["metadata"]["created_at"]
+    assert memory.update_rule_validation_feedback(
+        {"direction": "LONG", "regime": "BULLISH", "adx_bucket": "HIGH_ADX"}, "LOSS"
+    ) == 1
+
+    metas = [dict(WIN_META)] * 5 + [dict(LOSS_META, market_regime="BULLISH", adx_at_entry=30)] + rest_wins + [
+        dict(meta) for meta in rest_wins[:4]
+    ] + rest_losses
+    memory.get_trade_metadatas.return_value = metas
+    brain.trigger_reflection()
+
+    failed = {rule["rule_id"]: rule for rule in memory.get_active_rules(n_results=10)}[rule_id]
+    assert failed["metadata"]["wins"] == 5
+    assert failed["metadata"]["losses"] == 1
+    assert rule_evidence_supported(failed["metadata"]) is False
+    assert failed["metadata"]["evidence_alpha"] == 0.0
+    assert failed["metadata"]["evidence_p_value"] == pytest.approx(0.15632183908045977)
+    assert failed["metadata"]["contradiction_count"] == 1
+    assert failed["metadata"]["created_at"] == created_at
+    assert "not confirmed as best practice" in failed["text"]
+    assert "5 wins, 1 losses" in failed["text"]
+    assert "100% win rate" not in failed["text"]
+
+    metas = metas + [dict(WIN_META)] * 5
+    memory.get_trade_metadatas.return_value = metas
+    brain.trigger_reflection()
+
+    recovered = {rule["rule_id"]: rule for rule in memory.get_active_rules(n_results=10)}[rule_id]
+    assert recovered["metadata"]["wins"] == 10
+    assert recovered["metadata"]["losses"] == 1
+    assert rule_evidence_supported(recovered["metadata"]) is True
+    assert recovered["metadata"]["evidence_p_value"] == pytest.approx(0.0218, abs=0.0001)
+    assert recovered["metadata"]["evidence_alpha"] == pytest.approx(0.025)
+    assert recovered["metadata"]["contradiction_count"] == 1
+    assert recovered["metadata"]["created_at"] == created_at
+    assert "perform well" in recovered["text"]
+
+
+def test_rules_served_counts_only_rules_that_survive_the_brain_budget():
+    brain = learning_brain(trade_count=5)
+    budget = brain.context_provider.prompt_budget
+    counter = budget.token_counter
+    snapshot = MarketSnapshot(adx=40, trend_direction="BEARISH")
+    baseline = brain.get_context(snapshot)
+    budget.brain_max_tokens = counter.count_tokens(baseline + "\n\n" + PromptBudgetPolicy.BRAIN_NOTICE) + 5
+    brain.vector_memory.semantic_rule_count = 1
+    brain.vector_memory.get_relevant_rules.return_value = [
+        {
+            "rule_id": "rule-budgeted",
+            "similarity": 80,
+            "metadata": {"rule_type": "anti_pattern", "regime": "BEARISH"},
+            "text": "Rule that must be cut " + "x" * 5000,
+        }
+    ]
+
+    context = brain.get_context(snapshot)
+
+    assert "Rule that must be cut" not in context
+    assert PromptBudgetPolicy.BRAIN_NOTICE in context
+    message, *arguments = brain.logger.info.call_args.args
+    assert arguments[:6] == [5, 1, 0, 0, 0, 0]
+    recall = brain.vector_memory.record_rule_prompt_recall.call_args.args[0]
+    assert recall["eligible_rule_ids"] == ["rule-budgeted"]
+    assert recall["rendered_rule_ids"] == ["rule-budgeted"]
+    assert recall["served_rule_ids"] == []
+
+
+def test_request_budget_updates_the_recorded_served_rules_and_logs_the_correction():
+    logger = MagicMock()
+    policy = PromptBudgetPolicy(TokenCounter(), logger)
+    recall = {
+        "eligible_rule_ids": ["rule-1"],
+        "rendered_rule_ids": ["rule-1"],
+        "served_rule_ids": ["rule-1"],
+        "rendered_lines": {"rule-1": "- Rule line marker"},
+    }
+    policy.track_brain_rule_recall(recall)
+    messages = [
+        {"role": "system", "content": "Protected intro.\n\n- Rule line marker\n\n### Trade Journal\n- lesson"},
+    ]
+    unchanged = policy.prepare_messages(messages, "unknown-provider", "model", {"max_tokens": 1})
+    assert recall["served_rule_ids"] == ["rule-1"]
+    assert "- Rule line marker" in unchanged[0]["content"]
+
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "Protected intro.\n\n### Learned Trading Rules (relevant to current conditions):\n"
+                "- Rule line marker\n\n### Trade Journal\n- lesson"
+            ),
+        },
+    ]
+    reduced_messages = [
+        {
+            "role": "system",
+            "content": (
+                "Protected intro.\n\n[Prompt budget: optional semantic rules omitted.]\n\n"
+                "### Trade Journal\n- lesson"
+            ),
+        },
+    ]
+    policy.request_max_tokens = policy.count_messages(reduced_messages) + 2
+
+    reduced = policy.prepare_messages(messages, "unknown-provider", "model", {"max_tokens": 1})
+
+    assert "Rule line marker" not in reduced[0]["content"]
+    assert recall["served_rule_ids"] == []
+    logger.warning.assert_called_with(
+        "Brain rule recall corrected after request budget: rules_served %d -> %d", 1, 0
+    )
+
+    recall["served_rule_ids"] = ["rule-1"]
+    policy.prepare_messages(
+        [{"role": "user", "content": "An unrelated prompt without trading rules."}],
+        "unknown-provider", "model", {"max_tokens": 1},
+    )
+    assert recall["served_rule_ids"] == ["rule-1"]
 
 
 @pytest.mark.parametrize(

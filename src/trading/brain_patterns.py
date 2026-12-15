@@ -290,6 +290,29 @@ class TradePatternAnalyzer:
         }
 
     SIGNIFICANCE_ALPHA = 0.05
+    EVIDENCE_METHOD = "fisher_exact_one_sided"
+
+    @staticmethod
+    def fisher_exact_greater(
+        group_wins: int,
+        group_losses: int,
+        rest_wins: int,
+        rest_losses: int,
+    ) -> float:
+
+        group_total = group_wins + group_losses
+        total_wins = group_wins + rest_wins
+        total_losses = group_losses + rest_losses
+        total = total_wins + total_losses
+        if group_total <= 0 or total <= 0 or group_total > total:
+            return 1.0
+        denominator = math.comb(total, group_total)
+        upper = min(total_wins, group_total)
+        numerator = sum(
+            math.comb(total_wins, wins) * math.comb(total_losses, group_total - wins)
+            for wins in range(group_wins, upper + 1)
+        )
+        return min(1.0, max(0.0, numerator / denominator))
 
     @staticmethod
     def binomial_tail(trials: int, at_least: int, probability: float) -> float:
@@ -435,15 +458,24 @@ def rule_evidence_supported(meta: dict[str, Any]) -> bool:
 
     if str(meta.get("rule_type") or "best_practice") != "best_practice":
         return True
+    if str(meta.get("evidence_method") or "") != TradePatternAnalyzer.EVIDENCE_METHOD:
+        return False
     p_value = meta.get("evidence_p_value")
     alpha = meta.get("evidence_alpha")
-    if p_value is None or alpha is None:
+    expectancy = meta.get("expectancy_pct")
+    if p_value is None or alpha is None or expectancy is None:
         return False
     try:
         p_number = float(p_value)
         alpha_number = float(alpha)
+        expectancy_number = float(expectancy)
     except (TypeError, ValueError):
         return False
-    if not (math.isfinite(p_number) and math.isfinite(alpha_number)):
+    if not all(math.isfinite(number) for number in (p_number, alpha_number, expectancy_number)):
         return False
-    return 0.0 <= p_number <= 1.0 and alpha_number > 0.0 and p_number <= alpha_number
+    return (
+        0.0 <= p_number <= 1.0
+        and alpha_number > 0.0
+        and p_number <= alpha_number
+        and expectancy_number > 0.0
+    )

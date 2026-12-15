@@ -125,14 +125,23 @@ rules annotated with a **surprise ratio** — `|realized − expected| / max(|ex
 expected is the take-profit distance — so the model can discount lucky or unlucky outcomes. Rules persist in vector memory and are ranked by a weighted
 blend — semantic similarity 55%, evidence 25%, timeframe-aware freshness 15% minus a
 contradiction penalty 5% — so a stale rule can lose its slot to a fresher, slightly less similar
-one. A **best-practice** rule must also clear a one-sided binomial test above the closed-trade
-WIN/LOSS baseline, with Holm–Bonferroni correction across the candidates of that reflection at
-α = 0.05; its text cites the baseline and group size, and its metadata carries the raw p-value and
-applied threshold. Active best-practice rules stored before this evidence existed remain visible
-as history but are withheld from the prompt until re-stored with passing evidence. At prompt build,
-candidates that fail the evidence gate or fall outside their declared regime/ADX scope are withheld
-(not rendered as `scope mismatch`), and `Brain recall:` logs the served, evidence-withheld and
-scope-suppressed counts separately.
+one. A **best-practice** rule must also carry statistical and economic evidence: every closed-trade
+pattern group with at least three trades joins the Holm–Bonferroni family regardless of its win
+rate or P&L; after the correction at α = 0.05 the group needs at least three wins, 60% win rate,
+positive expectancy after costs and a one-sided exact Fisher test against the other closed trades.
+The rule text cites the comparison group, `n`, expectancy, p-value and applied threshold; metadata
+records `evidence_method = fisher_exact_one_sided`, the baseline rate, p-value, α and timestamp.
+A new rule failing the checks is not stored; an active one that stops passing (including below
+minimum sample) is re-stored under the same ID with updated text and `evidence_alpha = 0.0`,
+keeping its counters, and is withheld from the prompt until it passes again. Rules with the old
+binomial evidence are withheld until re-tested. The 5% bound covers one reflection family, not
+every test the bot ever ran. At prompt build, candidates that fail the evidence gate or fall
+outside their declared regime/ADX scope are withheld (not rendered as `scope mismatch`), and
+`Brain recall:` logs the served, evidence-withheld and scope-suppressed counts separately.
+`rules_served` counts lines that survive the 3-rule limit and the brain budget; if the request
+budget later drops the rules section, the recorded served IDs are cleared. The dashboard exposes
+`prompt_eligible` separately from `prompt_included`, the latter reflecting the IDs actually served
+in the last prompt, with exclusions `evidence`, `scope`, `limit`, `budget` or `not_served`.
 
 ## Claim validation
 
@@ -151,10 +160,15 @@ LONG/SHORT scenario from `ev_diagnostics` against forward candles at 24h, 3d and
 decisions that stayed HOLD are evaluated too. It reports per side the number of analyses,
 scenarios, take-profit/stop-loss outcomes, horizon expiries and missing data, mean model `p_win`
 against the TP rate and the Brier score over resolved scenarios only, with HOLD split by
-`clears_threshold`. A bar touching both levels resolves as stop-loss; a scenario without a hit
-and without full candle coverage is missing data, not a failure. Candles come from public Binance
-klines or a frozen `--candles` snapshot that reproduces the report byte for byte. Scenarios within
-one analysis are correlated and the report makes no claim of independent trials or account P&L.
+`clears_threshold`. Outcomes are settled on closed 1-minute candles (`--settlement-timeframe`,
+default `1m`, separate from the analysis `--timeframe`): only bars lying fully inside
+`[ts, ts + horizon]` count, a partial boundary bar that touches a level makes the outcome
+`missing_data`, and a gap before the first hit also gives `missing_data` while a gap after a hit
+does not change it. A single bar touching both levels resolves as stop-loss. Candles come from
+public Binance klines or a frozen `--candles` snapshot pinned with `as_of` that reproduces the
+report byte for byte; bars not closed by `as_of` are dropped and snapshots without `as_of` are
+refused. Scenarios within one analysis are correlated and the report makes no claim of
+independent trials or account P&L.
 
 `resolve_entry_rr_floor(config, thresholds)` in `rr_policy.py` is the single policy for that
 floor; the brain can only raise it, never lower it.

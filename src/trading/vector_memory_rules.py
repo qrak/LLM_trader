@@ -432,6 +432,15 @@ class VectorMemoryRulesMixin:
 
         return "\n".join(lines)
 
+    def record_rule_prompt_recall(self, recall: dict[str, Any]) -> None:
+
+        self._rule_prompt_recall = recall
+
+    def get_rule_prompt_recall(self) -> dict[str, Any] | None:
+
+        recall = getattr(self, "_rule_prompt_recall", None)
+        return recall if isinstance(recall, dict) else None
+
     RULE_CONDITION_KEYS = ("direction", "regime", "adx_bucket", "entry_confidence")
 
     @classmethod

@@ -1,6 +1,7 @@
 
 
 from collections.abc import Callable
+from datetime import datetime, timezone
 from time import monotonic
 from typing import Any
 
@@ -155,16 +156,15 @@ class BrainContextProvider:
             ])
         adx_label = classify_adx_label(snapshot.adx)
         rule_context = f"{snapshot.trend_direction} + {adx_label} + {snapshot.volatility_level} Volatility"
-        rules_served = 0
-        rules_scope_matched = 0
         rules_evidence_withheld = 0
         rules_scope_suppressed = 0
         semantic_rules = self.vector_memory.get_relevant_rules(
             current_context=rule_context,
             n_results=self.RULE_CANDIDATE_LIMIT,
         )
+        eligible_rules: list[tuple[dict[str, Any], bool]] = []
+        rendered_entries: list[tuple[dict[str, Any], bool, str]] = []
         if semantic_rules:
-            eligible_rules = []
             for rule in semantic_rules:
                 meta = rule.get("metadata") or {}
                 if not rule_evidence_supported(meta):
@@ -176,21 +176,13 @@ class BrainContextProvider:
                     continue
                 eligible_rules.append((rule, scope_matches))
             eligible_rules.sort(key=lambda item: not item[1])
-            rendered_rules = eligible_rules[:self.RULE_PROMPT_LIMIT]
-        else:
-            rendered_rules = []
-        if rendered_rules:
+        chosen_rules = eligible_rules[:self.RULE_PROMPT_LIMIT]
+        if chosen_rules:
             begin = len(lines)
             lines.extend([
                 "### Learned Trading Rules (relevant to current conditions):",
             ])
-            rules_served = len(rendered_rules)
-            rules_scope_matched = sum(
-                1
-                for rule, matches in rendered_rules
-                if matches and any((rule.get("metadata") or {}).get(key) for key in ("regime", "adx_bucket"))
-            )
-            for rule, _scope_matches in rendered_rules:
+            for rule, scope_matches in chosen_rules:
                 meta = rule.get("metadata", {})
                 rule_type = meta.get("rule_type", "best_practice")
                 type_tags = {
@@ -215,7 +207,9 @@ class BrainContextProvider:
                 if final_score is not None:
                     evidence_bits.append(f"score: {float(final_score):.0f}%")
                 evidence_text = f" ({', '.join(evidence_bits)})" if evidence_bits else ""
-                lines.append(f"- {condition_text}{type_tag}{rule_text}{evidence_text}")
+                rule_line = f"- {condition_text}{type_tag}{rule_text}{evidence_text}"
+                lines.append(rule_line)
+                rendered_entries.append((rule, scope_matches, rule_line))
                 failure = meta.get("failure_reason")
                 if failure:
                     lines.append(f"  → Why it failed: {failure}")
@@ -245,6 +239,31 @@ class BrainContextProvider:
         assert self.prompt_budget is not None
         context = self.prompt_budget.fit_brain(lines, optional_ranges)
         brain_tokens = self.prompt_budget.token_counter.count_tokens(context)
+        served_entries = [
+            (rule, matches) for rule, matches, line in rendered_entries if line in context
+        ]
+        rules_served = len(served_entries)
+        rules_scope_matched = sum(
+            1
+            for rule, matches in served_entries
+            if matches and any((rule.get("metadata") or {}).get(key) for key in ("regime", "adx_bucket"))
+        )
+        recall = {
+            "eligible_rule_ids": [rule.get("rule_id") for rule, _matches in eligible_rules],
+            "rendered_rule_ids": [rule.get("rule_id") for rule, _matches, _line in rendered_entries],
+            "served_rule_ids": [rule.get("rule_id") for rule, _matches in served_entries],
+            "rendered_lines": {
+                rule.get("rule_id"): line
+                for rule, _matches, line in rendered_entries
+                if rule.get("rule_id") is not None
+            },
+            "trend_direction": snapshot.trend_direction,
+            "adx": snapshot.adx,
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+        }
+        self.vector_memory.record_rule_prompt_recall(recall)
+        if hasattr(self.prompt_budget, "track_brain_rule_recall"):
+            self.prompt_budget.track_brain_rule_recall(recall)
         if self.logger:
             self.logger.info(
                 "Brain recall: trades=%s rules_active=%s rules_served=%s rules_scope_matched=%s "

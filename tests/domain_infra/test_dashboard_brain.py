@@ -779,23 +779,134 @@ async def test_get_active_rules_marks_which_rules_reach_the_prompt(tmp_path):
                 "rule_type": "best_practice",
                 "regime": "BEARISH",
                 "adx_bucket": "HIGH_ADX",
+                "evidence_method": "fisher_exact_one_sided",
                 "evidence_p_value": 0.01,
                 "evidence_alpha": 0.05,
+                "expectancy_pct": 1.5,
             },
         },
     ]
+    vector_memory.get_rule_prompt_recall.return_value = {
+        "served_rule_ids": ["supported"],
+        "rendered_rule_ids": ["supported"],
+        "eligible_rule_ids": ["supported"],
+        "adx": 40,
+        "trend_direction": "BEARISH",
+    }
     router = brain_router(hard_exit_config(tmp_path), state=state, vector_memory=vector_memory)
 
     rules = await router.get_active_rules()
 
     assert {
-        rule["rule_id"]: (rule["prompt_included"], rule["prompt_exclusion"], rule["evidence_supported"])
+        rule["rule_id"]: (
+            rule["prompt_included"], rule["prompt_exclusion"], rule["evidence_supported"],
+            rule["prompt_eligible"],
+        )
         for rule in rules
     } == {
-        "legacy-best-practice": (False, "evidence", False),
-        "out-of-scope": (False, "scope", True),
-        "supported": (True, None, True),
+        "legacy-best-practice": (False, "evidence", False, False),
+        "out-of-scope": (False, "scope", True, False),
+        "supported": (True, None, True, True),
     }
+
+
+async def test_get_active_rules_separates_eligible_limit_budget_and_served(tmp_path):
+    vector_memory = MagicMock()
+    supported_meta = {
+        "rule_type": "anti_pattern",
+        "regime": "BEARISH",
+        "adx_bucket": "HIGH_ADX",
+    }
+    vector_memory.get_active_rules.return_value = [
+        {"rule_id": f"rule-{index}", "text": f"Rule {index}", "metadata": dict(supported_meta)}
+        for index in range(4)
+    ]
+    vector_memory.get_rule_prompt_recall.return_value = {
+        "served_rule_ids": ["rule-0", "rule-1", "rule-2"],
+        "rendered_rule_ids": ["rule-0", "rule-1", "rule-2"],
+        "eligible_rule_ids": ["rule-0", "rule-1", "rule-2", "rule-3"],
+        "adx": 40,
+        "trend_direction": "BEARISH",
+    }
+    router = brain_router(hard_exit_config(tmp_path), vector_memory=vector_memory)
+
+    limited = await router.get_active_rules()
+
+    assert [(rule["prompt_eligible"], rule["prompt_included"], rule["prompt_exclusion"]) for rule in limited] == [
+        (True, True, None),
+        (True, True, None),
+        (True, True, None),
+        (True, False, "limit"),
+    ]
+
+    vector_memory.get_rule_prompt_recall.return_value = {
+        "served_rule_ids": [],
+        "rendered_rule_ids": ["rule-0"],
+        "eligible_rule_ids": ["rule-0"],
+        "adx": 40,
+        "trend_direction": "BEARISH",
+    }
+    vector_memory.get_active_rules.return_value = [
+        {"rule_id": "rule-0", "text": "Rule 0", "metadata": dict(supported_meta)}
+    ]
+    router = brain_router(hard_exit_config(tmp_path), state=DashboardState(), vector_memory=vector_memory)
+
+    budgeted = await router.get_active_rules()
+
+    assert budgeted[0]["prompt_eligible"] is True
+    assert budgeted[0]["prompt_exclusion"] == "budget"
+    assert budgeted[0]["prompt_included"] is False
+
+
+async def test_get_active_rules_ignores_missing_current_adx_like_the_prompt_builder(tmp_path):
+    vector_memory = MagicMock()
+    vector_memory.get_active_rules.return_value = [
+        {
+            "rule_id": "rule-high-adx",
+            "text": "High ADX rule",
+            "metadata": {
+                "rule_type": "anti_pattern",
+                "regime": "BEARISH",
+                "adx_bucket": "HIGH_ADX",
+            },
+        }
+    ]
+    vector_memory.get_rule_prompt_recall.return_value = {
+        "served_rule_ids": ["rule-high-adx"],
+        "rendered_rule_ids": ["rule-high-adx"],
+        "eligible_rule_ids": ["rule-high-adx"],
+        "adx": 0,
+        "trend_direction": "BEARISH",
+    }
+    router = brain_router(hard_exit_config(tmp_path), vector_memory=vector_memory)
+
+    rules = await router.get_active_rules()
+
+    assert rules[0]["scope_matches_now"] is True
+    assert rules[0]["prompt_eligible"] is True
+    assert rules[0]["prompt_included"] is True
+    assert rules[0]["prompt_exclusion"] is None
+
+
+async def test_get_active_rules_does_not_claim_inclusion_before_any_prompt_build(tmp_path):
+    vector_memory = MagicMock()
+    vector_memory.get_rule_prompt_recall.return_value = None
+    vector_memory.get_active_rules.return_value = [
+        {
+            "rule_id": "rule-unknown-recall",
+            "text": "Eligible rule",
+            "metadata": {"rule_type": "anti_pattern", "regime": "BEARISH"},
+        }
+    ]
+    state = DashboardState()
+    state.set_cached("brain_status", {"trend": "BEARISH", "adx": 40})
+    router = brain_router(hard_exit_config(tmp_path), state=state, vector_memory=vector_memory)
+
+    rules = await router.get_active_rules()
+
+    assert rules[0]["prompt_eligible"] is True
+    assert rules[0]["prompt_included"] is False
+    assert rules[0]["prompt_exclusion"] == "not_served"
 
 
 async def test_get_current_position_recomputes_missing_distance_percentages(tmp_path):
@@ -1987,11 +2098,14 @@ def test_dashboard_scripts_reference_the_new_bindings():
         "updateLifecyclePanel",
     ):
         assert reference in main_js
-    assert "rules_panel.js?v=1.4" in main_js
+    assert "rules_panel.js?v=1.5" in main_js
     assert "brak potwierdzenia statystycznego — nie trafia do promptu" in rules_js
     assert "poza zakresem — nie trafia do promptu" in rules_js
     assert "rule.prompt_exclusion === 'evidence'" in rules_js
     assert "rule.prompt_exclusion === 'scope'" in rules_js
+    assert "rule.prompt_exclusion === 'limit'" in rules_js
+    assert "rule.prompt_exclusion === 'budget'" in rules_js
+    assert 'main.js?v=9.52' in (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     assert "brain_rebuild_completed" in websocket_js
     assert "dashboard:position" in position_js
     assert "updatePositionPrice" in position_js

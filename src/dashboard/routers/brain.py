@@ -133,10 +133,19 @@ class BrainRouter:
             return []
         try:
             raw_rules = self.vector_memory.get_active_rules(n_results=20)
-            status = await self.get_brain_status()
-            live_adx = status.get("adx")
-            live_bucket = adx_bucket_for_value(live_adx) if live_adx is not None else ""
-            live_trend = str(status.get("trend") or "")
+            recall = self.vector_memory.get_rule_prompt_recall()
+            if isinstance(recall, dict):
+                live_adx = recall.get("adx")
+                live_trend = str(recall.get("trend_direction") or "")
+            else:
+                recall = None
+                status = await self.get_brain_status()
+                live_adx = status.get("adx")
+                live_trend = str(status.get("trend") or "")
+            live_bucket = adx_bucket_for_value(live_adx) if live_adx else ""
+            has_live_snapshot = recall is not None or bool(live_adx) or live_trend not in ("", "--")
+            served_ids = set(recall.get("served_rule_ids") or []) if recall else set()
+            rendered_ids = set(recall.get("rendered_rule_ids") or []) if recall else set()
             rules = []
             for r in raw_rules:
                 mapped_rule = dict(r)
@@ -154,20 +163,27 @@ class BrainRouter:
                     resolved_exit_profile = self._resolve_rule_exit_profile(meta)
                     mapped_rule["dominant_exit_profile"] = resolved_exit_profile
                 mapped_rule["rule_type"] = mapped_rule["rule_type"] or "best_practice"
-                mapped_rule["scope_matches_now"] = (
-                    rule_scope_matches(meta, live_trend, live_bucket)
-                    if live_adx is not None
-                    else None
+                scope_matches = (
+                    rule_scope_matches(meta, live_trend, live_bucket) if has_live_snapshot else None
                 )
+                mapped_rule["scope_matches_now"] = scope_matches
                 evidence_supported = rule_evidence_supported(meta)
                 mapped_rule["evidence_supported"] = evidence_supported
+                prompt_eligible = evidence_supported and scope_matches is not False
+                mapped_rule["prompt_eligible"] = prompt_eligible
+                rule_id = r.get("rule_id")
                 if not evidence_supported:
-                    mapped_rule["prompt_exclusion"] = "evidence"
-                elif rule_scope_matches(meta, live_trend, live_bucket) is False:
-                    mapped_rule["prompt_exclusion"] = "scope"
+                    exclusion = "evidence"
+                elif scope_matches is False:
+                    exclusion = "scope"
+                elif recall is None:
+                    exclusion = "not_served"
+                elif rule_id not in served_ids:
+                    exclusion = "budget" if rule_id in rendered_ids else "limit"
                 else:
-                    mapped_rule["prompt_exclusion"] = None
-                mapped_rule["prompt_included"] = mapped_rule["prompt_exclusion"] is None
+                    exclusion = None
+                mapped_rule["prompt_exclusion"] = exclusion
+                mapped_rule["prompt_included"] = exclusion is None
                 rules.append(mapped_rule)
             self.dashboard_state.set_cached("rules", rules)
             return rules
