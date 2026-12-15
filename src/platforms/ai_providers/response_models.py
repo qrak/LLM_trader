@@ -130,8 +130,9 @@ class SocialAssessmentModel(BaseModel):
     @model_validator(mode="after")
     def validate_evidence(self) -> "SocialAssessmentModel":
 
-        if len(self.evidence) != len({citation.id for citation in self.evidence}):
-            raise ValueError("Social evidence IDs must be unique")
+        citations = [(citation.id, citation.quote) for citation in self.evidence]
+        if len(citations) != len(set(citations)):
+            raise ValueError("Social evidence citations must be unique")
         if self.outlook != "INSUFFICIENT_EVIDENCE" and not self.evidence:
             raise ValueError("Social outlook requires message evidence")
         return self

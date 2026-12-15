@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-15 — Tick-level trade excursions, multi-excerpt social citations, Discord after the model load
+
+Three defects confirmed in the 2026-12-12…15 runtime logs. No signal, sizing, SL/TP, EV threshold, prompt or executor payload changes.
+
+- MFE/MAE: `max_profit_pct`/`max_drawdown_pct` were updated only at the 15-minute exit checks, so the 2026-12-15 SHORT (entry 44 098.92) recorded MFE +0.07% / MAE −2.74% while the real 1m path gave +0.81% (low 43 741.10 at 08:24 UTC) / −2.91% (high 45 381.13). The post-mortem then wrote "price never traded lower than entry by more than 0.07%", and the same fields feed `avg_loss_mfe`, `avg_mae` and `safe_mae_pct`. `CryptoTradingBot._on_market_print` now updates them on every production Binance trade print, dashboard or not, and `close_position()` learns from a copy taken when the close is booked, so prints during the ~13 s post-mortem call no longer move a closed trade. Older trades keep their sampled values. Tests: `test_app_runtime.py -k "trade_print"`, `test_paper_mode.py -k prints_after_a_paper_exit` (fails on the previous code).
+- Social citations: the validator rejected two different verbatim excerpts of one message as "IDs must be unique" (2026-12-15 09:00, MIXED from messages #1, #1, #4), discarding the whole assessment although the prompt never forbade it. Uniqueness is now on the (id, quote) pair; an exact repeat is still malformed. No consumer counts citations. Test: `test_response_models.py`.
+- Discord: the notifier task started at stage 2 and its 30 s ready timeout ran while the ~20 s embedding-model load blocked the event loop; 2 of 8 restarts (2026-12-12 13:33:05, 2026-12-14 23:27:13) fell back to the console with `on_ready` 0–2 s later, and the successful ones finished at 26–29 s. Discord now connects at stage 8 after the load; on failure the pending client task is cancelled and closed and the log names the error (`TimeoutError` instead of an empty string). Test: `test_platform_utils.py -k discord`.
+
 ## 2026-12-15 — Optional idle release of the ONNX embedding session
 
 The ONNX session is the largest block of the ARM bot's memory. `[embedding] onnx_idle_release_seconds` (empty by default, so nothing changes until a host sets it) drops the session after that many seconds without an embedding, returns the freed heap with `malloc_trim(0)` on Linux and reloads the session on the next `encode()`. Vectors, model, prompt, Brain and signals are unchanged.

@@ -205,6 +205,28 @@ async def test_a_paper_trade_with_a_gross_gain_is_a_net_loss_everywhere(tmp_path
     )
     assert brain.experience_recorder.record_closed_trade.call_args.kwargs["pnl_pct"] == pytest.approx(pnl)
 
+
+async def test_prints_after_a_paper_exit_do_not_reach_the_lesson(tmp_path: Path) -> None:
+
+    position = _paper_position()
+    strategy, persistence, _ = _strategy(tmp_path, position)
+    persistence.get_entry_decision_for_position = MagicMock(return_value=TradeDecision(
+        timestamp=ENTRY_TIME, symbol="BTC/USDT", action="BUY", confidence="HIGH", price=100.0,
+    ))
+
+    async def print_during_post_mortem(**_kwargs):
+        position.update_metrics(80.0)
+        return MagicMock()
+
+    strategy.post_mortem_service = MagicMock(
+        analyze_closed_trade=AsyncMock(side_effect=print_during_post_mortem)
+    )
+
+    assert await strategy.check_stop_loss(94.0) == "stop_loss"
+
+    learned = strategy.brain_service.update_from_closed_trade.call_args.kwargs["position"]
+    assert learned.max_drawdown_pct == pytest.approx(-6.0)
+
 def test_the_paper_prompt_context_has_no_executor_wording(tmp_path: Path) -> None:
 
     position = _paper_position(direction="SHORT", stop_loss=105.0, take_profit=90.0)

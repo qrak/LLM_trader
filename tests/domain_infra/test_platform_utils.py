@@ -461,6 +461,20 @@ class SilentlyDeadNotifier:
         await asyncio.Event().wait()
 
 
+class StillConnectingNotifier:
+    created: list[asyncio.Task] = []
+
+    def __init__(self, *_args, **_kwargs) -> None:
+        pass
+
+    async def start(self) -> None:
+        StillConnectingNotifier.created.append(asyncio.current_task())
+        await asyncio.Event().wait()
+
+    async def wait_until_ready(self) -> None:
+        await asyncio.Event().wait()
+
+
 async def test_a_discord_gateway_that_never_becomes_ready_falls_back_to_console(
     monkeypatch, tmp_path
 ):
@@ -479,3 +493,27 @@ async def test_a_discord_gateway_that_never_becomes_ready_falls_back_to_console(
     )
 
     assert isinstance(notifiers["notifier"], ConsoleNotifier)
+    assert root.logger.warning.call_args.args[1] == "TimeoutError"
+
+
+async def test_a_still_connecting_discord_client_is_cancelled_on_timeout(
+    monkeypatch, tmp_path
+):
+    monkeypatch.chdir(tmp_path)
+    StillConnectingNotifier.created = []
+    monkeypatch.setattr(provisioners, "DiscordNotifier", StillConnectingNotifier)
+    monkeypatch.setattr(provisioners.ProvisioningMixin, "_DISCORD_READY_TIMEOUT", 0.01)
+    root = object.__new__(CompositionRoot)
+    root.config = make_config(DISCORD_BOT_ENABLED=True, BOT_TOKEN_DISCORD="token")
+    root.logger = MagicMock()
+
+    notifiers = await asyncio.wait_for(
+        root._provision_notifiers(
+            {"parser": MagicMock(), "format_utils": MagicMock()}
+        ),
+        timeout=5,
+    )
+
+    assert isinstance(notifiers["notifier"], ConsoleNotifier)
+    assert notifiers["task"] is None
+    assert StillConnectingNotifier.created[0].cancelled()

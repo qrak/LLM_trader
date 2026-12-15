@@ -645,6 +645,7 @@ class ProvisioningMixin:
 
         notifier = None
         task = None
+        bot = None
 
         if self.config.DISCORD_BOT_ENABLED and self.config.BOT_TOKEN_DISCORD:
             try:
@@ -682,10 +683,20 @@ class ProvisioningMixin:
                     notifier.wait_until_ready(), timeout=self._DISCORD_READY_TIMEOUT
                 )
             except Exception as e:  # noqa: BLE001
+                detail = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
                 self.logger.warning(
                     "Discord initialization failed: %s. Falling back to console output.",
-                    e,
+                    detail,
                 )
+                if task is not None and not task.done():
+                    task.cancel()
+                    try:
+                        await task
+                    except asyncio.CancelledError:
+                        pass
+                    if bot is not None:
+                        await bot.close()
+                    task = None
                 notifier = ConsoleNotifier(
                     self.logger, self.config, utils["parser"], utils["format_utils"]
                 )
@@ -782,4 +793,3 @@ class ProvisioningMixin:
             "dashboard_state": dashboard_server.dashboard_state,
             "force_analysis_event": force_analysis_event,
         }
-

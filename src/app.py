@@ -1282,11 +1282,14 @@ class CryptoTradingBot:
 
     async def _on_market_print(self, print_: MarketPrint) -> None:
 
+        position = self.trading_strategy.current_position
+        if position is not None:
+            position.update_metrics(print_.price)
         state = self.dashboard_state
         if state is None:
             return
         await state.update_price(print_.price)
-        if self.trading_strategy.current_position is None:
+        if position is None:
             return
         now = time.monotonic()
         if now - self._last_price_broadcast_at < PRICE_BROADCAST_INTERVAL_SECONDS:

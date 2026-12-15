@@ -1669,7 +1669,7 @@ async def test_a_trade_print_updates_the_price_and_publishes_at_most_once_a_seco
     bot.dashboard_state = MagicMock()
     bot.dashboard_state.update_price = AsyncMock()
     bot.dashboard_state.broadcast_price = AsyncMock()
-    bot.trading_strategy.current_position = object()
+    bot.trading_strategy.current_position = MagicMock()
 
     await bot._on_market_print(MarketPrint(price=101.0, timestamp_ms=now_ms))
     await bot._on_market_print(MarketPrint(price=102.0, timestamp_ms=now_ms + 1))
@@ -1677,6 +1677,19 @@ async def test_a_trade_print_updates_the_price_and_publishes_at_most_once_a_seco
     assert bot.dashboard_state.update_price.await_count == 2
     bot.dashboard_state.broadcast_price.assert_awaited_once()
     assert bot.dashboard_state.broadcast_price.await_args.args[0] == 101.0
+    position = bot.trading_strategy.current_position
+    assert [call.args[0] for call in position.update_metrics.call_args_list] == [101.0, 102.0]
+
+
+async def test_trade_prints_track_excursions_without_a_dashboard() -> None:
+    bot = wait_bot()
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    bot.dashboard_state = None
+    bot.trading_strategy.current_position = MagicMock()
+
+    await bot._on_market_print(MarketPrint(price=101.0, timestamp_ms=now_ms))
+
+    bot.trading_strategy.current_position.update_metrics.assert_called_once_with(101.0)
 
 
 async def test_a_trade_print_while_flat_does_not_publish() -> None:

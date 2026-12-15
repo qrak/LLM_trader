@@ -2,6 +2,7 @@
 
 import asyncio
 import math
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -447,7 +448,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         if not self.current_position:
             return
 
-        closed_position = self.current_position
+        closed_position = replace(self.current_position)
         pnl = (
             closed_position.calculate_paper_pnl(current_price, exit_fee)
             if isinstance(evidence, PaperExitEvidence) else closed_position.calculate_pnl(current_price)

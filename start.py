@@ -205,8 +205,6 @@ class CompositionRoot(ProvisioningMixin):
             utils = self._provision_utilities()
             progress.update(task, completed=2)
 
-            notifiers_task = asyncio.create_task(self._provision_notifiers(utils))
-
             progress.update(
                 task,
                 description="[cyan]Stage 3/9 — Market data platforms (CoinGecko, DeFiLlama, CCXT)...",
@@ -247,7 +245,7 @@ class CompositionRoot(ProvisioningMixin):
                 task,
                 description="[cyan]Stage 8/9 — Notification channels (Discord)...",
             )
-            notifiers = await notifiers_task
+            notifiers = await self._provision_notifiers(utils)
             progress.update(task, completed=8)
 
             progress.update(
