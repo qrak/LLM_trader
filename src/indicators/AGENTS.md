@@ -31,7 +31,7 @@ Donchian channels are the rolling-range kernel from `support_resistance_indicato
 
 Uniform: output pre-filled NaN; `len(data) < length` → all NaN; division guarded (`avg_loss == 0` → RSI 100, CCI 0); input NaN is not handled — `DataFetcher` excludes the incomplete candle upstream and consumers slice to the visible candle count.
 
-First valid bar: rolling windows `length - 1`; Wilder-seeded RSI `length`; RMI `length + momentum - 1`; MACD line `slow - 1`, signal/histogram `slow`; TRIX `length + drift`; Hurst `max_lag + 2`. MACD/TRIX warm-up differs from TA-Lib; mature values match.
+First valid bar: rolling windows `length - 1`; Wilder-seeded RSI `length`; RMI `length + momentum - 1`; MACD line `slow - 1`, signal/histogram `slow`; TRIX `length + drift`; Hurst `max_lag + 2`. Supertrend direction is 0 (neutral) before ATR's first valid bar (`length - 1`) and is seeded there from close vs (high + low) / 2; Chandelier exits also start at `length - 1`. Parabolic SAR starts bullish only when bar 1 makes a higher high and a higher low than bar 0, otherwise bearish. `ema_numba` seeds from the first input value (not an SMA); MACD seeds fast/slow EMAs from the mean of the first windows; TSI and PFE have their own SMA/first-value seeds. MACD/TRIX warm-up differs from TA-Lib; mature values match.
 
 ## Pitfalls already fixed — do not regress
 

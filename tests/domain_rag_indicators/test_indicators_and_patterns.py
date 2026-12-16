@@ -2703,13 +2703,14 @@ def test_chandelier_exit_is_the_window_extreme_offset_by_atr():
     atr = atr_numba(high, low, close, length, "rma")
     expected_long = np.full(len(close), NAN)
     expected_short = np.full(len(close), NAN)
-    for i in range(length, len(close)):
+    for i in range(length - 1, len(close)):
         if not np.isnan(atr[i]):
             expected_long[i] = np.max(high[i - length + 1:i + 1]) - atr[i] * multiplier
             expected_short[i] = np.min(low[i - length + 1:i + 1]) + atr[i] * multiplier
 
     np.testing.assert_allclose(long_exit, expected_long, equal_nan=True)
     np.testing.assert_allclose(short_exit, expected_short, equal_nan=True)
+    assert np.isfinite(long_exit[length - 1]) and np.isfinite(short_exit[length - 1])
 
 
 def test_ppo_is_the_ema_spread_over_the_slow_ema():
@@ -2765,17 +2766,23 @@ def test_supertrend_line_tracks_the_adjusted_bands():
     midpoint = (high + low) / 2.0
     upper = np.array(midpoint + multiplier * atr)
     lower = np.array(midpoint - multiplier * atr)
-    expected_direction = np.ones(len(close))
+    expected_direction = np.zeros(len(close))
     expected_trend = np.full(len(close), NAN)
-    expected_trend[0] = lower[0]
+    started = False
 
-    for i in range(1, len(close)):
-        if close[i - 1] <= upper[i - 1]:
-            upper[i] = min(upper[i], upper[i - 1])
-        if close[i - 1] >= lower[i - 1]:
-            lower[i] = max(lower[i], lower[i - 1])
+    for i in range(len(close)):
+        if np.isnan(atr[i]):
+            continue
+        if i > 0:
+            if close[i - 1] <= upper[i - 1]:
+                upper[i] = min(upper[i], upper[i - 1])
+            if close[i - 1] >= lower[i - 1]:
+                lower[i] = max(lower[i], lower[i - 1])
 
-        if close[i] > upper[i - 1]:
+        if not started:
+            expected_direction[i] = 1.0 if close[i] >= midpoint[i] else -1.0
+            started = True
+        elif close[i] > upper[i - 1]:
             expected_direction[i] = 1
         elif close[i] < lower[i - 1]:
             expected_direction[i] = -1
@@ -2785,6 +2792,7 @@ def test_supertrend_line_tracks_the_adjusted_bands():
         expected_trend[i] = lower[i] if expected_direction[i] == 1 else upper[i]
 
     assert -1 in expected_direction
+    assert np.all(direction[:length - 1] == 0)
     np.testing.assert_allclose(direction, expected_direction)
     np.testing.assert_allclose(trend_line, expected_trend, equal_nan=True)
 
@@ -2796,6 +2804,15 @@ def test_parabolic_sar_accelerates_with_the_extension_of_the_move():
     sar = parabolic_sar_numba(high, low)
 
     np.testing.assert_allclose(sar, [9.0, 9.0, 9.0, 9.18, 9.4856, 9.93704], rtol=1e-12)
+
+
+def test_parabolic_sar_treats_higher_high_and_higher_low_as_an_initial_uptrend():
+    high = candles(10.0, 10.5, 10.6, 10.8, 11.0, 11.2)
+    low = candles(9.0, 9.9, 9.8, 10.0, 10.2, 10.4)
+
+    sar = parabolic_sar_numba(high, low)
+
+    assert sar[0] == 9.0
 
 
 def test_stochastic_matches_smoothed_percent_k_and_d():

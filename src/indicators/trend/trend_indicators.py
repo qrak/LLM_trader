@@ -68,14 +68,17 @@ def supertrend_numba(high: np.ndarray, low: np.ndarray, close: np.ndarray,
     lowerband = hl2 - multiplier * atr
 
     trend = np.full(n, np.nan)
-    direction = np.full(n, 1)
+    direction = np.zeros(n)
+    started = False
 
-    trend[0] = lowerband[0] if direction[0] == 1 else upperband[0]
-
-    for i in range(1, n):
+    for i in range(n):
+        if math.isnan(atr[i]):
+            continue
         upperband[i], lowerband[i] = calculate_band_adjustments(close, upperband, lowerband, i)
-
-        if close[i] > upperband[i - 1]:
+        if not started:
+            direction[i] = 1 if close[i] >= hl2[i] else -1
+            started = True
+        elif close[i] > upperband[i - 1]:
             direction[i] = 1
         elif close[i] < lowerband[i - 1]:
             direction[i] = -1

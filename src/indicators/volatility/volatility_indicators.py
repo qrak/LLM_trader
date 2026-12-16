@@ -92,7 +92,7 @@ def chandelier_exit_numba(high, low, close, length, multiplier, mamode="rma"):
     chandelier_exit_long[:] = np.nan
     chandelier_exit_short[:] = np.nan
 
-    for i in range(length, n):
+    for i in range(length - 1, n):
         if not math.isnan(atr_values[i]):
             period_high = np.max(high[i - length + 1:i + 1])
             period_low = np.min(low[i - length + 1:i + 1])

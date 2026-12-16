@@ -117,6 +117,61 @@ ADVERSARIAL_AND_TERMINOLOGY_LINES: tuple[str, ...] = (
         "not against 1."
     ),
     (
+        "- Indicator computation details the window list does not name: Force Index(20) is an "
+        "EMA(20) (alpha 2/21, seeded at 0) of (close - previous close) x volume, not a 20-bar "
+        "SMA of raw force; PFE(20,5) is 20-bar polarization efficiency "
+        "(sign x 100 x sqrt((close[i] - close[i-20])^2 + 20^2) / sum of sqrt(1 + each close "
+        "change^2)) smoothed by an EMA(5) (alpha 2/6, seeded at the first PFE value); TRIX(20) "
+        "is 100 x the 1-bar percentage change of the triple EMA(20) of close, seeded at the "
+        "first close; Coppock is ROC(11) + ROC(14) smoothed by a 10-bar WMA with weights "
+        "1..10 (newest heaviest); Ultimate Oscillator uses 7/14/28-bar buying-pressure/true-range "
+        "averages with weights 4/2/1 and drift 1; TSI(20,10) is EMA(20) then EMA(10) "
+        "(alpha 2/(n+1), SMA-seeded) of momentum and its absolute value; KST applies final "
+        "weights 1/2/3/4 to its four SMA-smoothed ROCs; Stochastic %K is the 3-bar SMA of "
+        "raw %K(14) and %D is the 3-bar SMA of %K; CCI uses typical price (H+L+C)/3 and "
+        "0.015 x mean absolute deviation; VWAP/TWAP 20 are rolling windows of typical price "
+        "with VWAP volume-weighted."
+    ),
+    (
+        "- Smoothing and warm-up variants: the shared EMA (PPO fast/slow, Keltner middle, TRIX "
+        "stages, Force Index) uses alpha 2/(n+1) and seeds at the first input value, not an "
+        "SMA; MACD seeds its fast/slow EMAs with the mean of the first 12/26 closes and starts "
+        "signal/histogram one bar after the MACD line; ADX/+DI/-DI use Wilder smoothing; "
+        "Supertrend(20,3) uses Wilder ATR(20), "
+        "is neutral before the first valid ATR bar, and at that bar is bullish when "
+        "close >= (high+low)/2 and bearish otherwise; Parabolic SAR(0.02,0.2) starts bullish "
+        "only when bar 1 makes a higher high and a higher low than bar 0, otherwise bearish; "
+        "Chandelier is the 20-bar high/low +/- 3 x Wilder ATR(20)."
+    ),
+    (
+        "- Ichimoku periods: conversion (Tenkan) 9, base (Kijun) 26, leading span B 52, "
+        "displacement 26. Vortex VI+ and VI- are 20-bar sums of |high - previous low| and "
+        "|low - previous high| divided by the 20-bar true-range sum."
+    ),
+    (
+        "- Statistical meaning: Kurtosis(20) is bias-corrected sample EXCESS kurtosis "
+        "(normal ≈ 0, not 3); Skewness(20) is bias-corrected sample skewness (normal ≈ 0); "
+        "Variance(20) uses ddof=1 in price^2; Z-score(20) uses the 20-bar sample standard "
+        "deviation (ddof=1, not Bollinger's population sigma); Entropy(20) is Shannon entropy "
+        "in bits of the 20 closes treated as positive weights (max log2(20) ≈ 4.32 for equal "
+        "prices), not entropy of returns or volume; Hurst(20) regresses log(sqrt(mean squared "
+        "price change)) on log lag for lags 2..19 over the ENTIRE loaded history (expanding, "
+        "not a 20-bar rolling window and not R/S); LinReg slope(14) is in quote-currency price "
+        "units per candle, not percent, and LinReg R²(14) is squared Pearson r against candle "
+        "index."
+    ),
+    (
+        "- Weekly and daily trend composites are votes, not probabilities: weekly trend "
+        "confidence is the winning side's share of the summed bullish and bearish votes "
+        "(price above/below 200W SMA, 50W vs 200W SMA, a 50/200W cross flag, 20/50/100/200W "
+        "SMA alignment, distance beyond ±20% from 200W SMA); the weekly golden/death cross "
+        "flag is true when such a cross exists anywhere in the loaded weekly history, even "
+        "old, and the printed N weeks ago gives its age. Daily macro trend uses its own vote "
+        "criteria (price vs 200D SMA, 50D vs 200D SMA, 20/50/100/200D alignment, 365D "
+        "price-change bucket, and a 50/200D cross within the last 10 daily bars). Confidence "
+        "50 can mean no winning side."
+    ),
+    (
         "- Pattern-engine thresholds, measured on the series of CLOSED candles: RSI "
         "oversold/overbought at 30/70; Stochastic oversold/overbought at 20/80 for the "
         "current %K, while a crossover is tagged oversold/overbought when %K or %D on "

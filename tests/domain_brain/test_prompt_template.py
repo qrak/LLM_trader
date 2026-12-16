@@ -261,7 +261,7 @@ def test_prompt_metadata_is_backend_only():
 
     manager = make_manager()
     assert manager.build_prompt_metadata() == {
-        "prompt_version": "trading-analysis-prompt-v2.44",
+        "prompt_version": "trading-analysis-prompt-v2.45",
         "response_contract_version": "trading-analysis-response-v1",
         "prompt_variant": "decision-gated",
         "model_verbosity": "high",
@@ -402,6 +402,40 @@ def test_system_prompt_renders_mandated_sections():
         "breakout imminent",
         "strong signal",
         "reversal confirmation",
+    ])
+
+
+def test_key_terminology_names_the_indicator_variants_and_statistical_semantics():
+    prompt = make_manager().build_system_prompt(SYMBOL)
+
+    assert_fragments(prompt, [
+        "Force Index(20) is an EMA(20)",
+        "Coppock is ROC(11) + ROC(14) smoothed by a 10-bar WMA",
+        "Ultimate Oscillator uses 7/14/28-bar buying-pressure/true-range averages with weights 4/2/1",
+        "PFE(20,5) is 20-bar polarization efficiency",
+        "TRIX(20) is 100 x the 1-bar percentage change of the triple EMA(20)",
+        "TSI(20,10) is EMA(20) then EMA(10)",
+        "KST applies final weights 1/2/3/4",
+        "Stochastic %K is the 3-bar SMA of raw %K(14) and %D is the 3-bar SMA of %K",
+        "CCI uses typical price (H+L+C)/3 and 0.015 x mean absolute deviation",
+        "VWAP/TWAP 20 are rolling windows of typical price with VWAP volume-weighted",
+        "Parabolic SAR(0.02,0.2) starts bullish only when bar 1 makes a higher high and a higher low",
+        "Ichimoku periods: conversion (Tenkan) 9, base (Kijun) 26, leading span B 52, displacement 26",
+        "Vortex VI+ and VI- are 20-bar sums",
+        "the shared EMA (PPO fast/slow, Keltner middle, TRIX stages, Force Index) uses alpha 2/(n+1) and seeds at the first input value",
+        "MACD seeds its fast/slow EMAs with the mean of the first 12/26 closes",
+        "ADX/+DI/-DI use Wilder smoothing",
+        "Supertrend(20,3) uses Wilder ATR(20), is neutral before the first valid ATR bar",
+        "Kurtosis(20) is bias-corrected sample EXCESS kurtosis",
+        "Skewness(20) is bias-corrected sample skewness",
+        "Variance(20) uses ddof=1 in price^2",
+        "Z-score(20) uses the 20-bar sample standard deviation",
+        "Entropy(20) is Shannon entropy in bits of the 20 closes treated as positive weights",
+        "Hurst(20) regresses log(sqrt(mean squared price change)) on log lag for lags 2..19 over the ENTIRE loaded history",
+        "LinReg slope(14) is in quote-currency price units per candle",
+        "Weekly and daily trend composites are votes, not probabilities",
+        "the weekly golden/death cross flag is true when such a cross exists anywhere in the loaded weekly history",
+        "Confidence 50 can mean no winning side.",
     ])
 
 

@@ -15,7 +15,7 @@ def initialize_sar_arrays(n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 @njit(cache=True)
 def get_initial_sar_state(high: np.ndarray, low: np.ndarray, step: float) -> tuple[int, float, float, float]:
 
-    trend = -1 if high[0] > low[1] else 1
+    trend = 1 if high[1] >= high[0] and low[1] >= low[0] else -1
 
     if trend == 1:
         sar_value = np.min(low[:2])
