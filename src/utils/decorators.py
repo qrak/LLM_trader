@@ -22,6 +22,7 @@ _RATE_LIMIT_PHRASES = {
 
 _NETWORK_EXCEPTIONS = (
     ccxt.NetworkError, ccxt.RequestTimeout, ccxt.DDoSProtection, ccxt.RateLimitExceeded,
+    ccxt.OperationFailed,
     TimeoutError, ConnectionResetError, aiohttp.ClientConnectorError, aiohttp.ClientOSError,
     asyncio.TimeoutError, socket.gaierror, OSError, aiodns.error.DNSError,
     httpx.TransportError

@@ -1049,9 +1049,10 @@ class TestAsyncRetryDecorator:
                 3,
             ),
             (lambda: ccxt.RateLimitExceeded("DDoS protection triggered"), 2),
+            (lambda: ccxt.OperationFailed('binance {"code":-1001,"msg":"Internal error"}'), 3),
             (lambda: asyncio.TimeoutError("slow"), 2),
         ],
-        ids=["connector-error", "exchange-rate-limit", "timeout"],
+        ids=["connector-error", "exchange-rate-limit", "exchange-operation-failed", "timeout"],
     )
     async def test_retryable_errors_are_retried_until_success(
         self, monkeypatch: pytest.MonkeyPatch, error_factory: Any, max_retries: int

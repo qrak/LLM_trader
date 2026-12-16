@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-16 — Retry Binance OperationFailed (code -1001)
+
+The 2026-12-16 04:00 UTC cycle failed in `DataFetcher.fetch_candlestick_data`: Binance returned `{"code":-1001,"msg":"Internal error; unable to process your request. Please try again."}`, which ccxt raises as `OperationFailed`. That class inherits `BaseError` directly, so `retry_async` treated it as unexpected and re-raised after the first attempt, bypassing the four market-data retries already configured in `MARKET_DATA_RETRY`. `ccxt.OperationFailed` is now in the retryable exception set. Test: `tests/domain_infra/test_provider_orchestration.py -k AsyncRetryDecorator` (new `exchange-operation-failed` case fails on the previous code). No strategy, prompt, thresholds or sizing changed.
+
 ## 2026-12-15 — Tick-level trade excursions, multi-excerpt social citations, Discord after the model load
 
 Three defects confirmed in the 2026-12-12…15 runtime logs. No signal, sizing, SL/TP, EV threshold, prompt or executor payload changes.
