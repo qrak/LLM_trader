@@ -25,6 +25,9 @@ from tests.conftest import make_config, make_position, null_logger
 from tests.domain_infra.test_app_runtime import trading_check_bot
 
 NOW = datetime(2026, 10, 11, 12, tzinfo=timezone.utc)
+SOCIAL_REGRESSIONS = json.loads(
+    (Path(__file__).resolve().parents[1] / "fixtures" / "social_sentiment_regressions.json").read_text(encoding="utf-8")
+)["cases"]
 
 
 @pytest.fixture
@@ -68,6 +71,9 @@ def test_context_uses_recent_unique_messages_without_a_keyword_verdict(analyst):
     assert "wallet security" in context.text
     assert "one continuous fragment copied exactly as sent" in context.text
     assert "states no price claim" in context.text
+    assert "future price direction or price level for the traded asset" in context.text
+    assert "insults, profanity, regret about a past purchase or missed sale" in context.text
+    assert "Another coin, a wallet, an ETF, or general market mood is not evidence" in context.text
     assert '"id":1,"quote":"short verbatim excerpt"' in context.text
     assert "INSUFFICIENT_EVIDENCE" in context.text
     assert sanitize_external_text(context.text)[0] == context.text.strip()
@@ -207,6 +213,22 @@ def test_invalid_or_uncited_assessment_is_not_used_for_learning(analyst, value):
 def test_no_posts_cannot_acquire_a_model_invented_outlook(analyst):
     assert analyst.validate_assessment(assessment("BULLISH"), messages=()) is None
     assert analyst.validate_assessment(assessment("INSUFFICIENT_EVIDENCE", []), messages=("Bitcoin first", "Bitcoin second"))
+
+
+@pytest.mark.parametrize("case", SOCIAL_REGRESSIONS, ids=lambda case: case["id"])
+def test_frozen_social_regressions_keep_their_messages_and_expected_assessments(analyst, case):
+    now = datetime.fromisoformat(case["analysis_time"].replace("Z", "+00:00"))
+    posts = [
+        {
+            "title": message["text"],
+            "published_utc": int(datetime.fromisoformat(message["published_utc"].replace("Z", "+00:00")).timestamp()),
+        }
+        for message in case["messages"]
+    ]
+    context = analyst.build_context({"posts": posts}, now=now)
+
+    assert context.messages == tuple(message["text"] for message in case["messages"])
+    assert analyst.validate_assessment(case["expected"], context.messages) == case["expected"]
 
 
 def test_prompt_contract_is_shared_by_deepseek_and_other_providers():

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-16 — Prompt v2.46: future-price social evidence and no partial lessons
+
+Two prompt ambiguities found by the 17:00–19:00 CET cycle audits. No strategy, sizing, SL/TP, EV threshold, response schema or executor logic changed. `PROMPT_VERSION` → `trading-analysis-prompt-v2.46`; takes effect at the next bot restart.
+
+- **Social evidence.** A cited excerpt must now assert a future price direction or price level for the traded asset. Insults, profanity, regret about a past purchase or missed sale, directional-sounding jokes/memes/exclamations with no price claim, and manipulation/liquidity complaints are not evidence. The wording was tightened so the existing 600-token/15-message envelope does not shrink. The two audited samples are frozen in `tests/fixtures/social_sentiment_regressions.json` with adjudicated expected assessments; the regression test proves exact message retention and assessment shape, not model compliance.
+- **Lessons.** Analysis Step 5 now says a lesson applies only when every declared condition is met; a partial match is not a match and must not be cited even as a warning or a reason to cut size. This closes the repeated partial `premature_entry#2` reasoning without changing any rule threshold.
+- **Tests and verification.** Full suite: 3,634 passed in 62.07 s. Focused prompt/social suite: 223 passed. New coverage pins the v2.46 wording, the future-price social rule and both frozen samples. No live provider call and no bot restart; the running process still uses v2.45 until restarted.
+
 ## 2026-12-16 — Prompt v2.45: complete indicator glossary and warm-up fixes
 
 Research audit of every calculator indicator against independent references found no wrong mature-bar formulas, but several variants and statistical meanings were missing from the prompt, and three warm-up paths were off. No strategy, sizing, SL/TP, EV or executor logic changed. `PROMPT_VERSION` → `trading-analysis-prompt-v2.45`; takes effect at the next bot restart.

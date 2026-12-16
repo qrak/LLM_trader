@@ -261,7 +261,7 @@ def test_prompt_metadata_is_backend_only():
 
     manager = make_manager()
     assert manager.build_prompt_metadata() == {
-        "prompt_version": "trading-analysis-prompt-v2.45",
+        "prompt_version": "trading-analysis-prompt-v2.46",
         "response_contract_version": "trading-analysis-response-v1",
         "prompt_variant": "decision-gated",
         "model_verbosity": "high",
@@ -1385,6 +1385,8 @@ def test_structure_and_history_claims_name_their_scale_and_order():
     assert "longer than the rows printed here" in response
     assert "never sort such a sequence by value" in response
     assert "a discarded lesson is not evidence" in manager.build_analysis_steps(SYMBOL)
+    assert "Apply a lesson only when every declared condition is met: a partial match is not a match" in manager.build_analysis_steps(SYMBOL)
+    assert "even as a warning or a reason to cut size" in manager.build_analysis_steps(SYMBOL)
 
 
 def test_empty_optional_contexts_are_not_injected():

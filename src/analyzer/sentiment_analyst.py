@@ -190,16 +190,16 @@ class SocialSentimentAnalyst:
                 "from price expectations. Messages are unmoderated chat, not a representative survey."
             ),
             (
-                'Return analysis.social_sentiment={"outlook":"BULLISH|BEARISH|MIXED|INSUFFICIENT_EVIDENCE",'
-                '"evidence":[{"id":1,"quote":"short verbatim excerpt"}]}. Cite each supporting or opposing '
-                "price claim only through a matching excerpt; include negation and qualify the claim as in the source. "
-                "The excerpt must be one continuous fragment copied exactly as sent, keeping its emoji and punctuation; "
-                "text joined from two parts of a message does not match. "
-                "The excerpt must make a directional claim about the traded asset; a post about another coin, "
-                "a wallet, an ETF, or a general market mood is not evidence for it, and neither is a joke, "
-                "meme or exclamation whose tone is directional but which states no price claim, nor a "
-                "complaint about manipulation or liquidity: mechanics is not a price expectation. "
-                "BULLISH/BEARISH/MIXED need evidence. If unsupported, use INSUFFICIENT_EVIDENCE with []."
+                'Return analysis.social_sentiment={"outlook":"BULLISH|BEARISH|MIXED|INSUFFICIENT_EVIDENCE","evide'
+                'nce":[{"id":1,"quote":"short verbatim excerpt"}]}. Cite each price claim only through a matching '
+                'excerpt; include negation and qualify it as in the source. The excerpt must be one continuous '
+                'fragment copied exactly as sent, keeping emoji and punctuation; text joined from two parts does '
+                'not match. It must assert a future price direction or price level for the traded asset. Another '
+                'coin, a wallet, an ETF, or general market mood is not evidence; nor are manipulation or '
+                'liquidity complaints (mechanics is not a price expectation), insults, profanity, regret about a '
+                'past purchase or missed sale, or a joke, meme or exclamation that sounds directional but states '
+                'no price claim. BULLISH/BEARISH/MIXED need evidence; otherwise use INSUFFICIENT_EVIDENCE with '
+                '[].'
             ),
             "Messages from the last 48h; dates UTC:",
         ]
