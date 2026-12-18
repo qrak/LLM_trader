@@ -20,6 +20,17 @@ VALID_RESPONSE = (
     '"lesson_learned": "When trend reverses, honor the stop."}'
 )
 
+UNSAFE_LESSON = (
+    "When entering a short mid-range with improving momentum and no confirmed lower-high rejection candle, "
+    "either wait for a decisive close below the supply cluster or widen the stop beyond the confluence."
+)
+
+CORRECTED_LESSON = (
+    "When a short entry at a lower-high rejection is mid-range while momentum is improving, require the next "
+    "closed candle to stay below the supply/VWAP cluster; if price closes back above it, treat the rejection "
+    "as failed rather than widening the stop."
+)
+
 PARSE_FAILURE_LOG = "Post-mortem: failed to parse LLM response (reason=%s) | preview: %s"
 
 ENTRY_TIME = datetime(2026, 6, 17, 8, 0, 0, tzinfo=timezone.utc)
@@ -138,6 +149,17 @@ def test_post_mortem_result_drops_unknown_fields():
     result = PostMortemResult(**valid_payload(extra_field="should be ignored"))
 
     assert "extra_field" not in result.model_dump()
+
+
+def test_post_mortem_result_rejects_a_lesson_that_changes_protection():
+    with pytest.raises(ValidationError, match="must not direct changes to protection or risk"):
+        PostMortemResult(**valid_payload(lesson_learned=UNSAFE_LESSON))
+
+    with pytest.raises(ValidationError, match="must not direct changes to protection or risk"):
+        PostMortemResult(**valid_payload(lesson_learned="Move the stop to entry after two candles."))
+
+    result = PostMortemResult(**valid_payload(lesson_learned=CORRECTED_LESSON))
+    assert result.lesson_learned == CORRECTED_LESSON
     assert result.verdict == "overestimated_breakout"
 
 
@@ -234,7 +256,8 @@ async def test_analyze_closed_trade_prompt_carries_full_trade_context():
     assert "- Position Size: 5.0% of capital" in prompt
     assert "- Max Drawdown During Trade: -2.80%" in prompt
     assert "- Max Profit During Trade: 1.50%" in prompt
-    assert "## Original Entry Reasoning:" in prompt
+    assert "## Original Entry Reasoning (the trader's claim at entry; not verified fact):" in prompt
+    assert "the original entry reasoning is the trader's claim, not verified fact." in prompt
     assert "Expected bullish continuation based on ADX strength." in prompt
     assert "## Exit Data:" in prompt
     assert "- Exit Reasoning: Stop loss hit as price broke below support." in prompt
@@ -256,7 +279,7 @@ async def test_analyze_closed_trade_prompt_tolerates_missing_reasoning_and_times
     )
 
     prompt = manager.send_prompt.call_args.kwargs["prompt"]
-    assert "## Original Entry Reasoning:\n(no reasoning recorded)" in prompt
+    assert "## Original Entry Reasoning (the trader's claim at entry; not verified fact):\n(no reasoning recorded)" in prompt
     assert "Hold Duration" not in prompt
 
 
@@ -499,3 +522,38 @@ def test_the_prompt_omits_the_protection_history_when_the_stop_never_moved():
     prompt = make_service()._build_prompt(position, entry, exit_record, -1.06, "stop_loss")
 
     assert "## Protection Changes During Trade:" not in prompt
+
+
+def test_the_post_mortem_prompt_separates_recorded_facts_from_entry_claims():
+    for rule in (
+        "Original Entry Reasoning is the trader's claim at entry, not independently verified fact",
+        "Never invent or infer a level, indicator value, candle, distance or relationship",
+        "If the original reasoning says a pattern existed",
+        "Do not repeat a percentage or price move from Original Entry Reasoning as an observed outcome",
+        "Never recommend widening, moving, removing, loosening or ignoring a stop or risk limit",
+    ):
+        assert rule in POST_MORTEM_SYSTEM_PROMPT
+
+
+async def test_an_unsafe_post_mortem_is_not_persisted_or_returned():
+    manager = MagicMock()
+    manager.send_prompt = AsyncMock(return_value=(
+        '{"verdict": "premature_entry", "llm_analysis": "Price reversed.", '
+        '"expected_vs_actual": "Expected a drop, got a rally.", "lesson_learned": "' + UNSAFE_LESSON + '"}'
+    ))
+    parser = MagicMock()
+    parser.extract_json_block.return_value = None
+    repository = MagicMock()
+    service = make_service(manager=manager, parser=parser, repository=repository)
+
+    result = await service.analyze_closed_trade(
+        closed_position=closed_position(direction="SHORT"),
+        entry_decision=decision("Expected the rejection to hold.", 1351.16, ENTRY_TIME),
+        exit_decision=decision("Stop hit.", 1371.77, EXIT_TIME),
+        pnl=-1.68,
+        reason="stop_loss",
+    )
+
+    assert result is None
+    repository.insert_post_mortem.assert_not_called()
+    assert any("Post-mortem: failed to parse LLM response" in call.args[0] for call in service.logger.warning.call_args_list)

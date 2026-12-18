@@ -1,4 +1,5 @@
 import { escapeHtml } from './html_utils.js?v=1.0';
+import { getApiBase, getMarketId } from './market_context.js?v=1.1';
 
 const EMPTY_TEXT = 'No market data yet — waiting for the exchange.';
 const RIGHT_OFFSET = 3;
@@ -185,9 +186,13 @@ function snapToCandle(seconds) {
     return best;
 }
 
+function levelsKey() {
+    return `${LEVELS_KEY}:${document.documentElement.dataset.marketId || 'unknown'}`;
+}
+
 function loadLevels() {
     try {
-        const stored = JSON.parse(localStorage.getItem(LEVELS_KEY) || '[]');
+        const stored = JSON.parse(localStorage.getItem(levelsKey()) || '[]');
         return Array.isArray(stored) ? stored.map(Number).filter(Number.isFinite) : [];
     } catch (error) {
         return [];
@@ -196,7 +201,7 @@ function loadLevels() {
 
 function saveLevels() {
     try {
-        localStorage.setItem(LEVELS_KEY, JSON.stringify(levelPrices));
+        localStorage.setItem(levelsKey(), JSON.stringify(levelPrices));
     } catch (error) {
         return;
     }
@@ -538,6 +543,24 @@ export function initPriceChart() {
         const channels = (event.detail && event.detail.channels) || [];
         if (channels.includes('price')) updatePriceChart();
     });
+    document.addEventListener('dashboard:market-changed', () => {
+        signature = null;
+        activeFrame = null;
+        activeWindow = window.innerWidth <= 768 ? '7' : '30';
+        candles = [];
+        byTime = new Map();
+        tradesByTime = new Map();
+        tradesById = new Map();
+        clearMeasure();
+        candleSeries.setData([]);
+        volumeSeries.setData([]);
+        markers.setMarkers([]);
+        levelPrices = loadLevels();
+        renderLevels();
+        resetLegend();
+        const meta = document.getElementById('price-chart-meta');
+        if (meta) meta.textContent = 'Loading market data…';
+    });
     updatePriceChart();
 }
 
@@ -545,9 +568,11 @@ export async function updatePriceChart() {
     if (!chart) return;
     try {
         const requested = activeFrame;
-        const response = await fetch(requested ? `/api/performance/price?timeframe=${encodeURIComponent(requested)}` : '/api/performance/price');
+        const requestedMarket = getMarketId();
+        const query = requested ? `?timeframe=${encodeURIComponent(requested)}` : '';
+        const response = await fetch(`${getApiBase()}/api/performance/price${query}`);
         const payload = await response.json();
-        if (requested !== activeFrame) return;
+        if (requestedMarket !== getMarketId() || requested !== activeFrame) return;
         if (activeFrame !== payload.timeframe && FRAME_WINDOWS[payload.timeframe]) {
             activeFrame = payload.timeframe;
             updateFrameButtons();
@@ -556,7 +581,7 @@ export async function updatePriceChart() {
         const rows = Array.isArray(payload.candles) ? payload.candles : [];
         renderMeta(payload, Boolean(payload.available) && rows.length > 0);
         const last = rows[rows.length - 1] || {};
-        const nextSignature = `${payload.timeframe}|${rows.length}|${last.t || 0}|${(payload.trades || []).length}|${payload.available}`;
+        const nextSignature = `${requestedMarket}|${payload.timeframe}|${rows.length}|${last.t || 0}|${(payload.trades || []).length}|${payload.available}`;
         if (nextSignature === signature) return;
         signature = nextSignature;
         applyData(payload);

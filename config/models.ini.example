@@ -24,6 +24,12 @@ provider = googleai
 custom_protocol = openai
 custom_base_url =
 custom_model =
+# Optional extra HTTP headers for the custom endpoint only (both protocols),
+# as a one-line JSON object of header names to string values. Example for an
+# Anthropic-compatible Command Code endpoint:
+# custom_headers = {"CommandCode-Session-Id": "llm-trader-bot"}
+# Do not put API keys here: use CUSTOM_API_KEY in the environment or keys.env.
+custom_headers = {}
 
 # OpenRouter
 openrouter_base_url = https://openrouter.ai/api/v1
@@ -182,16 +188,3 @@ safety_margin_percent = 10
 # Unknown targets are refused before sending, so add an entry for any other model with the
 # context actually served: for a local server the window loaded there, not an advertised maximum.
 [model_context_windows]
-
-# === Embedding backend ===
-[embedding]
-# torch = sentence-transformers (imports torch and transformers: about 20 s of startup and 0.5 GB of
-# RAM on a slow host); onnx = onnxruntime + tokenizers, the same BAAI/bge-base-en-v1.5 vectors with no
-# torch in the process. Any other value aborts startup.
-backend = torch
-# Directory holding model.onnx and tokenizer.json. scripts/prepare_embedding_onnx.py downloads them
-# and refuses to pass unless the ONNX vectors match torch at cosine >= 0.9999 (measured 0.99999994).
-onnx_dir = data/models/bge-base-en-v1.5-onnx
-# Seconds of embedding inactivity after which the ONNX session is dropped and reloaded on the next
-# encode. Empty keeps it loaded. The session holds about 640 MB on ARM and reloads in about 1 s.
-onnx_idle_release_seconds =

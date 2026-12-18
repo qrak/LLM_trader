@@ -138,20 +138,6 @@ class AnalysisEngine:
         assert self.token_counter is not None
         self.token_counter.reset_session_stats()
 
-    async def close(self) -> None:
-
-        try:
-            if self.exchange is not None:
-                await self.exchange.close()
-
-            if self.model_manager is not None:
-                await self.model_manager.close()
-
-            if self.rag_engine is not None:
-                await self.rag_engine.close()
-        except Exception as e:  # pylint: disable=broad-exception-caught  # noqa: BLE001
-            self.logger.error("Error during MarketAnalyzer cleanup: %s", e)
-
     @profile_performance
     async def analyze_market(
         self,
@@ -462,11 +448,8 @@ class AnalysisEngine:
         pattern_quality = self.result_processor.compute_pattern_quality(self.context)
         timeframe_alignment = self.result_processor.compute_timeframe_alignment(self.context)
         system_prompt = self.prompt_builder.build_system_prompt(
-            self.symbol,
             self.context,
             dynamic_thresholds,
-            pattern_quality=pattern_quality,
-            timeframe_alignment=timeframe_alignment,
         )
         history = self.prompt_builder.template_manager.build_history_section(
             self.prompt_builder.timeframe,
@@ -482,6 +465,8 @@ class AnalysisEngine:
             position_context=position_context,
             ev_inputs=ev_inputs,
             history=history,
+            pattern_quality=pattern_quality,
+            timeframe_alignment=timeframe_alignment,
         )
         assert self.prompt_builder is not None
         prompt_metadata = self.prompt_builder.get_prompt_metadata()
@@ -748,4 +733,3 @@ class AnalysisEngine:
         )
 
         return await asyncio.to_thread(brain_service.get_context, snapshot)
-

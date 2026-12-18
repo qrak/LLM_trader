@@ -35,7 +35,7 @@ from src.utils.decorators import (
 )
 from src.utils.prompt_budget import PromptBudgetExceeded, PromptBudgetPolicy
 from src.utils.timeframe_validator import TimeframeValidator
-from src.utils.token_counter import TokenCounter
+from src.utils.token_counter import CostStorage, TokenCounter
 from tests.conftest import make_config, null_logger
 
 _BASE_MODEL = "google/gemini-3-flash-preview"
@@ -1617,3 +1617,75 @@ async def test_the_full_response_dump_is_tagged_skip_live_stream():
     manager.logger.info.assert_called_with(
         "Full response content: %s", "answer", extra={"skip_live_stream": True}
     )
+
+
+def _reply(provider: str, model: str, prompt_tokens: int, reported: float | None = None) -> SimpleNamespace:
+    usage = UsageModel(prompt_tokens=prompt_tokens, completion_tokens=0, reported_cost=reported)
+    message = SimpleNamespace(content="{}")
+    response = SimpleNamespace(error=None, choices=[SimpleNamespace(message=message)], usage=usage, id=None)
+    return SimpleNamespace(response=response, success=True, provider=provider, model=model)
+
+
+def _market_manager(storage: CostStorage, reply) -> ModelManager:
+    orchestrator = MagicMock()
+    orchestrator.get_text_response = AsyncMock(side_effect=reply)
+    pricing = MagicMock()
+    pricing.get_cost.return_value = 0.0
+    pricing.cost_note.return_value = None
+    return ModelManager(null_logger(), make_config(), unified_parser=MagicMock(), token_counter=MagicMock(),
+                        cost_storage=storage, model_pricing=pricing, orchestrator=orchestrator,
+                        provider_clients=ProviderClients())
+
+
+async def test_two_markets_book_their_own_usage_when_replies_finish_in_reverse(tmp_path):
+    storage = CostStorage(file_path=str(tmp_path / "api_costs.json"))
+    eth_done = asyncio.Event()
+
+    async def btc_reply(*_args, **_kwargs):
+        await eth_done.wait()
+        return _reply("opencode", _OPENCODE_MODEL, 100, reported=0.01)
+
+    async def eth_reply(*_args, **_kwargs):
+        eth_done.set()
+        return _reply("commandcode", "deepseek/deepseek-v4.1-flash", 300)
+
+    btc = _market_manager(storage, btc_reply)
+    eth = _market_manager(storage, eth_reply)
+    eth.model_pricing.get_cost.return_value = 0.03
+    messages = [{"role": "user", "content": "p"}]
+
+    await asyncio.gather(
+        btc.send_prompt("p", prepared_messages=messages, provider="opencode"),
+        eth.send_prompt("p", prepared_messages=messages, provider="commandcode"),
+    )
+
+    assert btc.usage_snapshot()["input_tokens"] == 100
+    assert btc.usage_snapshot()["cost_usd"] == pytest.approx(0.01)
+    assert eth.usage_snapshot()["input_tokens"] == 300
+    assert eth.usage_snapshot()["cost_usd"] == pytest.approx(0.03)
+    assert storage.snapshot()["input_tokens"] == 400
+    assert storage.snapshot()["cost_usd"] == pytest.approx(0.04)
+
+
+@pytest.mark.parametrize("providers", [("opencode", "opencode"), ("opencode", "meta")])
+async def test_same_provider_markets_call_concurrently(tmp_path, providers):
+    storage = CostStorage(file_path=str(tmp_path / "api_costs.json"))
+    both_in_flight = asyncio.Event()
+    started = 0
+
+    async def reply(provider, *_args, **_kwargs):
+        nonlocal started
+        started += 1
+        if started == 2:
+            both_in_flight.set()
+        await asyncio.wait_for(both_in_flight.wait(), timeout=2.0)
+        return _reply(provider, _OPENCODE_MODEL, 10, reported=0.0)
+
+    managers = [_market_manager(storage, reply) for _ in providers]
+    messages = [{"role": "user", "content": "p"}]
+    await asyncio.gather(*(
+        manager.send_prompt("p", prepared_messages=messages, provider=provider)
+        for manager, provider in zip(managers, providers, strict=True)
+    ))
+
+    assert started == 2

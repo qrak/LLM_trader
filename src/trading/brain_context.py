@@ -8,7 +8,6 @@ from typing import Any
 from src.utils.indicator_classifier import (
     build_context_string_from_classified_values,
     build_query_document_from_classified_values,
-    classify_adx_label,
 )
 from src.utils.prompt_budget import PromptBudgetPolicy
 
@@ -154,14 +153,9 @@ class BrainContextProvider:
                 "NOTE: Limited historical data available. Rely on standard technical analysis for this decision.",
                 "",
             ])
-        adx_label = classify_adx_label(snapshot.adx)
-        rule_context = f"{snapshot.trend_direction} + {adx_label} + {snapshot.volatility_level} Volatility"
         rules_evidence_withheld = 0
         rules_scope_suppressed = 0
-        semantic_rules = self.vector_memory.get_relevant_rules(
-            current_context=rule_context,
-            n_results=self.RULE_CANDIDATE_LIMIT,
-        )
+        semantic_rules = self.vector_memory.get_active_rules(n_results=None)
         eligible_rules: list[tuple[dict[str, Any], bool]] = []
         rendered_entries: list[tuple[dict[str, Any], bool, str]] = []
         if semantic_rules:

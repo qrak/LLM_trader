@@ -2,8 +2,6 @@
 
 
 
-import logging
-import os
 import warnings
 from pathlib import Path
 
@@ -13,61 +11,12 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from src.config.loader import config
-
 # pylint: disable=wrong-import-position
 
 warnings.filterwarnings("ignore", category=SyntaxWarning, module="docopt")
 warnings.filterwarnings("ignore", category=DeprecationWarning, module="discord")
 warnings.filterwarnings("ignore", category=DeprecationWarning, module="google.genai")
 
-
-EMBEDDING_MODEL = "BAAI/bge-base-en-v1.5"
-
-
-def _is_model_cached(model_id: str) -> bool:
-
-    hub = os.environ.get("HF_HUB_CACHE")
-    if not hub:
-        home = os.environ.get("HF_HOME") or str(Path.home() / ".cache" / "huggingface")
-        hub = os.path.join(home, "hub")
-    snapshots = Path(hub) / f"models--{model_id.replace('/', '--')}" / "snapshots"
-    return snapshots.is_dir() and any(snapshots.iterdir())
-
-
-def configure_hf_hub_auth() -> None:
-
-    os.environ["TQDM_DISABLE"] = "1"
-    os.environ["TOKENIZERS_PARALLELISM"] = "false"
-    os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
-
-    logging.getLogger("transformers").setLevel(logging.ERROR)
-    logging.getLogger("sentence_transformers").setLevel(logging.ERROR)
-
-    if _is_model_cached(EMBEDDING_MODEL):
-        os.environ["HF_HUB_OFFLINE"] = "1"
-
-    hf_token = config.get_env("HF_TOKEN")
-    if not hf_token:
-        return
-
-    token = str(hf_token).strip()
-    if not token:
-        return
-
-    os.environ["HF_TOKEN"] = token
-    os.environ["HUGGINGFACE_HUB_TOKEN"] = token
-def get_best_device() -> str:
-
-    try:
-        import torch
-    except ImportError:
-        return "cpu"
-    if torch.cuda.is_available():
-        return "cuda"
-    if torch.backends.mps.is_available():
-        return "mps"
-    return "cpu"
 try:
     import tkinter as tk
     from tkinter import messagebox

@@ -25,12 +25,14 @@ from src.trading.threshold_defaults import apply_defaults
 from src.utils.indicator_classifier import resolve_primary_trend_strength
 from src.utils.timeframe_validator import TimeframeValidator
 
+from ..market_metrics_calculator import MarketMetricsCalculator
+
 if TYPE_CHECKING:
     from src.config.loader import Config
 
 
 class TemplateManager:
-    PROMPT_VERSION = "trading-analysis-prompt-v2.46"
+    PROMPT_VERSION = "trading-analysis-prompt-v2.51"
     RESPONSE_CONTRACT_VERSION = "trading-analysis-response-v1"
     PROMPT_VARIANT = "decision-gated"
     NARRATIVE_TARGET_TOKENS = {  # noqa: RUF012
@@ -121,7 +123,7 @@ class TemplateManager:
             "model_verbosity": self.config.MODEL_VERBOSITY,
         }
 
-    def _build_exit_execution_guidance(self, timeframe: str) -> str:
+    def _build_exit_execution_guidance(self, timeframe: str | None = None) -> str:
         if self.config.EXECUTOR_API_ENABLED:
             if self.config.REFERENCE_EXIT_CHECK_SECONDS <= 0:
                 return (
@@ -142,14 +144,14 @@ class TemplateManager:
         def describe(label: str, exit_type: str, interval: str) -> str:
             if exit_type == "hard":
                 return f"{label}: HARD bot-side interval check on live ticker every {interval}"
-            return f"{label}: SOFT, evaluated only at {timeframe} candle CLOSE; intra-candle touches/wicks do not trigger exits"
+            return f"{label}: SOFT, evaluated only at {timeframe or '<PRIMARY_TIMEFRAME>'} candle CLOSE; intra-candle touches/wicks do not trigger exits"
 
         return "- EXIT EXECUTION: Paper mode; exits are simulated, not sent to the exchange. " + " | ".join([
             describe("Stop loss", stop_type, stop_interval),
             describe("Take profit", take_profit_type, take_profit_interval),
         ])
 
-    def _build_timeframe_context(self, timeframe: str) -> str:
+    def _timeframe_context_values(self, timeframe: str) -> dict[str, str]:
 
         timeframe_minutes = self._timeframe_minutes(timeframe)
 
@@ -174,14 +176,22 @@ class TemplateManager:
             noise_tolerance = "High - ignore intraday noise unless structure breaks"
             news_relevance = "Focus on the last 7-14 days"
 
-        return "\n".join([
-            "## Trading Style & Horizon",
-            f"- Style: {style} ({timeframe} candles)",
-            f"- Expected hold: {hold_window}",
-            f"- Noise tolerance: {noise_tolerance}",
-            f"- News relevance: {news_relevance}; older news is likely priced in",
-            "",
-        ])
+        return {
+            "trading_style": style,
+            "expected_hold": hold_window,
+            "noise_tolerance": noise_tolerance,
+            "news_relevance": news_relevance,
+        }
+
+    def _build_timeframe_context(self) -> str:
+
+        return (
+            "## Trading Style & Horizon\n"
+            "- Style: <TRADING_STYLE> (<PRIMARY_TIMEFRAME> candles)\n"
+            "- Expected hold: <EXPECTED_HOLD_WINDOW>\n"
+            "- Noise tolerance: <NOISE_TOLERANCE>\n"
+            "- News relevance: <NEWS_RELEVANCE>; older news is likely priced in\n"
+        )
 
     def _extract_previous_analysis(self, previous_response: str) -> dict[str, Any] | None:
 
@@ -435,13 +445,12 @@ class TemplateManager:
                     parts.append(f"{label}: {', '.join(str(v) for v in values[:2])}")
         return parts
 
-    def build_system_prompt(self, symbol: str, timeframe: str | None = None,
+    def build_system_prompt(self, timeframe: str | None = None,
                             dynamic_thresholds: dict[str, Any] | None = None,
-                            model_verbosity: str | None = None) -> str:
+                            model_verbosity: str | None = None,
+                            supplied_windows: str | None = None) -> str:
 
         timeframe = self._normalise_timeframe(timeframe or self.config.TIMEFRAME)
-        thresholds = apply_defaults(dynamic_thresholds)
-        adx_strong = thresholds["adx_strong_threshold"]
         _verbosity = self._normalize_model_verbosity(model_verbosity)
         if _verbosity == "full":
             _output_rule = (
@@ -473,7 +482,10 @@ class TemplateManager:
                 "prompt headings are organizational only."
             )
         header_lines = [
-            f"You are an Institutional-Grade Crypto Trading Analyst managing {symbol} on {timeframe} timeframe.",
+            (
+                "You are an Institutional-Grade Crypto Trading Analyst managing the symbol and primary "
+                "timeframe named in ## Trading Context."
+            ),
             "Analyze technical indicators, price action, volume, patterns, market sentiment, and news.",
             "Provide exactly ONE decision (BUY/SELL/HOLD/CLOSE/UPDATE) with entry, stop loss, and take profit level reasoning.",
             "",
@@ -482,8 +494,8 @@ class TemplateManager:
             "",
             "## Decision Protocol",
             "- Classify regime first: trending, ranging, transitional, breakout, reversal, or unclear.",
-            f"- TRENDING (ADX >= {adx_strong}, Choppiness < 38.2): trade with trend. HOLD only when the edge fails or the thesis is invalidated.",
-            f"- TRANSITIONAL (Choppiness 38.2-61.8): no clean regime — this is NOT an automatic HOLD. Classify it on ADX plus DI dominance, not on choppiness alone. (a) ADX >= {adx_strong} with one DI clearly leading the other and price closing on the leader's side of the 20 SMA: treat it as an early/developing trend and trade WITH it (weigh the payoff and costs in Decision Rules). (b) ADX < {adx_strong} with no directional dominance: the tape is undecided — HOLD in the middle of the recent range, but at a range boundary a mean-reversion entry against that boundary is valid (SL just beyond the boundary, TP per the boundary-fade rule in Decision Rules). (c) ADX < {adx_strong} with one DI leading the other by more than 5 points: a developing bias, not a trend — location rules of (b) apply (HOLD in the middle of the range), but at a boundary an entry WITH the leading DI is the primary setup, and a mean-reversion entry against it counts that dominance as counter-evidence in the debate and the p_win estimate. The branch follows the printed ADX level, not its slope: ADX >= {adx_strong} is never (b) or (c), even while it is falling — name exactly one branch and weigh fading momentum in the debate and the p_win estimate instead.",
+            "- TRENDING (ADX >= <ADX_STRONG>, Choppiness < 38.2): trade with trend. HOLD only when the edge fails or the thesis is invalidated.",
+            "- TRANSITIONAL (Choppiness 38.2-61.8): no clean regime — this is NOT an automatic HOLD. Classify it on ADX plus DI dominance, not on choppiness alone. (a) ADX >= <ADX_STRONG> with one DI clearly leading the other and price closing on the leader's side of the 20 SMA: treat it as an early/developing trend and trade WITH it (weigh the payoff and costs in Decision Rules). (b) ADX < <ADX_STRONG> with no directional dominance: the tape is undecided — HOLD in the middle of the recent range, but at a range boundary a mean-reversion entry against that boundary is valid (SL just beyond the boundary, TP per the boundary-fade rule in Decision Rules). (c) ADX < <ADX_STRONG> with one DI leading the other by more than 5 points: a developing bias, not a trend — location rules of (b) apply (HOLD in the middle of the range), but at a boundary an entry WITH the leading DI is the primary setup, and a mean-reversion entry against it counts that dominance as counter-evidence in the debate and the p_win estimate. The branch follows the printed ADX level, not its slope: ADX >= <ADX_STRONG> is never (b) or (c), even while it is falling — name exactly one branch and weigh fading momentum in the debate and the p_win estimate instead.",
             "- RANGING (Choppiness > 61.8): DO NOT treat as a no-trade zone. Range boundaries provide natural entry/exit levels — mean-reversion trades at support/resistance are VALID. SL beyond the boundary and outside the entry ATR floor, TP per the boundary-fade rule in Decision Rules. Weigh the payoff and costs in Decision Rules in every regime. When price is in range middle: HOLD (no edge).",
             "- BREAKOUT/REVERSAL: require volume + closed-candle confirmation. HOLD if unconfirmed or false breakout.",
             "- HOLD: flat when no setup passes; open when the thesis holds and no update is permitted.",
@@ -494,7 +506,7 @@ class TemplateManager:
             "",
         ]
 
-        header_lines.extend(self._build_timeframe_context(timeframe).splitlines())
+        header_lines.extend(self._build_timeframe_context().splitlines())
 
         if self.config.RESEARCH_TEAM_ENABLED:
             header_lines.extend([
@@ -523,7 +535,7 @@ class TemplateManager:
         header_lines.extend([
             "## Core Principles",
             "- Indicators on CLOSED CANDLES ONLY. Current price is REAL-TIME (incomplete candle).",
-            self._build_exit_execution_guidance(timeframe),
+            self._build_exit_execution_guidance(),
             (
                 "- SL and TP required for every new BUY/SELL trade. "
                 "For all signals, use the execution fields defined in Response Format."
@@ -533,63 +545,32 @@ class TemplateManager:
             (
                 "- REJECTION AWARENESS: If the prompt contains 'CRITICAL FEEDBACK: System Rejections', "
                 "perform a pre-flight check. Compare your proposed SL/TP/RR against the rejection patterns "
-                "before finalizing, but obey the current Decision Rules rather than historical thresholds."
-                + (
-                    " If a positive R/R floor is active and your setup is below it, use valid structural levels "
-                    "or output HOLD."
-                    if resolve_entry_rr_floor(self.config, thresholds) > 0 else ""
-                )
+                "before finalizing, but obey the current Decision Rules rather than historical thresholds. "
+                "If the active R/R floor (<R_R_FLOOR>) is positive and your setup is below it, use valid structural "
+                "levels or output HOLD."
             ),
             "",
             *ADVERSARIAL_AND_TERMINOLOGY_LINES,
             *DATA_DICTIONARY_LINES,
         ])
 
-        sl_tightening_pct = thresholds.get("sl_tightening_pct", None)
-        sl_tightening_source = thresholds.get("sl_tightening_source", "config")
-        if sl_tightening_pct is not None:
-            tightening_rule = (
-                f"Only move SL after price reaches {sl_tightening_pct}%+ of the entry-to-TP distance "
-                f"(hybrid policy, source: {sl_tightening_source})."
-            )
-        else:
-            tightening_rule = (
-                "Only move SL once the hybrid tightening policy confirms sufficient price progress "
-                "(see SL Tightening Policy in position context)."
-            )
-        sl_breakeven_pct = thresholds.get("sl_breakeven_progress_pct", None)
-        breakeven_rules: list[str] = []
-        if sl_breakeven_pct is None:
-            breakeven_rules.append(
-                "- PROTECT BREAKEVEN: once the trade has covered a large part of the entry-to-TP "
-                "distance the bot may move the SL to the entry itself and never widens it back."
-            )
-        elif sl_breakeven_pct:
-            breakeven_rules.append(
-                f"- PROTECT BREAKEVEN: from {sl_breakeven_pct}% of the entry-to-TP distance, if "
-                "the price is at least the displayed Noise buffer away from the entry, the bot "
-                "moves the SL to the entry itself and never widens it back. The bot rechecks both "
-                "conditions against a fresh ticker after analysis; snapshot eligibility does not "
-                "mean the stop has moved. Outside that automatic move, a proposed tightening at or "
-                "beyond entry in the profitable direction must clear the displayed Noise buffer "
-                "and meet the progress threshold."
-            )
-        else:
-            breakeven_rules.append(
-                "- STOP WIDENING: the automatic breakeven floor is disabled "
-                "(sl_breakeven_progress = 0), but a stop already at or beyond the entry is "
-                "never widened back."
-            )
         header_lines.extend([
             "",
             "## Profit Maximization Strategy",
-            f"- LET TRADES BREATHE: Do NOT tighten stops prematurely. {tightening_rule}",
+            "- LET TRADES BREATHE: Do NOT tighten stops prematurely. <SL_TIGHTENING_RULE>",
             "- UPDATE sparingly: tighten SL only after the hybrid tightening policy threshold is met; TP/thesis updates require a material structure change confirmed by closed candles. Not on intra-candle wicks.",
-            *breakeven_rules,
+            "<BREAKEVEN_RULES>",
             "- BIAS TO ACTION: a setup that clears the gates on the latest closed candle must be taken THIS cycle. Do not skip a valid setup to wait for more confirmation.",
         ])
 
-        return "\n".join(header_lines)
+        body = "\n".join(header_lines)
+        return "\n\n".join([
+            body,
+            self.build_decision_rules(model_verbosity=_verbosity),
+            self.build_analysis_steps(),
+            self.build_response_template(model_verbosity=_verbosity, timeframe=timeframe),
+            self.build_active_parameters(timeframe, dynamic_thresholds, supplied_windows),
+        ])
 
     def build_history_section(
         self,
@@ -665,22 +646,9 @@ class TemplateManager:
 
         return "\n".join(header_lines).strip()
 
-    def build_decision_rules(
-        self,
-        model_verbosity: str | None = None,
-        dynamic_thresholds: dict[str, Any] | None = None,
-    ) -> str:
+    def build_decision_rules(self, model_verbosity: str | None = None) -> str:
 
-        # pylint: disable=too-many-locals
         _verbosity = self._normalize_model_verbosity(model_verbosity)
-        thresholds = apply_defaults(dynamic_thresholds)
-        adx_strong = thresholds["adx_strong_threshold"]
-        avg_sl = thresholds["avg_sl_pct"]
-        min_rr = thresholds["min_rr_recommended"]
-        conf_threshold = thresholds["confidence_threshold"]
-        adx_weak = thresholds["adx_weak_threshold"]
-        pos_reduce_mixed = thresholds["position_reduce_mixed"]
-        pos_reduce_div = thresholds["position_reduce_divergent"]
         max_pos = self._configured_position_cap()
         profile_order = (
             RegimeRiskProfile.AGGRESSIVE,
@@ -700,12 +668,54 @@ class TemplateManager:
             f"{profile.name} {RegimeRiskProfileSelector.get_sl_multiplier(profile):g}x"
             for profile in profile_order
         )
-        min_pos_size = min(thresholds["min_position_size"], max_pos)
-        adx_weak = min(adx_weak, adx_strong)
-        developing = (
-            f"{adx_weak} <= ADX < {adx_strong}: developing\n"
-            if adx_weak < adx_strong else ""
+        update_sl_rule = (
+            "tighten SL only after the hybrid tightening policy threshold is met "
+            "(see SL Tightening Policy in position context)"
         )
+        if _verbosity in ("high", "full"):
+            rr_check_rule = (
+                "For HOLD without a position, write N/A in line 11 (RISK/REWARD). Otherwise, if quoting a ratio "
+                "in line 11, use EXACTLY this format with ungrouped decimal numbers: "
+                "RR_CHECK side=<LONG|SHORT> entry=<price> SL=<price> TP=<price> reward=<distance> risk=<distance> "
+                "R/R=<ratio>. Use current levels, not prior prices, or write N/A. Invalid entry levels block the "
+                "entry; a misquoted ratio is corrected."
+            )
+        else:
+            rr_check_rule = (
+                "Invalid entry levels block the entry; a misquoted ratio is corrected."
+            )
+        max_pos_percent = max_pos * 100
+        rules = DECISION_RULES.format(
+            update_sl_rule=update_sl_rule,
+            rr_check_rule=rr_check_rule,
+            profile_cap_text=profile_cap_text,
+            cap_note=cap_note,
+            max_pos=max_pos,
+            max_pos_percent=max_pos_percent,
+            sl_multiple_text=sl_multiple_text,
+            executor_confidence_note=(
+                " The executor can independently reject entries below its own configured minimum."
+                if self.config.EXECUTOR_API_ENABLED else ""
+            ),
+        )
+        return rules + "\n\nTHRESHOLD ORIGIN: <THRESHOLD_ORIGIN>"
+
+    def _decision_rule_parameter_values(self, dynamic_thresholds: dict[str, Any] | None) -> dict[str, str]:
+
+        thresholds = apply_defaults(dynamic_thresholds)
+        adx_strong = thresholds["adx_strong_threshold"]
+        avg_sl = thresholds["avg_sl_pct"]
+        min_rr = thresholds["min_rr_recommended"]
+        conf_threshold = thresholds["confidence_threshold"]
+        adx_weak = thresholds["adx_weak_threshold"]
+        pos_reduce_mixed = thresholds["position_reduce_mixed"]
+        pos_reduce_div = thresholds["position_reduce_divergent"]
+        max_pos = self._configured_position_cap()
+        adx_weak = min(adx_weak, adx_strong)
+        if adx_weak < adx_strong:
+            developing_rule = f"{adx_weak} <= ADX < {adx_strong}"
+        else:
+            developing_rule = "not active (ADX_WEAK >= ADX_STRONG)"
         rr_floor = resolve_entry_rr_floor(self.config, thresholds)
         rr_floor_text = format_rr_floor(rr_floor)
         rr_strong = thresholds["rr_strong_setup"]
@@ -724,27 +734,19 @@ class TemplateManager:
         trade_count = thresholds.get("trade_count", 0)
         learned_keys = set(thresholds.get("learned_keys", []))
         safe_mae_pct = thresholds["safe_mae_pct"]
-        safe_mae_line = ""
         if safe_mae_pct > 0:
-            safe_mae_line = (
-                f"\n- **Safe Drawdown**: Historical winning trades survived up to {safe_mae_pct*100:.2f}% "
-                "drawdown (brain-learned). Ensure stop isn't too tight."
-            )
-        elif trade_count > 0:
-            safe_mae_line = (
-                "\n- **Safe Drawdown**: Insufficient trade data for MAE baseline; place the stop by the SL placement rule."
-            )
-        if safe_mae_pct > 0:
-            safe_mae_line += (
-                f"\n- MAE evidence: {thresholds['safe_mae_sample_count']} winning trades with valid observations; "
+            safe_mae_rule = (
+                f"**Safe Drawdown**: Historical winning trades survived up to {safe_mae_pct*100:.2f}% "
+                "drawdown (brain-learned). Ensure stop isn't too tight. "
+                f"MAE evidence: {thresholds['safe_mae_sample_count']} winning trades with valid observations; "
                 "observed maximum, not a guaranteed safe limit or an SL floor. Never widen a stop solely to match it."
             )
-
-        update_sl_rule = (
-            "tighten SL only after the hybrid tightening policy threshold is met "
-            "(see SL Tightening Policy in position context)"
-        )
-
+        elif trade_count > 0:
+            safe_mae_rule = (
+                "**Safe Drawdown**: Insufficient trade data for MAE baseline; place the stop by the SL placement rule."
+            )
+        else:
+            safe_mae_rule = "no closed-trade drawdown evidence yet; place the stop by the SL placement rule."
         if "avg_sl_pct" in learned_keys:
             sl_reference_text = (
                 f"Historical winning-trade SL reference: {avg_sl:.1f}% from entry (guidance, not a hard cap)."
@@ -754,85 +756,117 @@ class TemplateManager:
                 f"Default SL reference: {avg_sl:.1f}% from entry — no closed-trade average yet "
                 "(guidance, not a hard cap)."
             )
-
-        if _verbosity in ("high", "full"):
-            rr_check_rule = (
-                "For HOLD without a position, write N/A in line 11 (RISK/REWARD). Otherwise, if quoting a ratio "
-                "in line 11, use EXACTLY this format with ungrouped decimal numbers: "
-                "RR_CHECK side=<LONG|SHORT> entry=<price> SL=<price> TP=<price> reward=<distance> risk=<distance> "
-                "R/R=<ratio>. Use current levels, not prior prices, or write N/A. Invalid entry levels block the "
-                "entry; a misquoted ratio is corrected."
-            )
-        else:
-            rr_check_rule = (
-                "Invalid entry levels block the entry; a misquoted ratio is corrected."
-            )
-
-        max_pos_percent = max_pos * 100
-        mixed_reduction_percent = pos_reduce_mixed * 100
-        divergent_reduction_percent = pos_reduce_div * 100
-        rules = DECISION_RULES.format(
-            adx_weak=adx_weak,
-            developing=developing,
-            adx_strong=adx_strong,
-            entry_rr_rule=entry_rr_rule,
-            update_sl_rule=update_sl_rule,
-            rr_gate_rules=rr_gate_rules,
-            rr_check_rule=rr_check_rule,
-            profile_cap_text=profile_cap_text,
-            cap_note=cap_note,
-            max_pos=max_pos,
-            max_pos_percent=max_pos_percent,
-            mixed_reduction_percent=mixed_reduction_percent,
-            divergent_reduction_percent=divergent_reduction_percent,
-            min_pos_size=min_pos_size,
-            safe_mae_line=safe_mae_line,
-            sl_multiple_text=sl_multiple_text,
-            sl_reference_text=sl_reference_text,
-            executor_confidence_note=(
-                " The executor can independently reject entries below its own configured minimum."
-                if self.config.EXECUTOR_API_ENABLED else ""
-            ),
-        )
-
         if trade_count > 0:
-            if learned_keys:
-                origin_parts = [f"recommended_rr={min_rr}" if "min_rr_recommended" in learned_keys and rr_floor > 0
-                                else None,
-                                f"rr_floor={rr_floor_text}" if "rr_borderline_min" in learned_keys else None,
-                                f"adx_strong={adx_strong}" if "adx_strong_threshold" in learned_keys else None,
-                                f"confidence={conf_threshold}" if "confidence_threshold" in learned_keys else None,
-                                f"avg_sl={avg_sl:.1f}%" if "avg_sl_pct" in learned_keys else None,
-                                f"safe_mae={safe_mae_pct * 100:.2f}%" if "safe_mae_pct" in learned_keys else None]
-                learned = [p for p in origin_parts if p]
-                if learned:
-                    rules += (
-                        f"\n\nTHRESHOLD ORIGIN: {', '.join(learned)} are brain-learned from {trade_count} closed trades. "
-                        "Other thresholds use industry-standard defaults."
-                    )
-                else:
-                    rules += (
-                        f"\n\nTHRESHOLD ORIGIN: All thresholds use industry-standard defaults "
-                        f"({trade_count} trades insufficient to learn custom values)."
-                    )
+            origin_parts = [
+                f"recommended_rr={min_rr}" if "min_rr_recommended" in learned_keys and rr_floor > 0 else None,
+                f"rr_floor={rr_floor_text}" if "rr_borderline_min" in learned_keys else None,
+                f"adx_strong={adx_strong}" if "adx_strong_threshold" in learned_keys else None,
+                f"confidence={conf_threshold}" if "confidence_threshold" in learned_keys else None,
+                f"avg_sl={avg_sl:.1f}%" if "avg_sl_pct" in learned_keys else None,
+                f"safe_mae={safe_mae_pct * 100:.2f}%" if "safe_mae_pct" in learned_keys else None,
+            ]
+            learned = [part for part in origin_parts if part]
+            if learned:
+                threshold_origin = (
+                    f"{', '.join(learned)} are brain-learned from {trade_count} closed trades. "
+                    "Other thresholds use industry-standard defaults."
+                )
             else:
-                rules += (
-                    f"\n\nTHRESHOLD ORIGIN: All thresholds use industry-standard defaults "
+                threshold_origin = (
+                    "All thresholds use industry-standard defaults "
                     f"({trade_count} trades insufficient to learn custom values)."
                 )
         else:
-            rules += (
-                "\n\nTHRESHOLD ORIGIN: All thresholds use industry-standard defaults (no trade history)."
+            threshold_origin = "All thresholds use industry-standard defaults (no trade history)."
+        sl_tightening_pct = thresholds.get("sl_tightening_pct", None)
+        sl_tightening_source = thresholds.get("sl_tightening_source", "config")
+        if sl_tightening_pct is not None:
+            tightening_rule = (
+                f"Only move SL after price reaches {sl_tightening_pct}%+ of the entry-to-TP distance "
+                f"(hybrid policy, source: {sl_tightening_source})."
             )
+        else:
+            tightening_rule = (
+                "Only move SL once the hybrid tightening policy confirms sufficient price progress "
+                "(see SL Tightening Policy in position context)."
+            )
+        sl_breakeven_pct = thresholds.get("sl_breakeven_progress_pct", None)
+        if sl_breakeven_pct is None:
+            breakeven_rule = (
+                "- PROTECT BREAKEVEN: once the trade has covered a large part of the entry-to-TP "
+                "distance the bot may move the SL to the entry itself and never widens it back."
+            )
+        elif sl_breakeven_pct:
+            breakeven_rule = (
+                f"- PROTECT BREAKEVEN: from {sl_breakeven_pct}% of the entry-to-TP distance, if "
+                "the price is at least the displayed Noise buffer away from the entry, the bot "
+                "moves the SL to the entry itself and never widens it back. The bot rechecks both "
+                "conditions against a fresh ticker after analysis; snapshot eligibility does not "
+                "mean the stop has moved. Outside that automatic move, a proposed tightening at or "
+                "beyond entry in the profitable direction must clear the displayed Noise buffer "
+                "and meet the progress threshold."
+            )
+        else:
+            breakeven_rule = (
+                "- STOP WIDENING: the automatic breakeven floor is disabled (sl_breakeven_progress = 0), "
+                "but a stop already at or beyond the entry is never widened back."
+            )
+        return {
+            "ADX_STRONG": str(adx_strong),
+            "ADX_WEAK": str(adx_weak),
+            "DEVELOPING_TREND_RULE": developing_rule,
+            "R_R_FLOOR": rr_floor_text,
+            "ENTRY_RR_RULE": entry_rr_rule,
+            "RR_GATE_RULES": rr_gate_rules,
+            "MIXED_REDUCTION_PERCENT": f"{pos_reduce_mixed * 100:.0f}",
+            "DIVERGENT_REDUCTION_PERCENT": f"{pos_reduce_div * 100:.0f}",
+            "MIN_POSITION_SIZE": f"{min(thresholds['min_position_size'], max_pos):.3f}",
+            "SAFE_MAE_RULE": safe_mae_rule,
+            "SL_REFERENCE_TEXT": sl_reference_text,
+            "THRESHOLD_ORIGIN": threshold_origin,
+            "SL_TIGHTENING_RULE": tightening_rule,
+            "BREAKEVEN_RULES": breakeven_rule,
+        }
 
-        return rules
+    def _prompt_token_values(self, timeframe: str | None = None,
+                             dynamic_thresholds: dict[str, Any] | None = None,
+                             supplied_windows: str | None = None) -> dict[str, str]:
 
+        active_timeframe = self._normalise_timeframe(timeframe or self.config.TIMEFRAME)
+        context_values = self._timeframe_context_values(active_timeframe)
+        if supplied_windows is None:
+            windows = ", ".join(label for label, _ in MarketMetricsCalculator.PERIODS)
+            supplied_windows = (
+                f"{windows} of {active_timeframe} candles and "
+                f"{MarketMetricsCalculator.LONG_TERM_DAYS}d of daily candles"
+            )
+        return {
+            "SYMBOL": str(self.config.CRYPTO_PAIR),
+            "PRIMARY_TIMEFRAME": active_timeframe,
+            "SUPPLIED_WINDOWS": supplied_windows,
+            "TRADING_STYLE": context_values["trading_style"],
+            "EXPECTED_HOLD_WINDOW": context_values["expected_hold"],
+            "NOISE_TOLERANCE": context_values["noise_tolerance"],
+            "NEWS_RELEVANCE": context_values["news_relevance"],
+            **self._decision_rule_parameter_values(dynamic_thresholds),
+        }
+
+    def build_active_parameters(self, timeframe: str | None = None,
+                                dynamic_thresholds: dict[str, Any] | None = None,
+                                supplied_windows: str | None = None) -> str:
+
+        values = self._prompt_token_values(timeframe, dynamic_thresholds, supplied_windows)
+        lines = [
+            "## ACTIVE PARAMETERS",
+            "(resolve every <NAME> used in the rules above with these values for this market)",
+        ]
+        for name, raw_value in values.items():
+            lines.append(f"- {name} = {' '.join(str(raw_value).split())}")
+        return "\n".join(lines)
 
     def build_response_template(self,
                                 model_verbosity: str | None = None,
-                                timeframe: str | None = None,
-                                *, pattern_quality: int | None = None,
-                                timeframe_alignment: str | None = None) -> str:
+                                timeframe: str | None = None) -> str:
 
         active_timeframe = self._normalise_timeframe(timeframe or self.config.TIMEFRAME)
 
@@ -911,33 +945,25 @@ class TemplateManager:
 
         is_json_object_output = self.config.PROVIDER.strip().lower() == "deepseek"
 
-        model_judges_alignment = (
-            self._timeframe_minutes(active_timeframe) >= TimeframeValidator.MINUTES_IN_DAY
-        )
-        if timeframe_alignment:
+        if self._timeframe_minutes(active_timeframe) >= TimeframeValidator.MINUTES_IN_DAY:
             _alignment_rule = (
-                f'- timeframe_alignment: copy the system-computed value shown in the JSON template: "{timeframe_alignment}" '
-                f"for THIS cycle ({active_timeframe} vs daily +DI/-DI dominance). Use it for sizing; "
-                "do not re-derive it or reuse the previous cycle's alignment."
-            )
-            _alignment_example = f'"{timeframe_alignment}"'
-        elif model_judges_alignment:
-            _alignment_rule = (
-                f"- timeframe_alignment: ALIGNED | MIXED | DIVERGENT — whether the {active_timeframe} and daily\n"
-                f"  timeframes AGREE WITH EACH OTHER, not which way the market points. When the analysis\n"
-                f"  timeframe is daily, the daily series is the primary one: compare it with the weekly macro\n"
-                f"  trend instead. ALIGNED = both point the same way; MIXED = partially conflicting; DIVERGENT =\n"
-                f"  they contradict each other. A trend word (BULLISH/BEARISH/NEUTRAL) is INVALID here and fails\n"
-                f"  the response contract — the alignment question is about agreement between timeframes, not\n"
-                f"  direction."
+                "- timeframe_alignment: ALIGNED | MIXED | DIVERGENT — whether the <PRIMARY_TIMEFRAME> and daily\n"
+                "  timeframes AGREE WITH EACH OTHER, not which way the market points. When the analysis\n"
+                "  timeframe is daily, the daily series is the primary one: compare it with the weekly macro\n"
+                "  trend instead. ALIGNED = both point the same way; MIXED = partially conflicting; DIVERGENT =\n"
+                "  they contradict each other. A trend word (BULLISH/BEARISH/NEUTRAL) is INVALID here and fails\n"
+                "  the response contract — the alignment question is about agreement between timeframes, not\n"
+                "  direction."
             )
             _alignment_example = '"ALIGNED"'
         else:
             _alignment_rule = (
-                f"- timeframe_alignment: null — the {active_timeframe} and daily +DI/-DI readings needed "
-                "for this comparison are unavailable this cycle. Do not guess an alignment."
+                "- timeframe_alignment: copy the system-computed value from ## Computed This Cycle in the user "
+                "message (<PRIMARY_TIMEFRAME> vs daily +DI/-DI dominance); null there means the readings are "
+                "unavailable this cycle. Use it for sizing; do not re-derive it, guess it or reuse the previous "
+                "cycle's alignment."
             )
-            _alignment_example = "null"
+            _alignment_example = '"<copy from ## Computed This Cycle>"'
 
         _ev_scenarios_object = """    "ev_scenarios": [
         {"side": "SHORT", "entry_price": 61595.56, "stop_loss": 62750.0, "take_profit": 59299.93,
@@ -963,7 +989,7 @@ class TemplateManager:
         "trend": {{"direction": "NEUTRAL", "timeframe_alignment": {_alignment_example}}},
         "risk_reward_ratio": null,
         "social_sentiment": null,
-        "symbol": "{self.config.CRYPTO_PAIR}",
+        "symbol": "<SYMBOL>",
         "order_type": null,
         "quantity": 0.0,
         "reduce_only": false,
@@ -1003,9 +1029,6 @@ class TemplateManager:
             _json_example = f'{{\n{_ev_scenarios_object}\n{_analysis_object}\n}}'
 
         narrative_budget = self.NARRATIVE_TARGET_TOKENS[verbosity]
-        pattern_quality_text = (
-            pattern_quality if pattern_quality is not None else "unavailable"
-        )
         response_template = RESPONSE_TEMPLATE.format(
             _output_header=_output_header,
             narrative_budget=narrative_budget,
@@ -1014,36 +1037,16 @@ class TemplateManager:
             _json_example=_json_example,
             order_type_label=order_type_label,
             leverage_rule=leverage_rule,
-            active_timeframe=active_timeframe,
+            active_timeframe="<PRIMARY_TIMEFRAME>",
             _alignment_rule=_alignment_rule,
-            pattern_quality_text=pattern_quality_text,
         )
 
         return response_template
 
-    def build_analysis_steps(self, symbol: str, has_retested_support_resistance: bool = False,
-                             windows: str = "") -> str:
+    def build_analysis_steps(self) -> str:
 
-        analyzed_base = symbol.split("/")[0] if "/" in symbol else symbol
-
-        if windows:
-            timeframe_desc = f"Analyze the supplied windows: {windows}"
-        else:
-            timeframe_desc = (
-                "Analyze the supplied multiple-period price summary "
-                "(windows follow your analysis timeframe)"
-            )
-
-        analysis_steps = ANALYSIS_STEPS.format(timeframe_desc=timeframe_desc)
-
-        if "BTC" not in analyzed_base:
-            analysis_steps += "\n   - Compare performance relative to BTC (correlation/divergence)"
-
-        analysis_steps += ANALYSIS_STEPS_TAIL
-
-        if has_retested_support_resistance:
-            analysis_steps += ANALYSIS_STEPS_RETESTED
-
-        return analysis_steps
-
-
+        analysis_steps = ANALYSIS_STEPS.format(
+            timeframe_desc="Analyze the supplied windows: <SUPPLIED_WINDOWS>"
+        )
+        analysis_steps += "\n   - When the symbol is not BTC, compare performance relative to BTC (correlation/divergence)"
+        return analysis_steps + ANALYSIS_STEPS_TAIL + ANALYSIS_STEPS_RETESTED

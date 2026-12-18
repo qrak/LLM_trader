@@ -31,13 +31,16 @@ from src.composition.startup_support import (
     build_startup_banner,
     show_error_dialog,
 )
-from src.config.loader import config
+from src.config.loader import Config, config
 from src.logger.logger import Logger
+from src.logger.market_log_context import MarketLogContext
 from src.trading import (
     ExecutorHandler,
     PositionStatusMonitor,
 )
 from src.utils.graceful_shutdown_manager import GracefulShutdownManager
+from src.utils.market_registry import MarketRegistry
+from src.utils.token_counter import CostStorage
 
 # pylint: disable=wrong-import-position
 
@@ -153,6 +156,7 @@ RELOAD_EXIT_CODE = 42
 ALREADY_RUNNING_EXIT_CODE = 3
 EXIT_THREAD_GRACE_SECONDS = 8.0
 SHUTDOWN_COMPLETION_SECONDS = 20.0
+MARKET_SUPERVISION_SECONDS = 1.0
 
 
 class CompositionRoot(ProvisioningMixin):
@@ -165,6 +169,7 @@ class CompositionRoot(ProvisioningMixin):
         self.logger.install_crash_handler()
         self.loop = None
         self.shutdown_manager: GracefulShutdownManager | None = None
+        self.provider_sessions: dict[tuple[str, str, str], str] = {}
 
     # pylint: disable=too-many-statements
     async def build_dependencies(self) -> dict:
@@ -219,40 +224,56 @@ class CompositionRoot(ProvisioningMixin):
             progress.update(task, completed=4)
 
             progress.update(
-                task,
-                description="[cyan]Stage 5/9 — AI provider models & orchestrator...",
+                task, description="[cyan]Stage 5/9 — Resolving markets (pair, timeframe, exchange)..."
             )
-            models = self._provision_model_layer(utils)
+            registry, resolved = await self._resolve_markets(infra["exchange_manager"])
+            shared = {
+                "cost_storage": CostStorage(
+                    file_path=os.path.join(self.config.ROOT_DATA_DIR, "trading", "api_costs.json")
+                ),
+            }
             progress.update(task, completed=5)
 
             progress.update(
-                task,
-                description="[cyan]Stage 6/9 — Technical analysis engine & patterns...",
+                task, description="[cyan]Stage 6/9 — Notification channels (Discord)..."
             )
-            analyzer = await self._provision_analyzer_layer(
-                infra, apis, utils, rag, models
-            )
+            notifiers = await self._provision_notifiers(utils)
             progress.update(task, completed=6)
 
             progress.update(
                 task,
-                description="[cyan]Stage 7/9 — Trading brain, memory, risk manager & guards...",
+                description=f"[cyan]Stage 7/9 — {len(resolved)} market(s): models, analysis, brain, risk...",
             )
-            trading = self._provision_trading_layer(utils, models)
+            markets = []
+            for spec, market_id in resolved:
+                market = await self._provision_market(
+                    spec, registry.market_dir(market_id), infra, apis, rag, shared
+                )
+                config = market["config"]
+                market.update(
+                    spec=spec,
+                    market_id=market_id,
+                    notifier=notifiers["notifier"].with_config(config),
+                    sentiment_analyst=SocialSentimentAnalyst(
+                        logger=self.logger,
+                        token_counter=market["utils"]["token_counter"],
+                        pair=config.CRYPTO_PAIR,
+                    ),
+                    executor_handler=ExecutorHandler(
+                        persistence=market["trading"]["persistence"],
+                        config=config,
+                        logger=self.logger,
+                    ),
+                )
+                markets.append(market)
             progress.update(task, completed=7)
 
             progress.update(
-                task,
-                description="[cyan]Stage 8/9 — Notification channels (Discord)...",
+                task, description="[green]Stage 8/9 — Dashboard server..."
             )
-            notifiers = await self._provision_notifiers(utils)
+            dashboard = self._provision_dashboard_layer(infra, markets, shared["cost_storage"])
             progress.update(task, completed=8)
-
-            progress.update(
-                task, description="[green]Stage 9/9 — Dashboard server..."
-            )
-            dashboard = self._provision_dashboard_layer(infra, utils, analyzer, trading)
-            progress.update(task, completed=9)
+            progress.update(task, description="[green]Stage 9/9 — Ready", completed=9)
 
         end_time = time.perf_counter()
         init_duration = end_time - start_time
@@ -261,43 +282,24 @@ class CompositionRoot(ProvisioningMixin):
             init_duration,
         )
 
-        self._display_startup_summary(apis, rag, trading, init_duration)
+        self._display_startup_summary(apis, rag, markets, init_duration)
 
-        deps = {
-            "exchange_manager": infra["exchange_manager"],
-            "market_analyzer": analyzer["engine"],
-            "trading_strategy": trading["strategy"],
-            "discord_notifier": notifiers["notifier"],
-            "discord_task": notifiers["task"],
-            "keyboard_handler": infra["keyboard_handler"],
-            "rag_engine": rag,
-            "coingecko_api": apis["coingecko"],
-            "market_api": apis["market"],
-            "alternative_me_api": apis["alternative_me"],
-            "http_session": infra["session"],
-            "persistence": trading["persistence"],
-            "model_manager": models["manager"],
-            "brain_service": trading["brain_service"],
-            "statistics_service": trading["statistics_service"],
-            "memory_service": trading["memory_service"],
-            "exit_monitor": trading["exit_monitor"],
-            "sentiment_analyst": SocialSentimentAnalyst(
-                logger=self.logger,
-                token_counter=utils["token_counter"],
-                pair=self.config.CRYPTO_PAIR,
-            ),
-            "ev_formatter": analyzer["ev_formatter"],
-            "executor_handler": ExecutorHandler(
-                persistence=trading["persistence"],
-                config=self.config,
-                logger=self.logger,
-            ),
-            "dashboard_server": dashboard["dashboard_server"],
-            "dashboard_state": dashboard["dashboard_state"],
-            "force_analysis_event": dashboard["force_analysis_event"],
+        return {
+            "process": {
+                "exchange_manager": infra["exchange_manager"],
+                "keyboard_handler": infra["keyboard_handler"],
+                "http_session": infra["session"],
+                "rag_engine": rag,
+                "coingecko_api": apis["coingecko"],
+                "market_api": apis["market"],
+                "alternative_me_api": apis["alternative_me"],
+                "discord_task": notifiers["task"],
+                "registry": registry,
+                "dashboard_server": dashboard["dashboard_server"],
+            },
+            "markets": markets,
+            "dashboard": dashboard,
         }
-
-        return deps
 
     async def run_async(self):
 
@@ -322,58 +324,20 @@ class CompositionRoot(ProvisioningMixin):
             self.loop.set_exception_handler(_asyncio_exception_handler)
 
         dependencies = await self.build_dependencies()
-
-        dashboard_server = dependencies.pop("dashboard_server", None)
-        force_analysis_event = dependencies.pop("force_analysis_event", None)
-
-        def _create_position_monitor(bot: CryptoTradingBot) -> PositionStatusMonitor:
-            if self.config.EXECUTOR_API_ENABLED and self.config.EXCHANGE_SANDBOX:
-                self.logger.warning(
-                    "SANDBOX MARKET DATA + EXECUTOR: the bot reads the TESTNET book, so the "
-                    "real-market exit check evaluates testnet prices and the exchange backstop "
-                    "is the only protection against a venue-only move. Set [exchanges] "
-                    "sandbox = false to keep the real stop."
-                )
-
-            return PositionStatusMonitor(
-                logger=self.logger,
-                config=self.config,
-                persistence=dependencies["persistence"],
-                trading_strategy=dependencies["trading_strategy"],
-                exit_monitor=dependencies["exit_monitor"],
-                notifier=dependencies["discord_notifier"],
-                active_tasks=bot.active_tasks,
-                is_running=lambda: bot.running,
-                fetch_current_ticker=bot.fetch_current_ticker,
-                interruptible_sleep=bot.interruptible_sleep,
-                get_symbol=lambda: bot.current_symbol,
-                manages_exits=lambda: not self.config.EXECUTOR_API_ENABLED,
-                reconcile_position=dependencies["trading_strategy"].reconcile_local_position,
-                reference_exits_enabled=dependencies["trading_strategy"].executor_query_available,
-                reference_exit_check_seconds=self.config.REFERENCE_EXIT_CHECK_SECONDS,
-                forward_local_close=bot.forward_local_exit_request,
-                reference_take_profit_price=bot.reference_take_profit_price,
-                latest_market_print=bot.latest_market_print,
-                on_position_closed=bot.publish_trade_closed,
-            )
-
-        bot = CryptoTradingBot(
-            BotServices(
-                logger=self.logger,
-                config=self.config,
-                shutdown_manager=self.shutdown_manager,
-                position_monitor_factory=_create_position_monitor,
-                force_analysis_event=force_analysis_event,
-                **dependencies,
-            )
-        )
-        if bot.dashboard_state is not None:
-            bot.dashboard_state.lifecycle_provider = bot.lifecycle_snapshot
+        process = dependencies["process"]
+        dashboard_server = process["dashboard_server"]
+        bots = [
+            self._build_bot(market, process, index)
+            for index, market in enumerate(dependencies["markets"])
+        ]
+        self._wire_settings_desk(dashboard_server, process["registry"], bots)
 
         try:
-            await bot.initialize()
-            symbol = self.config.CRYPTO_PAIR
-            timeframe = self.config.TIMEFRAME
+            for bot in bots:
+                await bot.initialize()
+            primary = bots[0]
+            primary.register_process_shutdown()
+            primary.start_keyboard(force_analysis=len(bots) == 1)
 
             dashboard_running = False
 
@@ -395,8 +359,13 @@ class CompositionRoot(ProvisioningMixin):
                         self.config.DASHBOARD_PORT,
                     )
 
-            bot.keyboard_handler.register_command(
+            primary.keyboard_handler.register_command(
                 "d", _toggle_dashboard, "Toggle dashboard on/off"
+            )
+            primary.keyboard_handler.register_command(
+                "R",
+                lambda: self._reload_from_keyboard(process["registry"], primary),
+                "Reload (in-place restart)",
             )
 
             if dashboard_server and self.config.DASHBOARD_ENABLED:
@@ -409,15 +378,171 @@ class CompositionRoot(ProvisioningMixin):
                 self.shutdown_manager.register_shutdown_callback(dashboard_server.stop)
 
             if dashboard_server:
-                dashboard_server.reload_requester = bot.request_reload
+                dashboard_server.reload_requester = primary.request_reload
 
-            await bot.run(symbol, timeframe)
+            await self._run_markets(bots)
 
         except asyncio.CancelledError:
             self.logger.info("Trading cancelled, shutting down...")
         finally:
             if dashboard_server:
                 await dashboard_server.stop()
+
+    def _build_bot(self, market: dict, process: dict, index: int) -> CryptoTradingBot:
+
+        config = market["config"]
+        trading = market["trading"]
+        if config.EXECUTOR_API_ENABLED and config.EXCHANGE_SANDBOX:
+            self.logger.warning(
+                "SANDBOX MARKET DATA + EXECUTOR: the bot reads the TESTNET book, so the "
+                "real-market exit check evaluates testnet prices and the exchange backstop "
+                "is the only protection against a venue-only move. Set [exchanges] "
+                "sandbox = false to keep the real stop."
+            )
+
+        def _create_position_monitor(bot: CryptoTradingBot) -> PositionStatusMonitor:
+            return PositionStatusMonitor(
+                logger=self.logger,
+                config=config,
+                persistence=trading["persistence"],
+                trading_strategy=trading["strategy"],
+                exit_monitor=trading["exit_monitor"],
+                notifier=market["notifier"],
+                active_tasks=bot.active_tasks,
+                is_running=lambda: bot.running,
+                fetch_current_ticker=bot.fetch_current_ticker,
+                interruptible_sleep=bot.interruptible_sleep,
+                get_symbol=lambda: bot.current_symbol,
+                manages_exits=lambda: not config.EXECUTOR_API_ENABLED,
+                reconcile_position=trading["strategy"].reconcile_local_position,
+                reference_exits_enabled=trading["strategy"].executor_query_available,
+                reference_exit_check_seconds=config.REFERENCE_EXIT_CHECK_SECONDS,
+                forward_local_close=bot.forward_local_exit_request,
+                reference_take_profit_price=bot.reference_take_profit_price,
+                latest_market_print=bot.latest_market_print,
+                on_position_closed=bot.publish_trade_closed,
+            )
+
+        bot = CryptoTradingBot(
+            BotServices(
+                logger=self.logger,
+                config=config,
+                shutdown_manager=self.shutdown_manager,
+                exchange_manager=process["exchange_manager"],
+                market_analyzer=market["analyzer"]["engine"],
+                trading_strategy=trading["strategy"],
+                discord_notifier=market["notifier"],
+                keyboard_handler=process["keyboard_handler"],
+                rag_engine=process["rag_engine"],
+                coingecko_api=process["coingecko_api"],
+                market_api=process["market_api"],
+                alternative_me_api=process["alternative_me_api"],
+                http_session=process["http_session"],
+                persistence=trading["persistence"],
+                model_manager=market["models"]["manager"],
+                brain_service=trading["brain_service"],
+                statistics_service=trading["statistics_service"],
+                memory_service=trading["memory_service"],
+                exit_monitor=trading["exit_monitor"],
+                sentiment_analyst=market["sentiment_analyst"],
+                executor_handler=market["executor_handler"],
+                ev_formatter=market["analyzer"]["ev_formatter"],
+                dashboard_state=market.get("dashboard_state"),
+                discord_task=process["discord_task"] if index == 0 else None,
+                position_monitor_factory=_create_position_monitor,
+                force_analysis_event=market.get("force_analysis_event"),
+            )
+        )
+        if bot.dashboard_state is not None:
+            bot.dashboard_state.lifecycle_provider = bot.lifecycle_snapshot
+        return bot
+
+    @staticmethod
+    def _wire_settings_desk(dashboard_server, registry: MarketRegistry, bots: list[CryptoTradingBot]) -> None:
+
+        if dashboard_server is None:
+            return
+
+        def market_guard(candidate: Config) -> str | None:
+            return CompositionRoot._market_change_blocker(registry, candidate)
+
+        def active_markets() -> list[dict]:
+            return [
+                {
+                    "market_id": bot.config.MARKET.market_id(bot.config.MARKET_TYPE, bot.config.EXCHANGE_SANDBOX),
+                    "pair": bot.config.CRYPTO_PAIR,
+                    "timeframe": bot.config.TIMEFRAME,
+                    "exchange": bot.config.MARKET.exchange,
+                    "provider": bot.config.PROVIDER,
+                    "running": bot.running,
+                }
+                for bot in bots
+            ]
+
+        dashboard_server.market_guard = market_guard
+        dashboard_server.active_markets_provider = active_markets
+
+    @staticmethod
+    def _market_change_blocker(registry: MarketRegistry, candidate: Config) -> str | None:
+
+        target = MarketRegistry(
+            candidate.ROOT_DATA_DIR, candidate.MARKET_TYPE, candidate.EXCHANGE_SANDBOX, candidate.SUPPORTED_EXCHANGES
+        )
+        blockers = registry.removal_blockers(candidate.MARKETS, target)
+        if not blockers:
+            return None
+        return "Open position on a market the change removes: " + "; ".join(blockers)
+
+    async def _reload_from_keyboard(self, registry: MarketRegistry, primary: CryptoTradingBot) -> None:
+
+        try:
+            candidate = await asyncio.to_thread(Config)
+        except Exception as exc:  # noqa: BLE001 - any loader failure means the restart would not start
+            self.logger.warning("Reload refused: the configuration on disk is invalid: %s", exc)
+            return
+        reason = self._market_change_blocker(registry, candidate) or primary.request_reload()
+        if reason is not None:
+            self.logger.warning("Reload refused: %s", reason)
+
+    async def _run_markets(self, bots: list[CryptoTradingBot]) -> None:
+
+        pending = {
+            asyncio.create_task(self._run_market(bot)): bot for bot in bots
+        }
+        failure: BaseException | None = None
+        try:
+            while pending:
+                done, _ = await asyncio.wait(
+                    pending, timeout=MARKET_SUPERVISION_SECONDS, return_when=asyncio.FIRST_COMPLETED
+                )
+                for task in done:
+                    bot = pending.pop(task)
+                    if task.cancelled():
+                        continue
+                    error = task.exception()
+                    if error is None:
+                        continue
+                    bot.running = False
+                    with MarketLogContext.bind(MarketLogContext.identity(bot.config)):
+                        self.logger.error(
+                            "Market %s stopped with an error: %s", bot.config.MARKET.label(), error, exc_info=error
+                        )
+                    failure = failure or error
+                if self.shutdown_manager is not None and self.shutdown_manager.reload_requested:
+                    for bot in pending.values():
+                        bot.running = False
+        finally:
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+        if failure is not None and not (self.shutdown_manager and self.shutdown_manager.reload_requested):
+            raise failure
+
+    @staticmethod
+    async def _run_market(bot: CryptoTradingBot) -> None:
+        with MarketLogContext.bind(MarketLogContext.identity(bot.config)):
+            await bot.run(bot.config.CRYPTO_PAIR, bot.config.TIMEFRAME)
 
     def start(self) -> int:
 

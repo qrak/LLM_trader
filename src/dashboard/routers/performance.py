@@ -18,16 +18,18 @@ PRICE_CHART_FALLBACK_TIMEFRAME = "1d"
 
 
 class PerformanceRouter:
-    def __init__(self, config, logger, dashboard_state, persistence=None, exchange_manager=None):
+    def __init__(self, config, logger, dashboard_state, persistence=None, exchange_manager=None, account=None):
         self.router = APIRouter(prefix="/api/performance", tags=["performance"])
         self.config = config
         self.logger = logger
         self.dashboard_state = dashboard_state
         self.persistence = persistence
         self.exchange_manager = exchange_manager
+        self.account = account
 
         self.router.add_api_route("/history", self.get_performance_history, methods=["GET"])
         self.router.add_api_route("/stats", self.get_statistics, methods=["GET"])
+        self.router.add_api_route("/account", self.get_account_report, methods=["GET"])
         self.router.add_api_route("/cycles", self.get_cycle_metrics, methods=["GET"])
         self.router.add_api_route("/price", self.get_price_chart, methods=["GET"])
 
@@ -139,6 +141,11 @@ class PerformanceRouter:
 
     async def get_performance_history(self) -> dict[str, Any]:
 
+        if self.account is not None:
+            return {
+                "history": self.account.equity_curve(),
+                "stats": self.account.statistics_dict(),
+            }
         cached = self.dashboard_state.get_cached("performance_history", ttl_seconds=60.0)
         if cached:
             return cached
@@ -167,6 +174,8 @@ class PerformanceRouter:
 
     async def get_statistics(self) -> dict[str, Any]:
 
+        if self.account is not None:
+            return self.account.statistics_dict()
         cached = self.dashboard_state.get_cached("statistics", ttl_seconds=60.0)
         if cached:
             return cached
@@ -183,6 +192,41 @@ class PerformanceRouter:
         result = self._default_statistics()
         self.dashboard_state.set_cached("statistics", result)
         return result
+
+    async def get_account_report(self) -> dict[str, Any]:
+
+        if self.account is not None:
+            return self.account.report()
+        stats = await self.get_statistics()
+        if "error" in stats:
+            return stats
+        initial = float(self.config.DEMO_QUOTE_CAPITAL)
+        current = float(stats.get("current_capital", initial)) if isinstance(stats.get("current_capital"), (int, float)) else initial
+        pnl_quote = current - initial
+        pnl_pct = (pnl_quote / initial) * 100 if initial > 0 else 0.0
+        try:
+            exchange = self.config.MARKET.exchange
+        except (AttributeError, RuntimeError):
+            exchange = ""
+        return {
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "account": {
+                "exchange": exchange,
+                "market_type": str(self.config.MARKET_TYPE),
+                "sandbox": bool(getattr(self.config, "EXCHANGE_SANDBOX", False)),
+                "initial_capital": initial,
+                "current_capital": current,
+                "realized_pnl_quote": pnl_quote,
+                "realized_pnl_pct": pnl_pct,
+                "allocated_quote": 0.0,
+                "available_quote": current,
+                "open_positions": [],
+            },
+            "stats": stats,
+            "pairs": [],
+            "equity": [],
+            "trades": [],
+        }
 
     @staticmethod
     def _candle_count(timeframe: str) -> int:
@@ -202,7 +246,7 @@ class PerformanceRouter:
             return [], "Exchange manager not available"
         count = self._candle_count(timeframe)
         try:
-            exchange, _ = await self.exchange_manager.find_symbol_exchange(symbol)
+            exchange = await self.exchange_manager.find_symbol_on(self.config.MARKET.exchange, symbol)
             if exchange is None:
                 return [], f"No exchange lists {symbol}"
             raw = await exchange.fetch_ohlcv(symbol, timeframe, limit=count)
@@ -287,4 +331,3 @@ class PerformanceRouter:
         if candles:
             self.dashboard_state.set_cached(cache_key, result)
         return result
-

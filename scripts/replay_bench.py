@@ -17,6 +17,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.ledger_facts import klines
+from scripts.market_paths import MarketPaths
 from src.config.loader import config
 from src.indicators.volatility.volatility_indicators import atr_numba
 from src.trading.data_models import (
@@ -29,6 +30,7 @@ from src.trading.statistics_calculator import StatisticsCalculator
 
 BENCH_DIR = REPO_ROOT / "results" / "bench"
 CANDLE_NAME = "BTCUSDC-4h.json"
+BENCH_MARKET = ("BTC/USDC", "4h")
 SPAN_MS = 4 * 3600 * 1000
 WARMUP_BARS = 60
 FEE_RATE = float(config.TRANSACTION_FEE_PERCENT)
@@ -686,16 +688,17 @@ class BenchReport:
         path.write_text(f"{head}{block}{tail}", encoding="utf-8")
 
     @staticmethod
-    def latest_snapshot() -> Path:
+    def latest_snapshot() -> Path | None:
         candidates = [path for path in (REPO_ROOT / "results").glob("[0-9]*") if (path / "trade_history.db").exists()]
         if not candidates:
-            return REPO_ROOT / "data" / "trading"
+            return None
         return max(candidates, key=lambda path: path.name)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Replay the frozen ledger against mechanical exit and entry rules.")
     parser.add_argument("--data-dir", default=None, type=Path, help="frozen results/<date> snapshot")
+    parser.add_argument("--market", default=None, help="market id prefix or label; default: the only active market")
     parser.add_argument("--candles", default=BENCH_DIR / CANDLE_NAME, type=Path)
     parser.add_argument("--out-dir", default=BENCH_DIR, type=Path)
     parser.add_argument("--readme", default=REPO_ROOT / "README.md", type=Path)
@@ -705,7 +708,32 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--validate", action="store_true", help="report booked exits outside their candle range")
     args = parser.parse_args(argv)
 
-    book = LedgerBook.load(args.data_dir or BenchReport.latest_snapshot())
+    if args.data_dir is not None and args.market is not None:
+        parser.error("--data-dir cannot be combined with --market")
+    if args.data_dir is not None:
+        data_dir = args.data_dir
+    elif args.market is not None:
+        try:
+            data_dir = MarketPaths.trading_dir(args.market)
+        except LookupError as error:
+            MarketPaths.report_lookup_error(error)
+            return 2
+    else:
+        latest = BenchReport.latest_snapshot()
+        if latest is not None:
+            data_dir = latest
+        else:
+            try:
+                data_dir = MarketPaths.trading_dir(None)
+            except LookupError as error:
+                MarketPaths.report_lookup_error(error)
+                return 2
+    market = MarketPaths.identity(data_dir)
+    if market is None or (market.get("pair"), market.get("timeframe")) != BENCH_MARKET:
+        held = f"{market.get('pair')} {market.get('timeframe')}" if market else "an unidentified market"
+        print(f"the replay uses {BENCH_MARKET[0]} {BENCH_MARKET[1]} candles; {data_dir} holds {held}", file=sys.stderr)
+        return 2
+    book = LedgerBook.load(data_dir)
     store = CandleStore(args.candles)
     if args.freeze:
         start = book.start - timedelta(hours=4 * (WARMUP_BARS + 1))

@@ -147,7 +147,7 @@ def test_windows_name_the_candle_count_and_keep_prices_out(market_formatter):
     result = market_formatter.format_market_period_metrics(metrics, "4h")
 
     assert result.startswith("### Windows (window high and low are rows of the Price Level Ladder)\n")
-    assert "- 7d (42 closed 4h candles): close change first->last -2.19% | last close position in window range 45% | average close 77311.09" in result
+    assert "- 7d (42 closed 4h candles): close change first->last -2.19% | LAST CLOSE only (not live): 77000.00 at 45% of this window | average close 77311.09" in result
     assert "- 180d (180 closed daily candles): close change first->last +2.08%" in result
     assert "79505.79" not in result and "74922.58" not in result
     assert "RSI" not in result
@@ -158,6 +158,14 @@ def test_market_period_metrics_blank_input_contract(market_formatter):
     assert market_formatter.format_market_period_metrics({}, "4h") == ""
     assert market_formatter.format_market_period_metrics({"30d": {}}, "4h") == ""
     assert market_formatter.format_market_period_metrics({"30d": {"metrics": {}}}, "4h") == ""
+
+
+def test_ticker_range_names_the_live_ticker_as_its_basis(market_formatter):
+    result = market_formatter.format_ticker_data(
+        {"LAST": 1369.06, "HIGH24HOUR": 1414.79, "LOW24HOUR": 1304.55}, "ETH/USDT",
+    )
+
+    assert "- LIVE ticker last position in 24h range: 58.5%" in result
 
 
 def test_last_candle_reports_the_row_ratio_and_close_trend(technical_formatter):

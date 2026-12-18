@@ -81,7 +81,7 @@ class VectorMemoryAnalyticsMixin:
                     experiences.append(VectorSearchResult(
                         id=doc_id,
                         document=doc,
-                        similarity=0,
+                        similarity=None,
                         recency=0,
                         hybrid_score=0,
                         metadata=meta,
@@ -751,4 +751,3 @@ class VectorMemoryAnalyticsMixin:
                     return "MEDIUM confidence outperforming HIGH - current HIGH standards may be too loose"
 
         return None
-

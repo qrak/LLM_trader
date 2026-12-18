@@ -4,7 +4,7 @@ import asyncio
 import os
 import uuid
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import aiohttp
 import chromadb
@@ -37,14 +37,14 @@ from src.analyzer.risk_reward_validator import RiskRewardValidator
 from src.analyzer.trend_validator import TrendValidator
 from src.app import POSITION_UPDATE_INTERVAL
 from src.composition.startup_support import (
-    EMBEDDING_MODEL,
-    configure_hf_hub_auth,
-    get_best_device,
     print_summary_table,
 )
+from src.dashboard.dashboard_state import DashboardState
+from src.dashboard.market_panel import MarketPanel
 from src.dashboard.routers.ws_router import ConnectionManager
 from src.dashboard.server import DashboardServer
 from src.logger.logger import Logger
+from src.logger.market_log_context import MarketLogContext
 from src.managers.model_manager import (
     ModelManager,
     ProviderClients,
@@ -93,6 +93,7 @@ from src.trading import (
     ExitMonitor,
     MarketConditionsExtractor,
     PositionExtractor,
+    TradingAccountService,
     TradingBrainService,
     TradingMemoryService,
     TradingStatisticsService,
@@ -113,32 +114,155 @@ from src.utils.indicator_classifier import build_exit_execution_context_from_con
 
 # pylint: disable=wrong-import-position
 from src.utils.keyboard_handler import KeyboardHandler
+from src.utils.market_registry import MarketRegistry
 from src.utils.microstructure_snapshot_store import MicrostructureSnapshotStore
 from src.utils.peak_rates import PeakRates
 from src.utils.prompt_budget import PromptBudgetPolicy
 from src.utils.timeframe_validator import TimeframeValidator
 from src.utils.token_counter import CostStorage, ModelPricing, TokenCounter
 
+if TYPE_CHECKING:
+    from src.config.loader import Config
+    from src.config.markets import MarketSpec
+
 
 class ProvisioningMixin:
     config: Any
     console: Any
     logger: Logger
+    provider_sessions: dict[tuple[str, str, str], str]
 
     _DISCORD_READY_TIMEOUT: ClassVar[float] = 30.0
 
     def _init_directories(self):
 
-        data_dir = self.config.DATA_DIR
-        os.makedirs(data_dir, exist_ok=True)
-        os.makedirs(os.path.join(data_dir, "news_cache"), exist_ok=True)
-        os.makedirs(os.path.join(data_dir, "trading"), exist_ok=True)
-        os.makedirs(os.path.join(data_dir, "charts"), exist_ok=True)
+        data_dir = self.config.ROOT_DATA_DIR
+        for sub in ("news_cache", "trading", "charts", "markets"):
+            os.makedirs(os.path.join(data_dir, sub), exist_ok=True)
 
-        brain_dir = brain_store_path(
-            data_dir, self.config.CRYPTO_PAIR, self.config.TIMEFRAME
+    async def _resolve_markets(
+        self, exchange_manager: ExchangeManager
+    ) -> tuple[MarketRegistry, list[tuple["MarketSpec", str]]]:
+
+        registry = MarketRegistry(
+            self.config.ROOT_DATA_DIR, self.config.MARKET_TYPE, self.config.EXCHANGE_SANDBOX,
+            self.config.SUPPORTED_EXCHANGES,
         )
-        os.makedirs(brain_dir, exist_ok=True)
+        resolved: list[tuple[MarketSpec, str]] = []
+        owners: dict[str, int] = {}
+        for index, spec in enumerate(self.config.MARKETS, start=1):
+            exchange_id = registry.pinned_exchange(spec)
+            if exchange_id is None:
+                _, exchange_id = await exchange_manager.find_symbol_exchange(spec.pair)
+                if exchange_id is None:
+                    self.logger.error(
+                        "Market row %d (%s %s, exchange auto): no supported exchange lists it now; "
+                        "the row is skipped until an exchange is pinned",
+                        index, spec.pair, spec.timeframe,
+                    )
+                    continue
+                registry.pin_auto(spec, exchange_id)
+                self.logger.info("Market row %d: auto exchange pinned to %s", index, exchange_id)
+            bound = spec.with_exchange(exchange_id)
+            market_id = registry.market_id(bound)
+            if market_id in owners:
+                raise RuntimeError(
+                    f"Market rows {owners[market_id]} and {index} resolve to the same market {bound.label()}; "
+                    "set pair_exchanges explicitly so each exchange, pair and timeframe runs once"
+                )
+            owners[market_id] = index
+            resolved.append((bound, market_id))
+        if not resolved:
+            raise RuntimeError("No configured market could be resolved to an exchange")
+        blockers = registry.removal_blockers([spec for spec, _ in resolved])
+        if blockers:
+            raise RuntimeError(
+                "Refusing to start: these previously active markets still hold an open position and are "
+                f"missing from the configuration: {'; '.join(blockers)}. Restore their rows or close the position."
+            )
+        registry.record_active([spec for spec, _ in resolved])
+        return registry, resolved
+
+    def _capital_account_for(self, config: "Config", shared: dict) -> TradingAccountService:
+
+        accounts = shared.setdefault("capital_accounts", {})
+        key = (config.MARKET.exchange, config.MARKET_TYPE, bool(config.EXCHANGE_SANDBOX))
+        account = accounts.get(key)
+        if account is not None:
+            return account
+        account = TradingAccountService(
+            self.logger,
+            exchange=key[0],
+            market_type=key[1],
+            sandbox=key[2],
+            initial_capital=float(config.DEMO_QUOTE_CAPITAL),
+        )
+        registry = MarketRegistry(
+            self.config.ROOT_DATA_DIR,
+            self.config.MARKET_TYPE,
+            self.config.EXCHANGE_SANDBOX,
+            self.config.SUPPORTED_EXCHANGES,
+        )
+        for market_id, info in registry.known_markets().items():
+            if not isinstance(info, dict):
+                continue
+            if (
+                str(info.get("exchange", "")).lower() != key[0]
+                or str(info.get("market_type", "")).lower() != key[1]
+                or bool(info.get("sandbox")) != key[2]
+            ):
+                continue
+            try:
+                trading_dir = registry.market_dir(market_id) / "trading"
+            except ValueError:
+                continue
+            if not (trading_dir / "trade_history.db").exists():
+                continue
+            persistence = PersistenceManager(self.logger, data_dir=str(trading_dir))
+            account.register(
+                market_id=market_id,
+                pair=str(info.get("pair", "?")),
+                timeframe=str(info.get("timeframe", "?")),
+                persistence=persistence,
+                active=False,
+                recalculate=False,
+            )
+        account.recalculate()
+        accounts[key] = account
+        self.logger.info(
+            "Capital account %s %s (sandbox=%s): initial capital $%s",
+            key[0], key[1], key[2], f"{account.initial_capital:,.2f}",
+        )
+        return account
+
+    async def _provision_market(
+        self,
+        spec: "MarketSpec",
+        market_dir: Path,
+        infra: dict,
+        apis: dict,
+        rag: RagEngine,
+        shared: dict,
+    ) -> dict:
+
+        config = self.config.for_market(spec, data_dir=str(market_dir))
+        for sub in ("trading", "charts"):
+            os.makedirs(market_dir / sub, exist_ok=True)
+        os.makedirs(brain_store_path(config.DATA_DIR, spec.pair, spec.timeframe), exist_ok=True)
+        utils = self._provision_utilities()
+        models = self._provision_model_layer(config, utils, shared["cost_storage"])
+        analyzer = await self._provision_analyzer_layer(config, infra, apis, utils, rag, models)
+        account = self._capital_account_for(config, shared)
+        trading = self._provision_trading_layer(
+            config, utils, models, account=account, market_id=market_dir.name
+        )
+        return {
+            "config": config,
+            "utils": utils,
+            "models": models,
+            "analyzer": analyzer,
+            "trading": trading,
+        }
 
     async def _provision_infrastructure(self) -> dict:
 
@@ -325,75 +449,87 @@ class ProvisioningMixin:
         )
         return engine
 
-    def _provision_model_layer(self, utils: dict) -> dict:
+    def _provision_model_layer(
+        self, config: "Config", utils: dict, cost_storage: CostStorage
+    ) -> dict:
 
-        provider_clients = self._provider_clients()
+        provider_clients = self._provider_clients(config)
         orchestrator = ProviderOrchestrator(
-            self.logger, self.config, provider_clients, prompt_budget=utils["prompt_budget"],
+            self.logger, config, provider_clients, prompt_budget=utils["prompt_budget"],
         )
 
         manager = ModelManager(
             logger=self.logger,
-            config=self.config,
+            config=config,
             unified_parser=utils["parser"],
             token_counter=utils["token_counter"],
-            cost_storage=CostStorage(
-                file_path=os.path.join(self.config.DATA_DIR, "trading", "api_costs.json")
-            ),
+            cost_storage=cost_storage,
             model_pricing=ModelPricing(peak_rates=PeakRates()),
             orchestrator=orchestrator,
             provider_clients=provider_clients,
         )
-        self.logger.info("  -> AI provider ready: %s", self.config.PROVIDER)
+        self.logger.info("  -> AI provider ready: %s", config.PROVIDER)
 
         return {"manager": manager}
 
-    def _provider_clients(self) -> ProviderClients:
+    def _provider_clients(self, config: "Config") -> ProviderClients:
 
-        provider = self.config.PROVIDER.lower()
-        timeframe = self.config.TIMEFRAME
+        provider = config.PROVIDER.lower()
+        timeframe = config.TIMEFRAME
         headers = {"User-Agent": OpenAICompatibleClient.USER_AGENT}
-        if provider == "googleai" and self.config.GOOGLE_STUDIO_API_KEY:
+        if provider == "googleai" and config.GOOGLE_STUDIO_API_KEY:
             return ProviderClients(google=GoogleAIClient(
-                self.config.GOOGLE_STUDIO_API_KEY, self.config.GOOGLE_STUDIO_MODEL, self.logger, timeframe,
+                config.GOOGLE_STUDIO_API_KEY, config.GOOGLE_STUDIO_MODEL, self.logger, timeframe,
             ))
-        if provider == "openrouter" and self.config.OPENROUTER_API_KEY:
+        if provider == "openrouter" and config.OPENROUTER_API_KEY:
             return ProviderClients(openrouter=OpenRouterClient(
-                self.config.OPENROUTER_API_KEY, self.config.OPENROUTER_BASE_URL, self.logger, timeframe,
+                config.OPENROUTER_API_KEY, config.OPENROUTER_BASE_URL, self.logger, timeframe,
             ))
-        if provider == "deepseek" and self.config.DEEPSEEK_API_KEY:
+        if provider == "deepseek" and config.DEEPSEEK_API_KEY:
             return ProviderClients(deepseek=DeepSeekClient(
-                self.config.DEEPSEEK_API_KEY, self.config.DEEPSEEK_BASE_URL, self.logger, timeframe,
+                config.DEEPSEEK_API_KEY, config.DEEPSEEK_BASE_URL, self.logger, timeframe,
             ))
-        if provider == "opencode" and self.config.OPENCODE_API_KEY:
-            session = {"x-opencode-session": f"llm-trader-{uuid.uuid4().hex[:16]}"}
+        if provider == "opencode" and config.OPENCODE_API_KEY:
+            session = self._session_header("x-opencode-session", config.OPENCODE_BASE_URL, config.OPENCODE_MODEL)
             return ProviderClients(opencode=OpenAICompatibleClient(
-                self.config.OPENCODE_API_KEY, self.config.OPENCODE_BASE_URL, self.logger,
+                config.OPENCODE_API_KEY, config.OPENCODE_BASE_URL, self.logger,
                 default_headers=headers | session, retry_timeframe=timeframe,
             ))
-        if provider == "commandcode" and self.config.COMMANDCODE_API_KEY:
+        if provider == "commandcode" and config.COMMANDCODE_API_KEY:
+            session = self._session_header(
+                "CommandCode-Session-Id", config.COMMANDCODE_BASE_URL, config.COMMANDCODE_MODEL
+            )
             return ProviderClients(commandcode=OpenAICompatibleClient(
-                self.config.COMMANDCODE_API_KEY, self.config.COMMANDCODE_BASE_URL, self.logger,
-                default_headers=headers, retry_timeframe=timeframe,
+                config.COMMANDCODE_API_KEY, config.COMMANDCODE_BASE_URL, self.logger,
+                default_headers=headers | session, retry_timeframe=timeframe,
             ))
-        if provider == "meta" and self.config.META_AI_API_KEY:
+        if provider == "meta" and config.META_AI_API_KEY:
             return ProviderClients(meta=OpenAICompatibleClient(
-                self.config.META_AI_API_KEY, self.config.META_BASE_URL, self.logger,
+                config.META_AI_API_KEY, config.META_BASE_URL, self.logger,
                 default_headers=headers, retry_timeframe=timeframe,
             ))
-        if provider == "custom" and self.config.CUSTOM_BASE_URL:
-            if self.config.CUSTOM_PROTOCOL == "anthropic":
+        if provider == "custom" and config.CUSTOM_BASE_URL:
+            custom_headers = config.CUSTOM_HEADERS
+            if config.CUSTOM_PROTOCOL == "anthropic":
                 return ProviderClients(custom=AnthropicCompatibleClient(
-                    self.config.CUSTOM_API_KEY, self.config.CUSTOM_BASE_URL, self.logger, timeframe,
+                    config.CUSTOM_API_KEY, config.CUSTOM_BASE_URL, self.logger, timeframe,
+                    default_headers=custom_headers,
                 ))
             return ProviderClients(custom=OpenAICompatibleClient(
-                self.config.CUSTOM_API_KEY, self.config.CUSTOM_BASE_URL, self.logger,
-                default_headers=headers, retry_timeframe=timeframe,
+                config.CUSTOM_API_KEY, config.CUSTOM_BASE_URL, self.logger,
+                default_headers=headers | custom_headers, retry_timeframe=timeframe,
             ))
         return ProviderClients()
 
+    def _session_header(self, name: str, base_url: str, model: str) -> dict[str, str]:
+
+        session_id = self.provider_sessions.setdefault(
+            (name, base_url, model), f"llm-trader-{uuid.uuid4().hex[:16]}"
+        )
+        return {name: session_id}
+
     async def _provision_analyzer_layer(
-        self, infra: dict, apis: dict, utils: dict, rag: RagEngine, models: dict
+        self, config: "Config", infra: dict, apis: dict, utils: dict, rag: RagEngine, models: dict
     ) -> dict:
 
         overview_fmt = MarketOverviewFormatter(self.logger, utils["format_utils"])
@@ -402,7 +538,7 @@ class ProvisioningMixin:
         market_fmt = MarketFormatter(
             self.logger,
             utils["format_utils"],
-            self.config,
+            config,
             utils["token_counter"],
             overview_fmt,
             long_term_fmt,
@@ -423,12 +559,13 @@ class ProvisioningMixin:
                 "Pattern analyzer warm-up could not run: %s", warmup_error
             )
 
-        ev_fmt = EVFrameworkFormatter(self.config, utils["format_utils"])
+        ev_fmt = EVFrameworkFormatter(config, utils["format_utils"])
+        ladder_formatter = PriceLevelLadderFormatter(utils["format_utils"])
 
         prompt_builder = PromptBuilder(
-            self.config.TIMEFRAME,
+            config.TIMEFRAME,
             self.logger,
-            self.config,
+            config,
             utils["format_utils"],
             overview_fmt,
             long_term_fmt,
@@ -436,10 +573,10 @@ class ProvisioningMixin:
             market_fmt,
             OhlcvTableFormatter(utils["format_utils"]),
             ev_formatter=ev_fmt,
-            level_ladder_formatter=PriceLevelLadderFormatter(utils["format_utils"]),
+            level_ladder_formatter=ladder_formatter,
             timeframe_validator=utils["timeframe_validator"],
             template_manager=TemplateManager(
-                self.config, self.logger, utils["timeframe_validator"],
+                config, self.logger, utils["timeframe_validator"],
             ),
         )
 
@@ -448,7 +585,7 @@ class ProvisioningMixin:
             rag,
             models["manager"],
             apis["market"],
-            self.config,
+            config,
             tech_calc,
             pattern_analyzer,
             prompt_builder,
@@ -463,107 +600,102 @@ class ProvisioningMixin:
                 TrendValidator(),
                 PatternQualityScorer(),
                 RiskRewardValidator(),
-                decision_gate=self._build_decision_gate(),
+                decision_gate=self._build_decision_gate(config),
+                level_ladder_formatter=ladder_formatter,
             ),
             ChartGenerator(
                 self.logger,
-                self.config,
+                config,
                 formatter=utils["format_utils"].fmt,
                 format_utils=utils["format_utils"],
             ),
-            snapshot_store=MicrostructureSnapshotStore(self.logger, self.config.DATA_DIR),
+            snapshot_store=MicrostructureSnapshotStore(self.logger, config.DATA_DIR),
         )
 
         return {"engine": engine, "ev_formatter": ev_fmt}
 
-    def _build_decision_gate(self) -> DecisionGate | None:
+    def _build_decision_gate(self, config: "Config") -> DecisionGate | None:
 
-        mode = self.config.DECISION_GATE_MODE
+        mode = config.DECISION_GATE_MODE
         if mode == "off":
             return None
         self.logger.info("  -> Decisions gate ready (mode: %s)", mode)
         return DecisionGate(
             logger=self.logger,
             client=DecisionsClient(
-                url=self.config.DECISION_GATE_URL,
-                model=self.config.DECISION_GATE_MODEL,
-                api_key=self.config.OPENROUTER_API_KEY or "",
-                timeout_seconds=self.config.DECISION_GATE_TIMEOUT_SECONDS,
+                url=config.DECISION_GATE_URL,
+                model=config.DECISION_GATE_MODEL,
+                api_key=config.OPENROUTER_API_KEY or "",
+                timeout_seconds=config.DECISION_GATE_TIMEOUT_SECONDS,
             ),
             mode=mode,
-            min_confidence_pct=self.config.DECISION_GATE_MIN_CONFIDENCE_PCT,
-            journal_path=Path(self.config.DATA_DIR) / "trading" / "decisions_gate.jsonl",
+            min_confidence_pct=config.DECISION_GATE_MIN_CONFIDENCE_PCT,
+            journal_path=Path(config.DATA_DIR) / "trading" / "decisions_gate.jsonl",
         )
 
-    def _load_embedding_model(self, device: str) -> Any:
-
-        if self.config.EMBEDDING_BACKEND == "onnx":
-            from src.trading.onnx_embedder import OnnxEmbedder
-
-            return OnnxEmbedder(
-                self.config.EMBEDDING_ONNX_DIR, self.config.EMBEDDING_ONNX_IDLE_RELEASE_SECONDS
-            )
-
-        from sentence_transformers import SentenceTransformer
-
-        try:
-            return SentenceTransformer(EMBEDDING_MODEL, device=device)
-        except Exception as e:  # noqa: BLE001
-            self.logger.warning(
-                "Offline embedding load failed (%s); retrying against the Hub", e
-            )
-            os.environ.pop("HF_HUB_OFFLINE", None)
-            return SentenceTransformer(EMBEDDING_MODEL, device=device)
-
-    def _provision_trading_layer(self, utils: dict, models: dict) -> dict:
+    def _provision_trading_layer(
+        self,
+        config: "Config",
+        utils: dict,
+        models: dict,
+        account: TradingAccountService | None = None,
+        market_id: str | None = None,
+    ) -> dict:
 
         persistence = PersistenceManager(
-            self.logger, data_dir=os.path.join(self.config.DATA_DIR, "trading")
+            self.logger, data_dir=os.path.join(config.DATA_DIR, "trading")
         )
+        if account is not None and market_id is not None:
+            account.register(
+                market_id=market_id,
+                pair=config.CRYPTO_PAIR,
+                timeframe=config.TIMEFRAME,
+                provider=config.PROVIDER,
+                persistence=persistence,
+                active=True,
+            )
+            self.logger.info(
+                "Market %s %s shares %s %s capital account: current $%s, allocated $%s",
+                config.CRYPTO_PAIR,
+                config.TIMEFRAME,
+                account.exchange,
+                account.market_type,
+                f"{account.get_current_capital():,.2f}",
+                f"{account.get_allocated_capital():,.2f}",
+            )
 
         trade_db_path = os.path.join(
-            self.config.DATA_DIR, "trading", "trade_history.db"
+            config.DATA_DIR, "trading", "trade_history.db"
         )
         post_mortem_repo = PostMortemRepository(
             logger=self.logger, db_path=trade_db_path
         )
 
-        risk_manager = RiskManager(self.logger, self.config)
-
-        configure_hf_hub_auth()
+        risk_manager = RiskManager(self.logger, config)
 
         brain_path = brain_store_path(
-            self.config.DATA_DIR,
-            self.config.CRYPTO_PAIR,
-            self.config.TIMEFRAME,
+            config.DATA_DIR,
+            config.CRYPTO_PAIR,
+            config.TIMEFRAME,
         )
 
         self.logger.info(
-            "  -> Connecting to ChromaDB vector memory at %s...", brain_path
+            "  -> Connecting to ChromaDB trade memory at %s...", brain_path
         )
         chroma_client = chromadb.PersistentClient(path=brain_path)
 
-        embed_backend = self.config.EMBEDDING_BACKEND
-        embed_device = get_best_device() if embed_backend == "torch" else "cpu"
-        self.logger.info(
-            "  -> Loading embedding model ('%s') backend=%s device=%s...",
-            EMBEDDING_MODEL, embed_backend, embed_device,
-        )
-        embedding_model = self._load_embedding_model(embed_device)
-        self.logger.info("  -> Embedding model loaded successfully (backend=%s)", embed_backend)
-        timeframe = self.config.TIMEFRAME
-        timeframe_minutes = self.config.TIMEFRAME_MINUTES
+        timeframe = config.TIMEFRAME
+        timeframe_minutes = config.TIMEFRAME_MINUTES
 
         vector_memory = VectorMemoryService(
             self.logger,
             chroma_client,
-            embedding_model=embedding_model,
             timeframe_minutes=timeframe_minutes,
         )
         exit_execution_context = build_exit_execution_context_from_config(
-            self.config, timeframe
+            config, timeframe
         )
-        tightening_policy = StopLossTighteningPolicy.from_config(self.config)
+        tightening_policy = StopLossTighteningPolicy.from_config(config)
 
         brain_service = TradingBrainService(
             self.logger,
@@ -574,7 +706,7 @@ class ProvisioningMixin:
             tightening_policy=tightening_policy,
             post_mortem_repo=post_mortem_repo,
             prompt_budget=utils["prompt_budget"],
-            max_position_size=self.config.MAX_POSITION_SIZE,
+            max_position_size=config.MAX_POSITION_SIZE,
         )
 
         try:
@@ -594,10 +726,10 @@ class ProvisioningMixin:
             persistence,
             max_memory=10,
             vector_memory=vector_memory,
-            initial_capital=self.config.DEMO_QUOTE_CAPITAL,
+            initial_capital=config.DEMO_QUOTE_CAPITAL,
         )
-        statistics_service = TradingStatisticsService(self.logger, persistence)
-        exit_monitor = ExitMonitor(self.config, timeframe, POSITION_UPDATE_INTERVAL, logger=self.logger)
+        statistics_service = TradingStatisticsService(self.logger, persistence, account=account)
+        exit_monitor = ExitMonitor(config, timeframe, POSITION_UPDATE_INTERVAL, logger=self.logger)
         exit_monitor.validate()
         guard_pipeline = GuardPipeline(
             [
@@ -623,16 +755,18 @@ class ProvisioningMixin:
             statistics_service,
             memory_service,
             risk_manager,
-            self.config,
+            config,
             PositionExtractor(),
             conditions_extractor=MarketConditionsExtractor(self.logger),
             tightening_policy=tightening_policy,
             guard_pipeline=guard_pipeline,
             post_mortem_service=post_mortem_service,
+            account=account,
         )
 
         return {
             "strategy": strategy,
+            "account": account,
             "persistence": persistence,
             "brain_service": brain_service,
             "memory_service": memory_service,
@@ -708,7 +842,7 @@ class ProvisioningMixin:
         return {"notifier": notifier, "task": task}
 
     def _display_startup_summary(
-        self, apis: dict, rag: RagEngine, trading: dict, init_duration: float
+        self, apis: dict, rag: RagEngine, markets: list[dict], init_duration: float
     ) -> None:
 
         symbols_count = (
@@ -721,35 +855,40 @@ class ProvisioningMixin:
             if rag
             else 0
         )
-        guards_count = (
-            len(trading["strategy"].guard_pipeline.guard_names)
-            if trading.get("strategy")
-            else 0
-        )
+        guards_count = len(markets[0]["trading"]["strategy"].guard_pipeline.guard_names) if markets else 0
 
         summary_stats = {
             "Symbols mapped": f"{symbols_count:,}",
             "News articles indexed": f"{news_count:,}",
-            "Primary AI provider": str(self.config.PROVIDER),
-            "Vector memory active": "ChromaDB (bge-base-en-v1.5)",
+            "Vector memory active": "ChromaDB (condition-ranked, no embedding model)",
             "Order guard rules": f"{guards_count}",
-            "Trading pair / TF": f"{self.config.CRYPTO_PAIR} ({self.config.TIMEFRAME})",
         }
-        self.logger.info(
-            "Effective configuration: pair=%s timeframe=%s (%s min/candle) provider=%s chart_candles=%s candle_limit=%s",
-            self.config.CRYPTO_PAIR,
-            self.config.TIMEFRAME,
-            self.config.TIMEFRAME_MINUTES,
-            self.config.PROVIDER,
-            self.config.AI_CHART_CANDLE_LIMIT,
-            self.config.CANDLE_LIMIT,
-        )
+        for index, market in enumerate(markets, start=1):
+            config = market["config"]
+            summary_stats[f"Market {index}"] = (
+                f"{config.CRYPTO_PAIR} {config.TIMEFRAME} @ {config.MARKET.exchange} · {config.PROVIDER}"
+            )
+            with MarketLogContext.bind(MarketLogContext.identity(config)):
+                self.logger.info(
+                    "Effective configuration: market=%s pair=%s timeframe=%s (%s min/candle) exchange=%s provider=%s "
+                    "chart_candles=%s candle_limit=%s data_dir=%s",
+                    index,
+                    config.CRYPTO_PAIR,
+                    config.TIMEFRAME,
+                    config.TIMEFRAME_MINUTES,
+                    config.MARKET.exchange,
+                    config.PROVIDER,
+                    config.AI_CHART_CANDLE_LIMIT,
+                    config.CANDLE_LIMIT,
+                    config.DATA_DIR,
+                )
         print_summary_table(self.console, init_duration, summary_stats)
 
         dashboard_url = f"http://localhost:{self.config.DASHBOARD_PORT}"
         self.console.print()
+        force_analysis = "[bold]'a'[/] force analysis  " if len(markets) == 1 else ""
         self.console.print(
-            "  [dim]Keyboard commands:[/] [bold]'a'[/] force analysis  "
+            f"  [dim]Keyboard commands:[/] {force_analysis}"
             "[bold]'d'[/] toggle dashboard  [bold]'h'[/] help  [bold]'q'[/] quit  "
             "[bold]'Shift+R'[/] reload",
         )
@@ -758,38 +897,49 @@ class ProvisioningMixin:
         )
         self.console.print()
 
-    def _provision_dashboard_layer(
-        self, infra: dict, utils: dict, analyzer: dict, trading: dict
-    ) -> dict:
+    def _provision_dashboard_layer(self, infra: dict, markets: list[dict], cost_storage: CostStorage) -> dict:
 
-        force_analysis_event = asyncio.Event()
-        connection_manager = ConnectionManager()
+        panels = []
+        for market in markets:
+            state = DashboardState(connection_manager=ConnectionManager())
+            strategy: TradingStrategy = market["trading"]["strategy"]
+            strategy.set_dashboard_state(state)
+            state.venue_stop_provider = lambda view, owner=strategy: owner.dashboard_venue_stop(
+                view, DEFAULT_RECONCILE_INTERVAL_SECONDS * VERIFICATION_FRESHNESS_FACTOR
+            )
+            market["dashboard_state"] = state
+            market["force_analysis_event"] = asyncio.Event()
+            brain_service = market["trading"]["brain_service"]
+            panels.append(MarketPanel(
+                market_id=market["market_id"],
+                config=market["config"],
+                brain_service=brain_service,
+                vector_memory=brain_service.vector_memory if brain_service else None,
+                analysis_engine=market["analyzer"]["engine"],
+                persistence=market["trading"]["persistence"],
+                post_mortem_repo=market["trading"]["post_mortem_repo"],
+                dashboard_state=state,
+                account=market["trading"].get("account"),
+            ))
+
+        states_by_account: dict[int, list[DashboardState]] = {}
+        for market, panel in zip(markets, panels):
+            account = market["trading"].get("account")
+            if account is not None:
+                states_by_account.setdefault(id(account), []).append(panel.dashboard_state)
+        for states in states_by_account.values():
+            if len(states) > 1:
+                for state in states:
+                    state.account_peers = [peer for peer in states if peer is not state]
 
         dashboard_server = DashboardServer(
-            brain_service=trading["brain_service"],
-            vector_memory=trading["brain_service"].vector_memory
-            if trading["brain_service"]
-            else None,
-            analysis_engine=analyzer["engine"],
+            markets=panels,
             config=self.config,
             logger=self.logger,
-            unified_parser=utils["parser"],
-            persistence=trading["persistence"],
+            unified_parser=markets[0]["utils"]["parser"],
             exchange_manager=infra["exchange_manager"],
             host=self.config.DASHBOARD_HOST,
             port=self.config.DASHBOARD_PORT,
-            post_mortem_repo=trading.get("post_mortem_repo"),
-            connection_manager=connection_manager,
-            cost_storage=analyzer["engine"].model_manager.cost_storage,
+            cost_storage=cost_storage,
         )
-        strategy: TradingStrategy = trading["strategy"]
-        strategy.set_dashboard_state(dashboard_server.dashboard_state)
-        dashboard_server.dashboard_state.venue_stop_provider = lambda view: strategy.dashboard_venue_stop(
-            view, DEFAULT_RECONCILE_INTERVAL_SECONDS * VERIFICATION_FRESHNESS_FACTOR
-        )
-
-        return {
-            "dashboard_server": dashboard_server,
-            "dashboard_state": dashboard_server.dashboard_state,
-            "force_analysis_event": force_analysis_event,
-        }
+        return {"dashboard_server": dashboard_server, "panels": panels}

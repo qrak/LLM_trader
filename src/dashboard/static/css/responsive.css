@@ -199,6 +199,106 @@
         grid-column: 1 / -1;
     }
 
+    .stats-chart-grid,
+    .stats-tables-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+    }
+
+    .stats-kpis .kpi-value {
+        font-size: 20px;
+    }
+
+    .stats-chart {
+        height: 220px;
+    }
+
+    .stats-chart-empty {
+        min-height: 160px;
+    }
+
+    .stats-panel .panel-header {
+        flex-wrap: wrap;
+        align-items: flex-start;
+        row-gap: 8px;
+    }
+
+    .stats-data-table thead {
+        display: none;
+    }
+
+    .stats-data-table,
+    .stats-data-table tbody,
+    .stats-data-table tr,
+    .stats-data-table td {
+        display: block;
+        width: auto;
+    }
+
+    .stats-data-table tr {
+        padding: 12px 0;
+        border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .stats-data-table tr:last-child {
+        border-bottom: 0;
+    }
+
+    .stats-data-table td {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 12px;
+        padding: 3px 0;
+        border: 0;
+        text-align: right;
+        white-space: normal;
+    }
+
+    .stats-data-table td::before {
+        content: attr(data-label);
+        flex: 0 0 auto;
+        color: var(--text-muted);
+        font-size: 11px;
+        font-weight: 500;
+        letter-spacing: 0.04em;
+        text-align: left;
+        text-transform: uppercase;
+    }
+
+    .stats-data-table td:first-child {
+        padding-bottom: 6px;
+    }
+
+    .stats-data-table td:first-child::before {
+        display: none;
+    }
+
+    .stats-data-table .stats-cell-value {
+        align-items: flex-end;
+        max-width: 72%;
+        text-align: right;
+    }
+
+    .stats-data-table td:first-child .stats-cell-value {
+        align-items: flex-start;
+        max-width: 100%;
+        text-align: left;
+    }
+
+    .stats-data-table .num {
+        white-space: normal;
+    }
+
+    .stats-pnl-cell {
+        min-width: 0;
+    }
+
+    .stats-pnl-progress {
+        width: 100%;
+        max-width: 96px;
+    }
+
     .sidebar-nav {
         overflow-y: auto;
     }

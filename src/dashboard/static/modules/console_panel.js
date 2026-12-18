@@ -1,8 +1,10 @@
 
 import { escapeHtml } from './html_utils.js?v=1.0';
+import { getMarketId } from './market_context.js?v=1.1';
 
 let ws = null;
 let reconnectTimer = null;
+let wsGeneration = 0;
 let activeView = 'live';
 let todayDate = null;
 let pendingDate = null;
@@ -23,10 +25,13 @@ const pageNav = () => document.getElementById('console-page-nav');
 
 
 function connect() {
-    if (ws && ws.readyState === WebSocket.OPEN) return;
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
 
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${protocol}//${location.host}/api/console/live`;
+    const market = getMarketId();
+    const query = market ? `?market=${encodeURIComponent(market)}` : '';
+    const url = `${protocol}//${location.host}/api/console/live${query}`;
+    const generation = ++wsGeneration;
 
     try {
         ws = new WebSocket(url);
@@ -34,8 +39,10 @@ function connect() {
         scheduleReconnect();
         return;
     }
+    const socket = ws;
 
-    ws.onopen = () => {
+    socket.onopen = () => {
+        if (generation !== wsGeneration) return;
         updateBadge('connected', 'Connected');
         if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
         if (pendingDate) {
@@ -45,20 +52,39 @@ function connect() {
         }
     };
 
-    ws.onmessage = (event) => {
+    socket.onmessage = (event) => {
+        if (generation !== wsGeneration) return;
         try {
             handleMessage(JSON.parse(event.data));
         } catch (e) {  }
     };
 
-    ws.onclose = () => {
+    socket.onclose = () => {
+        if (generation !== wsGeneration) return;
+        ws = null;
         updateBadge('disconnected', 'Disconnected');
         scheduleReconnect();
     };
 
-    ws.onerror = () => {
-        ws.close();
+    socket.onerror = () => {
+        if (generation === wsGeneration) socket.close();
     };
+}
+
+function resetConnection() {
+    wsGeneration++;
+    if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+    }
+    if (ws) {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onclose = null;
+        ws.onerror = null;
+        ws.close();
+        ws = null;
+    }
 }
 
 function handleMessage(msg) {
@@ -92,17 +118,58 @@ function updateBadge(cls, text) {
 
 
 function levelClass(line) {
-    if (line.includes('[ERROR]') || line.includes('[CRITICAL]')) return 'lvl-error';
+    if (line.includes('[CRITICAL]')) return 'lvl-critical';
+    if (line.includes('[ERROR]')) return 'lvl-error';
     if (line.includes('[WARNING]')) return 'lvl-warning';
     if (line.includes('[DEBUG]')) return 'lvl-debug';
     if (line.includes('[INFO]')) return 'lvl-info';
     return 'lvl-other';
 }
 
+function marketTone(label) {
+    let total = 0;
+    for (const char of label) total = (total + char.codePointAt(0)) % 4;
+    return `market-tone-${total}`;
+}
+
+function lineSpan(className, text) {
+    const span = document.createElement('span');
+    span.className = className;
+    span.textContent = text;
+    return span;
+}
+
 function createLineElement(line) {
     const div = document.createElement('div');
     div.className = `console-line ${levelClass(line)}`;
-    div.textContent = line;
+    const head = line.match(/^(\d{2}:\d{2}:\d{2}) \[([A-Z]+)\] ([^:]+): ([\s\S]*)$/);
+    if (!head) {
+        div.textContent = line;
+        return div;
+    }
+    const [, stamp, , source, body] = head;
+    const tagged = body.match(/^(?:([^ ]+ - )?)\[([^\]]+)\] ([\s\S]*)$/);
+    const knownTag = tagged && (/^(?:[A-Z0-9]+\/[A-Z0-9]+(?::[A-Z0-9]+)? \S+|system)$/).test(tagged[2]);
+    const location = knownTag && tagged[1] ? tagged[1] : '';
+    const tag = knownTag ? tagged[2] : '';
+    const message = knownTag ? tagged[3] : body;
+    div.append(
+        lineSpan('console-time', stamp),
+        document.createTextNode(' '),
+        lineSpan('console-level', `[${head[2]}]`),
+        document.createTextNode(' '),
+        lineSpan('console-source', `${source}:`),
+        document.createTextNode(' '),
+    );
+    if (location) {
+        div.append(lineSpan('console-location', location));
+    }
+    if (tag) {
+        const tone = tag === 'system' ? 'market-system' : marketTone(tag);
+        div.classList.add(tone);
+        div.append(lineSpan(`console-market ${tone}`, `[${tag}]`), document.createTextNode(' '));
+    }
+    div.append(lineSpan('console-message', message));
     return div;
 }
 
@@ -149,23 +216,25 @@ function searchTerm() {
     return (search()?.value || '').trim();
 }
 
-function textNodeOf(line) {
-    const node = line.firstChild;
-    return node && node.nodeType === Node.TEXT_NODE ? node : null;
+function textNodesOf(line) {
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    return nodes;
 }
 
 function lineOf(range) {
-    return range.startContainer.parentElement;
+    return range.startContainer.parentElement?.closest('.console-line') || range.startContainer.parentElement;
 }
 
 function addLineRanges(line, regex) {
-    const node = textNodeOf(line);
-    if (!node) return;
-    for (const match of node.nodeValue.matchAll(regex)) {
-        const range = document.createRange();
-        range.setStart(node, match.index);
-        range.setEnd(node, match.index + match[0].length);
-        rangeList.push(range);
+    for (const node of textNodesOf(line)) {
+        for (const match of node.nodeValue.matchAll(regex)) {
+            const range = document.createRange();
+            range.setStart(node, match.index);
+            range.setEnd(node, match.index + match[0].length);
+            rangeList.push(range);
+        }
     }
 }
 
@@ -334,6 +403,23 @@ function switchView(view) {
 
 export function initConsolePanel() {
     connect();
+
+    document.addEventListener('dashboard:market-changed', () => {
+        resetConnection();
+        activeView = 'live';
+        todayDate = null;
+        pendingDate = null;
+        currentRange = null;
+        rangeList = [];
+        activeTerm = '';
+        pageNav()?.querySelectorAll('.console-page-btn').forEach(button => {
+            button.classList.toggle('active', button.dataset.page === 'live');
+        });
+        const el = container();
+        if (el) el.innerHTML = '<div class="empty-state"><div class="spinner"></div><div class="empty-state-text">Loading console…</div></div>';
+        updateFindState();
+        connect();
+    });
 
     filter()?.addEventListener('change', applyFilter);
     search()?.addEventListener('input', refreshFind);

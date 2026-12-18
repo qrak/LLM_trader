@@ -187,7 +187,7 @@ class MarketFormatter:
                 f"- 24h Range: ${self.format_utils.fmt(low, precision=2)} - "
                 f"${self.format_utils.fmt(high, precision=2)} ({range_pct:.2f}% range)"
             )
-            lines.append(f"- Current Position in Range: {position_in_range:.1f}%")
+            lines.append(f"- LIVE ticker last position in 24h range: {position_in_range:.1f}%")
 
         return "\n".join(lines)
 
@@ -211,7 +211,10 @@ class MarketFormatter:
                 parts.append(f"close change first->last {change:+.2f}%")
             low, high, last = metrics.get("lowest_price"), metrics.get("highest_price"), metrics.get("last_price")
             if low and high and last and high > low:
-                parts.append(f"last close position in window range {(last - low) / (high - low) * 100:.0f}%")
+                parts.append(
+                    f"LAST CLOSE only (not live): {self.format_utils.fmt(last)} at "
+                    f"{(last - low) / (high - low) * 100:.0f}% of this window"
+                )
             if metrics.get("avg_price"):
                 parts.append(f"average close {self.format_utils.fmt(metrics['avg_price'])}")
             if metrics.get("total_volume"):

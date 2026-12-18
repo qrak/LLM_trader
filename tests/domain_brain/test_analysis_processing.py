@@ -809,6 +809,30 @@ class TestCommaDecimalPrices:
         assert parser._parse_finite_number(value, None) == expected
 
 
+class TestAnnotatedKeyLevels:
+    def test_annotated_levels_keep_their_price_and_invalid_entries_are_logged(self):
+        logger = MagicMock()
+        parser = UnifiedParser(logger=logger, format_utils=FormatUtils())
+        raw = json.dumps({"analysis": {
+            "signal": "HOLD",
+            "confidence": 70,
+            "key_levels": {
+                "support": ["1469.47 retested support", "junk"],
+                "resistance": ["1503.44 SMA20 daily", 1508.54],
+            },
+        }})
+
+        parsed = parser.parse_ai_response(raw)
+
+        assert parsed["analysis"]["key_levels"] == {
+            "support": [1469.47],
+            "resistance": [1503.44, 1508.54],
+        }
+        assert parsed["response_validation"]["valid"] is True
+        logger.warning.assert_called_once()
+        assert "junk" in logger.warning.call_args.args[2]
+
+
 class TestFractionalConfidence:
     @pytest.mark.parametrize(("raw", "expected"), [(72.5, 72), (72.6, 73), ("81", 81), (64, 64)])
     def test_a_fractional_score_is_rounded_so_the_contract_holds(self, raw: Any, expected: int) -> None:
@@ -955,7 +979,8 @@ async def test_the_engine_reports_the_transport_that_produced_the_answer():
     assert result["analysis"]["pattern_quality"] == 80
     system_message = manager.send_prompt.call_args.kwargs["system_message"]
     assert result["analysis"]["confluence_factors"]["pattern_quality"] == 80
-    assert "System-computed pattern_quality: 80" in system_message
+    assert "## Computed This Cycle\n- pattern_quality: 80" in manager.send_prompt.call_args.kwargs["prompt"]
+    assert "pattern_quality: 80" not in system_message
     assert '"pattern_quality":' not in system_message
     assert "supporting/total" not in system_message
     assert "CHART" not in system_message
@@ -992,9 +1017,17 @@ async def test_the_engine_hands_the_computed_alignment_to_the_prompt():
 
     first_prompt = manager.send_prompt.await_args_list[0].kwargs["prompt"]
     assert first_prompt.count("## PAYOFF TABLE (computed") == 1
+    assert '- timeframe_alignment: "ALIGNED"' in first_prompt
     system_message = manager.send_prompt.call_args.kwargs["system_message"]
-    assert '"timeframe_alignment": "ALIGNED"' in system_message
-    assert "copy the system-computed value shown in the JSON template" in system_message
+    assert "copy the system-computed value from ## Computed This Cycle" in system_message
+
+    processor.compute_timeframe_alignment = MagicMock(return_value="DIVERGENT")
+    engine.symbol = "ETH/USDC"
+    engine.context.symbol = engine.symbol
+    engine.context.technical_data = {**engine.context.technical_data, "retested_support": 97.0}
+    await engine._generate_ai_analysis(None, None, ev_inputs=formatter.ev_inputs(10000.0))
+    assert '- timeframe_alignment: "DIVERGENT"' in manager.send_prompt.call_args.kwargs["prompt"]
+    assert manager.send_prompt.call_args.kwargs["system_message"] == system_message
 
 
 @pytest.mark.asyncio

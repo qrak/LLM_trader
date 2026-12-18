@@ -23,6 +23,7 @@ class ExchangeManager:
         self.exchange_last_loaded: dict[str, datetime] = {}
         self._load_failures: dict[str, int] = {}
         self._last_errors: dict[str, str] = {}
+        self._load_locks: dict[str, asyncio.Lock] = {}
         self._update_task: asyncio.Task | None = None
         self._shutdown_in_progress = False
         self.exchange_config: dict[str, Any] = {
@@ -95,6 +96,9 @@ class ExchangeManager:
                     self.logger.warning("Sandbox mode unavailable for %s: %s", exchange_id, e)
 
             await exchange.load_markets()
+            if self._shutdown_in_progress:
+                await exchange.close()
+                return None
 
             self.exchanges[exchange_id] = exchange
             self.symbols_by_exchange[exchange_id] = set(exchange.symbols)
@@ -131,27 +135,22 @@ class ExchangeManager:
         )
         log("Failed to load %s markets (attempt %d): %s", exchange_id, failures, error)
 
-    def unavailable_summary(self) -> str:
+    def _load_lock(self, exchange_id: str) -> asyncio.Lock:
 
-        return "; ".join(
-            f"{exchange_id}: {self._last_errors[exchange_id]}"
-            for exchange_id in self.exchange_names
-            if exchange_id in self._last_errors
-        )
+        return self._load_locks.setdefault(exchange_id, asyncio.Lock())
 
     async def _ensure_exchange_loaded(self, exchange_id: str) -> ccxt.Exchange | None:
 
-        now = datetime.now(timezone.utc)
-
-        if exchange_id in self.exchanges:
-            last_loaded = self.exchange_last_loaded.get(exchange_id)
-
-            if last_loaded and (now - last_loaded).total_seconds() < self.config.MARKET_REFRESH_HOURS * 3600:
-                return self.exchanges[exchange_id]
-            self.logger.info("Refreshing %s markets (last loaded: %s)", exchange_id, last_loaded)
-            await self._refresh_exchange_markets(exchange_id)
-            return self.exchanges.get(exchange_id)
-        return await self._load_exchange(exchange_id)
+        async with self._load_lock(exchange_id):
+            if exchange_id in self.exchanges:
+                last_loaded = self.exchange_last_loaded.get(exchange_id)
+                age = (datetime.now(timezone.utc) - last_loaded).total_seconds() if last_loaded else None
+                if age is not None and age < self.config.MARKET_REFRESH_HOURS * 3600:
+                    return self.exchanges[exchange_id]
+                self.logger.info("Refreshing %s markets (last loaded: %s)", exchange_id, last_loaded)
+                await self._refresh_exchange_markets(exchange_id)
+                return self.exchanges.get(exchange_id)
+            return await self._load_exchange(exchange_id)
 
     async def _refresh_exchange_markets(self, exchange_id: str) -> None:
 
@@ -193,7 +192,8 @@ class ExchangeManager:
                     self.logger.info("Checking %s loaded exchanges for periodic refresh", len(loaded_exchanges))
 
                     for exchange_id in loaded_exchanges:
-                        await self._refresh_exchange_markets(exchange_id)
+                        async with self._load_lock(exchange_id):
+                            await self._refresh_exchange_markets(exchange_id)
 
                 sleep_hours = self.config.MARKET_REFRESH_HOURS
                 self.logger.debug("Next periodic update in %s hours", sleep_hours)
@@ -227,6 +227,21 @@ class ExchangeManager:
 
         self.logger.warning("Symbol %s not found on any supported exchange", symbol)
         return None, None
+
+    async def find_symbol_on(self, exchange_id: str, symbol: str) -> ccxt.Exchange | None:
+
+        try:
+            exchange = await self._ensure_exchange_loaded(exchange_id)
+        except Exception as e:  # noqa: BLE001
+            self.logger.error("Error loading %s for symbol %s: %s", exchange_id, symbol, e)
+            return None
+        if exchange is not None and symbol in self.symbols_by_exchange.get(exchange_id, set()):
+            return exchange
+        return None
+
+    def unavailable_reason(self, exchange_id: str) -> str:
+
+        return str(self._last_errors.get(exchange_id) or "")
 
     def get_all_symbols(self) -> set[str]:
 

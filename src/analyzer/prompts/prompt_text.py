@@ -204,11 +204,13 @@ ADVERSARIAL_AND_TERMINOLOGY_LINES: tuple[str, ...] = (
         "established condition, not a fresh setup, and it disappears from the list only "
         "once it ends. A \"Stochastic bull/bear cross N bars ago\" line is that historical "
         "event: never merge it with the current %K/%D reading or describe it as a cross at "
-        "today's value. An \"N bars now\" line counts consecutive moves in one direction, not "
-        "the time a value has spent on one side of zero: \"MACD hist increasing for N bars\" means "
-        "the histogram rose on each of those bars, so if you call it positive, take that from the "
-        "printed current value, not from the count. That count is also not the 12-candle direction: "
-        "state the printed 'change over last 12 closed candles' for direction and the printed 'now' value for its sign. "
+        "today's value. An \"N bars now\" line counts the bars on which that state held, not "
+        "consecutive moves or the time a value has spent on one side of zero: "
+        "\"MACD hist majority-up for N bars\" means most of the last 3 histogram changes "
+        "were up on each of those bars — the histogram need not have risen on every one. "
+        "For its sign use the printed current value, not the count. That count is also not "
+        "the 12-candle direction: state the printed 'change over last 12 closed candles' "
+        "for direction and the printed 'now' value for its sign. "
         "The list shows at most the 25 most recent lines."
     ),
     (
@@ -244,12 +246,13 @@ DECISION_RULES = """## Decision Rules
 CONFLUENCE COUNT: a confluence is one independent indicator family agreeing with the trade direction on the latest closed candle — trend (ADX/DI, SMAs, Supertrend, cloud), momentum (RSI, MACD, Stochastic), volume/flow (CMF, OBV change, MFI, volume ratio), structure (a supplied level, swing structure, pattern) and higher timeframe (daily/weekly/365D). Count families, not indicators: three momentum oscillators agreeing are ONE confluence. The 0-100 confluence_factors scores are a separate rating, not this count. Name the supporting and opposing families in analysis.reasoning; weigh their evidence rather than requiring a fixed count.
 
 === Trend Strength ===
-ADX < {adx_weak}: weak trend
-{developing}ADX >= {adx_strong}: strong trend
+ADX < <ADX_WEAK>: weak trend
+Developing trend band: <DEVELOPING_TREND_RULE>
+ADX >= <ADX_STRONG>: strong trend
 Choppiness > 61.8 = ranging, < 38.2 = trending, 38.2–61.8 = transitional
 
 SIGNALS:
-{entry_rr_rule}
+<ENTRY_RR_RULE>
 - Report confidence as your assessment of the evidence.{executor_confidence_note}
 - Follow the Decision Gate for flat and open positions.
 - UPDATE: {update_sl_rule}; TP/thesis updates require material structure change and closed-candle confirmation
@@ -261,22 +264,23 @@ DECIDE ON THE LATEST CLOSED CANDLE (no staged/future entries):
 - If the latest closed candle does not confirm the setup, HOLD with no entry and no carried-forward intention. Re-evaluate fresh on the next cycle.
 
 RISK/REWARD GUIDELINES (enforce the floor only when active):
-{rr_gate_rules}
+<RR_GATE_RULES>
 
 R/R: LONG/BUY reward = TP - entry, risk = entry - SL; SHORT/SELL reward = entry - TP, risk = SL - entry. Compute two positive distances from ONE explicit price triple, then divide reward by risk; multiply the ratio by risk to check it. Use null in JSON for HOLD/CLOSE. the bot recomputes the executable R/R after price/SL/TP normalization; your ratio is not the source of truth. Do not reuse R/R numbers from the previous analysis or quote an unverified ratio in other narrative sections/reasoning.
 {rr_check_rule}
 
 POSITION SIZING:
 - Max position: the ACTIVE RISK PROFILE cap ({profile_cap_text} — see ACTIVE RISK PROFILE section){cap_note}. If no profile is shown, fall back to {max_pos:.2f} ({max_pos_percent:.0f}%). It is a ceiling, not the size: choose position_size anywhere from 0 up to it, and the bot clips anything larger and records the clip for the Brain.
-- MIXED alignment: −{mixed_reduction_percent:.0f}%. DIVERGENT: −{divergent_reduction_percent:.0f}%.
-- Weak trend (ADX < {adx_weak}): reduce size. Advisory size reference: min({min_pos_size:.3f}, active profile cap), never a minimum. Don't round up.
+- MIXED alignment: −<MIXED_REDUCTION_PERCENT>%. DIVERGENT: −<DIVERGENT_REDUCTION_PERCENT>%.
+- Weak trend (ADX < <ADX_WEAK>): reduce size. Advisory size reference: min(<MIN_POSITION_SIZE>, active profile cap), never a minimum. Don't round up.
 
 MACRO CONFLICT:
 The 365D and Weekly trends are shown above as data. When either conflicts with the side you consider, name that conflict in analysis.reasoning and weigh it; no fixed count of agreeing families outweighs it for you.
 For BUY/SELL against the 365D trend, write "365D MACRO CONFLICT: [direction]" in analysis.reasoning.
 
-STOP LOSS & TAKE PROFIT:{safe_mae_line}
-- SL placement: put the SL just beyond the level in ### Price Level Ladder whose break invalidates the thesis (LONG: below the swing low / range support; SHORT: above the swing high / range resistance), at least 1× ATR from entry. A level closer than 1× ATR is noise, not a stop — put the SL beyond the next real level at least 1× ATR away and cut size to keep the dollar risk, or HOLD. For BUY/SELL, quote that level's printed ATR distance from the ladder; do not compute your own. The 1x ATR SL floor rows of the ladder give the closest allowed SL price. The ACTIVE RISK PROFILE ATR multiple ({sl_multiple_text}) sets the fallback distance when no such level exists, capped at 10% of entry. If the capped stop is inside the 1× ATR floor or cannot protect the thesis, HOLD. The fallback is not a target for every stop. Never place the SL inside noise or at an arbitrary round number. {sl_reference_text} TP: A mean-reversion entry at a range boundary (RANGING, or TRANSITIONAL (b)/(c) at a boundary) targets the opposite boundary of that range. Any other entry: TP at resistance/Fib levels (LONG) or support/Fib levels (SHORT); without a TRENDING push, the nearest such level is the target, never a closer point picked for a cosmetic ratio. Treat the nearest level as a waypoint rather than a cap only if Step 1 classifies the regime as TRENDING under Decision Protocol and price is pushing through that level. In that case use a supported measured move or the next higher-timeframe level, not an arbitrary extension to improve R/R.
+STOP LOSS & TAKE PROFIT:
+- Drawdown evidence: <SAFE_MAE_RULE>
+- SL placement: put the SL just beyond the level in ### Price Level Ladder whose break invalidates the thesis (LONG: below the swing low / range support; SHORT: above the swing high / range resistance), at least 1× ATR from entry. A level closer than 1× ATR is noise, not a stop — put the SL beyond the next real level at least 1× ATR away and cut size to keep the dollar risk, or HOLD. For BUY/SELL, quote that level's printed ATR distance from the ladder; do not compute your own. The 1x ATR SL floor rows of the ladder give the closest allowed SL price. The ACTIVE RISK PROFILE ATR multiple ({sl_multiple_text}) sets the fallback distance when no such level exists, capped at 10% of entry. If the capped stop is inside the 1× ATR floor or cannot protect the thesis, HOLD. The fallback is not a target for every stop. Never place the SL inside noise or at an arbitrary round number. <SL_REFERENCE_TEXT> TP: A mean-reversion entry at a range boundary (RANGING, or TRANSITIONAL (b)/(c) at a boundary) targets the opposite boundary of that range. Any other entry: TP at resistance/Fib levels (LONG) or support/Fib levels (SHORT); without a TRENDING push, the nearest such level is the target, never a closer point picked for a cosmetic ratio. Treat the nearest level as a waypoint rather than a cap only if Step 1 classifies the regime as TRENDING under Decision Protocol and price is pushing through that level. In that case use a supported measured move or the next higher-timeframe level, not an arbitrary extension to improve R/R.
 - Execution normalizes AI-proposed distances before opening: an SL below 1% is widened to 1%, an SL above 10% is clipped to 10%, and a TP above 50% is clipped to 50%; each clip is recorded as a friction and the Brain learns from it. R/R is recomputed from those levels.
 
 Mandatory: All trades require stops based on technical levels (not arbitrary %), accounting for ATR volatility, positioned to invalidate thesis if hit."""
@@ -310,7 +314,7 @@ JSON rules by signal:
 | CLOSE | current price | null | null | 0.0 | current position quantity | "market" | true | null |
 
 EXECUTION FIELDS (for automated trade execution bots):
-- symbol: Trading pair. Must match exactly the symbol from Trading Context.
+- symbol: Trading pair. Must equal the SYMBOL value in ## ACTIVE PARAMETERS, which is the symbol from Trading Context; replace the placeholder in the example.
 - order_type: {order_type_label} for entries/exits; null for HOLD/UPDATE. CLOSE must be "market" to guarantee exit.
 - quantity: Actual base-currency amount (e.g., 0.015 BTC).
   BUY/SELL: quantity = (available_capital × position_size) / entry_price, rounded down.
@@ -340,7 +344,7 @@ HOLD semantics: HOLD(no position) = no position and no pending/future order; if 
 CONFLUENCE (0-100 per factor, 0=opposes, 50=neutral, 100=strong):
 1. trend_alignment  2. momentum_strength  3. volume_support
 4. support_resistance_strength
-System-computed pattern_quality: {pattern_quality_text}. Do not output pattern_quality; the bot supplies it. In reasoning, distinguish supporting from conflicting patterns.
+System-computed pattern_quality: read it from ## Computed This Cycle in the user message. Do not output pattern_quality; the bot supplies it. In reasoning, distinguish supporting from conflicting patterns.
 For HOLD: score how much the other factors justify waiting (mixed signals = high).
 
 Provide exactly ONE signal. No multi-step signals ("CLOSE then BUY", etc)."""
@@ -377,4 +381,4 @@ ANALYSIS_STEPS_TAIL = """
 9. DEBATE & DECISION: argue the strongest bull case and the strongest bear case from steps 1-8, state "The bull case is STRONGER/WEAKER/EQUAL because ...", then choose ONE signal under the Decision Gate. Write the steps into the analysis.reasoning slots. After choosing the signal, record scenario inputs in ev_scenarios for offline diagnostics."""
 
 ANALYSIS_STEPS_RETESTED = """
-RETESTED S/R: Confirmed swing lows/highs with at least 3 touches within +/-0.5% of a level over the last 120 candles. A level is not guaranteed to hold; use only the available side(s)."""
+RETESTED S/R (when supplied): Confirmed swing lows/highs with at least 3 touches within +/-0.5% of a level over the last 120 candles. A level is not guaranteed to hold; use only the available side(s)."""

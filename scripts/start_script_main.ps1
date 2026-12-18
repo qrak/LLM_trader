@@ -23,8 +23,6 @@ $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $VenvPath = Join-Path $RepoRoot $Venv
 $ActivatePath = Join-Path $VenvPath 'Scripts\Activate.ps1'
-$RequirementsPath = Join-Path $RepoRoot 'requirements.txt'
-$ConstraintsPath = Join-Path $RepoRoot 'constraints.txt'
 $StartPath = Join-Path $RepoRoot 'start.py'
 
 Write-Output "== scripts/start_script_main.ps1 (main) =="
@@ -50,58 +48,17 @@ if (-not (Test-Path $ActivatePath)) {
 Write-Output "Activating virtual environment..."
 . $ActivatePath
 
-# The chart renderer is Playwright; its browser build is not a pip package.
-Write-Output "Ensuring the Playwright Chromium used for chart images is installed..."
-python -m playwright install chromium
-if ($LASTEXITCODE -ne 0) {
-    Write-Output "WARNING: Playwright Chromium install failed; chart images will be missing."
-}
-
-# constraints.txt holds the floors and caps of packages this project does not import
-# directly; both install branches pass it to pip so they stay enforced.
-# --no-compile keeps the environment smaller at rest: bytecode is written on first
-# import instead of eagerly for every installed module (see docs/SETUP.md).
-$PipInstallArgs = @('--no-compile', '-r', $RequirementsPath)
-# requirements-torch.txt exists only for `[embedding] backend = torch`; the checker reads the config
-# and prints it, so an onnx host never pulls torch back in.
-$ExtraRequirements = @(& python (Join-Path $RepoRoot 'scripts\check_requirements.py') --extra-files)
-foreach ($extraFile in $ExtraRequirements) {
-    if ($extraFile) {
-        $PipInstallArgs += @('-r', $extraFile)
-    }
-}
-if (Test-Path $ConstraintsPath) {
-    $PipInstallArgs += @('-c', $ConstraintsPath)
-}
-
-if (-not $SkipInstall) {
-    if (Test-Path $RequirementsPath) {
-        Write-Output "Checking installed packages against requirements.txt (version-aware)..."
-        $missing = @(& python (Join-Path $RepoRoot 'scripts\check_requirements.py'))
-        if ($LASTEXITCODE -ne 0) {
-            Write-Output "Requirement check failed (exit $LASTEXITCODE); running pip install to be safe."
-            python -m pip install --upgrade pip
-            python -m pip install @PipInstallArgs
-        }
-        elseif ($missing.Count -eq 0) {
-            Write-Output "All requirements satisfied; skipping pip install."
-        }
-        else {
-            Write-Output "Missing or mismatched requirements detected:`n$($missing -join "`n")"
-            Write-Output "Installing/updating dependencies from requirements.txt..."
-            python -m pip install --upgrade pip
-            python -m pip install @PipInstallArgs
-        }
-    }
-    else {
-        Write-Output "No requirements.txt found; skipping pip install."
-    }
-}
-else {
-    Write-Output "Skipping Python dependency installation (-SkipInstall provided)."
-}
-
 Set-Location $RepoRoot
+
+# One shared implementation synchronizes Python dependencies and the Playwright build.
+Write-Output "Synchronizing runtime dependencies through installer/..."
+$SyncArgs = @('-m', 'installer', '--sync-runtime')
+if ($SkipInstall) { $SyncArgs += '--skip-deps' }
+& python @SyncArgs
+if ($LASTEXITCODE -ne 0) {
+    Write-Output "Runtime synchronization failed (exit $LASTEXITCODE)."
+    exit $LASTEXITCODE
+}
 
 if (Test-Path $StartPath) {
     $startArgs = @()

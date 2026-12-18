@@ -20,7 +20,7 @@ None of them offers an endpoint that answers "did my last call hit the cache". T
 
 `usage.opencode.tokens` carries `input`, `output`, `reasoning`, `cache_read`, `cache_write_5m`, `cache_write_1h`, and `input` **excludes** cache reads and writes, so a cache hit shrinks `input` and grows `cache_read` on the same request.
 
-The gateway does not define caching itself: it accepts OpenAI, Anthropic and Gemini request shapes and relays to the model's upstream, so the cache rules in force are the upstream's. Go documents one lever that matters here: send a stable `x-opencode-session` per conversation "so we can optimize routing and prompt caching". A per-request random session id defeats that; the bot's provisioner builds one id per process, which is stable for a run.
+The gateway does not define caching itself: it accepts OpenAI, Anthropic and Gemini request shapes and relays to the model's upstream, so the cache rules in force are the upstream's. Go documents one lever that matters here: send a stable `x-opencode-session` per conversation "so we can optimize routing and prompt caching". A per-request random session id defeats that; the bot's provisioner builds one id per provider + base URL + model, shared by every market on that model and stable for a run.
 
 Go responses also report `opencode.billing_source` (`free`, `balance`, `go`, `go-plus`, `byok`) and, on Go, `opencode.allowance`.
 
@@ -56,11 +56,26 @@ The usage field is `usageMetadata.cachedContentTokenCount`. Gemini 4 relies on i
 
 ## commandcode
 
-The Provider API documents no caching feature, no cache header and no cache-control field: requests are relayed to the upstream at its own rates, and whatever the upstream reports lands in `usage.prompt_tokens_details.cached_tokens`. A live call on 2026-12-05 returned `{"cached_tokens": 0}`. The "99%+ cache hit rate" on its front page is a claim about its own CLI harness, not about this API.
+The Provider API sends requests to the upstream at its own rates; whatever prefix cache the upstream performs lands in `usage.prompt_tokens_details.cached_tokens`. The provider requires a session id: `CommandCode-Session-Id`, one stable printable ASCII value (up to 256 characters) per conversation, starting 2026-12-23 00:00 UTC on GOAT, Pro and Max; a missing id fails with 400 `session_id_required`. The bot's provisioner sends one `llm-trader-<uuid>` id per provider + base URL + model, shared by every market on that model and stable for the run. Command Code's caching guide (https://commandcode.ai/guides/prompt-caching) names the same levers as OpenCode: static text first, dynamic text last, session routing; no Provider API cache control is documented, and the bot's prompt layout has not been measured against Command Code. OpenCode's equivalent is `x-opencode-session` (Go requires it). A `custom` provider pointed at Command Code (for example the Anthropic protocol) can add the same header through `[ai_providers] custom_headers`. Caching remains the upstream's and is not guaranteed by the session header alone.
 
 ## meta
 
 Meta Model API caches repeated prompt prefixes automatically — no flag, key or breakpoint to manage. Chat Completions reports the hit at `usage.prompt_tokens_details.cached_tokens`, which is already the first shape `BaseAIClient._cache_tokens` reads, so no client change is needed to see it. Cached prefixes live in memory and are evicted under pressure or after inactivity; an optional `prompt_cache_key` can route repeat prefixes to the same backend at high volume, which this bot does not send. For `muse-ember-1.1` cached input is billed $0.002/M against $0.07/M uncached (checked against the pricing page on 2026-12-09) — but the bot's rate table does not discount cached tokens, so the dollar figure is an upper bound when a hit occurs. Like the other providers, a hit between 4-hour cycles is unlikely because the prefix changes every cycle.
+
+## OpenCode Go measurement (2026-12-18)
+
+Synthetic ~9.3k-token prompt, `deepseek-v4.1-flash`, `max_tokens = 8`, calls seconds apart:
+
+| Case | cached / prompt tokens |
+|---|---|
+| identical prompt, same session, second call | 9,078 / 9,305 |
+| same system, different user tail, same session | 9,078 / 9,305 |
+| identical prompt, **new session id** | 0 / 9,305 |
+| first line changed, same session | 0 |
+| middle of the prefix changed, same session | 4,608 / 9,314 |
+| same static prefix, different market tail (BTC → ETH), same session | 8,960 / 9,311 |
+
+A hit cut the Go allowance cost of the call from 0.00168 to 0.00008 (≈21×), and `OpenAICompatibleClient` reported `cache_read_tokens` 9,216 for the second call. `trading-analysis-prompt-v2.49` applied one session id shared per provider + model and removed cycle values and the symbol from the opening line, but markets on different frames or brain thresholds still diverged early. `v2.50` implements the measured best option, values as names: the runtime system prompt body is byte-identical for any sub-daily frame, symbol, style bucket or threshold set (9,763 cl100k tokens in v2.50 and 9,774 in v2.51, which only splits rules that were glued to a token, for BTC/USDC 4h defaults and for ETH/USDC 1h with learned thresholds). The rules refer to `<ADX_STRONG>`, `<PRIMARY_TIMEFRAME>`, `<SYMBOL>` and the other named values; only the trailing `## ACTIVE PARAMETERS` table (463–503 tokens in v2.50, 473–502 in v2.51) and the user prompt's `## Computed This Cycle` block (`pattern_quality`, `timeframe_alignment`) vary. A live OpenCode Go call with the rendered v2.50 prompt read 0 cached tokens for BTC/USDC 4h and then 9,984 of 10,628 (94.0%) on ETH/USDC 1h with learned thresholds in the same session, cutting allowance from 0.0019116 to 0.00015762. The daily-frame model-judged alignment wording is a separate body, and the ~32k-token user prompt is fresh data that stays uncached. In the 12 production cycles before the change, 11 read 0 and one read 9,984 after a 4-hour gap: whether the cache survives the idle gap is the provider's, not measured here. OpenCode's session warming (https://opencode.ai/docs/warming/) would keep it warm with paid keep-alive calls every ~4 minutes; the bot does not do that. Prompt A/B before v2.50 showed old and new layouts produced the same decision-profile audit rate (15 reading errors on new vs 13/17 on two old runs); the symbolic v2.50 prompt has not yet been A/B-tested on decisions.
 
 ## What this means for the bot
 

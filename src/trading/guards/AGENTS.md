@@ -11,4 +11,4 @@ Two guards behind a chain of responsibility, fail-fast: `GuardPipeline` (`pipeli
 
 Guard-pipeline failures are audit-recorded before risk calculation and never call vector memory directly. `VectorMemoryService.store_blocked_trade(...)` is written only by `RiskManager` frictions, R:R minimum blocks and premature SL-tightening blocks; `BrainContextProvider.get_context()` then feeds the last 5 blocks (≤168 h) with guard type and reason into the prompt.
 
-Config (`config/trading.ini`): `max_position_size` 0.10 — the cap for explicit **and** fallback sizing — `timeframe` 4h, `crypto_pair` BTC/USDC. Guards stay declarative: reviewable without reading trading code.
+Config (`config/trading.ini`): `max_position_size` 0.10 — the cap for explicit **and** fallback sizing — the pair and frame come from the market row the strategy is bound to (`crypto_pairs`/`timeframes`). Guards stay declarative: reviewable without reading trading code.

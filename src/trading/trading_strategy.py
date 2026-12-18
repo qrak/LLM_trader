@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from src.logger.logger import Logger
 from src.utils.timeframe_validator import TimeframeValidator
 
+from .account import TradingAccountService
 from .brain import TradingBrainService
 from .cycle_state import hash_decision
 from .data_models import (
@@ -74,6 +75,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         tightening_policy: StopLossTighteningPolicy | None = None,
         guard_pipeline: GuardPipeline | None = None,
         post_mortem_service: Any | None = None,
+        account: TradingAccountService | None = None,
     ):
 
         self.logger = logger
@@ -93,6 +95,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
 
         self.guard_pipeline = guard_pipeline
         self.post_mortem_service = post_mortem_service
+        self.account = account
         self._http_client = None
         self._last_executor_position_payload: dict | None = None
 
@@ -787,14 +790,29 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             f"- Total Capital: ${capital:,.2f} {currency}",
         ]
         position_header = "## Current Position"
+        allocated = (
+            self.account.get_allocated_capital()
+            if self.account is not None
+            else self.current_position.quote_amount if self.current_position is not None else 0.0
+        )
 
         if not self.current_position:
-            lines = capital_header + [
-                f"- Available: ${capital:,.2f} (100%)",
-                "",
-                position_header,
-                "- Status: None",
-            ]
+            if allocated > 0:
+                allocation_pct = (allocated / capital) * 100 if capital > 0 else 0
+                lines = capital_header + [
+                    f"- Allocated: ${allocated:,.2f} ({allocation_pct:.1f}%)",
+                    f"- Available: ${capital - allocated:,.2f} ({100 - allocation_pct:.1f}%)",
+                    "",
+                    position_header,
+                    "- Status: None",
+                ]
+            else:
+                lines = capital_header + [
+                    f"- Available: ${capital:,.2f} (100%)",
+                    "",
+                    position_header,
+                    "- Status: None",
+                ]
             last_closed = self._get_last_closed_position_info()
             outcome = self._last_action_outcome_lines(last_closed)
             if outcome:
@@ -810,7 +828,6 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             entry_time = entry_time.replace(tzinfo=timezone.utc)
         duration = now - entry_time
         hours = duration.total_seconds() / 3600
-        allocated = pos.quote_amount
         available = capital - allocated
         allocation_pct = (allocated / capital) * 100 if capital > 0 else 0
         has_entry = math.isfinite(pos.entry_price) and pos.entry_price > 0
@@ -847,7 +864,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                 pnl_quote = side * (current_price - pos.entry_price) * pos.size
                 pnl_amount = f" (${pnl_quote:+,.2f} {currency})" if has_size and math.isfinite(pnl_quote) else ""
                 if math.isfinite(pnl_pct):
-                    lines.append(f"- Unrealized P&L: {pnl_pct:+.2f}%{pnl_amount}")
+                    lines.append(f"- Unrealized P&L at Position Snapshot Price: {pnl_pct:+.2f}%{pnl_amount}")
             for label, level, known, toward_level in (
                 ("Remaining to TP", pos.take_profit, has_tp, side),
                 ("To bot SL", pos.stop_loss, has_sl, -side),

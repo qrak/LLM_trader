@@ -76,10 +76,6 @@ class MarketMetricsCalculator:
             if long_term is not None:
                 period_metrics["180d"] = long_term
 
-            reference_price = float(ohlcv[-1, 4])
-            for entry in period_metrics.values():
-                entry["metrics"]["last_price"] = reference_price
-
             context.market_metrics = period_metrics
 
         except Exception as e:  # noqa: BLE001
@@ -191,4 +187,3 @@ class MarketMetricsCalculator:
                 self.logger.debug("%s is scalar, skipping", ind_name)
 
         return indicator_changes
-

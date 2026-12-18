@@ -1,4 +1,5 @@
 import { escapeHtml } from './html_utils.js?v=1.0';
+import { getApiBase, getMarketId } from './market_context.js?v=1.1';
 
 const DAY = 86400;
 
@@ -19,10 +20,15 @@ function withAlpha(color, alpha) {
     return /^#[0-9a-f]{6}$/i.test(color) ? `${color}${alpha}` : color;
 }
 
+function finite(value) {
+    if (value === null || value === undefined || typeof value === 'boolean') return false;
+    if (typeof value === 'string' && value.trim() === '') return false;
+    return Number.isFinite(Number(value));
+}
+
 function formatPct(value, digits = 2) {
-    const number = Number(value);
-    if (!Number.isFinite(number)) return '—';
-    const rounded = Number(number.toFixed(digits));
+    if (!finite(value)) return '—';
+    const rounded = Number(Number(value).toFixed(digits));
     if (!rounded) return '0%';
     return `${rounded > 0 ? '+' : '−'}${Math.abs(rounded).toFixed(digits)}%`;
 }
@@ -131,11 +137,12 @@ function renderStats(stats) {
     if (!element || !stats || !Object.keys(stats).length) return;
     const pnl = Number(stats.total_pnl_pct) || 0;
     const drawdown = Number(stats.max_drawdown_pct) || 0;
+    const profitFactor = finite(stats.profit_factor) ? Number(stats.profit_factor).toFixed(2) : '—';
     element.innerHTML = [
         kpiCell('Return', formatPct(pnl), toneOf(pnl), 'Change of the paper account since the first trade, before fees and model costs.'),
         kpiCell('Capital', wholeMoney.format(Number(stats.current_capital) || 0), '', `Paper account: ${money.format(Number(stats.current_capital) || 0)}, started at ${money.format(Number(stats.initial_capital) || 0)}.`),
         kpiCell('Win rate', `${(Number(stats.win_rate) || 0).toFixed(1)}%`, '', `${stats.winning_trades || 0} won, ${stats.losing_trades || 0} lost.`),
-        kpiCell('Profit factor', (Number(stats.profit_factor) || 0).toFixed(2), '', 'Gross profit divided by gross loss; above 1 is profitable.'),
+        kpiCell('Profit factor', profitFactor, '', 'Gross profit divided by gross loss; above 1 is profitable.'),
         kpiCell('Max drawdown', formatPct(drawdown), toneOf(drawdown), 'Largest peak-to-trough fall of the account.'),
         kpiCell('Trades', String(stats.total_trades || 0), '', 'Closed trades.')
     ].join('');
@@ -146,6 +153,13 @@ export function initPerformanceChart() {
     document.addEventListener('dashboard:invalidate', (event) => {
         const channels = (event.detail && event.detail.channels) || [];
         if (channels.includes('history')) fetchPerformanceHistory();
+    });
+    document.addEventListener('dashboard:market-changed', () => {
+        lastSignature = null;
+        points = [];
+        byTime = new Map();
+        if (series) series.setData([]);
+        if (legend) legend.innerHTML = '';
     });
     const container = document.getElementById('performance-chart');
     const library = window.LightweightCharts;
@@ -193,13 +207,14 @@ export function initPerformanceChart() {
 }
 
 export async function fetchPerformanceHistory() {
+    const requestedMarket = getMarketId();
     try {
-        const historyResponse = await fetch('/api/performance/history');
+        const historyResponse = await fetch(`${getApiBase()}/api/performance/history`);
         const historyData = await historyResponse.json();
-        if (!chart) return;
+        if (!chart || requestedMarket !== getMarketId()) return;
         const history = Array.isArray(historyData.history) ? historyData.history : [];
         const last = history[history.length - 1] || {};
-        const signature = history.length ? `${history.length}|${last.time}|${last.value}` : '0';
+        const signature = history.length ? `${requestedMarket}|${history.length}|${last.time}|${last.value}` : `${requestedMarket}|0`;
         if (signature === lastSignature) return;
         lastSignature = signature;
         renderSeries(history);

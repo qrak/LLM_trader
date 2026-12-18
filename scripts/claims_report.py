@@ -8,9 +8,13 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ledger_facts import ledger_facts
-
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.ledger_facts import ledger_facts
+from scripts.market_paths import MarketPaths
+
 CLAIMS_PATH = ROOT / "claims.json"
 NUMBERS_PATH = ROOT / ".hermes" / "posts" / "_current_numbers.md"
 REPO_SLUG = "qrak/LLM_trader"
@@ -239,8 +243,10 @@ def render_numbers(claims: dict) -> str:
             f"({ledger.get('tokens_in'):,} in / {ledger.get('tokens_out'):,} out tokens) |"
         ),
         (
-            f"| Net after inference | **{signed_pct((ledger.get('net_after_inference_usd') or 0.0) / (ledger.get('capital_usdc') or 10000) * 100)}** "
-            f"({usd(ledger.get('net_after_inference_usd'))}) |"
+            "| Net after inference | n/a (inference cost not measured for every cycle) |"
+            if ledger.get("net_after_inference_usd") is None else
+            f"| Net after inference | **{signed_pct(ledger['net_after_inference_usd'] / (ledger.get('capital_usdc') or 10000) * 100)}** "
+            f"({usd(ledger['net_after_inference_usd'])}) |"
         ),
         (
             f"| Cycles | {ledger.get('cycles')}, median {ledger.get('cycle_latency_median_s')} s, "
@@ -280,7 +286,8 @@ def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="Write claims.json and the generated numbers sheet used by every public text.")
-    parser.add_argument("--data-dir", default="data/trading", type=Path)
+    parser.add_argument("--data-dir", default=None, type=Path)
+    parser.add_argument("--market", default=None, help="market id prefix or label; default: the only active market")
     parser.add_argument("--skip-tests", action="store_true", help="carry the previous test counts instead of re-collecting")
     parser.add_argument("--benchmark", action="store_true", help="fetch the buy-and-hold number from Binance")
     parser.add_argument("--claims", default=str(CLAIMS_PATH), type=Path)
@@ -294,9 +301,19 @@ def main() -> int:
     parser.add_argument("--print", dest="print_only", action="store_true")
     args = parser.parse_args()
 
+    if args.data_dir is not None and args.market is not None:
+        parser.error("--data-dir cannot be combined with --market")
+    if args.data_dir is not None:
+        data_dir = args.data_dir
+    else:
+        try:
+            data_dir = MarketPaths.trading_dir(args.market)
+        except LookupError as error:
+            MarketPaths.report_lookup_error(error)
+            return 2
     previous = json.loads(args.claims.read_text(encoding="utf-8")) if args.claims.exists() else {}
     claims = build_claims(
-        previous, args.data_dir, not args.skip_tests, args.benchmark, args.suite_seconds, args.snapshot_at
+        previous, data_dir, not args.skip_tests, args.benchmark, args.suite_seconds, args.snapshot_at
     )
     text = json.dumps(claims, indent=2, ensure_ascii=False) + "\n"
     numbers = render_numbers(claims)

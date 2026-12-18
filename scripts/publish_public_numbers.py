@@ -9,11 +9,14 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
-from claims_report import build_claims, render_numbers
-from ledger_facts import ledger_facts, load_json, load_trades
-from snapshot_results import LedgerSnapshot
+from scripts.claims_report import build_claims, render_numbers
+from scripts.ledger_facts import ledger_facts, load_json, load_trades
+from scripts.market_paths import MarketPaths
+from scripts.snapshot_results import LedgerSnapshot
 
 MARKER_START = "<!-- numbers:start -->"
 MARKER_END = "<!-- numbers:end -->"
@@ -54,11 +57,15 @@ WORDS = {
 }
 
 
+PUBLISHED_MARKET = ("BTC/USDC", "4h")
+
+
 class PublicNumbersPublisher:
-    def __init__(self, root: Path, site: Path, dry_run: bool = False) -> None:
+    def __init__(self, root: Path, site: Path, dry_run: bool = False, market: str | None = None) -> None:
         self.root = root
         self.site = site
         self.dry_run = dry_run
+        self.market = market
         self.today = datetime.now(timezone.utc).date().isoformat()
 
     def run(self, force: bool = False) -> int:
@@ -69,6 +76,13 @@ class PublicNumbersPublisher:
         if snapshot_dir.exists() and not force:
             print(f"nothing to do: results/{self.today}/ already holds today's publication")
             return 0
+        trading_dir = MarketPaths.trading_dir(self.market, root=self.root / "data")
+        market = MarketPaths.identity(trading_dir)
+        if market is None or (market.get("pair"), market.get("timeframe")) != PUBLISHED_MARKET:
+            held = f"{market.get('pair')} {market.get('timeframe')}" if market else "an unidentified market"
+            print(f"abort: the public numbers describe {PUBLISHED_MARKET[0]} {PUBLISHED_MARKET[1]}; "
+                  f"{trading_dir} holds {held}")
+            return 1
         if self.dry_run:
             print(f"would snapshot into {snapshot_dir}")
             print("would run the suite, then regenerate claims.json, the chart, the README block and the site")
@@ -76,7 +90,7 @@ class PublicNumbersPublisher:
             return 0
 
         passed, skipped, seconds = self._suite()
-        self._snapshot(snapshot_dir, force)
+        self._snapshot(snapshot_dir, force, trading_dir)
         self._chart(snapshot_dir)
         claims = self._claims(snapshot_dir, seconds)
         self._readme(claims, snapshot_dir, ledger_facts(snapshot_dir, "BTCUSDC"))
@@ -116,10 +130,10 @@ class PublicNumbersPublisher:
             raise RuntimeError("could not read the suite summary")
         return int(match.group(1)), int(match.group(2) or 0), int(float(match.group(3)))
 
-    def _snapshot(self, snapshot_dir: Path, force: bool) -> None:
+    def _snapshot(self, snapshot_dir: Path, force: bool, trading_dir: Path) -> None:
         if force and snapshot_dir.exists():
             shutil.rmtree(snapshot_dir)
-        LedgerSnapshot(self.root / "data" / "trading", snapshot_dir).write()
+        LedgerSnapshot(trading_dir, snapshot_dir).write()
 
     def _chart(self, snapshot_dir: Path) -> None:
         target = self.root / "docs" / "assets" / "results-vs-btc.png"
@@ -196,7 +210,10 @@ class PublicNumbersPublisher:
             inference_usd=f"${ledger['inference_usd']:.2f}",
             tokens_in=f"{facts['tokens_in'] / 10 ** 6:.1f}M",
             tokens_out=f"{facts['tokens_out'] / 10 ** 6:.1f}M",
-            net_usd=f"-${abs(net):.2f}" if net < 0 else f"+${net:.2f}",
+            net_usd=(
+                "n/a (inference cost not measured for every cycle)" if net is None
+                else f"-${abs(net):.2f}" if net < 0 else f"+${net:.2f}"
+            ),
             cycles=ledger["cycles"],
             median_seconds=round(ledger["cycle_latency_median_s"]),
             cycle_usd=f"${ledger['cycle_cost_usd']:.4f}",
@@ -277,13 +294,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--root", default=Path(__file__).resolve().parents[1], type=Path)
     parser.add_argument("--site", default=None, type=Path)
+    parser.add_argument("--market", default=None, help="market id prefix or label; default: the only active market")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args(argv)
     root = args.root.resolve()
     site = (args.site or root.parent / "semantic-signal-site").resolve()
     try:
-        return PublicNumbersPublisher(root, site, args.dry_run).run(force=args.force)
+        return PublicNumbersPublisher(root, site, args.dry_run, market=args.market).run(force=args.force)
+    except LookupError as error:
+        MarketPaths.report_lookup_error(error)
+        return 2
     except RuntimeError as error:
         print(f"publish aborted: {error}")
         return 1

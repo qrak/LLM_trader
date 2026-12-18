@@ -407,13 +407,14 @@ class IndicatorPatternEngine:
             hist_trend = get_macd_histogram_trend_numba(macd_hist)
             if hist_trend != 0:
                 trend_name = "increasing" if hist_trend > 0 else "decreasing"
+                trend_label = "majority-up" if hist_trend > 0 else "majority-down"
                 bars = macd_histogram_trend_streak_numba(macd_hist)
                 pattern_index = len(macd_hist) - 1
                 timestamp_str = self._format_pattern_time(0, pattern_index, timestamps)
                 patterns.append({
                     "type": f"macd_histogram_{trend_name}",
                     "description": (
-                        f"MACD histogram {trend_name} for {bars} "
+                        f"MACD histogram {trend_label} for {bars} "
                         f"{self._bar_label(bars)} {timestamp_str}"
                     ),
                     "index": pattern_index,
@@ -982,4 +983,3 @@ class IndicatorPatternEngine:
             })
 
         return patterns
-

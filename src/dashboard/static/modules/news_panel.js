@@ -1,5 +1,6 @@
 
 import { escapeHtml } from './html_utils.js?v=1.0';
+import { getApiBase, getMarketId } from './market_context.js?v=1.1';
 
 const TAB_ID = 'tab-news';
 let stale = true;
@@ -30,9 +31,11 @@ function refreshIfStale() {
 export async function updateNewsData() {
     const container = document.getElementById('news-content');
     if (!container) return;
+    const requestedMarket = getMarketId();
     try {
-        const response = await fetch('/api/monitor/news?preview=true');
+        const response = await fetch(`${getApiBase()}/api/monitor/news?preview=true`);
         const data = await response.json();
+        if (requestedMarket !== getMarketId()) return;
         if (!data.articles || data.articles.length === 0) {
             container.innerHTML = `
                 <div class="empty-state">
@@ -44,6 +47,7 @@ export async function updateNewsData() {
         const newsHtml = renderNews(data.articles);
         container.innerHTML = window.DOMPurify ? DOMPurify.sanitize(newsHtml) : newsHtml;
     } catch (e) {
+        if (requestedMarket !== getMarketId()) return;
         container.innerHTML = `
             <div class="empty-state">
                 <p class="empty-state-text"></p>

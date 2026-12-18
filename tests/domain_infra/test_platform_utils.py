@@ -33,6 +33,7 @@ from src.platforms.exchange_manager import ExchangeManager
 from src.trading.data_models import MarketSnapshot
 from src.utils.format_utils import FormatUtils
 from src.utils.timeframe_validator import TimeframeValidator
+from src.utils.token_counter import CostStorage
 from start import CompositionRoot
 from tests.conftest import make_config
 
@@ -187,19 +188,14 @@ def test_trading_provisioning_connects_saved_lessons_to_the_analysis_prompt(
         if vector_context_chars else ""
     )
     vector.get_stats_for_context.return_value = {"total_trades": 0}
-    vector.get_relevant_rules.return_value = []
+    vector.get_active_rules.return_value = []
     vector.compute_optimal_thresholds.return_value = {}
-    monkeypatch.setattr(provisioners, "configure_hf_hub_auth", lambda: None)
-    monkeypatch.setattr(provisioners, "get_best_device", lambda: "cpu")
     monkeypatch.setattr(provisioners.chromadb, "PersistentClient", MagicMock())
-    fake_sentence_transformers = types.ModuleType("sentence_transformers")
-    fake_sentence_transformers.SentenceTransformer = MagicMock()
-    monkeypatch.setitem(sys.modules, "sentence_transformers", fake_sentence_transformers)
     vector_factory = MagicMock(return_value=vector)
     monkeypatch.setattr(provisioners, "VectorMemoryService", vector_factory)
 
     utils = root._provision_utilities()
-    trading = root._provision_trading_layer(utils, {"manager": MagicMock()})
+    trading = root._provision_trading_layer(root.config, utils, {"manager": MagicMock()})
     brain = trading["brain_service"]
     repository = trading["post_mortem_repo"]
     assert vector_factory.call_args.kwargs["timeframe_minutes"] == 60
@@ -245,17 +241,21 @@ def test_trading_provisioning_connects_saved_lessons_to_the_analysis_prompt(
     assert "Brain context reduced" not in context
     snapshot = AnalysisContext(symbol="BTC/USDC", current_price=82000.0)
     system_prompt = builder.build_system_prompt(
-        "BTC/USDC", snapshot,
+        snapshot,
         dynamic_thresholds={**brain.get_dynamic_thresholds(), "adx_weak_threshold": 22, "adx_strong_threshold": 20},
-        pattern_quality=75,
     )
-    user_prompt = builder.build_prompt(snapshot, history=builder.template_manager.build_history_section(brain_context=context))
+    user_prompt = builder.build_prompt(
+        snapshot, history=builder.template_manager.build_history_section(brain_context=context), pattern_quality=75,
+    )
     prompt = system_prompt + "\n" + user_prompt
     assert "emit BUY for a long or SELL for a short" in prompt
-    assert "ADX < 20: weak" in prompt and "ADX >= 20: strong" in prompt
+    assert "ADX < <ADX_WEAK>: weak trend" in prompt
+    assert "Developing trend band: <DEVELOPING_TREND_RULE>\nADX >= <ADX_STRONG>: strong trend" in prompt
+    assert "- ADX_STRONG = 20" in prompt and "- ADX_WEAK = 20" in prompt
+    assert "- DEVELOPING_TREND_RULE = not active (ADX_WEAK >= ADX_STRONG)" in prompt
     assert ": developing —" not in prompt
     assert "Open: CLOSE on confirmed thesis invalidation; otherwise UPDATE" in prompt
-    assert "System-computed pattern_quality: 75" in prompt
+    assert "- pattern_quality: 75" in user_prompt
     assert '"pattern_quality":' not in prompt
     assert "copy system-computed pattern_quality" not in user_prompt
     marker = "### Trade Journal (Recent Post-Mortem Lessons):"
@@ -287,11 +287,54 @@ def test_model_provisioning_connects_request_budget_to_the_shared_token_counter(
     root.config.get_model_config = lambda model: {"max_tokens": 1024}
     monkeypatch.setattr(provisioners, "DeepSeekClient", MagicMock())
     utils = root._provision_utilities()
-    models = root._provision_model_layer(utils)
+    models = root._provision_model_layer(
+        root.config, utils, CostStorage(file_path=str(tmp_path / "api_costs.json"))
+    )
     manager = models["manager"]
     assert manager.token_counter is utils["token_counter"]
     assert manager._orchestrator.prompt_budget is utils["prompt_budget"]
     assert manager._orchestrator.prompt_budget.token_counter is manager.token_counter
+
+
+@pytest.mark.parametrize(("provider", "header_name"), [
+    ("commandcode", "CommandCode-Session-Id"),
+    ("opencode", "x-opencode-session"),
+])
+def test_provider_clients_share_one_printable_session_header_per_provider_model(provider, header_name):
+    root = object.__new__(CompositionRoot)
+    root.logger = MagicMock()
+    root.provider_sessions = {}
+    config = make_config(PROVIDER=provider)
+    clients = root._provider_clients(config)
+    headers = clients.all()[0].default_headers
+    session_id = headers[header_name]
+    assert session_id == session_id.strip()
+    assert all(32 < ord(char) < 127 for char in session_id)
+    assert 1 <= len(session_id) <= 256
+    assert headers["User-Agent"] == "llm-trader/1.0"
+    assert root._provider_clients(config).all()[0].default_headers[header_name] == session_id
+    other_model = make_config(PROVIDER=provider, OPENCODE_MODEL="other-model", COMMANDCODE_MODEL="other-model")
+    assert root._provider_clients(other_model).all()[0].default_headers[header_name] != session_id
+
+
+@pytest.mark.parametrize("protocol", ["openai", "anthropic"])
+def test_custom_provider_clients_receive_configured_headers(protocol):
+    root = object.__new__(CompositionRoot)
+    root.logger = MagicMock()
+    custom_headers = {"CommandCode-Session-Id": "llm-trader-test", "X-Custom": "value"}
+    config = make_config(
+        PROVIDER="custom",
+        CUSTOM_PROTOCOL=protocol,
+        CUSTOM_BASE_URL="http://localhost:1234/v1",
+        CUSTOM_MODEL="model-x",
+        CUSTOM_API_KEY="test-key",
+        CUSTOM_HEADERS=custom_headers,
+    )
+    client = root._provider_clients(config).all()[0]
+    if protocol == "openai":
+        assert client.default_headers == {"User-Agent": "llm-trader/1.0", **custom_headers}
+    else:
+        assert client.default_headers == custom_headers
 
 
 def test_launcher_requirements_check_reports_only_unsatisfied_lines(tmp_path):
@@ -397,8 +440,67 @@ async def test_exchange_load_failure_closes_the_client_and_keeps_the_reason(monk
 
     assert await manager._load_exchange("binance") is None
     assert created[0].closed is True
-    assert manager.unavailable_summary() == "binance: Could not contact DNS servers"
+    assert manager.unavailable_reason("binance") == "Could not contact DNS servers"
     assert manager._load_failures["binance"] == 1
+
+
+async def test_concurrent_markets_on_one_exchange_share_a_single_client(monkeypatch):
+    created = []
+
+    class SlowExchange:
+        def __init__(self, config):
+            self.symbols = {"BTC/USDC", "ETH/USDC"}
+            self.closed = 0
+            created.append(self)
+
+        def set_sandbox_mode(self, enabled):
+            return None
+
+        async def load_markets(self, reload=False):
+            await asyncio.sleep(0.01)
+
+        async def close(self):
+            self.closed += 1
+
+    config = MagicMock()
+    config.SUPPORTED_EXCHANGES = ["binance"]
+    config.EXCHANGE_SANDBOX = False
+    config.MARKET_REFRESH_HOURS = 1
+    manager = ExchangeManager(logger=MagicMock(), config=config)
+    monkeypatch.setattr(exchange_manager_module, "ccxt", types.SimpleNamespace(binance=SlowExchange))
+
+    btc, eth = await asyncio.gather(
+        manager.find_symbol_on("binance", "BTC/USDC"), manager.find_symbol_on("binance", "ETH/USDC")
+    )
+
+    assert btc is eth is created[0]
+    assert len(created) == 1
+    await manager.shutdown()
+    assert created[0].closed == 1
+
+
+async def test_a_load_finishing_after_shutdown_is_closed_not_kept(monkeypatch):
+    created = []
+    manager = make_exchange_manager(["binance"])
+    manager.config.EXCHANGE_SANDBOX = False
+
+    class LateExchange:
+        def __init__(self, config):
+            self.symbols = {"BTC/USDC"}
+            self.closed = False
+            created.append(self)
+
+        async def load_markets(self):
+            manager._shutdown_in_progress = True
+
+        async def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(exchange_manager_module, "ccxt", types.SimpleNamespace(binance=LateExchange))
+
+    assert await manager._load_exchange("binance") is None
+    assert created[0].closed is True
+    assert manager.exchanges == {}
 
 
 async def test_unknown_ccxt_id_is_skipped_without_masking_a_missing_pair(monkeypatch):
@@ -406,7 +508,7 @@ async def test_unknown_ccxt_id_is_skipped_without_masking_a_missing_pair(monkeyp
     monkeypatch.setattr(exchange_manager_module, "ccxt", types.SimpleNamespace())
 
     assert await manager._load_exchange("gateio") is None
-    assert manager.unavailable_summary() == ""
+    assert manager.unavailable_reason("binance") == ""
 
 
 async def test_exchange_load_success_clears_the_failure_state(monkeypatch):
@@ -437,12 +539,12 @@ async def test_exchange_load_success_clears_the_failure_state(monkeypatch):
     )
 
     assert await manager._load_exchange("binance") is None
-    assert manager.unavailable_summary() == "binance: Could not contact DNS servers"
+    assert manager.unavailable_reason("binance") == "Could not contact DNS servers"
 
     loaded = await manager._load_exchange("binance")
 
     assert isinstance(loaded, FlakyExchange)
-    assert manager.unavailable_summary() == ""
+    assert manager.unavailable_reason("binance") == ""
     assert "binance" not in manager._load_failures
 
 

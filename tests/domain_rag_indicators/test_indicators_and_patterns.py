@@ -1418,11 +1418,14 @@ def test_keltner_channel_behind_the_ttm_squeeze_is_1_5_wilder_atr_wide():
 def test_macd_histogram_trend_streak_counts_the_bars_the_rule_has_held():
     rising = candles(*[float(value) for value in range(1, 11)])
     turning = candles(-1.0, -2.0, -3.0, -4.0, 1.0, 2.0, 3.0, 4.0)
+    majority_rising_with_a_dip = candles(0.0, 1.0, 2.0, 3.0, 4.0, 3.9, 4.0, 4.1)
 
     assert get_macd_histogram_trend_numba(rising) == 1
     assert macd_histogram_trend_streak_numba(rising) == 7
     assert get_macd_histogram_trend_numba(turning) == 1
     assert macd_histogram_trend_streak_numba(turning) == 3
+    assert get_macd_histogram_trend_numba(majority_rising_with_a_dip) == 1
+    assert macd_histogram_trend_streak_numba(majority_rising_with_a_dip) == 5
 
 
 def test_volatility_trend_streak_counts_the_bars_the_rule_has_held():
@@ -1501,9 +1504,10 @@ def test_pattern_engine_reports_state_durations_without_absolute_claims():
     )
     assert patterns["volatility"][0]["details"]["bars_in_state"] == 121
     assert "Volatility increasing for 121 bars" in descriptions["volatility_increasing"]
-    assert "MACD histogram increasing for 127 bars" in (
+    assert "MACD histogram majority-up for 127 bars" in (
         descriptions["macd_histogram_increasing"]
     )
+    assert "increasing" not in descriptions["macd_histogram_increasing"]
     assert "Distribution for 120 bars (strength: 1.00) over last 10 periods" in (
         descriptions["volume_distribution"]
     )
@@ -2115,13 +2119,13 @@ def test_period_metrics_add_a_180_day_row_from_daily_candles():
     assert row["period"] == "180d"
     assert row["highest_price"] == pytest.approx(309.0)
     assert row["lowest_price"] == pytest.approx(110.0)
-    assert row["last_price"] == pytest.approx(100.0)
+    assert row["last_price"] == pytest.approx(299.0)
 
 
-def test_every_period_row_measures_the_range_position_from_the_same_price():
+def test_each_period_row_keeps_its_own_last_close():
     calculator = MarketMetricsCalculator(null_logger())
     daily = np.array(
-        [[index, 100.0 + index, 110.0 + index, 90.0 + index, 100.0 + index, 5.0] for index in range(200)],
+        [[index, 500.0 + index, 510.0 + index, 490.0 + index, 500.0 + index, 5.0] for index in range(200)],
         dtype=float,
     )
     four_hour = np.array(
@@ -2137,8 +2141,15 @@ def test_every_period_row_measures_the_range_position_from_the_same_price():
 
     calculator.update_period_metrics(context)
 
-    prices = [entry["metrics"]["last_price"] for entry in context.market_metrics.values()]
-    assert prices == [pytest.approx(299.0)] * len(prices)
+    prices = {label: entry["metrics"]["last_price"] for label, entry in context.market_metrics.items()}
+    assert prices == {
+        "24h": pytest.approx(299.0),
+        "2d": pytest.approx(299.0),
+        "3d": pytest.approx(299.0),
+        "7d": pytest.approx(299.0),
+        "30d": pytest.approx(299.0),
+        "180d": pytest.approx(699.0),
+    }
 
 
 def test_a_short_daily_history_labels_the_long_term_row_by_real_coverage():

@@ -25,6 +25,7 @@ from src.dashboard.decision_presenter import (
 )
 from src.dashboard.console_buffer import ConsoleBuffer
 from src.dashboard.log_stream import LogStreamHandler
+from src.dashboard.market_panel import MarketPanel
 from src.dashboard.routers.brain import BrainRouter
 from src.dashboard.routers.console import ConsoleRouter
 from src.dashboard.routers.monitor import MonitorRouter
@@ -125,6 +126,26 @@ def hard_exit_config(data_dir) -> object:
     return make_config(DATA_DIR=str(data_dir), **HARD_EXIT_CONFIG)
 
 
+def market_config(**overrides) -> SimpleNamespace:
+    config = make_config(**overrides)
+    config.MARKET = SimpleNamespace(exchange=overrides.get("EXCHANGE", "binance"))
+    return config
+
+
+def market_panel(config, *, market_id="a" * 64, brain_service=None, vector_memory=None,
+                 analysis_engine=None, persistence=None, post_mortem_repo=None):
+    return MarketPanel(
+        market_id=market_id,
+        config=config,
+        brain_service=brain_service,
+        vector_memory=vector_memory,
+        analysis_engine=analysis_engine,
+        persistence=persistence,
+        post_mortem_repo=post_mortem_repo,
+        dashboard_state=DashboardState(connection_manager=ConnectionManager()),
+    )
+
+
 def persist_previous_response(root: Path, raw: str) -> Path:
 
     path = root / "trading" / "previous_response.json"
@@ -164,6 +185,8 @@ def brain_router(
 
 def performance_router(config, state, persistence=None, exchange_manager=None) -> PerformanceRouter:
 
+    if not hasattr(config, "MARKET"):
+        config.MARKET = SimpleNamespace(exchange="binance")
     return PerformanceRouter(
         config=config,
         logger=MagicMock(),
@@ -231,17 +254,21 @@ def assert_cache_policy(response, expected_status, browser_policy, edge_policy) 
 @pytest.fixture
 def dashboard_server(tmp_path) -> DashboardServer:
 
-    return DashboardServer(
+    config = market_config(DATA_DIR=str(tmp_path), DEMO_QUOTE_CAPITAL=10000.0)
+    panel = market_panel(
+        config,
         brain_service=MagicMock(),
         vector_memory=MagicMock(),
         analysis_engine=MagicMock(),
-        config=make_config(DATA_DIR=str(tmp_path), DEMO_QUOTE_CAPITAL=10000.0),
+        persistence=flat_persistence(),
+    )
+    return DashboardServer(
+        markets=[panel],
+        config=config,
         logger=MagicMock(),
         unified_parser=MagicMock(),
-        persistence=flat_persistence(),
         exchange_manager=MagicMock(),
         cost_storage=_FakeCostStorage(),
-        connection_manager=ConnectionManager(),
     )
 
 
@@ -350,8 +377,9 @@ async def test_last_prompt_survives_a_missing_system_prompt_file(tmp_path):
 async def test_an_empty_news_read_is_not_cached(dashboard_server):
     rag = MagicMock()
     rag.get_news_cache_snapshot.return_value = []
+    panel = dashboard_server.markets[0]
     router = MonitorRouter(
-        dashboard_server.config, MagicMock(), dashboard_server.dashboard_state, MagicMock(), rag, None,
+        panel.config, MagicMock(), panel.dashboard_state, MagicMock(), rag, None,
     )
 
     assert (await router.get_news())["count"] == 0
@@ -371,12 +399,13 @@ def test_news_preview_preserves_cards_without_full_bodies(client, dashboard_serv
         for index in range(43)
     ]
     original = json.loads(json.dumps(articles))
+    panel = dashboard_server.markets[0]
     if source == "cache":
-        dashboard_server.dashboard_state.set_cached("news", articles)
+        panel.dashboard_state.set_cached("news", articles)
     elif source == "rag":
-        dashboard_server.analysis_engine.rag_engine.get_news_cache_snapshot.return_value = articles
+        panel.analysis_engine.rag_engine.get_news_cache_snapshot.return_value = articles
     else:
-        dashboard_server.analysis_engine.rag_engine.get_news_cache_snapshot.return_value = []
+        panel.analysis_engine.rag_engine.get_news_cache_snapshot.return_value = []
         (tmp_path / "crypto_news.json").write_text(json.dumps({"articles": articles}), encoding="utf-8")
     response = client.get("/api/monitor/news?preview=true")
     assert response.status_code == 200
@@ -399,14 +428,14 @@ def test_news_preview_preserves_cards_without_full_bodies(client, dashboard_serv
     ({}, ""),
 ])
 def test_news_preview_keeps_summary_fallback(client, dashboard_server, article, expected):
-    dashboard_server.dashboard_state.set_cached("news", [article])
+    dashboard_server.markets[0].dashboard_state.set_cached("news", [article])
     assert client.get("/api/monitor/news?preview=true").json() == {
         "articles": [{"body": expected}], "count": 1,
     }
 
 
 def test_news_preview_empty_state(client, dashboard_server):
-    dashboard_server.dashboard_state.set_cached("news", [])
+    dashboard_server.markets[0].dashboard_state.set_cached("news", [])
     assert client.get("/api/monitor/news?preview=true").json() == {"articles": [], "count": 0}
 
 
@@ -421,10 +450,20 @@ def test_dashboard_startup_connects_analysis_news_to_http(tmp_path, with_brain):
         TradingBrainService(MagicMock(), flat_persistence(), memory, timeframe_minutes=240)
         if with_brain else None
     )
+    config = market_config(DATA_DIR=str(tmp_path))
+    panel = market_panel(
+        config,
+        brain_service=brain_service,
+        vector_memory=memory,
+        analysis_engine=analysis,
+        persistence=flat_persistence(),
+    )
     server = DashboardServer(
-        brain_service=brain_service, vector_memory=memory, analysis_engine=analysis,
-        config=make_config(DATA_DIR=str(tmp_path)), logger=MagicMock(),
-        unified_parser=MagicMock(), persistence=flat_persistence(), exchange_manager=MagicMock(),
+        markets=[panel],
+        config=config,
+        logger=MagicMock(),
+        unified_parser=MagicMock(),
+        exchange_manager=MagicMock(),
     )
     with TestClient(server.app) as http:
         assert http.get("/api/monitor/news").json() == {"articles": articles, "count": 1}
@@ -439,10 +478,18 @@ def test_dashboard_news_retains_disk_fallback_without_rag(tmp_path, with_analysi
     analysis = MagicMock() if with_analysis else None
     if analysis is not None:
         analysis.rag_engine = None
+    config = market_config(DATA_DIR=str(tmp_path))
+    panel = market_panel(
+        config,
+        analysis_engine=analysis,
+        persistence=flat_persistence(),
+    )
     server = DashboardServer(
-        brain_service=None, vector_memory=None, analysis_engine=analysis,
-        config=make_config(DATA_DIR=str(tmp_path)), logger=MagicMock(),
-        unified_parser=MagicMock(), persistence=flat_persistence(), exchange_manager=MagicMock(),
+        markets=[panel],
+        config=config,
+        logger=MagicMock(),
+        unified_parser=MagicMock(),
+        exchange_manager=MagicMock(),
     )
     with TestClient(server.app) as http:
         assert http.get("/api/monitor/news").json() == {"articles": articles, "count": 1}
@@ -1457,9 +1504,11 @@ class _PriceExchange:
 class _PriceExchangeManager:
     def __init__(self, exchange=None):
         self.exchange = exchange
+        self.requests = []
 
-    async def find_symbol_exchange(self, symbol):
-        return self.exchange, "binance"
+    async def find_symbol_on(self, exchange_id, symbol):
+        self.requests.append((exchange_id, symbol))
+        return self.exchange
 
 
 def price_candles(count=3):
@@ -1958,7 +2007,7 @@ def test_status_state_reports_unavailable_without_a_provider(client):
 
 
 def test_status_state_returns_the_lifecycle_snapshot(client, dashboard_server):
-    dashboard_server.dashboard_state.lifecycle_provider = lambda: {
+    dashboard_server.markets[0].dashboard_state.lifecycle_provider = lambda: {
         "cycle": {"state": "confirmed"},
         "position": {"phase": "flat"},
     }
@@ -1974,7 +2023,7 @@ def test_status_state_returns_the_lifecycle_snapshot(client, dashboard_server):
 
 
 def test_position_payload_embeds_the_lifecycle_snapshot(client, dashboard_server):
-    dashboard_server.dashboard_state.lifecycle_provider = lambda: {
+    dashboard_server.markets[0].dashboard_state.lifecycle_provider = lambda: {
         "position": {"phase": "flat", "label": "Flat"}
     }
 
@@ -2098,14 +2147,14 @@ def test_dashboard_scripts_reference_the_new_bindings():
         "updateLifecyclePanel",
     ):
         assert reference in main_js
-    assert "rules_panel.js?v=1.5" in main_js
+    assert "rules_panel.js?v=1.6" in main_js
     assert "brak potwierdzenia statystycznego — nie trafia do promptu" in rules_js
     assert "poza zakresem — nie trafia do promptu" in rules_js
     assert "rule.prompt_exclusion === 'evidence'" in rules_js
     assert "rule.prompt_exclusion === 'scope'" in rules_js
     assert "rule.prompt_exclusion === 'limit'" in rules_js
     assert "rule.prompt_exclusion === 'budget'" in rules_js
-    assert 'main.js?v=9.52' in (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert 'main.js?v=9.63' in (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     assert "brain_rebuild_completed" in websocket_js
     assert "dashboard:position" in position_js
     assert "updatePositionPrice" in position_js
@@ -2139,6 +2188,24 @@ def test_dashboard_scripts_reference_the_new_bindings():
             assert "decision-chain" not in text
 
 
+def test_memory_panel_labels_context_sources_and_keeps_match_sortable():
+    source = (STATIC_DIR / "modules" / "vector_panel.js").read_text(encoding="utf-8")
+
+    assert "const currentSort = {\n    by: 'similarity'," in source
+    assert "showAll = true;" not in source
+    assert "sortHeader('similarity', 'Match'," in source
+    assert "seq !== requestSeq" in source
+    assert 'aria-sort="descending" title="Share' not in source
+    assert "headerText.includes(keyword.label)" not in source
+    for label in (
+        "Trend ${trend[1]}",
+        "MACD ${macd[1]}",
+        "RSI ${rsi[1]}",
+        "Sentiment ${sentiment[1]}",
+    ):
+        assert label in source
+
+
 def test_the_live_channel_owns_the_connection_badge_and_always_reconnects():
 
     main_js = (STATIC_DIR / "main.js").read_text(encoding="utf-8")
@@ -2148,7 +2215,7 @@ def test_the_live_channel_owns_the_connection_badge_and_always_reconnects():
     assert "connection-status" in socket_js
     assert "maxReconnectAttempts" not in socket_js
     assert "/api/status/countdown" not in socket_js
-    on_open = socket_js.split("ws.onopen = () => {", 1)[1].split("    };", 1)[0]
+    on_open = socket_js.split("socket.onopen = () => {", 1)[1].split("    };", 1)[0]
     assert "updateConnectionStatus('connected')" in on_open
     assert "invalidateAll()" in on_open
     assert "hasConnectedBefore" in on_open
@@ -2303,7 +2370,7 @@ async def test_concurrent_sends_share_one_per_connection_lock():
 
 
 def test_console_keeps_its_own_connection_manager(dashboard_server):
-    assert dashboard_server.console_connections is not dashboard_server.dashboard_state.connection_manager
+    assert dashboard_server.console_connections is not dashboard_server.markets[0].dashboard_state.connection_manager
 
 
 def test_removed_brain_endpoints_are_gone(client):

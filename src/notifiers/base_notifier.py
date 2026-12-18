@@ -1,8 +1,9 @@
 
+import copy
 import io
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 
 from src.trading.data_models import (
     ENTRY_SIGNALS,
@@ -39,6 +40,12 @@ class BaseNotifier(ABC):
         self.unified_parser = unified_parser
         self.formatter = formatter
         self.is_initialized = False
+
+    def with_config(self, config: "Config") -> Self:
+
+        bound = copy.copy(self)
+        bound.config = config
+        return bound
 
     def format_exit_monitoring(self) -> str:
 

@@ -2,6 +2,10 @@
 
 This document records third-party attributions and notices required by dependencies used in this repository.
 
+## MIT Notices
+
+The bootstrap downloads the uv tool from Astral, dual-licensed MIT/Apache-2.0: <https://github.com/astral-sh/uv>.
+
 ## Apache 2.0 Notices
 
 The following direct runtime dependencies are licensed under Apache License 2.0:
@@ -11,7 +15,6 @@ The following direct runtime dependencies are licensed under Apache License 2.0:
 - Google Gen AI SDK (<https://github.com/googleapis/python-genai>)
 - OpenAI Python SDK (<https://github.com/openai/openai-python>)
 - Playwright (<https://github.com/Microsoft/playwright-python>)
-- sentence-transformers (<https://github.com/huggingface/sentence-transformers/>)
 - trafilatura (<https://github.com/adbar/trafilatura>)
 
 Apache License 2.0 notice text:

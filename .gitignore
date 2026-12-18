@@ -13,6 +13,7 @@ venv/
 .ruff_cache/
 .pytest_cache/
 .pytest_temp/
+.installer/
 
 # Runtime data (only categories.json is tracked)
 /data/*

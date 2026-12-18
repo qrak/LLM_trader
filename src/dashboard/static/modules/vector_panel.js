@@ -1,33 +1,31 @@
 import { escapeHtml } from './html_utils.js?v=1.0';
+import { getApiBase, getMarketId } from './market_context.js?v=1.1';
 
 const RECALL_LIMIT = 5;
 const STORE_LIMIT = 200;
 
 const currentSort = {
-    by: 'date',
+    by: 'similarity',
     order: 'desc'
 };
 
 let showAll = false;
 
-const CONTEXT_PILLS = [
-    { label: 'BULLISH', cls: 'pill-bullish' },
-    { label: 'BEARISH', cls: 'pill-bearish' },
-    { label: 'STRONG_TREND', cls: 'pill-strong-trend' },
-    { label: 'TRENDING', cls: 'pill-strong-trend' },
-    { label: 'RANGING', cls: 'pill-low-vol' },
-    { label: 'OVERSOLD', cls: 'pill-bullish' },
-    { label: 'OVERBOUGHT', cls: 'pill-bearish' },
-    { label: 'HIGH VOL', cls: 'pill-high-vol' },
-    { label: 'LOW VOL', cls: 'pill-low-vol' },
-];
+const TREND_CLASSES = {
+    BULLISH: 'pill-bullish',
+    STRONG_TREND: 'pill-strong-trend',
+    TRENDING: 'pill-strong-trend',
+    BEARISH: 'pill-bearish',
+    RANGING: 'pill-low-vol'
+};
 
 const TAB_ID = 'tab-brain';
 let stale = true;
+let requestSeq = 0;
 
 export function initVectorPanel() {
     window.vectorSort = async (field) => {
-        showAll = true;
+        if (showAll && field === 'similarity') return;
         if (currentSort.by === field) {
             currentSort.order = currentSort.order === 'desc' ? 'asc' : 'desc';
         } else {
@@ -58,18 +56,23 @@ function refreshIfStale() {
 }
 
 export async function updateVectorData() {
-    const limit = showAll ? STORE_LIMIT : RECALL_LIMIT;
-    const storeSort = currentSort.by === 'similarity' ? 'date' : currentSort.by;
-    const sortBy = showAll ? storeSort : 'similarity';
-    const order = showAll ? currentSort.order : 'desc';
-    const scope = showAll ? '&scope=store' : '';
+    const requestedMarket = getMarketId();
+    const requestedShowAll = showAll;
+    const seq = ++requestSeq;
+    const limit = requestedShowAll ? STORE_LIMIT : RECALL_LIMIT;
+    const sortBy = requestedShowAll && currentSort.by === 'similarity' ? 'date' : currentSort.by;
+    const order = requestedShowAll && currentSort.by === 'similarity' ? 'desc' : currentSort.order;
+    const scope = requestedShowAll ? '&scope=store' : '';
     try {
         const response = await fetch(
-            `/api/brain/vectors?limit=${limit}&sort_by=${sortBy}&order=${order}${scope}`
+            `${getApiBase()}/api/brain/vectors?limit=${limit}&sort_by=${sortBy}&order=${order}${scope}`
         );
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        renderVectorPanel(await response.json());
+        const data = await response.json();
+        if (requestedMarket !== getMarketId() || seq !== requestSeq) return;
+        renderVectorPanel(data);
     } catch (error) {
+        if (requestedMarket !== getMarketId() || seq !== requestSeq) return;
         console.error('Failed to fetch vector data', error);
         renderEmptyState();
     }
@@ -129,6 +132,8 @@ function renderVectorPanel(data) {
     if (viewToggle) {
         viewToggle.addEventListener('click', () => {
             showAll = !showAll;
+            currentSort.by = showAll ? 'date' : 'similarity';
+            currentSort.order = 'desc';
             updateVectorData();
         });
     }
@@ -267,14 +272,27 @@ function parseSections(document) {
     return sections;
 }
 
+function renderContextPills(headerText) {
+    const pills = [];
+    const add = (label, cls) => pills.push(`<span class="context-pill ${cls}">${escapeHtml(label)}</span>`);
+    const trend = headerText.match(/(?:^|\.\s+)(BULLISH|BEARISH|STRONG_TREND|TRENDING|RANGING)\b/);
+    if (trend) add(`Trend ${trend[1]}`, TREND_CLASSES[trend[1]]);
+    const volatility = headerText.match(/\b(HIGH|LOW) VOLATILITY\b/);
+    if (volatility) add(`${volatility[1]} VOL`, volatility[1] === 'HIGH' ? 'pill-high-vol' : 'pill-low-vol');
+    const rsi = headerText.match(/\bRSI (OVERSOLD|OVERBOUGHT)\b/);
+    if (rsi) add(`RSI ${rsi[1]}`, rsi[1] === 'OVERSOLD' ? 'pill-bullish' : 'pill-bearish');
+    const macd = headerText.match(/\bMACD (BULLISH|BEARISH)\b/);
+    if (macd) add(`MACD ${macd[1]}`, macd[1] === 'BULLISH' ? 'pill-bullish' : 'pill-bearish');
+    const sentiment = headerText.match(/\bSENTIMENT (BULLISH|BEARISH)\b/);
+    if (sentiment) add(`Sentiment ${sentiment[1]}`, sentiment[1] === 'BULLISH' ? 'pill-bullish' : 'pill-bearish');
+    return pills.join('');
+}
+
 function renderContextCell(document) {
     if (!document) return '--';
     const sections = parseSections(document);
     const headerText = (sections['_header'] || '').toUpperCase();
-    const pills = CONTEXT_PILLS
-        .filter((keyword) => headerText.includes(keyword.label))
-        .map((keyword) => `<span class="context-pill ${keyword.cls}">${escapeHtml(keyword.label.replace('_', ' '))}</span>`)
-        .join('');
+    const pills = renderContextPills(headerText);
 
     const metrics = [];
     const indicators = sections.Indicators || '';
@@ -294,14 +312,14 @@ function renderContextCell(document) {
     return `<div class="context-pills">${pills}</div>${metricLine}`;
 }
 
-function sortHeader(field, label) {
-    const activeSort = showAll ? currentSort : { by: 'recall', order: 'desc' };
-    const active = activeSort.by === field;
-    const ariaSort = active ? (activeSort.order === 'asc' ? 'ascending' : 'descending') : 'none';
+function sortHeader(field, label, title = '') {
+    const active = currentSort.by === field;
+    const ariaSort = active ? (currentSort.order === 'asc' ? 'ascending' : 'descending') : 'none';
     const mark = active
-        ? `<span class="sort-mark" aria-hidden="true">${activeSort.order === 'asc' ? '▲' : '▼'}</span>`
+        ? `<span class="sort-mark" aria-hidden="true">${currentSort.order === 'asc' ? '▲' : '▼'}</span>`
         : '';
-    return `<th scope="col" class="sortable-header${active ? ' is-sorted' : ''}" data-sort="${field}" tabindex="0" role="columnheader" aria-sort="${ariaSort}">${label}${mark}</th>`;
+    const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
+    return `<th scope="col" class="sortable-header${active ? ' is-sorted' : ''}" data-sort="${field}" tabindex="0" role="columnheader" aria-sort="${ariaSort}"${titleAttr}>${label}${mark}</th>`;
 }
 
 function renderDetailRow(experience, detailId, columnCount) {
@@ -388,7 +406,7 @@ function renderExperienceTable(experiences) {
                     ${sortHeader('outcome', 'Outcome')}
                     ${sortHeader('pnl', 'P&amp;L')}
                     ${sortHeader('confidence', 'Confidence')}
-                    ${showSimilarity ? '<th scope="col" aria-sort="descending" title="Share of entry conditions that match the current market">Match<span class="sort-mark" aria-hidden="true">▼</span></th>' : ''}
+                    ${showSimilarity ? sortHeader('similarity', 'Match', 'Share of entry conditions that match the current market') : ''}
                 </tr>
             </thead>
             <tbody>${rows}</tbody>

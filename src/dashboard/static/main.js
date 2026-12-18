@@ -1,18 +1,19 @@
-import { initPerformanceChart } from './modules/performance_chart.js?v=6.3';
-import { initDecisionPanel } from './modules/decision_panel.js?v=3.5';
-import { initRulesPanel } from './modules/rules_panel.js?v=1.5';
-import { initLogViewer } from './modules/log_viewer.js?v=5.3';
-import { initPriceChart } from './modules/price_chart.js?v=2.9';
-import { initVectorPanel } from './modules/vector_panel.js?v=6.0';
+import { initPerformanceChart } from './modules/performance_chart.js?v=6.6';
+import { initDecisionPanel } from './modules/decision_panel.js?v=3.6';
+import { initRulesPanel } from './modules/rules_panel.js?v=1.6';
+import { initLogViewer } from './modules/log_viewer.js?v=5.5';
+import { initPriceChart } from './modules/price_chart.js?v=3.2';
+import { initVectorPanel } from './modules/vector_panel.js?v=6.3';
 import { initFullscreen } from './modules/fullscreen.js?v=5.3';
-import { initWebSocket, startCountdownLoop } from './modules/websocket.js?v=5.0';
-import { initPositionPanel, renderPosition, updatePositionPrice } from './modules/position_panel.js?v=4.21';
-import { initLifecyclePanel, updateLifecyclePanel } from './modules/lifecycle_panel.js?v=1.9';
+import { initWebSocket, startCountdownLoop } from './modules/websocket.js?v=5.2';
+import { initPositionPanel, renderPosition, updatePositionPrice } from './modules/position_panel.js?v=4.22';
+import { initLifecyclePanel, updateLifecyclePanel } from './modules/lifecycle_panel.js?v=2.0';
 import { initUI } from './modules/ui.js?v=5.3';
-import { initStatisticsPanel } from './modules/statistics_panel.js?v=5.1';
-import { initNewsPanel } from './modules/news_panel.js?v=5.2';
-import { initLessonsPanel } from './modules/lessons_panel.js?v=1.3';
-import { initConsolePanel } from './modules/console_panel.js?v=1.5';
+import { initStatisticsPanel } from './modules/statistics_panel.js?v=6.1';
+import { initNewsPanel } from './modules/news_panel.js?v=5.4';
+import { initLessonsPanel } from './modules/lessons_panel.js?v=1.5';
+import { initConsolePanel } from './modules/console_panel.js?v=1.6';
+import { initMarketBar } from './modules/market_bar.js?v=1.7';
 
 const state = {
     isConnected: false,
@@ -106,8 +107,14 @@ function renderBrainStatus(data) {
     updateLastUpdated();
 }
 
-function initApp() {
+async function initApp() {
     console.log('Initializing Dashboard App...');
+
+    let proceed = true;
+    try {
+        proceed = await initMarketBar();
+    } catch (e) { console.error('initMarketBar init failed:', e); }
+    if (!proceed) return;
 
     try {
         const btnCopyPrompt = document.getElementById('btn-copy-prompt');
@@ -152,6 +159,12 @@ function initApp() {
     });
     document.addEventListener('brain-lifecycle-update', (event) => {
         updateLifecycleDisplay(event.detail);
+    });
+    document.addEventListener('dashboard:market-changed', () => {
+        state.lastUpdateTime = null;
+        const updated = document.getElementById('last-updated');
+        if (updated) updated.textContent = 'Updated --';
+        updateLifecyclePanel();
     });
 
     _safeInit('initWebSocket', initWebSocket);

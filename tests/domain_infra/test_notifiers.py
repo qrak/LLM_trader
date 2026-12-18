@@ -3,6 +3,7 @@
 import ast
 import asyncio
 import io
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -334,6 +335,41 @@ async def test_track_message_fails_without_bot_notifier_and_on_ready_timeout(tmp
         assert await handler.track_message(message_id=1, channel_id=2, user_id=3) is False
 
     wait_coro.close()
+
+
+async def test_corrupted_tracking_file_is_replaced_and_warning_not_repeated(tmp_path):
+    tracking_file = tmp_path / "tracked_messages.json"
+    tracking_file.write_text("{broken", encoding="utf-8")
+    logger = MagicMock()
+    handler = DiscordFileHandler(
+        bot=MagicMock(),
+        logger=logger,
+        config=MagicMock(FILE_MESSAGE_EXPIRY=120),
+        tracking_file=str(tracking_file),
+    )
+
+    assert await handler._load_tracking_data() == {}
+    assert json.loads(tracking_file.read_text(encoding="utf-8")) == {}
+    assert logger.warning.call_count == 1
+
+    assert await handler._load_tracking_data() == {}
+    assert logger.warning.call_count == 1
+
+
+async def test_save_tracking_data_keeps_existing_file_when_serialization_fails(tmp_path):
+    tracking_file = tmp_path / "tracked_messages.json"
+    original = '{"1": {"channel_id": 2}}'
+    tracking_file.write_text(original, encoding="utf-8")
+    handler = DiscordFileHandler(
+        bot=MagicMock(),
+        logger=MagicMock(),
+        config=MagicMock(FILE_MESSAGE_EXPIRY=120),
+        tracking_file=str(tracking_file),
+    )
+
+    assert await handler._save_tracking_data({"1": {"channel_id": object()}}) is False
+    assert tracking_file.read_text(encoding="utf-8") == original
+    assert list(tmp_path.iterdir()) == [tracking_file]
 
 
 async def test_notifier_spacing_waits_between_messages(notifier_bundle):

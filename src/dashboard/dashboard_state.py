@@ -31,6 +31,7 @@ class DashboardState:
     cache_timestamps: dict[str, float] = field(default_factory=dict)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     connection_manager: ConnectionManager | None = field(default=None, repr=False)
+    account_peers: list["DashboardState"] = field(default_factory=list, repr=False)
 
     async def update_price(self, price: float) -> None:
 
@@ -55,6 +56,14 @@ class DashboardState:
         if self.publisher is None:
             return
         await self.publisher.trade_closed()
+        for peer in self.account_peers:
+            await peer.publish_account_trade_closed()
+
+    async def publish_account_trade_closed(self) -> None:
+
+        if self.publisher is None:
+            return
+        await self.publisher.account_trade_closed()
 
     async def publish_brain_updated(self) -> None:
 

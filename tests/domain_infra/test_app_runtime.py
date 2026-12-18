@@ -831,6 +831,8 @@ async def test_quit_key_runs_every_shutdown_callback(monkeypatch):
     bot.http_session.close = AsyncMock()
 
     await bot.initialize()
+    bot.register_process_shutdown()
+    bot.start_keyboard(force_analysis=True)
     keyboard_task = next(task for task in bot.tasks if task.get_name() == "Keyboard-Handler")
     await asyncio.wait({keyboard_task}, timeout=10)
 
@@ -1090,7 +1092,7 @@ def test_inference_usage_records_cost_delta_and_rolling_window() -> None:
         "cost_usd": 1.25, "input_tokens": 160.0, "output_tokens": 70.0,
         "cache_read_tokens": 5_400.0, "cache_write_tokens": 60.0,
     }
-    bot.model_manager.cost_storage.snapshot = MagicMock(side_effect=[before, after])
+    bot.model_manager.usage_snapshot = MagicMock(side_effect=[before, after])
 
     snapshot_before = bot._cost_snapshot()
     usage = bot._inference_usage(snapshot_before)
@@ -1113,7 +1115,7 @@ def test_inference_usage_clamps_a_counter_reset() -> None:
     bot = harness.bot
     before = {"cost_usd": 1.0, "input_tokens": 100.0, "output_tokens": 50.0}
     after = {"cost_usd": 0.4, "input_tokens": 120.0, "output_tokens": 60.0}
-    bot.model_manager.cost_storage.snapshot = MagicMock(side_effect=[before, after])
+    bot.model_manager.usage_snapshot = MagicMock(side_effect=[before, after])
 
     usage = bot._inference_usage(bot._cost_snapshot())
 
@@ -1127,7 +1129,7 @@ def test_inference_usage_clamps_a_counter_reset() -> None:
 
 def test_inference_usage_without_storage_is_no_measurement() -> None:
     harness = trading_check_bot()
-    harness.bot.model_manager.cost_storage = None
+    harness.bot.model_manager = None
 
     assert harness.bot._cost_snapshot() is None
     assert harness.bot._inference_usage({"cost_usd": 0.0, "input_tokens": 0.0, "output_tokens": 0.0}) is None
@@ -1436,7 +1438,7 @@ async def test_execute_trading_check_records_the_measured_cost() -> None:
         "provider": "deepseek",
         "model": "deepseek-flash",
     }
-    harness.bot.model_manager.cost_storage.snapshot = MagicMock(
+    harness.bot.model_manager.usage_snapshot = MagicMock(
         side_effect=[
             {"cost_usd": 1.0, "input_tokens": 100.0, "output_tokens": 50.0},
             {"cost_usd": 1.25, "input_tokens": 160.0, "output_tokens": 70.0},
@@ -1457,7 +1459,7 @@ async def test_execute_trading_check_records_the_measured_cost() -> None:
 async def test_execute_trading_check_records_cost_on_analysis_error() -> None:
     harness = trading_check_bot()
     harness.market_analyzer.analyze_market.return_value = {"error": "provider down"}
-    harness.bot.model_manager.cost_storage.snapshot = MagicMock(
+    harness.bot.model_manager.usage_snapshot = MagicMock(
         side_effect=[
             {"cost_usd": 1.0, "input_tokens": 100.0, "output_tokens": 50.0},
             {"cost_usd": 1.10, "input_tokens": 120.0, "output_tokens": 60.0},
@@ -1541,10 +1543,10 @@ async def test_a_cycle_that_raises_does_not_leave_the_analyzing_marker_behind():
 async def test_run_waits_for_exchange_connectivity_before_analyzing():
     bot = wait_bot()
     exchange = MagicMock()
-    bot.exchange_manager.find_symbol_exchange = AsyncMock(
-        side_effect=[(None, None), (None, None), (exchange, "binance")]
+    bot.exchange_manager.find_symbol_on = AsyncMock(
+        side_effect=[None, None, exchange]
     )
-    bot.exchange_manager.unavailable_summary = MagicMock(return_value="binance: dns down")
+    bot.exchange_manager.unavailable_reason = MagicMock(return_value="dns down")
     bot.trading_strategy.current_position = None
     bot.persistence.get_last_analysis_time = MagicMock(return_value=None)
     bot._fetch_current_ticker = AsyncMock(return_value=None)
@@ -1556,7 +1558,7 @@ async def test_run_waits_for_exchange_connectivity_before_analyzing():
 
     await bot.run("BTC/USDC", "4h")
 
-    assert bot.exchange_manager.find_symbol_exchange.await_count == 3
+    assert bot.exchange_manager.find_symbol_on.await_count == 3
     bot.market_analyzer.initialize_for_symbol.assert_called_once_with(
         symbol="BTC/USDC", exchange=exchange, timeframe="4h"
     )
@@ -1569,8 +1571,8 @@ async def test_run_waits_for_exchange_connectivity_before_analyzing():
 
 async def test_run_stops_cleanly_when_shutdown_arrives_while_waiting():
     bot = wait_bot()
-    bot.exchange_manager.find_symbol_exchange = AsyncMock(return_value=(None, None))
-    bot.exchange_manager.unavailable_summary = MagicMock(return_value="binance: dns down")
+    bot.exchange_manager.find_symbol_on = AsyncMock(return_value=None)
+    bot.exchange_manager.unavailable_reason = MagicMock(return_value="dns down")
 
     async def stop(_seconds, respect_force_analysis=True):
         bot.running = False
@@ -1580,20 +1582,20 @@ async def test_run_stops_cleanly_when_shutdown_arrives_while_waiting():
 
     await bot.run("BTC/USDC", "4h")
 
-    assert bot.exchange_manager.find_symbol_exchange.await_count == 1
+    assert bot.exchange_manager.find_symbol_on.await_count == 1
     bot.market_analyzer.initialize_for_symbol.assert_not_called()
     assert bot.running is False
 
 
 async def test_run_stops_without_retrying_when_the_pair_is_missing_from_loaded_markets():
     bot = wait_bot()
-    bot.exchange_manager.find_symbol_exchange = AsyncMock(return_value=(None, None))
-    bot.exchange_manager.unavailable_summary = MagicMock(return_value="")
+    bot.exchange_manager.find_symbol_on = AsyncMock(return_value=None)
+    bot.exchange_manager.unavailable_reason = MagicMock(return_value="")
     bot._interruptible_sleep = AsyncMock()
 
     await bot.run("BTC/USDC", "4h")
 
-    assert bot.exchange_manager.find_symbol_exchange.await_count == 1
+    assert bot.exchange_manager.find_symbol_on.await_count == 1
     bot._interruptible_sleep.assert_not_awaited()
     bot.market_analyzer.initialize_for_symbol.assert_not_called()
     assert bot.running is False

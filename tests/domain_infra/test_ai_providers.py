@@ -16,6 +16,7 @@ import src.platforms.ai_providers.openai_compatible as openai_compatible_module
 import src.platforms.ai_providers.openrouter as openrouter_module
 from src.config import loader as loader_module
 from src.config.loader import VALID_PROVIDERS, Config
+from src.config.markets import MarketSpec
 from src.managers.provider_orchestrator import ProviderOrchestrator
 from src.managers.provider_types import ProviderClients
 from src.platforms.ai_providers.anthropic_compatible import AnthropicCompatibleClient
@@ -75,17 +76,19 @@ def _commandcode_client() -> OpenAICompatibleClient:
         api_key="test-key",
         base_url="https://api.commandcode.ai/provider/v1",
         logger=MagicMock(),
-        default_headers={"User-Agent": "llm-trader/1.0"},
+        default_headers={"User-Agent": "llm-trader/1.0", "CommandCode-Session-Id": "llm-trader-test"},
     )
 
 
-def _custom_client(protocol: str = "openai") -> Any:
+def _custom_client(protocol: str = "openai", headers: dict[str, str] | None = None) -> Any:
     if protocol == "anthropic":
         return AnthropicCompatibleClient(
-            api_key="test-key", base_url="https://api.anthropic.test/v1", logger=MagicMock()
+            api_key="test-key", base_url="https://api.anthropic.test/v1", logger=MagicMock(),
+            default_headers=headers,
         )
     return OpenAICompatibleClient(
-        api_key="test-key", base_url="http://localhost:1234/v1", logger=MagicMock()
+        api_key="test-key", base_url="http://localhost:1234/v1", logger=MagicMock(),
+        default_headers=headers,
     )
 
 
@@ -792,7 +795,7 @@ class TestOpenAICompatibleWiring:
             (
                 _commandcode_client,
                 "https://api.commandcode.ai/provider/v1/chat/completions",
-                {"user-agent": "llm-trader/1.0"},
+                {"user-agent": "llm-trader/1.0", "CommandCode-Session-Id": "llm-trader-test"},
             ),
             (_custom_client, "http://localhost:1234/v1/chat/completions", {}),
         ],
@@ -1043,7 +1046,7 @@ class TestLoaderWiring:
 
         ini = tmp_path / "config.ini"
         ini.write_text(
-            "[general]\ncrypto_pair = BTC/USDC\ntimeframe = 4h\ncandle_limit = 999\n"
+            "[general]\ncrypto_pairs = BTC/USDC\ntimeframes = 4h\ncandle_limit = 999\n"
             "ai_chart_candle_limit = 125\nmarket_type = spot\n"
             "[ai_providers]\nprovider = meta\n"
             "[model_config]\nmax_tokens = 1024\nmeta_max_tokens = 12345\nmeta_reasoning_effort = max\n",
@@ -1080,6 +1083,7 @@ class TestLoaderWiring:
 
         unvalidated = Config.__new__(Config)
         unvalidated._config_data = {"ai_providers": {"provider": provider}}
+        unvalidated._markets = (MarketSpec("BTC/USDC", "4h", "auto", "default"),)
 
         with pytest.raises(ValueError, match=f"Invalid AI provider '{provider}'"):
             unvalidated._validate_provider()
@@ -1088,11 +1092,13 @@ class TestLoaderWiring:
 
         missing_url = Config.__new__(Config)
         missing_url._config_data = {"ai_providers": {"provider": "custom"}}
+        missing_url._markets = (MarketSpec("BTC/USDC", "4h", "auto", "default"),)
         with pytest.raises(RuntimeError, match="custom_base_url"):
             missing_url._validate_provider()
 
         bad_protocol = Config.__new__(Config)
         bad_protocol._config_data = {"ai_providers": {"provider": "custom", "custom_base_url": "http://x/v1", "custom_protocol": "grpc"}}
+        bad_protocol._markets = (MarketSpec("BTC/USDC", "4h", "auto", "default"),)
         with pytest.raises(ValueError, match="custom_protocol"):
             bad_protocol._validate_provider()
 
@@ -1269,3 +1275,70 @@ class TestCacheUsage:
 
         assert response.usage is not None
         assert (response.usage.cache_read_tokens, response.usage.cache_write_tokens) == (64, 0)
+
+class TestCustomHeadersOnTheWire:
+    @staticmethod
+    async def _send(client: Any) -> list[Any]:
+        if isinstance(client, AnthropicCompatibleClient):
+            seen: list[Any] = []
+
+            def handle(request: Any) -> Any:
+                seen.append(request)
+                return httpx.Response(200, json={
+                    "id": "m", "model": "model-x", "type": "message", "role": "assistant",
+                    "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 1, "output_tokens": 1},
+                })
+
+            original = anthropic_module.httpx.AsyncClient
+            real = original
+
+            class _Transport:
+                def __new__(cls, **kwargs: Any) -> Any:
+                    return real(**kwargs, transport=httpx.MockTransport(handle))
+
+            anthropic_module.httpx.AsyncClient = _Transport
+            try:
+                try:
+                    await client.chat_completion("model-x", [{"role": "user", "content": "hi"}], {"max_tokens": 8})
+                finally:
+                    await client.close()
+            finally:
+                anthropic_module.httpx.AsyncClient = original
+            return seen
+
+        seen = []
+
+        def handle_openai(request: Any) -> Any:
+            seen.append(request)
+            return httpx.Response(200, json={
+                "id": "c", "object": "chat.completion", "created": 1, "model": "model-x",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            })
+
+        real_async_openai = openai_compatible_module.AsyncOpenAI
+        original = openai_compatible_module.AsyncOpenAI
+        openai_compatible_module.AsyncOpenAI = lambda **kwargs: real_async_openai(
+            **kwargs, http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle_openai))
+        )
+        try:
+            try:
+                await client.chat_completion("model-x", [{"role": "user", "content": "hi"}], {"max_tokens": 8})
+            finally:
+                await client.close()
+        finally:
+            openai_compatible_module.AsyncOpenAI = original
+        return seen
+
+    @pytest.mark.parametrize("protocol", ["openai", "anthropic"])
+    async def test_custom_headers_reach_the_wire(self, protocol: str) -> None:
+        headers = {"CommandCode-Session-Id": "llm-trader-test", "X-Custom-Header": "value"}
+
+        seen = await self._send(_custom_client(protocol, headers))
+
+        assert len(seen) == 1
+        for name, value in headers.items():
+            assert seen[0].headers[name] == value
+        if protocol == "anthropic":
+            assert seen[0].headers["anthropic-version"] == "2023-06-01"

@@ -28,6 +28,9 @@ class UnifiedParser:
             "bullish_scenario": 0.0,
             "bearish_scenario": 0.0
         }
+        self._leading_number = re.compile(
+            r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?=\s|$)"
+        )
 
 
     def parse_ai_response(self, raw_text: str) -> dict[str, Any]:
@@ -301,8 +304,14 @@ class UnifiedParser:
                     normalized_levels = []
                     for level in levels:
                         val = self._parse_finite_number(level, None)
+                        if val is None:
+                            val = self._parse_annotated_number(level)
                         if val is not None:
                             normalized_levels.append(val)
+                        else:
+                            self.logger.warning(
+                                "Dropping non-numeric key_levels %s entry: %r", level_type, level
+                            )
                     key_levels[level_type] = normalized_levels
 
         for field, default_value in self._numeric_fields.items():
@@ -354,6 +363,16 @@ class UnifiedParser:
         except (TypeError, ValueError):
             return default_value
         return numeric_value if math.isfinite(numeric_value) else default_value
+
+    def _parse_annotated_number(self, value: Any) -> float | None:
+
+        if not isinstance(value, str):
+            return None
+        match = self._leading_number.match(value)
+        if match is None:
+            return None
+        numeric_value = float(match.group(1))
+        return numeric_value if math.isfinite(numeric_value) else None
 
     def _attach_response_validation(self, data: dict[str, Any]) -> dict[str, Any]:
 
@@ -411,4 +430,3 @@ class UnifiedParser:
             },
             "response_validation": self._create_validation_error_metadata(error_message, "parser_error")
         }
-

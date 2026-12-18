@@ -29,12 +29,12 @@ environment ~300 MB smaller at rest; the imported modules are compiled on first 
 `requirements.txt` states a bound for every entry, never a bare floor: `==` for the SDKs and
 clients whose next release changes behaviour, `~=` for libraries whose API is stable across a
 minor line. A floor lets a fresh install resolve a newer major than the venv runs, which is how
-CI once installed `torch` and `pydantic` a minor ahead of the bot.
+CI once installed a dependency a minor ahead of the bot.
 
 - Bumping an existing pin: change the line, run `pip install -r requirements.txt -c
   constraints.txt`, then the full suite plus `ruff` and `pyright`. Keep the version the venv
   actually runs in the same change, and record why in `CHANGELOG.md`.
-- Adding or removing a dependency, or changing the embedding path: ask first (root `AGENTS.md`,
+- Adding or removing a dependency, or changing the trade-memory ranking path: ask first (root `AGENTS.md`,
   "Ask before").
 - A package that reaches the environment only as a dependency of one of these belongs in
   `constraints.txt` as a floor or a cap, never in `requirements.txt`.

@@ -9,6 +9,12 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.market_paths import MarketPaths
+
 LEDGER_FILES = ("statistics.json", "api_costs.json", "metrics/cycles.jsonl")
 PRIVATE_CYCLE_JOURNAL = "metrics/cycles.jsonl"
 PRIVATE_CYCLE_FIELDS = (
@@ -29,7 +35,7 @@ class LedgerSnapshot:
         (self.target / "metrics").mkdir(exist_ok=True)
         names = []
         for name in LEDGER_FILES:
-            origin = self.source / name
+            origin = MarketPaths.costs_path(self.source) if name == "api_costs.json" else self.source / name
             if not origin.is_file():
                 raise FileNotFoundError(f"ledger file missing: {origin}")
             destination = self.target / name
@@ -45,6 +51,9 @@ class LedgerSnapshot:
             "source": str(self.source),
             "files": {name: self._entry(name) for name in names},
         }
+        market = MarketPaths.identity(self.source)
+        if market is not None and market.get("market_id"):
+            manifest["market"] = market
         (self.target / "manifest.json").write_text(
             json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
         )
@@ -112,20 +121,31 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Freeze the runtime ledger into results/<date>/ so a clone can reproduce the numbers."
     )
-    parser.add_argument("--source", default=Path("data/trading"), type=Path)
+    parser.add_argument("--source", default=None, type=Path)
+    parser.add_argument("--market", default=None, help="market id prefix or label; default: the only active market")
     parser.add_argument("--target", default=None, type=Path, help="defaults to results/<UTC date>")
     parser.add_argument("--verify", default=None, type=Path, help="re-hash an existing snapshot")
     args = parser.parse_args(argv)
 
+    if args.source is not None and args.market is not None:
+        parser.error("--source cannot be combined with --market")
     if args.verify is not None:
-        problems = LedgerSnapshot(args.source, args.verify.resolve()).verify()
+        problems = LedgerSnapshot(args.source or Path("."), args.verify.resolve()).verify()
         for problem in problems:
             print(problem)
         print(f"{args.verify.resolve()}: {'ok' if not problems else f'{len(problems)} problem(s)'}")
         return 0 if not problems else 1
 
+    if args.source is not None:
+        source = args.source
+    else:
+        try:
+            source = MarketPaths.trading_dir(args.market)
+        except LookupError as error:
+            MarketPaths.report_lookup_error(error)
+            return 2
     target = args.target or Path("results") / datetime.now(timezone.utc).date().isoformat()
-    manifest = LedgerSnapshot(args.source, target.resolve()).write()
+    manifest = LedgerSnapshot(source, target.resolve()).write()
     for name, entry in manifest["files"].items():
         print(f"{name}: {entry['bytes']} bytes, sha256 {entry['sha256'][:16]}")
     print(f"snapshot written to {target.resolve()} (captured {manifest['captured_at']})")

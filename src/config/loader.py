@@ -1,14 +1,23 @@
 
 
 import configparser
+import copy
+import json
 import math
 import os
+import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from dotenv import dotenv_values
 
+from src.config.markets import (
+    MARKET_KEYS,
+    MarketSpec,
+    MarketTable,
+)
+from src.config.provider_catalog import PROVIDER_KEYS
 from src.utils.prompt_budget import PromptBudgetPolicy
 from src.utils.time_utils import resolve_timezone
 from src.utils.timeframe_validator import TimeframeValidator
@@ -18,7 +27,7 @@ CONFIG_DIR = ROOT_DIR / "config"
 KEYS_ENV_PATH = ROOT_DIR / "keys.env"
 CONFIG_FILES: tuple[str, ...] = ("trading.ini", "models.ini", "research.ini", "app.ini")
 
-VALID_PROVIDERS = {"googleai", "openrouter", "deepseek", "opencode", "commandcode", "meta", "custom"}
+VALID_PROVIDERS = set(PROVIDER_KEYS)
 VALID_CUSTOM_PROTOCOLS = {"openai", "anthropic"}
 VALID_EXIT_TYPES = {"soft", "hard"}
 VALID_MODEL_VERBOSITIES = {"low", "medium", "high", "full"}
@@ -27,10 +36,15 @@ MAX_REFERENCE_EXIT_CHECK_SECONDS = 120.0
 MIN_HARD_EXIT_INTERVAL_SECONDS = 5
 MAX_EXIT_CONFIRM_SECONDS = 3600.0
 DEFAULT_NEWS_SOURCE_WEIGHTS = "coindesk:1.0,cointelegraph:1.0,decrypt:0.9,cryptoslate:0.8"
+_HEADER_NAME_PATTERN = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+MAX_CUSTOM_HEADER_VALUE_LENGTH = 4096
 
 class Config:
+    _markets: tuple[MarketSpec, ...] = ()
+    _market: MarketSpec | None = None
+    _market_data_dir: str | None = None
     REQUIRED_CONFIG_KEYS: dict[str, tuple[str, ...]] = {  # noqa: RUF012
-        "general": ("crypto_pair", "timeframe", "candle_limit", "ai_chart_candle_limit", "market_type"),
+        "general": ("crypto_pairs", "timeframes", "candle_limit", "ai_chart_candle_limit", "market_type"),
         "ai_providers": ("provider",),
         "model_config": ("max_tokens",),
     }
@@ -42,6 +56,7 @@ class Config:
         self._load_environment()
         self._load_ini_config()
         self._validate_required_keys()
+        self._markets = self._parse_markets()
         self._validate_provider()
         self._validate_timezone()
         self._validate_exit_monitoring()
@@ -103,11 +118,15 @@ class Config:
                         if key in section_data:
                             raise ValueError(f"Duplicate option {key} in [{section_name}]")
                         converted_value = self._convert_value(value)
-                        if section_name == "dashboard" and key == "cors_origins":
+                        if section_name == "general" and key in MARKET_KEYS:
+                            converted_value = value.strip()
+                        elif section_name == "dashboard" and key == "cors_origins":
                             converted_value = (
                                 ["*"] if value.strip() == "*"
                                 else [origin.strip() for origin in value.split(",") if origin.strip()]
                             )
+                        elif section_name == "ai_providers" and key == "custom_headers":
+                            converted_value = self._parse_custom_headers(value)
                         elif section_name == "rag" and key == "news_sources":
                             converted_value = [source.strip() for source in value.split(",") if source.strip()]
                         elif section_name == "rag" and key == "news_source_weights":
@@ -172,9 +191,66 @@ class Config:
         _ = (self.BRAIN_MAX_TOKENS, self.PROMPT_MAX_TOKENS, self.PROMPT_SAFETY_MARGIN_PERCENT,
              self.MODEL_CONTEXT_WINDOWS)
 
+    def _parse_markets(self) -> tuple[MarketSpec, ...]:
+
+        general = self._config_data.get("general", {})
+        markets = MarketTable.parse(
+            {key: general.get(key) for key in MARKET_KEYS},
+            self.SUPPORTED_EXCHANGES,
+            VALID_PROVIDERS,
+        )
+        if len(markets) > 1 and self.EXECUTOR_API_ENABLED:
+            raise RuntimeError(
+                f"{len(markets)} markets are configured while [executor_api] enabled = true; "
+                "several markets run in paper mode only — disable the executor or keep one market"
+            )
+        if len(markets) > 1 and self.get_config("executor_api", "intent_journal_path", None) is not None:
+            raise RuntimeError(
+                f"{len(markets)} markets are configured with an explicit [executor_api] intent_journal_path; "
+                "every market would share one intent journal. Remove the override so each market uses its own "
+                "data/markets/<market_id>/trading/bot_position_intents.jsonl, and review the existing file by hand"
+            )
+        return markets
+
+    @property
+    def MARKETS(self) -> tuple[MarketSpec, ...]:
+        return self._markets
+
+    @property
+    def USED_PROVIDERS(self) -> tuple[str, ...]:
+        default = self.DEFAULT_PROVIDER
+        return tuple(sorted({spec.resolved_provider(default) for spec in self._markets}))
+
+    @property
+    def MARKET(self) -> MarketSpec:
+        if self._market is not None:
+            return self._market
+        if len(self._markets) == 1:
+            return self._markets[0]
+        raise RuntimeError(
+            f"{len(self._markets)} markets are configured and this Config is not bound to one; "
+            "use Config.for_market(spec) in the composition root"
+        )
+
+    def for_market(self, spec: MarketSpec, data_dir: str | None = None) -> "Config":
+        bound = copy.copy(self)
+        bound._market = spec
+        bound._market_data_dir = data_dir
+        return bound
+
     def _validate_provider(self):
 
-        provider = self.PROVIDER.lower()
+        self._validate_one_provider(self.DEFAULT_PROVIDER, used=False)
+        for provider in self.USED_PROVIDERS:
+            self._validate_one_provider(provider, used=True)
+        if self.CUSTOM_PROTOCOL not in VALID_CUSTOM_PROTOCOLS:
+            raise ValueError(
+                f"Invalid custom_protocol '{self.CUSTOM_PROTOCOL}' in the configuration. "
+                f"Supported values are: {', '.join(sorted(VALID_CUSTOM_PROTOCOLS))}."
+            )
+
+    def _validate_one_provider(self, provider: str, *, used: bool) -> None:
+
         if provider not in VALID_PROVIDERS:
             valid_options = ", ".join(f'"{p}"' for p in sorted(VALID_PROVIDERS))
             error_msg = (
@@ -183,12 +259,7 @@ class Config:
                 f"Please update the [ai_providers] -> provider setting."
             )
             raise ValueError(error_msg)
-        if self.CUSTOM_PROTOCOL not in VALID_CUSTOM_PROTOCOLS:
-            raise ValueError(
-                f"Invalid custom_protocol '{self.CUSTOM_PROTOCOL}' in the configuration. "
-                f"Supported values are: {', '.join(sorted(VALID_CUSTOM_PROTOCOLS))}."
-            )
-        if provider == "custom" and not self.CUSTOM_BASE_URL:
+        if used and provider == "custom" and not self.CUSTOM_BASE_URL:
             raise RuntimeError("`custom_base_url` is required in [ai_providers] when using the custom provider")
 
     def _validate_timezone(self) -> None:
@@ -197,22 +268,22 @@ class Config:
 
     def _validate_exit_monitoring(self):
 
-        timeframe = self.TIMEFRAME
-        timeframe_seconds = self.TIMEFRAME_MINUTES * 60
-
-        for label, type_key, interval_key in (
-            ("stop loss", "stop_loss_type", "stop_loss_check_interval"),
-            ("take profit", "take_profit_type", "take_profit_check_interval"),
-        ):
-            self._normalize_exit_type(self.get_config("risk_management", type_key, "soft"), type_key)
-            interval = self.get_config("risk_management", interval_key, timeframe)
-            interval_seconds = self._parse_exit_interval_seconds(interval, interval_key)
-            if interval_seconds > timeframe_seconds:
-                error_msg = (
-                    f"Invalid {label} check interval '{interval}' in the configuration. "
-                    f"It must not be greater than timeframe '{timeframe}'."
-                )
-                raise ValueError(error_msg)
+        for index, spec in enumerate(self._markets, start=1):
+            timeframe = spec.timeframe
+            timeframe_seconds = spec.timeframe_minutes * 60
+            for label, type_key, interval_key in (
+                ("stop loss", "stop_loss_type", "stop_loss_check_interval"),
+                ("take profit", "take_profit_type", "take_profit_check_interval"),
+            ):
+                self._normalize_exit_type(self.get_config("risk_management", type_key, "soft"), type_key)
+                interval = self.get_config("risk_management", interval_key, timeframe)
+                interval_seconds = self._parse_exit_interval_seconds(interval, interval_key)
+                if interval_seconds > timeframe_seconds:
+                    error_msg = (
+                        f"Invalid {label} check interval '{interval}' in the configuration. "
+                        f"It must not be greater than timeframe '{timeframe}' of market row {index} ({spec.pair})."
+                    )
+                    raise ValueError(error_msg)
 
         _ = (self.STOP_LOSS_CONFIRM_SECONDS, self.TAKE_PROFIT_CONFIRM_SECONDS)
 
@@ -291,6 +362,42 @@ class Config:
         return value
 
     @staticmethod
+    def _parse_custom_headers(value: Any) -> dict[str, str]:
+        raw = str(value).strip()
+        if not raw:
+            return {}
+        try:
+            parsed = json.loads(raw, object_pairs_hook=list)
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                "[ai_providers] custom_headers must be a one-line JSON object such as "
+                '{"CommandCode-Session-Id": "llm-trader-bot"}'
+            ) from exc
+        if not raw.startswith("{") or not isinstance(parsed, list):
+            invalid = ValueError("[ai_providers] custom_headers must be a JSON object of header names to values")
+            raise invalid
+        headers: dict[str, str] = {}
+        seen: set[str] = set()
+        for name, header_value in parsed:
+            if not isinstance(name, str) or not _HEADER_NAME_PATTERN.fullmatch(name):
+                raise ValueError(f"[ai_providers] custom_headers has an invalid header name {name!r}")
+            if name.lower() in seen:
+                raise ValueError(f"[ai_providers] custom_headers repeats header {name!r} ignoring case")
+            if not isinstance(header_value, str) or not header_value.strip():
+                raise ValueError(f"[ai_providers] custom_headers[{name!r}] must be a non-empty string")
+            cleaned = header_value.strip()
+            if len(cleaned) > MAX_CUSTOM_HEADER_VALUE_LENGTH or any(
+                ord(char) < 32 or ord(char) > 126 for char in cleaned
+            ):
+                raise ValueError(
+                    f"[ai_providers] custom_headers[{name!r}] must be 1-{MAX_CUSTOM_HEADER_VALUE_LENGTH} "
+                    "printable ASCII characters"
+                )
+            seen.add(name.lower())
+            headers[name] = cleaned
+        return headers
+
+    @staticmethod
     def _parse_source_weights(value: str) -> dict[str, float]:
 
         weights: dict[str, float] = {}
@@ -349,7 +456,7 @@ class Config:
 
         google_max_tokens = self.get_config("model_config", "google_max_tokens", None)
 
-        if google_max_tokens is None and self.PROVIDER.lower() == "googleai":
+        if google_max_tokens is None and "googleai" in self.USED_PROVIDERS:
             raise RuntimeError("`google_max_tokens` is required in [model_config] of the configuration when using Google models")
 
         self._google_model_config = {
@@ -357,7 +464,7 @@ class Config:
             "thinking_level": self.get_config("model_config", "google_thinking_level", "high"),
         }
 
-        if self.PROVIDER.lower() == "deepseek" and not self.DEEPSEEK_API_KEY:
+        if "deepseek" in self.USED_PROVIDERS and not self.DEEPSEEK_API_KEY:
             raise RuntimeError("`DEEPSEEK_API_KEY` is required in the process environment or keys.env when using the DeepSeek provider")
 
         deepseek_max_tokens = self.get_config("model_config", "deepseek_max_tokens", default_max_tokens)
@@ -368,7 +475,7 @@ class Config:
             **self._sampling_config("deepseek"),
         }
 
-        if self.PROVIDER.lower() == "opencode" and not self.OPENCODE_API_KEY:
+        if "opencode" in self.USED_PROVIDERS and not self.OPENCODE_API_KEY:
             raise RuntimeError("`OPENCODE_API_KEY` is required in the process environment or keys.env when using the OpenCode provider")
 
         self._opencode_model_config = {
@@ -377,7 +484,7 @@ class Config:
             **self._sampling_config("opencode"),
         }
 
-        if self.PROVIDER.lower() == "commandcode" and not self.COMMANDCODE_API_KEY:
+        if "commandcode" in self.USED_PROVIDERS and not self.COMMANDCODE_API_KEY:
             raise RuntimeError("`COMMANDCODE_API_KEY` is required in the process environment or keys.env when using the Command Code provider")
 
         self._commandcode_model_config = {
@@ -386,7 +493,7 @@ class Config:
             **self._sampling_config("commandcode"),
         }
 
-        if self.PROVIDER.lower() == "meta" and not self.META_AI_API_KEY:
+        if "meta" in self.USED_PROVIDERS and not self.META_AI_API_KEY:
             raise RuntimeError("`META_AI_API_KEY` is required in the process environment or keys.env when using the Meta provider")
 
         self._meta_model_config = {
@@ -428,12 +535,25 @@ class Config:
         return self.get_env("COINGECKO_API_KEY")
 
     @property
-    def PROVIDER(self):
-        return self.get_config("ai_providers", "provider", "googleai")
+    def DEFAULT_PROVIDER(self) -> str:
+        return str(self.get_config("ai_providers", "provider", "googleai")).strip().lower()
+
+    @property
+    def PROVIDER(self) -> str:
+        return self.MARKET.resolved_provider(self.DEFAULT_PROVIDER)
 
     @property
     def CUSTOM_PROTOCOL(self) -> str:
         return str(self.get_config("ai_providers", "custom_protocol", "openai")).strip().lower()
+
+    @property
+    def CUSTOM_HEADERS(self) -> dict[str, str]:
+        raw = self.get_config("ai_providers", "custom_headers", None)
+        if not raw:
+            return {}
+        if isinstance(raw, dict):
+            return dict(raw)
+        return self._parse_custom_headers(raw)
 
     @property
     def CUSTOM_BASE_URL(self) -> str:
@@ -524,8 +644,8 @@ class Config:
 
 
     @property
-    def CRYPTO_PAIR(self):
-        return self.get_config("general", "crypto_pair", "BTC/USDT")
+    def CRYPTO_PAIR(self) -> str:
+        return self.MARKET.pair
 
     @property
     def DISCORD_BOT_ENABLED(self):
@@ -534,11 +654,7 @@ class Config:
     @property
     def TIMEFRAME(self) -> str:
 
-        raw = self.get_config("general", "timeframe", None)
-        if raw is None:
-            files = ", ".join(str(path) for path in self._config_paths)
-            raise RuntimeError(f"`timeframe` is required in [general] of {files}")
-        return TimeframeValidator.validate_and_normalize(str(raw))
+        return self.MARKET.timeframe
 
     @property
     def TIMEFRAME_MINUTES(self) -> int:
@@ -587,37 +703,12 @@ class Config:
         return self.get_config("directories", "log_dir", "logs")
 
     @property
-    def DATA_DIR(self):
-        return self.get_config("directories", "data_dir", "data")
+    def DATA_DIR(self) -> str:
+        return self._market_data_dir or self.ROOT_DATA_DIR
 
     @property
-    def EMBEDDING_BACKEND(self):
-        backend = str(self.get_config("embedding", "backend", "torch")).strip().lower()
-        if backend not in ("torch", "onnx"):
-            raise ValueError(
-                f"[embedding] backend must be 'torch' or 'onnx', got {backend!r}"
-            )
-        return backend
-
-    @property
-    def EMBEDDING_ONNX_DIR(self):
-        return self.get_config(
-            "embedding",
-            "onnx_dir",
-            os.path.join(str(self.DATA_DIR), "models", "bge-base-en-v1.5-onnx"),
-        )
-
-    @property
-    def EMBEDDING_ONNX_IDLE_RELEASE_SECONDS(self) -> float | None:
-        raw = str(self.get_config("embedding", "onnx_idle_release_seconds", "")).strip()
-        if not raw:
-            return None
-        seconds = float(raw)
-        if not seconds > 0:
-            raise ValueError(
-                f"[embedding] onnx_idle_release_seconds must be > 0 or empty, got {raw!r}"
-            )
-        return seconds
+    def ROOT_DATA_DIR(self) -> str:
+        return str(self.get_config("directories", "data_dir", "data"))
 
     @property
     def DASHBOARD_ENABLED(self):
@@ -830,7 +921,9 @@ class Config:
     @property
     def SUPPORTED_EXCHANGES(self):
 
-        return self.get_config("exchanges", "supported", ["binance", "kucoin"])
+        value = self.get_config("exchanges", "supported", ["binance", "kucoin"])
+        items = value if isinstance(value, list) else [value]
+        return [str(item).strip().lower() for item in items if str(item).strip()]
 
     @property
     def MARKET_REFRESH_HOURS(self):
@@ -1029,12 +1122,9 @@ class Config:
             return 0.0
 
     @property
-    def QUOTE_CURRENCY(self):
+    def QUOTE_CURRENCY(self) -> str:
 
-        pair = self.CRYPTO_PAIR
-        if "/" in pair:
-            return pair.split("/")[1]
-        return "USDC"
+        return self.MARKET.quote_currency
 
 
     def get_model_config(self, model_name: str, overrides: dict[str, Any] | None = None) -> dict[str, Any]:

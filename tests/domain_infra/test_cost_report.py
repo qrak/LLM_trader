@@ -2,7 +2,10 @@
 
 import json
 
+from scripts import market_paths
 from scripts.cost_report import build_report, main
+from src.config.markets import MarketSpec
+from src.utils.market_registry import MarketRegistry
 
 
 def write_journal(data_dir, records):
@@ -72,3 +75,39 @@ def test_main_prints_gross_and_net_with_data(tmp_path, capsys):
     assert "Gross P&L: $-1.00" in output
     assert "Net P&L: $-1.25" in output
     assert "net = gross P&L" in output
+
+
+def seed_two_markets(tmp_path):
+    root = tmp_path / "data"
+    registry = MarketRegistry(root, "spot", False)
+    specs = (
+        MarketSpec("BTC/USDC", "4h", "binance", "default"),
+        MarketSpec("ETH/USDC", "1h", "binance", "default"),
+    )
+    registry.record_active(list(specs))
+    directories = {}
+    for spec in specs:
+        trading = registry.market_dir(registry.market_id(spec)) / "trading"
+        trading.mkdir(parents=True)
+        directories[spec.pair] = trading
+    return root, directories
+
+
+def test_two_markets_require_market_and_select_the_matching_directory(tmp_path, monkeypatch, capsys):
+    root, directories = seed_two_markets(tmp_path)
+    monkeypatch.setattr(market_paths, "DATA_ROOT", root)
+    write_journal(directories["BTC/USDC"], [{"inference_cost_usd": 0.25}])
+    write_journal(directories["ETH/USDC"], [{"inference_cost_usd": 1.5}])
+
+    assert main([]) == 2
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "--market" in captured.err
+    assert "BTC/USDC 4h" in captured.err and "ETH/USDC 1h" in captured.err
+
+    assert main(["--market", "eth/usdc 1h"]) == 0
+
+    output = capsys.readouterr().out
+    assert str(directories["ETH/USDC"]) in output
+    assert "$1.500000" in output

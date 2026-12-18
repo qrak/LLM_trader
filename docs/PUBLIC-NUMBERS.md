@@ -4,10 +4,11 @@ Every public text in this project quotes numbers that come from one place. This 
 if a command below changes, this page changes in the same commit.
 
 ```
-data/trading/  (live runtime ledger, never in git)
-     │  python scripts/snapshot_results.py
+data/markets/<market_id>/trading/  (live runtime ledger, never in git)
+     │  python scripts/snapshot_results.py [--market <id|pair timeframe>]
      ▼
-results/<date>/ (frozen copy + manifest.json with sha256)
+results/<date>/ (frozen copy + manifest.json with sha256; api_costs.json comes from
+                 the global data/trading/api_costs.json)
      │  python scripts/claims_report.py --data-dir results/<date> --benchmark
      ↓                                    ↓
 claims.json                            python scripts/results_report.py --json <site>/src/data/ledger.json
@@ -29,6 +30,11 @@ python scripts/publish_public_numbers.py --dry-run   # print the plan, write not
 python scripts/publish_public_numbers.py             # publish today's numbers
 python scripts/publish_public_numbers.py --force     # redo today's publication
 ```
+
+With several active markets every command that reads the live ledger takes `--market` (an id prefix or
+`"PAIR TIMEFRAME[@exchange]"`), and omitting it lists the known markets and exits 2. Commands that read
+a frozen `results/<date>/` snapshot keep taking `--data-dir results/<date>` (or `--source` for the
+snapshot writer) without `--market`.
 
 One run: runs the full suite (a red suite publishes nothing), freezes the ledger into
 `results/<date>/`, re-renders the chart, regenerates `claims.json`, rewrites the block between
@@ -55,7 +61,7 @@ refresh the README block, results chart or site project summary; the publisher h
 
 ```bash
 # 1. freeze the ledger (once per publication, not per cycle)
-python scripts/snapshot_results.py
+python scripts/snapshot_results.py [--market <id|pair timeframe>]
 
 # 2. regenerate the numbers every public text quotes
 python scripts/claims_report.py --data-dir results/<date> --benchmark --suite-seconds <seconds> --snapshot-at <date>
@@ -77,7 +83,18 @@ a directory that does not exist.
 
 The frozen copy is the public shape, not the live one. `metrics/cycles.jsonl` is copied without
 `confidence` and `confluence_factors` — the model's own scores, which the bot keeps for its private
-audits — and every other field is copied verbatim. The live `data/trading/` journal keeps both.
+audits — and every other field is copied verbatim. The live `data/markets/<market_id>/trading/` journal
+keeps both; the global LLM cost account stays in `data/trading/api_costs.json` and is copied into each
+snapshot once, never summed per market.
+
+A snapshot of a market directory records that market (`market_id`, `pair`, `timeframe`) under
+`market` in `manifest.json`; a snapshot without that key comes from the single-market layout
+(`data/trading`) and is the BTC/USDC 4h ledger. The reports take the pair and timeframe from there,
+never from a default. For a market ledger the inference cost is the sum of that market's measured
+cycles (`inference_scope: market`, `inference_coverage` = share of cycles with a cost), and
+`net_after_inference_usd` is `null` until every cycle carries a cost; the global account is never
+subtracted from one market. The public numbers, `replay_bench.py` and `publish_public_numbers.py`
+describe BTC/USDC 4h only and refuse any other market before they fetch or write anything.
 
 `--site-root` fails when the site still carries the previous `claims.json`, when
 its ledger JSON disagrees with `claims.json`, or when a page quotes a stale test count or

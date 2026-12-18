@@ -13,6 +13,8 @@ ALLOWLIST: dict[str, str] = {
     "model_config.freq_penalty": "legacy alias the loader still accepts for frequency_penalty",
     "model_config.pres_penalty": "legacy alias the loader still accepts for presence_penalty",
     "executor_api.intent_journal_path": "optional override; the default is derived from [directories] data_dir",
+    "general.pair_exchanges": "optional per-row market list; absent means auto for every row, commented in the template",
+    "general.pair_providers": "optional per-row market list; absent means default for every row, commented in the template",
 }
 
 
@@ -211,7 +213,7 @@ class ConfigContractChecker:
     def _documented_keys(self, example: dict[str, set[str]]) -> list[str]:
         if not self.docs_path.exists():
             return []
-        known = {key for keys in example.values() for key in keys}
+        known = {key for keys in example.values() for key in keys} | {entry.split(".", 1)[1] for entry in ALLOWLIST}
         violations: list[str] = []
         in_core_table = False
         for line in self.docs_path.read_text(encoding="utf-8").splitlines():

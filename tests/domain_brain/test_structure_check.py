@@ -6,6 +6,8 @@ import pytest
 
 from src.analyzer.analysis_context import AnalysisContext
 from src.analyzer.analysis_result_processor import AnalysisResultProcessor
+from src.analyzer.formatters.level_ladder_formatter import PriceLevelLadderFormatter
+from src.utils.format_utils import FormatUtils
 from src.utils.indicator_classifier import classify_swing_structure
 
 PATTERNS = {
@@ -41,6 +43,80 @@ def make_processor(patterns: dict) -> AnalysisResultProcessor:
     )
     processor.context = AnalysisContext(symbol="BTC/USDC", technical_patterns=patterns)
     return processor
+
+
+def make_ladder_processor() -> AnalysisResultProcessor:
+
+    processor = AnalysisResultProcessor(
+        MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(),
+        level_ladder_formatter=PriceLevelLadderFormatter(FormatUtils()),
+    )
+    processor.context = AnalysisContext(
+        symbol="ETH/USDT",
+        timeframe="1h",
+        current_price=1369.06,
+        technical_data={
+            "atr": 16.53,
+            "basic_support": 1304.55,
+            "basic_resistance": 1414.79,
+            "retested_support": 1369.08,
+            "sma_20": 1359.98,
+            "sma_50": 1377.30,
+            "bb_middle": 1359.98,
+            "vwap": 1352.17,
+            "kc_upper": 1385.24,
+            "pivot_r1": 1379.80,
+            "pivot_s1": 1358.28,
+        },
+    )
+    return processor
+
+
+def test_key_level_filter_keeps_only_ladder_levels_with_the_matching_role():
+    analysis = {
+        "signal": "HOLD",
+        "confidence": 66,
+        "key_levels": {
+            "support": [1369.08, 1359.98, 1352.17, 1304.55],
+            "resistance": [1377.30, 1385.24, 1414.79],
+        },
+    }
+    response = {"analysis": analysis}
+
+    make_ladder_processor()._filter_key_levels(response)
+
+    assert response["analysis"]["key_levels"] == {
+        "support": [1369.08, 1304.55],
+        "resistance": [1414.79],
+    }
+    assert response["analysis"]["signal"] == "HOLD"
+    assert response["analysis"]["confidence"] == 66
+
+
+def test_key_level_filter_drops_unknown_non_numeric_and_duplicate_values():
+    response = {"analysis": {"key_levels": {
+        "support": [1369.08, "junk", 999.99, 1369.08, 1358.28],
+        "resistance": [1379.8, None, 1414.79],
+    }}}
+    processor = make_ladder_processor()
+
+    processor._filter_key_levels(response)
+
+    assert response["analysis"]["key_levels"] == {
+        "support": [1369.08, 1358.28],
+        "resistance": [1379.8, 1414.79],
+    }
+    assert processor.logger.warning.call_count == 2
+    assert "'junk'" in processor.logger.warning.call_args_list[0].args[1]
+    assert "None" in processor.logger.warning.call_args_list[1].args[1]
+
+
+def test_key_level_filter_stays_inactive_without_a_ladder_formatter():
+    response = {"analysis": {"key_levels": {"support": [1352.17], "resistance": [1385.24]}}}
+
+    make_processor(PATTERNS)._filter_key_levels(response)
+
+    assert response["analysis"]["key_levels"] == {"support": [1352.17], "resistance": [1385.24]}
 
 
 def test_a_matching_structure_verdict_is_recorded_as_a_match():

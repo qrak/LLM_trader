@@ -11,8 +11,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 VENV_PATH="${REPO_ROOT}/.venv"
 PYTHON_BIN="${VENV_PATH}/bin/python"
-PIP_BIN="${VENV_PATH}/bin/pip"
-CONSTRAINTS_PATH="${REPO_ROOT}/constraints.txt"
+
 
 SYMBOL=""
 TIMEFRAME=""
@@ -65,52 +64,16 @@ if [[ ! -x "${PYTHON_BIN}" ]]; then
     exit 1
 fi
 
-install_requirements() {
-    "${PIP_BIN}" install --upgrade pip
-    # --no-compile: bytecode is written on first import instead of eagerly for every
-    # installed module, which keeps the environment smaller at rest (see docs/SETUP.md).
-    local pip_args=(-r "${REPO_ROOT}/requirements.txt")
-    # requirements-torch.txt is installed only for `[embedding] backend = torch`: the checker reads
-    # the config and prints it, so an onnx host never pulls torch back in.
-    local extra
-    extra="$("${PYTHON_BIN}" "${REPO_ROOT}/scripts/check_requirements.py" --extra-files)"
-    if [[ -n "${extra}" ]]; then
-        pip_args+=(-r "${extra}")
-    fi
-    if [[ -f "${CONSTRAINTS_PATH}" ]]; then
-        "${PIP_BIN}" install --no-compile "${pip_args[@]}" -c "${CONSTRAINTS_PATH}"
-    else
-        "${PIP_BIN}" install --no-compile "${pip_args[@]}"
-    fi
-}
-
-if [[ "${SKIP_INSTALL}" != "true" ]]; then
-    if [[ -f "${REPO_ROOT}/requirements.txt" ]]; then
-        echo "Checking installed packages against requirements.txt (version-aware)..."
-        CHECK_RC=0
-        MISSING="$("${PYTHON_BIN}" "${REPO_ROOT}/scripts/check_requirements.py")" || CHECK_RC=$?
-        if [[ ${CHECK_RC} -ne 0 ]]; then
-            echo "Requirement check failed (exit ${CHECK_RC}); running pip install to be safe."
-            install_requirements
-        elif [[ -z "${MISSING}" ]]; then
-            echo "All requirements satisfied; skipping pip install."
-        else
-            echo "Missing or mismatched requirements detected:"
-            printf '%s\n' "${MISSING}"
-            echo "Installing/updating dependencies from requirements.txt..."
-            install_requirements
-        fi
-    else
-        echo "No requirements.txt found; skipping pip install."
-    fi
-else
-    echo "Skipping dependency installation (--skip-install provided)."
+cd "${REPO_ROOT}"
+# One shared implementation synchronizes Python dependencies and the Playwright build.
+echo "Synchronizing runtime dependencies through installer/..."
+SYNC_ARGS=(-m installer --sync-runtime)
+if [[ "${SKIP_INSTALL}" == "true" ]]; then
+    SYNC_ARGS+=(--skip-deps)
 fi
-
-# The chart renderer is Playwright; its browser build is not a pip package.
-echo "Ensuring the Playwright Chromium used for chart images is installed..."
-if ! "${PYTHON_BIN}" -m playwright install chromium; then
-    echo "WARNING: Playwright Chromium install failed; chart images will be missing."
+if ! "${PYTHON_BIN}" "${SYNC_ARGS[@]}"; then
+    echo "Runtime synchronization failed." >&2
+    exit 1
 fi
 
 START_ARGS=()

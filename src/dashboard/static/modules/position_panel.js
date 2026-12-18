@@ -7,6 +7,11 @@ export function initPositionPanel() {
     document.addEventListener('dashboard:price', (event) => {
         updatePositionPrice(Number(event.detail && event.detail.current_price));
     });
+    document.addEventListener('dashboard:market-changed', () => {
+        lastPosition = null;
+        const container = document.getElementById('position-content');
+        if (container) container.innerHTML = '<div class="no-position">Loading position…</div>';
+    });
 }
 
 function formatDuration(seconds) {

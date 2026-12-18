@@ -12,8 +12,8 @@ class LogStreamHandler(logging.Handler):
     def __init__(self, max_queue_size: int = 500):
         super().__init__(logging.INFO)
         self.max_queue_size = max_queue_size
-        self._subscribers: dict[str, asyncio.Queue[str | None]] = {}
-        self._recent: deque[str] = deque(maxlen=200)
+        self._subscribers: dict[str, tuple[asyncio.Queue[str | None], str | None]] = {}
+        self._recent: deque[tuple[str, str]] = deque(maxlen=200)
         self._loop: asyncio.AbstractEventLoop | None = None
 
     def emit(self, record: logging.LogRecord) -> None:
@@ -25,8 +25,11 @@ class LogStreamHandler(logging.Handler):
             record = logging.makeLogRecord(dict(record.__dict__, msg=display, args=()))
         try:
             msg = LogRedactor.apply(self.format(record))
-            self._recent.append(msg)
-            for queue in list(self._subscribers.values()):
+            market_id = str(getattr(record, "market_id", "") or "")
+            self._recent.append((market_id, msg))
+            for queue, wanted in list(self._subscribers.values()):
+                if wanted is not None and market_id not in (wanted, ""):
+                    continue
                 try:
                     queue.put_nowait(msg)
                 except asyncio.QueueFull:
@@ -41,13 +44,15 @@ class LogStreamHandler(logging.Handler):
         except Exception:  # noqa: BLE001
             self.handleError(record)
 
-    def subscribe(self) -> tuple[str, asyncio.Queue[str | None]]:
+    def subscribe(self, market_id: str | None = None) -> tuple[str, asyncio.Queue[str | None]]:
 
         sid = uuid4().hex
         queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=self.max_queue_size)
-        self._subscribers[sid] = queue
+        self._subscribers[sid] = (queue, market_id)
 
-        for line in self._recent:
+        for recent_market, line in self._recent:
+            if market_id is not None and recent_market not in (market_id, ""):
+                continue
             try:
                 queue.put_nowait(line)
             except asyncio.QueueFull:
@@ -57,8 +62,9 @@ class LogStreamHandler(logging.Handler):
 
     def unsubscribe(self, subscriber_id: str) -> None:
 
-        queue = self._subscribers.pop(subscriber_id, None)
-        if queue is not None:
+        entry = self._subscribers.pop(subscriber_id, None)
+        if entry is not None:
+            queue, _ = entry
             try:
                 queue.put_nowait(None)
             except asyncio.QueueFull:
@@ -75,4 +81,3 @@ class LogStreamManager:
     def attach_to_logger(self, logger: logging.Logger) -> None:
 
         logger.addHandler(self.handler)
-

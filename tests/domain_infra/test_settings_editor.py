@@ -8,13 +8,14 @@ import pytest
 from src.config import loader
 from src.config.loader import ROOT_DIR, Config
 from src.config.settings_editor import SettingsEditor, SettingsError
+from src.utils.timeframe_validator import TimeframeValidator
 
 CONFIG_TEXT = (
     "[general]\r\n"
-    "# Pair comment\r\n"
-    "crypto_pair = BTC/USDC\r\n"
-    "# Frame comment\r\n"
-    "timeframe = 4h  # candle frame\r\n"
+    "# Markets comment\r\n"
+    "crypto_pairs = BTC/USDC\r\n"
+    "timeframes = 4h  # frame comment\r\n"
+    "# Candle comment\r\n"
     "candle_limit = 999\r\n"
     "ai_chart_candle_limit = 125\r\n"
     "market_type = spot\r\n"
@@ -22,10 +23,12 @@ CONFIG_TEXT = (
     "[ai_providers]\r\n"
     "# Provider comment\r\n"
     "provider = custom\r\ncustom_base_url = http://localhost:1234/v1\r\n"
+    "deepseek_model = deepseek-flash\r\n"
     "\r\n"
     "[model_config]\r\n"
     "# Token comment\r\n"
     "max_tokens = 1024\r\n"
+    "commandcode_reasoning_effort = high\r\n"
 )
 
 KEYS_EXAMPLE = (
@@ -73,6 +76,7 @@ def desk(tmp_path, monkeypatch):
         keys_example_path=example,
         logger=logger,
     )
+    monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
     return SimpleNamespace(
         editor=editor,
         config=config,
@@ -91,36 +95,85 @@ def test_read_config_exposes_comments_types_and_required(desk):
         "model_config",
     ]
     general = data["sections"][0]
-    pair = general["keys"][0]
-    frame = general["keys"][1]
+    assert [entry["key"] for entry in general["keys"]] == [
+        "candle_limit",
+        "ai_chart_candle_limit",
+        "market_type",
+    ]
+    candle = general["keys"][0]
+    market_type = general["keys"][2]
     provider = data["sections"][1]["keys"][0]
 
-    assert pair["help"] == "Pair comment"
-    assert pair["required"] is True
-    assert frame["type"] == "enum"
-    assert "4h" in frame["options"]
-    assert frame["inline_help"] == "# candle frame"
+    assert candle["help"] == "Candle comment"
+    assert candle["type"] == "int"
+    assert market_type["type"] == "enum"
+    assert "spot" in market_type["options"]
+    assert provider["help"] == "Provider comment"
     assert provider["type"] == "enum"
     assert "meta" in provider["options"]
     assert "custom" in provider["options"]
     assert "local" not in provider["options"]
+    assert data["markets"] == [
+        {"pair": "BTC/USDC", "timeframe": "4h", "exchange": "auto", "provider": "default"}
+    ]
+    options = data["market_options"]
+    assert options["timeframes"] == list(TimeframeValidator.SUPPORTED_TIMEFRAMES)
+    assert options["exchanges"] == ["auto", "binance", "kucoin"]
+    providers = {item["name"]: item for item in options["providers"]}
+    assert options["providers"][0]["name"] == "default"
+    assert providers["default"]["ready"] is True
+    assert providers["default"]["label"].startswith("Default (")
+    assert providers["deepseek"]["model"] == "deepseek-flash"
+    assert providers["deepseek"]["ready"] is True
+    assert providers["opencode"]["ready"] is True
+    assert providers["openrouter"]["ready"] is False
+    serialized = json.dumps(data)
+    assert "file-secret-value" not in serialized
+    assert "other-secret-value" not in serialized
+    assert "http://localhost:1234/v1" not in json.dumps(data["market_options"])
+
+
+def test_market_options_readiness_uses_the_environment_without_leaking_values(desk, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "environment-secret-value")
+
+    data = desk.editor.read_config()
+
+    providers = {item["name"]: item for item in data["market_options"]["providers"]}
+    assert providers["openrouter"]["ready"] is True
+    assert "environment-secret-value" not in json.dumps(data)
+
+
+def test_an_empty_environment_variable_overrides_a_key_in_the_file(desk, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "")
+
+    providers = {item["name"]: item for item in desk.editor.read_config()["market_options"]["providers"]}
+
+    assert providers["deepseek"]["ready"] is False
 
 
 def test_config_update_preserves_comments_inline_comments_and_crlf(desk):
     snapshot = desk.editor.read_config()
     result = desk.editor.update_config(
         snapshot["etag"],
-        [{"section": "general", "key": "crypto_pair", "value": "ETH/USDC"}],
+        [],
+        markets=[
+            {"pair": "ETH/USDC", "timeframe": "1h", "exchange": "auto", "provider": "default"}
+        ],
     )
 
     text = desk.config.read_bytes().decode("utf-8")
     assert result["restart_required"] is True
     assert result["etag"] != snapshot["etag"]
+    assert result["markets"] == [
+        {"pair": "ETH/USDC", "timeframe": "1h", "exchange": "auto", "provider": "default"}
+    ]
     assert "\r\n" in text
-    assert "# Pair comment\r\n" in text
-    assert "# Frame comment\r\n" in text
-    assert "crypto_pair = ETH/USDC\r\n" in text
-    assert "timeframe = 4h  # candle frame\r\n" in text
+    assert "# Markets comment\r\n" in text
+    assert "# Candle comment\r\n" in text
+    assert "crypto_pairs = ETH/USDC\r\n" in text
+    assert "timeframes = 1h  # frame comment\r\n" in text
+    assert "pair_exchanges = auto\r\n" in text
+    assert "pair_providers = default\r\n" in text
     assert "max_tokens = 1024\r\n" in text
 
 
@@ -159,12 +212,12 @@ def test_config_update_rejects_a_stale_etag(desk):
     with pytest.raises(SettingsError) as info:
         desk.editor.update_config(
             snapshot["etag"],
-            [{"section": "general", "key": "crypto_pair", "value": "ETH/USDC"}],
+            [{"section": "general", "key": "candle_limit", "value": "500"}],
         )
 
     assert info.value.status == 409
     assert "# manual edit" in desk.config.read_text(encoding="utf-8")
-    assert "crypto_pair = BTC/USDC" in desk.config.read_text(encoding="utf-8")
+    assert "crypto_pairs = BTC/USDC" in desk.config.read_text(encoding="utf-8")
 
 
 def test_config_update_rejects_a_value_that_configparser_would_truncate(desk):
@@ -174,7 +227,7 @@ def test_config_update_rejects_a_value_that_configparser_would_truncate(desk):
     with pytest.raises(SettingsError) as info:
         desk.editor.update_config(
             snapshot["etag"],
-            [{"section": "general", "key": "crypto_pair", "value": "BTC # USDC"}],
+            [{"section": "model_config", "key": "commandcode_reasoning_effort", "value": "high # x"}],
         )
 
     assert info.value.status == 400
@@ -185,8 +238,8 @@ def test_read_config_rejects_duplicate_options(desk):
     write(
         desk.config,
         CONFIG_TEXT.replace(
-            "crypto_pair = BTC/USDC\r\n",
-            "crypto_pair = BTC/USDC\r\ncrypto_pair = ETH/USDC\r\n",
+            "crypto_pairs = BTC/USDC\r\n",
+            "crypto_pairs = BTC/USDC\r\ncrypto_pairs = ETH/USDC\r\n",
         ),
     )
 
@@ -279,8 +332,8 @@ def test_the_reasoning_effort_stays_a_string_while_a_real_flag_stays_a_bool(tmp_
     write(
         config,
         "[general]\r\n"
-        "crypto_pair = BTC/USDC\r\n"
-        "timeframe = 4h\r\n"
+        "crypto_pairs = BTC/USDC\r\n"
+        "timeframes = 4h\r\n"
         "candle_limit = 999\r\n"
         "ai_chart_candle_limit = 125\r\n"
         "market_type = spot\r\n"
@@ -363,7 +416,6 @@ def test_the_template_accepts_every_float_the_loader_reads(tmp_path, monkeypatch
         target = tmp_path / name
         target.write_bytes((ROOT_DIR / "config" / (name + ".example")).read_bytes())
         paths.append(target)
-    config = paths[0]
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
     editor = SettingsEditor(config_paths=paths, keys_path=tmp_path / "keys.env",
                             keys_example_path=ROOT_DIR / "keys.env.example", logger=MagicMock())
@@ -443,11 +495,14 @@ def test_update_writes_only_the_owner_file_and_keeps_the_other_bytes(tmp_path):
 
     result = desk.editor.update_config(
         desk.editor.read_config()["etag"],
-        [{"section": "general", "key": "crypto_pair", "value": "ETH/USDC"}],
+        [],
+        markets=[
+            {"pair": "ETH/USDC", "timeframe": "4h", "exchange": "auto", "provider": "default"}
+        ],
     )
 
     assert desk.second.read_bytes() == before_second
-    assert "crypto_pair = ETH/USDC\r\n" in desk.first.read_bytes().decode("utf-8")
+    assert "crypto_pairs = ETH/USDC\r\n" in desk.first.read_bytes().decode("utf-8")
     assert result["etag"] == desk.editor.read_config()["etag"]
     assert Config(config_paths=[desk.first, desk.second]).CRYPTO_PAIR == "ETH/USDC"
 
@@ -461,11 +516,11 @@ def test_update_rejects_a_stale_etag_from_the_other_file(tmp_path):
     with pytest.raises(SettingsError) as info:
         desk.editor.update_config(
             snapshot["etag"],
-            [{"section": "general", "key": "crypto_pair", "value": "ETH/USDC"}],
+            [{"section": "model_config", "key": "max_tokens", "value": "2048"}],
         )
 
     assert info.value.status == 409
-    assert "crypto_pair = BTC/USDC" in desk.first.read_text(encoding="utf-8", newline="")
+    assert "crypto_pairs = BTC/USDC" in desk.first.read_text(encoding="utf-8", newline="")
 
 
 def test_an_invalid_candidate_leaves_every_file_untouched(tmp_path):
@@ -477,7 +532,7 @@ def test_an_invalid_candidate_leaves_every_file_untouched(tmp_path):
         desk.editor.update_config(
             desk.editor.read_config()["etag"],
             [
-                {"section": "general", "key": "crypto_pair", "value": "ETH/USDC"},
+                {"section": "general", "key": "candle_limit", "value": "500"},
                 {"section": "ai_providers", "key": "provider", "value": "nope"},
             ],
         )
@@ -491,7 +546,7 @@ def test_validation_spans_the_whole_set(tmp_path):
     second = tmp_path / "second.ini"
     write(
         first,
-        "[general]\r\ncrypto_pair = BTC/USDC\r\ntimeframe = 4h\r\n"
+        "[general]\r\ncrypto_pairs = BTC/USDC\r\ntimeframes = 4h\r\n"
         "candle_limit = 999\r\nai_chart_candle_limit = 125\r\nmarket_type = spot\r\n",
     )
     write(second, "[model_config]\r\nmax_tokens = 1024\r\n")
@@ -517,7 +572,7 @@ def test_validation_spans_the_whole_set(tmp_path):
 
 def test_duplicate_section_across_files_is_rejected(tmp_path):
     desk = write_multi_desk(tmp_path)
-    write(desk.second, SECOND_FILE_TEXT + "\r\n[general]\r\ncrypto_pair = ETH/USDC\r\n")
+    write(desk.second, SECOND_FILE_TEXT + "\r\n[general]\r\ncrypto_pairs = ETH/USDC\r\n")
 
     with pytest.raises(SettingsError) as info:
         desk.editor.read_config()
@@ -525,7 +580,7 @@ def test_duplicate_section_across_files_is_rejected(tmp_path):
     assert "Duplicate section [general]" in str(info.value)
     assert "first.ini" in str(info.value) and "second.ini" in str(info.value)
 
-def test_embedding_backend_is_exposed_in_the_settings_desk():
+def test_embedding_section_is_not_exposed_in_the_settings_desk():
     root = ROOT_DIR
     editor = SettingsEditor(
         config_paths=[
@@ -541,10 +596,141 @@ def test_embedding_backend_is_exposed_in_the_settings_desk():
     )
 
     sections = {section["name"]: section for section in editor.read_config()["sections"]}
-    embedding = sections["embedding"]
-    backend = next(key for key in embedding["keys"] if key["key"] == "backend")
+    assert "embedding" not in sections
 
-    assert embedding["title"] == "Embedding backend"
-    assert backend["type"] == "enum"
-    assert backend["options"] == ["torch", "onnx"]
-    assert "onnxruntime" in backend["help"]
+
+def test_markets_save_writes_all_four_keys_with_two_providers(desk, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "env-test-secret")
+    snapshot = desk.editor.read_config()
+    rows = [
+        {"pair": "BTC/USDC", "timeframe": "4h", "exchange": "binance", "provider": "deepseek"},
+        {"pair": "ETH/USDC", "timeframe": "1h", "exchange": "binance", "provider": "openrouter"},
+    ]
+
+    result = desk.editor.update_config(snapshot["etag"], [], markets=rows)
+
+    assert result["restart_required"] is True
+    assert result["updated"] == []
+    assert result["markets"] == rows
+    assert "env-test-secret" not in json.dumps(result)
+    text = desk.config.read_bytes().decode("utf-8")
+    assert "crypto_pairs = BTC/USDC, ETH/USDC\r\n" in text
+    assert "timeframes = 4h, 1h  # frame comment\r\n" in text
+    assert text.count("pair_exchanges = binance, binance\r\n") == 1
+    assert text.count("pair_providers = deepseek, openrouter\r\n") == 1
+    assert "# Markets comment\r\n" in text
+    assert "# Candle comment\r\n" in text
+    again = desk.editor.read_config()
+    assert again["markets"] == rows
+    assert again["etag"] == result["etag"]
+
+
+def test_markets_and_regular_updates_save_together(desk, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "env-test-secret")
+    snapshot = desk.editor.read_config()
+    rows = [
+        {"pair": "BTC/USDC", "timeframe": "4h", "exchange": "auto", "provider": "deepseek"}
+    ]
+
+    result = desk.editor.update_config(
+        snapshot["etag"],
+        [{"section": "general", "key": "candle_limit", "value": "500"}],
+        markets=rows,
+    )
+
+    assert result["updated"] == [{"section": "general", "key": "candle_limit", "value": "500"}]
+    assert result["markets"] == rows
+    text = desk.config.read_bytes().decode("utf-8")
+    assert "candle_limit = 500\r\n" in text
+    assert "pair_providers = deepseek\r\n" in text
+    assert desk.editor.read_config()["markets"] == rows
+
+
+def test_market_row_error_reports_row_and_field_without_writing(desk):
+    before = desk.config.read_bytes()
+    snapshot = desk.editor.read_config()
+    rows = [
+        {"pair": "BTC/USDC", "timeframe": "4h", "exchange": "binance", "provider": "default"},
+        {"pair": "ETH/USDC", "timeframe": "1h", "exchange": "nope", "provider": "default"},
+    ]
+
+    with pytest.raises(SettingsError) as info:
+        desk.editor.update_config(snapshot["etag"], [], markets=rows)
+
+    assert info.value.status == 422
+    assert info.value.row == 2
+    assert info.value.field == "exchange"
+    assert desk.config.read_bytes() == before
+
+
+def test_empty_markets_or_empty_request_are_rejected(desk):
+    before = desk.config.read_bytes()
+    snapshot = desk.editor.read_config()
+
+    with pytest.raises(SettingsError) as empty_markets:
+        desk.editor.update_config(snapshot["etag"], [], markets=[])
+    with pytest.raises(SettingsError) as empty_request:
+        desk.editor.update_config(snapshot["etag"], [])
+
+    assert empty_markets.value.status == 422
+    assert empty_request.value.status == 422
+    assert desk.config.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("crypto_pairs", "ETH/USDC"),
+        ("timeframes", "1h"),
+        ("pair_exchanges", "binance"),
+        ("pair_providers", "default"),
+    ],
+)
+def test_regular_updates_cannot_change_market_keys(desk, key, value):
+    before = desk.config.read_bytes()
+    snapshot = desk.editor.read_config()
+
+    with pytest.raises(SettingsError) as info:
+        desk.editor.update_config(
+            snapshot["etag"], [{"section": "general", "key": key, "value": value}]
+        )
+
+    assert info.value.status == 422
+    assert info.value.key == key
+    assert desk.config.read_bytes() == before
+
+
+def test_executor_enabled_with_two_markets_is_rejected(desk):
+    write(desk.config, CONFIG_TEXT + "\r\n[executor_api]\r\nenabled = true\r\n")
+    before = desk.config.read_bytes()
+    snapshot = desk.editor.read_config()
+    rows = [
+        {"pair": "BTC/USDC", "timeframe": "4h", "exchange": "auto", "provider": "default"},
+        {"pair": "ETH/USDC", "timeframe": "1h", "exchange": "auto", "provider": "default"},
+    ]
+
+    with pytest.raises(SettingsError) as info:
+        desk.editor.update_config(snapshot["etag"], [], markets=rows)
+
+    assert info.value.status == 422
+    assert "paper mode only" in str(info.value)
+    assert desk.config.read_bytes() == before
+
+
+def test_short_timeframe_conflicting_with_exit_interval_is_rejected(desk):
+    write(
+        desk.config,
+        CONFIG_TEXT + "\r\n[risk_management]\r\nstop_loss_check_interval = 15m\r\n",
+    )
+    before = desk.config.read_bytes()
+    snapshot = desk.editor.read_config()
+    rows = [
+        {"pair": "BTC/USDC", "timeframe": "5m", "exchange": "auto", "provider": "default"}
+    ]
+
+    with pytest.raises(SettingsError) as info:
+        desk.editor.update_config(snapshot["etag"], [], markets=rows)
+
+    assert info.value.status == 422
+    assert "stop loss check interval" in str(info.value)
+    assert desk.config.read_bytes() == before

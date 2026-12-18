@@ -8,7 +8,7 @@ import shutil
 import stat
 import tempfile
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +23,15 @@ from src.config.loader import (
     VALID_PROVIDERS,
     Config,
 )
+from src.config.markets import (
+    AUTO_EXCHANGE,
+    DEFAULT_PROVIDER,
+    MARKET_KEYS,
+    MarketSpec,
+    MarketTable,
+    MarketTableError,
+)
+from src.config.provider_catalog import PROVIDERS
 from src.utils.timeframe_validator import TimeframeValidator
 
 ASSIGNMENT = re.compile(r"^(\s*[^=\r\n#;]+?=\s*)(.*)$")
@@ -39,11 +48,15 @@ class SettingsError(Exception):
         section: str | None = None,
         key: str | None = None,
         status: int = 400,
+        row: int | None = None,
+        field: str | None = None,
     ):
         super().__init__(message)
         self.section = section
         self.key = key
         self.status = status
+        self.row = row
+        self.field = field
 
 
 class SettingsEditor:
@@ -65,7 +78,6 @@ class SettingsEditor:
         "debug": "Debug",
         "cooldowns": "Cooldowns",
         "decisions_gate": "Decisions gate",
-        "embedding": "Embedding backend",
     }
 
     ENUMS = {  # noqa: RUF012
@@ -88,9 +100,6 @@ class SettingsEditor:
         },
         "decisions_gate": {
             "mode": ("off", "shadow", "size"),
-        },
-        "embedding": {
-            "backend": ("torch", "onnx"),
         },
     }
 
@@ -175,13 +184,46 @@ class SettingsEditor:
                 owners[name] = path
                 section["file"] = path.name
                 sections.append(section)
+        markets = self._read_markets(sections)
+        market_options = self._market_options(sections)
+        visible = [
+            {
+                **section,
+                "keys": [
+                    entry
+                    for entry in section["keys"]
+                    if not (section["name"] == "general" and entry["key"] in MARKET_KEYS)
+                ],
+            }
+            for section in sections
+        ]
         return {
             "exists": True,
             "etag": self._combined_etag(texts),
-            "sections": sections,
+            "sections": visible,
+            "markets": [self._market_row(spec) for spec in markets],
+            "market_options": market_options,
         }
 
-    def update_config(self, etag: str, updates: list[dict[str, str]]) -> dict[str, Any]:
+    def disk_config(self) -> Config:
+        try:
+            return Config(config_paths=self.config_paths)
+        except Exception as exc:
+            raise SettingsError(str(exc) or "The configuration is invalid.", status=409) from exc
+
+    def update_config(
+        self,
+        etag: str,
+        updates: list[dict[str, str]],
+        markets: list[dict[str, object]] | None = None,
+        guard: Callable[[Config], str | None] | None = None,
+    ) -> dict[str, Any]:
+        if markets is None and not updates:
+            raise SettingsError(
+                "Provide at least one setting update or a markets table.", status=422
+            )
+        if markets is not None and not markets:
+            raise SettingsError("At least one market is required.", status=422, field="crypto_pairs")
         with self._write_lock:
             texts = {
                 path: self._read_text(path, f"config/{path.name}")
@@ -193,8 +235,12 @@ class SettingsEditor:
                     status=409,
                 )
             index: dict[tuple[str, str], tuple[Path, dict[str, Any]]] = {}
+            parsed: dict[Path, list[dict[str, Any]]] = {}
+            section_owners: dict[str, Path] = {}
             for path, text in texts.items():
-                for item in self._parse_config(text):
+                parsed[path] = self._parse_config(text)
+                for item in parsed[path]:
+                    section_owners.setdefault(item["name"], path)
                     for entry in item["keys"]:
                         index[(item["name"], entry["key"])] = (path, entry)
             normalized: list[tuple[str, str, str, dict[str, Any]]] = []
@@ -202,6 +248,14 @@ class SettingsEditor:
             for update in updates:
                 section = update["section"]
                 key = update["key"]
+                if section == "general" and key in MARKET_KEYS:
+                    raise SettingsError(
+                        f"[{section}] {key} is edited through the markets table.",
+                        section,
+                        key,
+                        status=422,
+                        field=key,
+                    )
                 found = index.get((section, key))
                 if found is None:
                     raise SettingsError(f"Unknown config key: [{section}] {key}", section, key)
@@ -209,28 +263,204 @@ class SettingsEditor:
                 value = self._normalize_value(section, entry, update["value"])
                 normalized.append((section, key, value, entry))
                 owners[(section, key)] = path
-            candidates: dict[Path, str] = {}
+            working = dict(texts)
             for path in self.config_paths:
                 changes = [
                     item for item in normalized
                     if owners[(item[0], item[1])] == path
                 ]
                 if changes:
-                    candidates[path] = self._replace_values(texts[path], changes)
-            self._validate(texts, candidates, normalized)
+                    working[path] = self._replace_values(working[path], changes)
+            markets_result: list[dict[str, str]] | None = None
+            if markets is not None:
+                supported = self._supported_exchanges(
+                    [item for path in self.config_paths for item in self._parse_config(working[path])]
+                )
+                try:
+                    specs = MarketTable.validate_rows(markets, supported, VALID_PROVIDERS)
+                except MarketTableError as exc:
+                    raise SettingsError(
+                        str(exc), status=422, row=exc.row, field=exc.field
+                    ) from exc
+                serialized = MarketTable.serialize(specs)
+                general_owner = section_owners.get("general")
+                if general_owner is None:
+                    raise SettingsError("The [general] section is missing.", "general", status=422)
+                existing_changes: dict[Path, list[tuple[str, str, str, dict[str, Any]]]] = {}
+                insertions: dict[str, str] = {}
+                for key, raw_value in serialized.items():
+                    found = index.get(("general", key))
+                    if found is None:
+                        insertions[key] = raw_value
+                        normalized.append(("general", key, raw_value, {"key": key, "type": "list"}))
+                        owners[("general", key)] = general_owner
+                    else:
+                        path, entry = found
+                        value = self._normalize_value("general", entry, raw_value)
+                        normalized.append(("general", key, value, entry))
+                        owners[("general", key)] = path
+                        existing_changes.setdefault(path, []).append(("general", key, value, entry))
+                for path, changes in existing_changes.items():
+                    working[path] = self._replace_values(working[path], changes)
+                if insertions:
+                    working[general_owner] = self._insert_section_keys(
+                        working[general_owner], "general", list(insertions.items()), MARKET_KEYS
+                    )
+                markets_result = [self._market_row(spec) for spec in specs]
+            candidates = {
+                path: working[path]
+                for path in self.config_paths
+                if working[path] != texts[path]
+            }
+            self._validate(texts, candidates, normalized, 422 if markets is not None else 400, guard)
             self._commit(candidates)
             if self.logger:
                 self.logger.info(
                     "Settings desk: configuration updated (%d keys)", len(normalized)
                 )
-            return {
+            result: dict[str, Any] = {
                 "etag": self._combined_etag({**texts, **candidates}),
                 "updated": [
                     {"section": section, "key": key, "value": value}
                     for section, key, value, _entry in normalized
+                    if markets_result is None or not (
+                        section == "general" and key in MARKET_KEYS
+                    )
                 ],
                 "restart_required": True,
             }
+            if markets_result is not None:
+                result["markets"] = markets_result
+            return result
+
+    @classmethod
+    def _read_markets(cls, sections: list[dict[str, Any]]) -> tuple[MarketSpec, ...]:
+        general = next((section for section in sections if section["name"] == "general"), None)
+        raw = {entry["key"]: entry["value"] for entry in general["keys"]} if general else {}
+        try:
+            return MarketTable.parse(
+                {key: raw.get(key) for key in MARKET_KEYS},
+                cls._supported_exchanges(sections),
+                VALID_PROVIDERS,
+            )
+        except MarketTableError as exc:
+            raise SettingsError(str(exc), status=400, row=exc.row, field=exc.field) from exc
+
+    @staticmethod
+    def _market_row(spec: MarketSpec) -> dict[str, str]:
+        return {
+            "pair": spec.pair,
+            "timeframe": spec.timeframe,
+            "exchange": spec.exchange,
+            "provider": spec.provider,
+        }
+
+    @staticmethod
+    def _supported_exchanges(sections: list[dict[str, Any]]) -> list[str]:
+        for section in sections:
+            if section["name"] != "exchanges":
+                continue
+            for entry in section["keys"]:
+                if entry["key"] == "supported":
+                    return [
+                        item.strip().lower()
+                        for item in str(entry["value"]).split(",")
+                        if item.strip()
+                    ]
+        return ["binance", "kucoin"]
+
+    def _market_options(self, sections: list[dict[str, Any]]) -> dict[str, Any]:
+        ai = next((section for section in sections if section["name"] == "ai_providers"), None)
+        values = {entry["key"]: entry["value"] for entry in ai["keys"]} if ai else {}
+        file_values = (
+            self._dotenv(self._read_text(self.keys_path, "keys.env"))
+            if self.keys_path.exists()
+            else {}
+        )
+        default_name = str(values.get("provider", "googleai")).strip().lower()
+        custom_base_url = str(values.get("custom_base_url", "") or "").strip()
+        entries: list[dict[str, Any]] = []
+        for spec in PROVIDERS:
+            model = str(values.get(spec.model_key, "") or "").strip()
+            if spec.name == "custom":
+                ready = bool(custom_base_url)
+            else:
+                env_key = spec.api_key_env or ""
+                ready = bool(os.environ[env_key]) if env_key in os.environ else bool(file_values.get(env_key))
+            entries.append({
+                "name": spec.name,
+                "label": spec.label,
+                "model": model,
+                "ready": ready,
+            })
+        default_entry = next((item for item in entries if item["name"] == default_name), None)
+        default_label = (
+            f"Default ({default_entry['label']})" if default_entry else f"Default ({default_name})"
+        )
+        supported = [
+            item for item in self._supported_exchanges(sections) if item != AUTO_EXCHANGE
+        ]
+        return {
+            "timeframes": list(TimeframeValidator.SUPPORTED_TIMEFRAMES),
+            "exchanges": [AUTO_EXCHANGE, *supported],
+            "providers": [
+                {
+                    "name": DEFAULT_PROVIDER,
+                    "label": default_label,
+                    "model": default_entry["model"] if default_entry else "",
+                    "ready": default_entry["ready"] if default_entry else False,
+                },
+                *entries,
+            ],
+        }
+
+    @staticmethod
+    def _insert_section_keys(
+        text: str,
+        section: str,
+        entries: list[tuple[str, str]],
+        after_keys: tuple[str, ...],
+    ) -> str:
+        newline = "\r\n" if "\r\n" in text else "\n"
+        lines = text.splitlines(keepends=True)
+        start: int | None = None
+        end = len(lines)
+        for index, line in enumerate(lines):
+            match = SECTION.match(line.rstrip("\r\n"))
+            if not match:
+                continue
+            name = match.group(1).strip()
+            if start is None and name == section:
+                start = index
+            elif start is not None:
+                end = index
+                break
+        if start is None:
+            raise SettingsError(f"[{section}] section not found.", section, status=409)
+        anchor = start
+        indent = ""
+        anchor_found = False
+        for wanted in (after_keys, ()):
+            for index in range(start + 1, end):
+                body = lines[index].rstrip("\r\n")
+                assignment = ASSIGNMENT.match(body)
+                if not assignment:
+                    continue
+                left = assignment.group(1)
+                key = left.split("=", 1)[0].strip()
+                if wanted and key not in wanted:
+                    continue
+                anchor = index
+                indent = left[: len(left) - len(left.lstrip())]
+                anchor_found = True
+            if anchor_found:
+                break
+        anchor_line = lines[anchor]
+        if not anchor_line.endswith(("\n", "\r")):
+            lines[anchor] = anchor_line + newline
+        inserted = [f"{indent}{key} = {value}{newline}" for key, value in entries]
+        lines[anchor + 1 : anchor + 1] = inserted
+        return "".join(lines)
 
     def read_keys(self) -> dict[str, Any]:
         exists = self.keys_path.exists()
@@ -471,6 +701,8 @@ class SettingsEditor:
         texts: dict[Path, str],
         candidates: dict[Path, str],
         normalized: list[tuple[str, str, str, dict[str, Any]]],
+        error_status: int = 400,
+        guard: Callable[[Config], str | None] | None = None,
     ) -> None:
         temp_dir = Path(tempfile.mkdtemp(prefix="llm_trader_config_"))
         try:
@@ -506,14 +738,19 @@ class SettingsEditor:
                         section,
                         key,
                     )
-            Config(config_paths=[staged[path] for path in self.config_paths])
+            candidate = Config(config_paths=[staged[path] for path in self.config_paths])
+            reason = guard(candidate) if guard is not None else None
+            if reason is not None:
+                raise SettingsError(reason, status=409)
         except SettingsError:
             raise
         except Exception as exc:
             message = str(exc)
             for path in self.config_paths:
                 message = message.replace(str(temp_dir / path.name), f"config/{path.name}")
-            raise SettingsError(message or "The configuration is invalid.") from exc
+            raise SettingsError(
+                message or "The configuration is invalid.", status=error_status
+            ) from exc
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
 

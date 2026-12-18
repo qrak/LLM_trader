@@ -1,7 +1,11 @@
 
+import { getApiBase } from './market_context.js?v=1.1';
+
 let ws = null;
 let reconnectAttempts = 0;
 let hasConnectedBefore = false;
+let reconnectTimer = null;
+let wsGeneration = 0;
 const reconnectDelay = 3000;
 const maxReconnectDelay = 30000;
 
@@ -10,6 +14,19 @@ const HEAVY_CHANNELS = [
 ];
 
 export function initWebSocket() {
+    document.addEventListener('dashboard:market-changed', () => {
+        hasConnectedBefore = false;
+        reconnectAttempts = 0;
+        if (reconnectTimer !== null) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+        }
+        window._nextCheckUTC = null;
+        const countdown = document.getElementById('next-analysis');
+        if (countdown) countdown.textContent = '--:--';
+        connect();
+        invalidateAll();
+    });
     connect();
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) return;
@@ -19,9 +36,20 @@ export function initWebSocket() {
 }
 
 function connect() {
+    const generation = ++wsGeneration;
+    if (ws) {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onclose = null;
+        ws.onerror = null;
+        ws.close();
+        ws = null;
+    }
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${protocol}//${location.host}/ws`);
-    ws.onopen = () => {
+    const socket = new WebSocket(`${protocol}//${location.host}${getApiBase()}/ws`);
+    ws = socket;
+    socket.onopen = () => {
+        if (generation !== wsGeneration) return;
         const isReconnect = hasConnectedBefore;
         hasConnectedBefore = true;
         reconnectAttempts = 0;
@@ -29,7 +57,8 @@ function connect() {
         if (isReconnect) invalidateAll();
         console.log('WebSocket connected');
     };
-    ws.onmessage = (event) => {
+    socket.onmessage = (event) => {
+        if (generation !== wsGeneration) return;
         try {
             const data = JSON.parse(event.data);
             handleUpdate(data);
@@ -37,11 +66,12 @@ function connect() {
             console.error('WebSocket message parse error:', e);
         }
     };
-    ws.onclose = () => {
+    socket.onclose = () => {
+        if (generation !== wsGeneration) return;
         updateConnectionStatus('disconnected');
         scheduleReconnect();
     };
-    ws.onerror = () => {
+    socket.onerror = () => {
         console.error('WebSocket error');
     };
 }
@@ -56,9 +86,13 @@ function invalidateAll() {
 }
 
 function scheduleReconnect() {
+    if (reconnectTimer !== null) return;
     reconnectAttempts++;
     const delay = Math.min(reconnectDelay * reconnectAttempts, maxReconnectDelay);
-    setTimeout(connect, delay);
+    reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        connect();
+    }, delay);
 }
 
 function dispatch(name, detail) {

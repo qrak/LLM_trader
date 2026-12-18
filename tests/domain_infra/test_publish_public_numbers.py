@@ -8,6 +8,8 @@ import pytest
 
 import scripts.publish_public_numbers as publish_module
 from scripts.publish_public_numbers import MARKER_END, MARKER_START, PublicNumbersPublisher
+from src.config.markets import MarketSpec
+from src.utils.market_registry import MarketRegistry
 
 CLAIMS = {
     "ledger": {
@@ -79,6 +81,22 @@ def test_the_block_renders_a_loss_as_a_signed_amount(tmp_path: Path) -> None:
     assert "+$3.50" in pub._block(claims, FACTS, snapshot)
 
 
+def test_an_unmeasured_net_is_published_as_unavailable_not_as_zero(tmp_path: Path) -> None:
+    from scripts.claims_report import render_numbers
+
+    pub = publisher(tmp_path)
+    snapshot = write_snapshot(pub.root)
+    claims = json.loads(json.dumps(CLAIMS))
+    claims["ledger"]["net_after_inference_usd"] = None
+
+    assert "n/a (inference cost not measured for every cycle)" in pub._block(claims, FACTS, snapshot)
+    published = json.loads((Path(__file__).resolve().parents[2] / "claims.json").read_text(encoding="utf-8"))
+    published["ledger"]["net_after_inference_usd"] = None
+    numbers = render_numbers(published)
+    assert "| Net after inference | n/a (inference cost not measured for every cycle) |" in numbers
+    assert "+0.00%" not in numbers
+
+
 def test_rewriting_the_readme_touches_only_the_marked_block(tmp_path: Path) -> None:
     pub = publisher(tmp_path)
     snapshot = write_snapshot(pub.root)
@@ -119,12 +137,29 @@ def test_a_dirty_tree_aborts_before_anything_is_written(tmp_path: Path, capsys: 
     assert not (pub.root / "results").exists()
 
 
+def record_market(pub: PublicNumbersPublisher, spec: MarketSpec) -> None:
+    MarketRegistry(pub.root / "data", "spot", False).record_active([spec])
+
+
 def test_dry_run_writes_nothing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     pub = publisher(tmp_path)
     pub.dry_run = True
+    record_market(pub, MarketSpec("BTC/USDC", "4h", "binance", "default"))
 
     assert pub.run() == 0
     assert "would snapshot into" in capsys.readouterr().out
+    assert not (pub.root / "results").exists()
+
+
+def test_another_market_is_refused_before_any_publication_step(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pub = publisher(tmp_path)
+    pub.dry_run = True
+    record_market(pub, MarketSpec("ETH/USDC", "1h", "binance", "default"))
+
+    assert pub.run() == 1
+    assert "holds ETH/USDC 1h" in capsys.readouterr().out
     assert not (pub.root / "results").exists()
 
 

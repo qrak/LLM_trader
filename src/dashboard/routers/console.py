@@ -23,25 +23,31 @@ class ConsoleRouter:
         log_stream_handler: LogStreamHandler,
         logger,
         connection_manager: ConnectionManager,
+        market_labels: dict[str, str] | None = None,
     ):
         self.router = APIRouter(prefix="/api/console", tags=["console"])
         self.buffer = buffer
         self._handler = log_stream_handler
         self.logger = logger
         self._connections = connection_manager
+        self._market_labels = dict(market_labels or {})
         self._register_routes()
 
     def _register_routes(self) -> None:
         @self.router.websocket("/live")
         async def console_live(websocket: WebSocket):
 
+            requested = websocket.query_params.get("market")
+            if requested is not None and requested not in self._market_labels:
+                await websocket.close(code=1008, reason="unknown market")
+                return
             if not await self._connections.connect(websocket):
                 return
-            sid, queue = self._handler.subscribe()
+            sid, queue = self._handler.subscribe(requested)
             send_lock = asyncio.Lock()
             try:
-                await self._send(websocket, send_lock, self._pages_payload())
-                await self._run(websocket, queue, send_lock)
+                await self._send(websocket, send_lock, self._pages_payload(requested))
+                await self._run(websocket, queue, send_lock, requested)
             except WebSocketDisconnect:
                 pass
             except Exception as error:
@@ -55,11 +61,12 @@ class ConsoleRouter:
         websocket: WebSocket,
         queue: asyncio.Queue[str | None],
         send_lock: asyncio.Lock,
+        market_id: str | None = None,
     ) -> None:
 
         tasks = [
-            asyncio.create_task(self._stream(websocket, queue, send_lock)),
-            asyncio.create_task(self._read(websocket, send_lock)),
+            asyncio.create_task(self._stream(websocket, queue, send_lock, market_id)),
+            asyncio.create_task(self._read(websocket, send_lock, market_id)),
         ]
         for task in tasks:
             task.add_done_callback(self._consume_result)
@@ -80,6 +87,7 @@ class ConsoleRouter:
         websocket: WebSocket,
         queue: asyncio.Queue[str | None],
         send_lock: asyncio.Lock,
+        market_id: str | None = None,
     ) -> None:
 
         signature = self.buffer.signature()
@@ -94,10 +102,12 @@ class ConsoleRouter:
             current = self.buffer.signature()
             if current != signature:
                 signature = current
-                await self._send(websocket, send_lock, self._pages_payload())
+                await self._send(websocket, send_lock, self._pages_payload(market_id))
             await self._send(websocket, send_lock, {"type": "log", "line": line})
 
-    async def _read(self, websocket: WebSocket, send_lock: asyncio.Lock) -> None:
+    async def _read(
+        self, websocket: WebSocket, send_lock: asyncio.Lock, market_id: str | None = None
+    ) -> None:
 
         served = 0
         last_served_at = 0.0
@@ -114,7 +124,7 @@ class ConsoleRouter:
             if wait > 0:
                 await asyncio.sleep(wait)
             last_served_at = time.monotonic()
-            await self._send(websocket, send_lock, self._page_payload(date))
+            await self._send(websocket, send_lock, self._page_payload(date, market_id))
 
     @staticmethod
     def _page_request(text: str) -> str | None:
@@ -136,11 +146,30 @@ class ConsoleRouter:
         async with send_lock:
             await websocket.send_json(payload)
 
-    def _pages_payload(self) -> dict[str, Any]:
+    def _pages_payload(self, market_id: str | None = None) -> dict[str, Any]:
 
-        return {"type": "pages", "today": self.buffer.today, "days": self.buffer.days()}
+        days = []
+        for day in self.buffer.days():
+            if market_id is not None:
+                matching = self._lines_for_market(
+                    self.buffer.lines_for(day["date"]) or [], market_id
+                )
+                if not matching:
+                    continue
+                day = {**day, "lines": len(matching)}
+            days.append(day)
+        return {"type": "pages", "today": self.buffer.today, "days": days}
 
-    def _page_payload(self, date_str: str) -> dict[str, Any]:
+    def _lines_for_market(self, lines: list[str], market_id: str) -> list[str]:
+        label = self._market_labels.get(market_id)
+        if label is None:
+            return []
+        tags = (f"[{label}] ", "[system] ")
+        return [line for line in lines if any(tag in line for tag in tags)]
+
+    def _page_payload(
+        self, date_str: str, market_id: str | None = None
+    ) -> dict[str, Any]:
 
         lines = self.buffer.lines_for(date_str)
         if lines is None:
@@ -153,6 +182,8 @@ class ConsoleRouter:
                 "returned": 0,
                 "error": "unknown day",
             }
+        if market_id is not None:
+            lines = self._lines_for_market(lines, market_id)
         kept = self._bounded(lines)
         today = self.buffer.today
         return {

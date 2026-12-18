@@ -12,6 +12,8 @@ if TYPE_CHECKING:
 
 
 class ModelManager:
+    USAGE_KEYS: tuple[str, ...] = ("cost_usd", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+
     def __init__(
         self,
         logger: Logger,
@@ -21,7 +23,7 @@ class ModelManager:
         cost_storage: CostStorage,
         model_pricing: ModelPricing,
         orchestrator: ProviderOrchestrator,
-        provider_clients: ProviderClients
+        provider_clients: ProviderClients,
     ) -> None:
 
         self.logger = logger
@@ -33,6 +35,11 @@ class ModelManager:
         self.model_pricing = model_pricing
         self._clients = provider_clients
         self._orchestrator = orchestrator
+        self._usage: dict[str, float] = dict.fromkeys(self.USAGE_KEYS, 0.0)
+
+    def usage_snapshot(self) -> dict[str, float]:
+
+        return dict(self._usage)
 
     async def __aenter__(self):
 
@@ -170,4 +177,9 @@ class ModelManager:
             result.provider, prompt_tokens, completion_tokens, cost,
             cache_read_tokens, cache_write_tokens,
         )
+        for key, value in (
+            ("cost_usd", cost), ("input_tokens", prompt_tokens), ("output_tokens", completion_tokens),
+            ("cache_read_tokens", cache_read_tokens), ("cache_write_tokens", cache_write_tokens),
+        ):
+            self._usage[key] += float(value or 0)
 

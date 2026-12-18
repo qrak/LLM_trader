@@ -20,8 +20,9 @@ each decision the bot retrieves — and injects into the prompt — a bounded sl
 
 No block grows with the size of the store; nothing else from the database is injected.
 
-Closed trades are embedded locally with `BAAI/bge-base-en-v1.5` (768 dimensions), so no
-embedding API is called. Selected trade context is part of the decision prompt and is sent to the
+Closed trades are stored locally in ChromaDB as documents and metadata; no embedding model is
+loaded and no embedding API is called. The prompt ranks past trades by declared entry-condition
+match and recency. Selected trade context is part of the decision prompt and is sent to the
 configured inference provider if that provider is remote.
 
 The historical MAE reference is the largest observed drawdown of at least five winning trades
@@ -122,9 +123,9 @@ the cycle.
 
 After every *N* closed trades the system synthesises best-practice, anti-pattern and corrective
 rules annotated with a **surprise ratio** — `|realized − expected| / max(|expected|, 0.01)`, where
-expected is the take-profit distance — so the model can discount lucky or unlucky outcomes. Rules persist in vector memory and are ranked by a weighted
-blend — semantic similarity 55%, evidence 25%, timeframe-aware freshness 15% minus a
-contradiction penalty 5% — so a stale rule can lose its slot to a fresher, slightly less similar
+expected is the take-profit distance — so the model can discount lucky or unlucky outcomes. Rules persist in trade memory and are ranked by a weighted
+blend — evidence quality 56%, timeframe-aware freshness 33% minus a
+contradiction penalty 11% — so a stale rule can lose its slot to a fresher, better-evidenced
 one. A **best-practice** rule must also carry statistical and economic evidence: every closed-trade
 pattern group with at least three trades joins the Holm–Bonferroni family regardless of its win
 rate or P&L; after the correction at α = 0.05 the group needs at least three wins, 60% win rate,
@@ -180,7 +181,16 @@ floor; the brain can only raise it, never lower it.
 Free RSS feeds (CoinDesk, CoinTelegraph, Decrypt, CryptoSlate) parsed with `feedparser` and
 `defusedxml`, enriched over plain HTTP with trafilatura text extraction, plus market
 data from CoinGecko, DeFiLlama and Alternative.me. Relevance scoring runs locally; the news
-block is capped by the prompt budget like every other section.
+block is capped by the prompt budget like every other section. The fetched `news_database` is
+shared, but retrieval is per market: `AnalysisEngine` builds the query from the base coin's full
+name and its 24h ticker change (`bitcoin price decline pullback`, `ethereum price range
+consolidation`) and passes the row symbol to `RagEngine.retrieve_context`. `ArticleScoringPolicy`
+weights query keywords (title 10, body 3, categories 5, tags 4), coin/symbol matches in the title,
+body, categories and detected coins, category importance, density, 24h recency and source weight,
+with a coin-presence multiplier (0.1 absent, 0.35 body-only, 1.0 in the title). Story duplicates
+collapse within 2h; the top `RAG_NEWS_LIMIT` (5) candidates prefer full bodies and fit
+`max_tokens` (5000). The dashboard News tab calls `/m/{id}/api/monitor/news`, which currently
+returns the shared news snapshot preview cached per panel for 1h, not that per-pair ranking.
 
 External calls are shared and cached. One DeFiLlama snapshot spends five requests (stablecoins,
 chains, DEX volumes, fees, options) and both macro and DeFi fundamentals are read from it, behind one
@@ -189,35 +199,105 @@ window and persisted, so a 4-hour cycle does not refetch it; the perpetual fundi
 bot's shared ccxt Binance client instead of a fresh one, and once a position is open the position
 monitor reads the public Binance trade stream rather than calling `fetch_ticker` every ten seconds.
 
+## Shared paper capital
+
+`src/trading/account.py`, `src/trading/statistics.py`, `src/composition/provisioners.py`
+
+Markets on the same exchange, market type (spot/futures) and sandbox share one paper capital
+account. The account starts with `demo_quote_capital` once, not once per pair. Its current
+capital is that initial amount plus realized P&L from every closed trade in every market of the
+group, including inactive markets still recorded in `data/markets/index.json`; a different
+exchange, market type or sandbox starts a separate account with its own initial capital. Trade
+histories, open positions, brains, prompts, exchange clients and providers stay per market.
+
+Sizing, guard evaluation, the prompt's **Capital Status** (total capital, allocated across every
+open position in the group and available), EV inputs and portfolio P&L all read this one account.
+A new entry larger than available capital is clamped to it; when nothing is available the entry
+is rejected as HOLD. Each market's `statistics.json` stays its own trade ledger statistics, while
+`TradingStatisticsService` reads and recalculates the shared account; `/api/performance/stats`,
+`/history` and `/account` return the account-level statistics, equity curve and report (headline,
+metrics, per-pair P&L, open positions, recent closed trades). Closing a trade refreshes peer
+markets' account statistics pushes and history invalidation.
+
 ## Live dashboard
 
 `src/dashboard/server.py`, `src/dashboard/static/`
 
 FastAPI + WebSocket SPA served on `0.0.0.0:8000` (or the public instance at
-[semanticsignal.qrak.org](https://semanticsignal.qrak.org)) with eight tabs: Overview, Brain,
-Console, Prompt, Response, Stats, News and Market.
+[semanticsignal.qrak.org](https://semanticsignal.qrak.org)) with six tabs: Overview, Brain,
+Prompt & response, Statistics, News and Console.
+
+One dashboard process serves every configured market row (`src/dashboard/market_panel.py`). A single
+market keeps the original unprefixed routes (`/api/brain/*`, `/api/monitor/*`, `/api/performance/*`,
+`/api/status/*`, `/ws`). With several markets each market's brain, monitor, performance, WebSocket
+and `DashboardPublisher` instances live under `/m/{market_id}/` (WebSocket `/m/{market_id}/ws`), with
+its own `DashboardState`, cache and `ConnectionManager`, so data, pushes and caches never mix; an
+unprefixed market path answers `400 {"detail":"market required","markets":[…]}` and an unknown ID is
+404. `GET /api/markets` is public and `no-store`: it lists the rows in configured order with
+`market_id`, pair, timeframe, exchange, provider, model, next check, current price, a safe position
+summary (side, entry price, size), analyses per day and `path_prefix` (empty for one market,
+`/m/{market_id}` for several). Settings and the `/api/console/live` route stay unprefixed; the
+console stream is scoped by its validated `?market=<id>` query.
+
+The market bar (`src/dashboard/static/modules/market_bar.js`, styles in `css/markets.css`)
+reads `/api/markets` on start and is the only market selector. It sits inside the active
+market-scoped tab just below its header (initially under Overview) as compact two-row buttons
+(pair with timeframe · exchange · provider on top, next analysis and position below) with
+`aria-current="true"` on the selected row. With several markets and no valid
+`?market=` it rewrites the URL with `history.replaceState` to the first ID. A click pushes the new `?market=` with
+`history.pushState` and dispatches `dashboard:market-changed`: the active tab, scroll position and
+open menus stay in place while every panel resets its cache, charts reload their per-market levels,
+the market WebSocket reconnects and late responses from the old market are ignored.
+Back/forward (`popstate`) switches the same way. `market_context.js` validates the ID
+(`^[0-9a-f]{64}$`) and exposes mutable `getMarketId()`/`getApiBase()` getters used by every
+market-scoped fetch and WebSocket URL; `/api/markets`, `/api/console/live` and settings stay
+unprefixed. A single market hides the bar. Several markets show it only on the market-scoped tabs
+(Overview, Brain, Prompt & response, Console); Statistics and News show the shared account/news
+view and hide the bar on `tab-activated` so there are no inert market buttons there.
+
+The **Statistics** tab (`src/dashboard/static/modules/statistics_panel.js`) shows the shared
+capital account of the current market panel (the same account for every pair on its exchange and
+market type): six KPI tiles (capital, return, win rate, profit
+factor, max drawdown, open allocation), an equity chart in dollars against the initial capital,
+an underwater drawdown chart, a per-pair table with realized P&L and position, the account metric
+table and the latest closed trades. `GET /api/performance/account` serves that report from
+`TradingAccountService`; `/api/performance/stats` and `/history` return the account statistics and
+equity curve on the same shared account. The tab fetches on activation, market change while active,
+`dashboard:stats` and `dashboard:position` pushes, and when it returns to the foreground, never on
+a timer; `dashboard:costs` updates the model-spend row. On phones the KPI strip becomes 3×2 (2×3 at
+≤420 px) and the pairs and trades tables become labelled cards (`data-label`) with no sideways
+scroll. Missing or non-finite statistics serialized as `null` (for example an infinite profit factor with no losing trades) render as `—` in both Overview and Statistics, never `0.00`.
 
 The colour system is one place: every colour in `static/css/base.css` is a custom property
 (`--accent-primary` for anything interactive, `--accent-success/-warning/-danger` for meaning,
 neutrals for everything else). A panel never hardcodes a hue, and headings are sentence case; the
 all-caps micro-label is reserved for values under 12 px.
 
-The Console tab streams the bot log over a WebSocket with an all/error/warning/info level filter,
-a find bar (Ctrl+F, F3, Enter/Shift+Enter) that highlights matches in place, counts them and steps
-through them without hiding any line, auto-scroll paused while a query is active, and a Clear button
-that asks before wiping the view while the stream keeps running
-(`src/dashboard/static/modules/console_panel.js`). Next to **Live** the toolbar lists the last seven
-days read from `logs/Bot/` at startup, one button per day, so a restart no longer empties the console;
-the server pushes the day list and the lines and re-sends the list when the day rolls over, the browser
-has no HTTP route to fetch them (only the socket, one message per day click), DEBUG never appears, and
-credentials are masked before a line reaches the stream or a day page.
+Every log record carries a market tag from `MarketLogContext` (`[BTC/USDC 4h]`, `[ETH/USDT 1h]` or
+`[system]`), prepended in the file, terminal and dashboard stream. The Console tab streams
+`/api/console/live?market={market_id}`, which validates the panel ID and filters live records and
+day pages to that market plus `[system]` (unknown IDs close with `1008`; legacy untagged archive
+lines stay only in the unfiltered single-market view). On a market switch the console reconnects
+and resets to Live without reloading. Each line renders timestamp, Rich-style level colour, source,
+a coloured market badge and message spans; it keeps the all/error/warning/info level filter, find
+bar (Ctrl+F, F3, Enter/Shift+Enter) highlighting matches across the spans, auto-scroll pause while
+searching, and Clear (`src/dashboard/static/modules/console_panel.js`). Next to **Live** the toolbar
+lists the last seven days read from `logs/Bot/` at startup; the server pushes the day list and lines
+and re-sends the list when the day rolls over, the browser has no HTTP route to fetch them (only the
+socket, one message per day click), DEBUG never appears, and credentials are masked before a line
+reaches the stream or a day page. Prompt & response fetches `/m/{id}/api/monitor/last_prompt` and
+`last_response` per selected market and uses matching Markdown heading/link/code/table/blockquote
+colours from the dashboard tokens.
 
-The page is push-driven: one `/ws` connection per tab carries an initial snapshot (status, position,
+The page is push-driven: one WebSocket connection per tab carries an initial snapshot (status, position,
 costs, statistics, decision, rules, countdown) and then only what changed — a light payload pushed by
 `DashboardPublisher` when a cycle ends, a position closes, a brain rebuild finishes or a news refresh
 lands, plus a throttled live price while a position is open. Heavy panels (candles, equity history,
 news, vectors, post-mortems, prompt/response) are not polled either: the server announces the channel
 that changed, the browser fetches it once, and only if that tab is open. Nothing refetches on a timer.
+Each market panel owns its publisher and connection manager, so a broadcast on one market reaches
+only the tabs connected to that market, except a closed trade on a shared capital account: its
+peer markets' panels push the updated account statistics and invalidate history too.
 
 The Overview opens with a six-number strip (return, capital, win rate, profit factor, max drawdown,
 trades; each definition in its tooltip) and a one-line decision summary (action, confidence, trend,
@@ -231,9 +311,12 @@ and severity come from the API, so the UI and the trading prompt use the same vo
 The Brain tab shows a summary of decision inputs and the bot's learning history. **Last decision** is a verdict line (signal, confidence,
 trend, position) plus the market context the model saw (classifier chips and ADX/RSI) from
 `GET /api/brain/decision-summary`. **Memory** lists the closed trades the bot remembers, ranked by
-how many entry conditions match the market the last decision saw; five rows by default, a button
-opens the whole store with sortable columns and expandable stored context, and the win-rate
-breakdown by confidence, ADX, sentiment and volatility sits behind one disclosure. **Lessons** is
+how many entry conditions match the market the last decision saw; five rows by default, every
+visible column sorts that set (the Match header included, by current-condition match), and a button
+opens the whole store with sortable columns and expandable stored context. Context chips name their
+source (Trend, MACD, RSI, volatility, sentiment) so opposing indicator readings are not merged into
+one signal, and the win-rate breakdown by confidence, ADX, sentiment and volatility sits behind one
+disclosure. **Lessons** is
 the post-mortem archive from
 `GET /api/brain/post-mortems` — one card per closed trade (verdict, symbol, P&L, close reason, the
 lesson and a full-analysis disclosure) with an FTS5 search box; the newest five are the ones the
@@ -243,11 +326,11 @@ not reach the prompt: `brak potwierdzenia statystycznego — nie trafia do promp
 `poza zakresem — nie trafia do promptu`) and **Blocked attempts** (guard, direction, R:R, when). The
 dashboard has per-client rate limits and a loopback-only trust rule for `CF-Connecting-IP`.
 
-The Overview opens with **Price & trades** for the pair in `config/trading.ini`
+The Overview opens with **Price & trades** for the selected market's pair and exchange
 (`GET /api/performance/price?timeframe=1h|4h|1d`) drawn with TradingView Lightweight Charts: price
 axis on the right, volume bars in the bottom fifth, drag/pinch to scroll and zoom. The candle frame
 switches between **1H** (30 days), **4H** (90 days) and **1D** (365 days) and opens on the analysis
-frame from `[general] timeframe`; each frame has its own window buttons (4H: 1W / 1M / All, 1D:
+frame the API returns for that market (its bound `Config.TIMEFRAME`, 1D when not offered); each frame has its own window buttons (4H: 1W / 1M / All, 1D:
 3M / 6M / 1Y), the narrower one on phones, so a candle stays several pixels wide. The server keeps
 each frame for one analysis interval and is dropped when the bot publishes a finished cycle, so the
 chart picks up the new candle right after every analysis and after a restart. Hovering a marker
@@ -258,7 +341,9 @@ the browser until **Clear**; **Grid** toggles the horizontal grid and **PNG** do
 an image with a solid background. While Measure or Level is on, dragging no longer pans the chart.
 The bot's own fills sit on the candles: an entry is an arrow (up, below a long; down, above a short)
 and an exit a dot coloured by its P&L (green up, red down, grey flat), each snapped to the candle it
-falls in. The OHLCV legend above the chart follows the crosshair and lists the trades on that candle.
+falls in. Candles come from the row's configured exchange (`ExchangeManager.find_symbol_on`), never
+from a different venue that happens to list the pair. The OHLCV legend above the chart follows the
+crosshair and lists the trades on that candle.
 
 The **Performance** panel plots the gain since the first recorded point **in percent**: a $10k
 account swinging ±half a percent is invisible on a currency axis, so the same curve read as dollars
@@ -270,11 +355,12 @@ The equity curve only re-renders a series when the pushed history actually chang
 survives a closed trade. **Prompt & response** shows the last prompt and the model's reply one above the other:
 the prompt is the whole request in two collapsible blocks (the system prompt closed by default, the trading
 context open), each summarised with its character count, with the `## Raw OHLCV` rows folded into
-`<truncated>`; the reply is the narrative without its JSON block,
-and **Statistics** is one table of metrics with a short note each. On phones (≤768 px) the KPI strip
-is 3×2 (2×3 at ≤420 px), the price chart drops to 380 px, the
-experience table renders as one card per row with labelled fields instead of a sideways scroll, and
-the console keeps its day buttons on a single scrolling strip with 36 px tap targets.
+`<truncated>`; the reply is the narrative without its JSON block.
+**Statistics** holds the shared account's equity and drawdown charts, per-pair and account tables
+and recent closed trades. On phones (≤768 px) the KPI strip is 3×2 (2×3 at ≤420 px), the price
+chart drops to 380 px, the experience table renders as one card per row with labelled fields
+instead of a sideways scroll, the statistics tables become labelled cards, and the console keeps
+its day buttons on a single scrolling strip with 36 px tap targets.
 
 ## Local settings desk
 
@@ -377,7 +463,7 @@ whole manual.
 | `start.py` | Entry point — 9-stage dependency provisioning, ChromaDB, CoinGecko cache |
 | `src/app.py` | Main async loop, ticker fetch, analysis orchestration, unconfirmed-command alerts |
 | `src/trading/brain.py` | `TradingBrainService` — context assembly, experience recording, reflection triggers |
-| `src/trading/vector_memory.py` | ChromaDB interface — trade experiences, semantic rules, blocked trades, embedding cache |
+| `src/trading/vector_memory.py` | ChromaDB interface — trade experiences, semantic rules, blocked trades, deterministic condition ranking |
 | `src/trading/vector_memory_rules.py` | `VectorMemoryRulesMixin` — rule lifecycle: decay scoring, evidence ranking, surprise ratio |
 | `src/trading/executor_handler.py` | Forwards decisions to the executor over HTTP, JSON file fallback, dead-letter queue |
 | `src/trading/executor_reconciliation.py` | Compares bot state with the executor's, resolves positions and late receipts |

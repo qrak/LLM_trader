@@ -15,14 +15,24 @@
 
 # === General ===
 [general]
-# Trading pair and the candle data every analysis is based on.
-crypto_pair = BTC/USDC
+# Markets: one row per position in the comma-separated lists, paired by index
+# (row 1 = first pair + first timeframe + first exchange + first provider). Never a
+# cross product. Each row is an independent analysis with its own position, history,
+# brain and costs; rows on the same exchange and market type share one paper capital account.
+# Several rows run in paper mode only ([executor_api] enabled = false).
+# REQUIRED: crypto_pairs and timeframes. Optional: pair_exchanges (ccxt id from
+# [exchanges] supported, or auto) and pair_providers (an [ai_providers] provider name,
+# or default = [ai_providers] provider). An optional list must have exactly as many
+# entries as crypto_pairs. The settings desk (/admin/ → Markets) edits all four at once.
 # ⚠ CRYPTO IS VOLATILE — timeframes below 4h (1h, 15m, 5m, 1m) produce unreliable
 # signals with high noise, frequent false breakouts, and reduced win rates.
 # The bot was designed and tested for 4h+ swing/positional trading. Smaller
 # timeframes will degrade performance significantly and increase costs due to
 # more frequent LLM calls. You have been warned.
-timeframe = 4h
+crypto_pairs = BTC/USDC
+timeframes = 4h
+# pair_exchanges = binance
+# pair_providers = default
 # Zone used to print timestamps for humans (log lines, notifications, operator
 # messages). Trading itself always runs on UTC candles. Leave empty to follow the OS
 # zone; an IANA name keeps the labels — including the DST switch — correct no matter
@@ -70,7 +80,7 @@ take_profit_confirm_seconds = 0
 # testnet book and protects nothing. Turning it off (0) is safe ONLY together with
 # PROTECTION_BACKSTOP_MULTIPLIER=1.0 and PROTECTION_BACKSTOP_MIN_PCT=0.
 reference_exit_check_seconds = 10
-# Hard ceiling on the position as a fraction of capital; the regime profile may only tighten it
+# Hard ceiling on the position as a fraction of the shared account capital; the regime profile may only tighten it
 # (with 0.10: aggressive 0.10 / neutral 0.08 / conservative 0.05).
 max_position_size = 0.10
 # Baseline floor for the risk/reward gate, shared by the prompt and the bot's own entry gate:
@@ -105,7 +115,7 @@ sl_breakeven_progress = 0.50
 [executor_api]
 # false = PAPER MODE: no orders are placed; SL/TP exits are simulated at the real
 # production price with the configured fee. true = the executor places orders.
-enabled = true
+enabled = false
 url = http://127.0.0.1:9199/decision
 # Verdict journal: JSONL file the executor appends one outcome line per
 # processed decision to, keyed by the bot's order_id (executed/blocked/error
@@ -120,7 +130,9 @@ verdict_path = data/trading/executor_verdicts.jsonl
 # var (default: sibling of latest_decision.json).
 exit_path = data/trading/executor_exits.jsonl
 # JSONL journal of position intents the bot forwarded (override only when a second
-# deployment must not share the default path derived from data_dir).
+# deployment must not share the default path derived from data_dir). Each market row
+# keeps its own data/markets/<market_id>/trading/bot_position_intents.jsonl; with
+# several rows an explicit override is refused because every market would share it.
 # intent_journal_path = data/trading/bot_position_intents.jsonl
 # Hard cap on entry notional forwarded to the executor (USDC).
 # 0 = no clamp — the executor enforces its own MAX_POSITION_SIZE_USDC limit.
@@ -130,7 +142,9 @@ max_position_usdc = 0
 
 # === Paper Trading ===
 [demo_trading]
-# Paper-trading capital (USDC) and the fee used in EV / profit calculations
+# Initial paper-trading capital (USDC) for one exchange + market type (spot/futures) + sandbox
+# account, shared by all pairs there; current capital = initial + realized P&L. Plus the fee
+# used in EV / profit calculations.
 demo_quote_capital = 10000
 transaction_fee_percent = 0.00075
 

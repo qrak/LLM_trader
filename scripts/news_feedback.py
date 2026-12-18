@@ -10,6 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts.market_paths import MarketPaths
 from src.managers.cycle_metrics import load_cycles
 
 ENTRY_ACTIONS = ("BUY", "SELL")
@@ -67,16 +68,27 @@ def cycle_before(cycles: list[dict], moment: datetime) -> dict | None:
     return best
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Show the news the model saw at each closed trade's entry."
     )
-    parser.add_argument("--data-dir", default="data/trading", type=Path)
+    parser.add_argument("--data-dir", default=None, type=Path)
+    parser.add_argument("--market", default=None, help="market id prefix or label; default: the only active market")
     parser.add_argument("--limit", default=10, type=int)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.data_dir is not None and args.market is not None:
+        parser.error("--data-dir cannot be combined with --market")
+    if args.data_dir is not None:
+        data_dir = args.data_dir
+    else:
+        try:
+            data_dir = MarketPaths.trading_dir(args.market)
+        except LookupError as error:
+            MarketPaths.report_lookup_error(error)
+            return 2
 
-    cycles = [c for c in load_cycles(args.data_dir / "metrics" / "cycles.jsonl") if c.get("news")]
-    trades = load_closed_trades(args.data_dir / "trade_history.db")
+    cycles = [c for c in load_cycles(data_dir / "metrics" / "cycles.jsonl") if c.get("news")]
+    trades = load_closed_trades(data_dir / "trade_history.db")
     if not cycles:
         print("No cycle record carries news yet; the next cycle writes one.")
         return 0

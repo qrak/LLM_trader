@@ -12,9 +12,9 @@
     <link
         href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap"
         rel="stylesheet">
-    <link rel="stylesheet" href="/css/style.css?v=9.2">
-    <link rel="stylesheet" href="admin.css?v=4">
-    <script src="admin.js?v=6" defer></script>
+    <link rel="stylesheet" href="/css/style.css?v=9.4">
+    <link rel="stylesheet" href="admin.css?v=5">
+    <script src="admin.js?v=10" defer></script>
 </head>
 
 <body class="settings-desk">
@@ -42,6 +42,8 @@
                     aria-controls="view-docs">Documentation</button>
                 <button id="nav-settings" class="settings-nav-btn" type="button" role="tab"
                     aria-selected="false" aria-controls="view-settings">Settings</button>
+                <button id="nav-markets" class="settings-nav-btn" type="button" role="tab" aria-selected="false"
+                    aria-controls="view-markets">Rynki</button>
                 <button id="nav-keys" class="settings-nav-btn" type="button" role="tab" aria-selected="false"
                     aria-controls="view-keys">API keys</button>
             </div>
@@ -70,6 +72,51 @@
                     <span id="settings-count" class="settings-muted"></span>
                 </div>
                 <div id="settings-sections" class="settings-sections"></div>
+            </section>
+
+            <section id="view-markets" class="settings-view" role="tabpanel" aria-labelledby="nav-markets" hidden>
+                <div class="settings-view-head">
+                    <div>
+                        <h2>Rynki</h2>
+                        <p class="settings-muted">Jeden wiersz to para, interwał, giełda i provider LLM. Każdy wiersz działa jako osobny cykl; zapis wymaga restartu bota.</p>
+                    </div>
+                </div>
+                <div class="markets-summary">
+                    <div class="markets-block">
+                        <h3>Zapisane (oczekują na restart)</h3>
+                        <div id="markets-saved" class="markets-chips" aria-live="polite"></div>
+                    </div>
+                    <div class="markets-block">
+                        <h3>Aktywne w działającym bocie</h3>
+                        <div id="markets-active" class="markets-chips" aria-live="polite"></div>
+                    </div>
+                </div>
+                <div id="markets-error" class="settings-banner" role="alert" hidden></div>
+                <div id="markets-panel" class="markets-panel">
+                    <div class="markets-table-wrap">
+                        <table class="markets-table" aria-describedby="markets-hint">
+                            <caption class="sr-only">Rynki: para, interwał, giełda, provider LLM i analizy na dobę</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">Para</th>
+                                    <th scope="col">Interwał</th>
+                                    <th scope="col">Giełda</th>
+                                    <th scope="col">Provider LLM</th>
+                                    <th scope="col">Analizy/dobę</th>
+                                    <th scope="col">Akcje</th>
+                                </tr>
+                            </thead>
+                            <tbody id="markets-rows"></tbody>
+                        </table>
+                    </div>
+                    <p id="markets-hint" class="markets-hint">Ostatniego wiersza nie można usunąć.</p>
+                    <div class="markets-actions">
+                        <button id="markets-add" class="settings-btn" type="button">+ Dodaj parę</button>
+                        <button id="markets-save" class="settings-btn primary" type="button">Zapisz</button>
+                        <button id="markets-discard" class="settings-btn" type="button">Odrzuć zmiany</button>
+                        <span id="markets-total" class="markets-total" aria-live="polite"></span>
+                    </div>
+                </div>
             </section>
 
             <section id="view-keys" class="settings-view" role="tabpanel" aria-labelledby="nav-keys" hidden>
@@ -122,5 +169,4 @@
 </body>
 
 </html>
-
 

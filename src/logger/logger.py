@@ -6,13 +6,14 @@ import shutil
 import sys
 import traceback
 from datetime import datetime, timedelta, timezone
-from typing import ClassVar, cast
+from typing import Any, ClassVar, cast
 
 from rich.console import Console
 from rich.logging import RichHandler
 from rich.text import Text
 from rich.traceback import install as install_rich_traceback
 
+from src.logger.market_log_context import MarketLogContext
 from src.utils.time_utils import (
     DISPLAY_DAY_FORMAT,
     day_stamp,
@@ -24,6 +25,24 @@ from src.utils.time_utils import (
 install_rich_traceback()
 
 _CRASH_LOG_PATH: str = ""
+
+
+class _MarketTagFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        identity = MarketLogContext.current()
+        market_id = identity.market_id if identity else ""
+        market_label = identity.label if identity else "system"
+        tagged_record = cast(Any, record)
+        tagged_record.market_id = market_id
+        tagged_record.market_label = market_label
+        tag = f"[{market_label}] "
+        if isinstance(record.msg, str):
+            record.msg = f"{tag}{record.msg}"
+        for attribute in ("display_message", "stream_message"):
+            value = getattr(record, attribute, None)
+            if isinstance(value, str):
+                setattr(record, attribute, f"{tag}{value}")
+        return True
 
 
 class _ZonedFormatter(logging.Formatter):
@@ -217,6 +236,7 @@ class Logger(logging.Logger):
         error_log_dir = log_dir
 
         if not self.handlers:
+            self.addFilter(_MarketTagFilter())
             self._add_console_handler(console=console)
             self._add_file_handler(log_dir)
             self._add_error_file_handler(error_log_dir)

@@ -9,7 +9,7 @@
 # Local web dashboard: analysis history, statistics, live console.
 [dashboard]
 enabled = true
-host = 0.0.0.0
+host = 127.0.0.1
 port = 8000
 # CORS lets OTHER websites call the dashboard API from a browser. Leave it off
 # unless you need it; with enable_cors = true, origins "*" means ANY page on the

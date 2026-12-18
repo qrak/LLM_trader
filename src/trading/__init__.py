@@ -1,5 +1,6 @@
 
 
+from .account import TradingAccountService
 from .brain import TradingBrainService
 from .executor_handler import ExecutorHandler
 from .exit_monitor import ExitMonitor
@@ -16,6 +17,7 @@ __all__ = [
     "MarketConditionsExtractor",
     "PositionExtractor",
     "PositionStatusMonitor",
+    "TradingAccountService",
     "TradingBrainService",
     "TradingMemoryService",
     "TradingStatisticsService",

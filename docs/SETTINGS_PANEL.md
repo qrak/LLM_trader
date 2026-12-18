@@ -38,13 +38,15 @@ still works.
 
 ## Tabs
 
-The left navigation lists **Documentation first**, then Settings and API keys (the last two appear
-only for a trusted client), then the section or page list for the active tab.
+The left navigation lists **Documentation first**, then Settings, Rynki (markets) and API keys (the
+last three appear only for a trusted client), then the section or page list for the active tab.
 
 ### Settings
 
 - Lists the sections and keys present in the four `config/*.ini` files, in file order, each section
-  carrying the name of the file that owns it.
+  carrying the name of the file that owns it. The four market keys (`crypto_pairs`, `timeframes`,
+  `pair_exchanges`, `pair_providers`) are not ordinary text fields here; they are edited only in
+  **Rynki**.
 - The help text comes from the comment block above the key; inline comments after the value are kept
   and shown separately.
 - Values recognized by the editor as booleans are checkboxes, supported enums are selects, and the rest use text fields with
@@ -63,7 +65,60 @@ only for a trusted client), then the section or page list for the active tab.
 The server validates the whole candidate set with the real loader (`Config(config_paths=...)`) before
 replacing anything. If a field check or loader validation fails, the server returns `400` and leaves
 the live files untouched. Field checks identify the section/key separately; loader errors return the
-loader's message.
+loader's message. Attempting to change one of the four market keys through the generic `updates` list
+is rejected with `422`; use **Rynki**.
+
+### Rynki (markets)
+
+The **Rynki** tab is a table with one row per independent analysis cycle:
+**Para** (pair input), **Interwał** (timeframe select), **Giełda** (exchange select: `auto` or a
+supported exchange), **Provider LLM** (provider select showing the configured model and whether its
+key is available), **Analizy/dobę** (1440 / timeframe minutes; `1w` is shown as `1/tydz.`) and
+**Akcje**. One row is one pair + timeframe + exchange + provider; rows are never a cross product.
+
+- `+ Dodaj parę` appends a form-only row (empty pair, default `4h`, `auto`, `default`) and moves focus
+  to its pair field. `↑`/`↓` move the whole row. `− Usuń` removes the row from the form only; the
+  last row cannot be removed and its button is disabled with an explanation.
+- Editing the table activates the save bar and the `Zapisz` / `Odrzuć zmiany` buttons under it. The
+  table total is the sum of analyses per day. `Odrzuć zmiany` restores the last loaded GET.
+- **Zapisane (oczekują na restart)** shows the rows currently written to `config/trading.ini`;
+  **Aktywne w działającym bocie** shows `active_markets` reported by the running process. They stay
+  separate until the bot restarts; a successful save says
+  `Zapisano. Zrestartuj bota, aby zastosować`.
+- A `422` response highlights the offending row and field (and shows the row number and field name);
+  a `409` conflict offers `Reload` like the Settings tab. On narrow screens each table row becomes a
+  card with labelled fields.
+
+The API contract:
+
+- `GET /api/settings/config` keeps `etag` and `sections` (with the four market keys filtered out)
+  and adds:
+  - `markets`: `[{pair, timeframe, exchange, provider}]` — rows stored in the INI file (missing
+    optional columns resolve to `auto` and `default`);
+  - `active_markets`: the list read at call time from the router's `active_markets_provider`
+    (`[]` when none is wired);
+  - `market_options`: `{timeframes, exchanges, providers}` where `timeframes` is
+    `TimeframeValidator.SUPPORTED_TIMEFRAMES`, `exchanges` is `["auto", *SUPPORTED_EXCHANGES]` and
+    `providers` starts with `{name: "default", label, model, ready}` followed by one entry per
+    provider from `src/config/provider_catalog.py`. `model` is read from `[ai_providers]` for the
+    provider's `model_key`; `ready` says whether `api_key_env` is set in the environment or
+    `keys.env` (for `custom`: whether `custom_base_url` is non-empty). Values are never returned.
+- `POST /api/settings/config` accepts
+  `{etag, updates: [...], markets?: [{pair, timeframe, exchange, provider}]}`. `updates` may be
+  `[]` when `markets` is present; omitting `markets` leaves the table unchanged; `markets: []` or
+  an empty request with neither field returns `422`. With `markets` present all four keys
+  (`crypto_pairs`, `timeframes`, `pair_exchanges`, `pair_providers`) are serialized together by
+  `MarketTable.serialize`, missing optional keys are inserted into `[general]`, and comments, order,
+  inline comments and line endings are preserved. The whole candidate set is validated with
+  `Config(config_paths=staged)` before any file is replaced; row validation errors return `422`
+  with `row` (1-based) and `field` in the JSON error, and loader errors (for example SL/TP interval
+  vs timeframe, or `executor_api.enabled = true` with more than one market) return `422` with
+  nothing written. A stale `etag` returns `409`. Success returns the new `etag`, normalized
+  `markets` rows and `restart_required: true`.
+- Before a markets save the router calls its `market_guard(specs)` attribute (read at call time)
+  with the candidate `MarketSpec` tuple; a returned reason gives `409` and no write. `POST
+  /api/settings/reload` also calls `market_guard` first, with the markets read from disk through
+  `Config(config_paths=...)`; a refusal returns `409` and the reload is not requested.
 
 The write is atomic per file and keeps each file's comments, order, indentation, inline comments and line
 endings. Each load returns one `etag` for the whole set; a save with a stale etag returns `409` instead of overwriting a
@@ -124,6 +179,9 @@ A second request while the first restart is running also gets `409`.
 | `409 A shutdown is already in progress` | The restart was already requested, or the bot is stopping | Wait for the process to come back; the page reloads itself |
 | `409 The configuration changed on disk` | A config file was edited by hand or in another tab after the page loaded | Reload the page; the unsaved form values are discarded on reload |
 | `400 Expected one of: ...` or a loader message | A value the loader refuses | Use the field name or loader message to correct the value; the live files were not written |
+| `422` with `row` and `field` on Rynki | A market row the table validator refuses (empty or malformed pair, unknown exchange/provider, duplicate row) | Correct the highlighted row/field; the live files were not written |
+| `422` loader message on Rynki | Candidate set fails loader checks (for example SL/TP check interval longer than the row timeframe, or executor enabled with more than one market) | Fix the timeframe/interval or executor setting; the live files were not written |
+| `409` with a position/open-intention reason on Rynki or Restart | A position or unsettled intention belongs to a market being removed or changed | Close/reconcile it first; `Reload` refreshes the desk without writing |
 | `Configuration file not found: …` | The bot was started without copying the templates | `for f in config/*.ini.example; do cp "$f" "${f%.example}"; done`, then restart |
 | Keys tab says `keys.env does not exist` | Only the OS environment is configured | Use `Create keys.env from the template`, or keep using environment variables |
 | A key still has the old value after restart | The OS environment defines it and wins | Remove the environment variable (or change it), then restart |

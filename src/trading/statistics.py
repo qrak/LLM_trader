@@ -1,6 +1,5 @@
 
 
-import math
 from typing import TYPE_CHECKING
 
 from src.logger.logger import Logger
@@ -10,49 +9,42 @@ from .statistics_calculator import StatisticsCalculator
 if TYPE_CHECKING:
     from src.managers.persistence_manager import PersistenceManager
 
+    from .account import TradingAccountService
+
 
 class TradingStatisticsService:
-    def __init__(self, logger: Logger, persistence: "PersistenceManager"):
+    def __init__(
+        self,
+        logger: Logger,
+        persistence: "PersistenceManager",
+        account: "TradingAccountService | None" = None,
+    ):
 
         self.logger = logger
         self.persistence = persistence
+        self.account = account
         self.statistics = persistence.load_statistics()
 
     def recalculate(self, initial_capital: float = 10000.0) -> None:
 
-        history = self.persistence.load_trade_history()
+        history = self.persistence.load_trade_history(limit=None)
         self.statistics = StatisticsCalculator.calculate_from_history(
             history, initial_capital, warn=self.logger.warning
         )
         self.persistence.save_statistics(self.statistics)
+        if self.account is not None:
+            self.account.recalculate(initial_capital)
         self.logger.info("Recalculated statistics: %s trades, Win Rate: %.1f%%, Sharpe: %.2f", self.statistics.total_trades, self.statistics.win_rate, self.statistics.sharpe_ratio)
 
     def get_current_capital(self, initial_capital: float) -> float:
 
+        if self.account is not None:
+            return self.account.get_current_capital()
         if self.statistics.total_trades == 0:
             return initial_capital
         return self.statistics.current_capital
 
     def get_context(self) -> str:
 
-        stats = self.statistics
-        if stats.total_trades == 0:
-            return ""
-
-        lines = [
-            "PERFORMANCE STATISTICS:",
-            f"- Total Trades: {stats.total_trades} (Win Rate: {stats.win_rate:.1f}%)",
-            f"- Avg Trade: {stats.avg_trade_pct:+.2f}% | Best: {stats.best_trade_pct:+.2f}% | Worst: {stats.worst_trade_pct:+.2f}%",
-            f"- Total P&L: ${stats.total_pnl_quote:+,.2f} ({stats.total_pnl_pct:+.2f}%)",
-            f"- Max Drawdown: {stats.max_drawdown_pct:.2f}%",
-        ]
-
-        if math.isfinite(stats.sharpe_ratio) and math.isfinite(stats.sortino_ratio):
-            lines.append(f"- Sharpe Ratio: {stats.sharpe_ratio:.2f} | Sortino: {stats.sortino_ratio:.2f}")
-        elif math.isfinite(stats.sharpe_ratio):
-            lines.append(f"- Sharpe Ratio: {stats.sharpe_ratio:.2f}")
-
-        if stats.profit_factor > 0 and stats.profit_factor != float("inf"):
-            lines.append(f"- Profit Factor: {stats.profit_factor:.2f}")
-
-        return "\n".join(lines)
+        stats = self.account.statistics if self.account is not None else self.statistics
+        return StatisticsCalculator.format_context(stats)

@@ -230,3 +230,18 @@ def test_the_committed_benchmark_checks_out_without_the_network(monkeypatch: pyt
     monkeypatch.setattr(urllib.request, "urlopen", refuse)
 
     assert main(["--data-dir", str(SNAPSHOT), "--check"]) == 0
+
+
+def test_the_replay_refuses_a_market_its_candles_do_not_describe(tmp_path, capsys) -> None:
+    from scripts.replay_bench import main
+    from src.config.markets import MarketSpec
+    from src.utils.market_registry import MarketRegistry
+
+    spec = MarketSpec("ETH/USDC", "1h", "binance", "default")
+    registry = MarketRegistry(tmp_path / "data", "spot", False)
+    registry.record_active([spec])
+    trading = registry.market_dir(registry.market_id(spec)) / "trading"
+    trading.mkdir(parents=True)
+
+    assert main(["--data-dir", str(trading), "--check"]) == 2
+    assert "holds ETH/USDC 1h" in capsys.readouterr().err

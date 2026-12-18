@@ -1,7 +1,7 @@
 # Semantic Signal — an LLM trading agent that reads the market as text and keeps memory of its closed trades
 
 [![Python 3.13](https://img.shields.io/badge/python-3.13-blue?logo=python&logoColor=white)](https://www.python.org)
-[![Tests](https://img.shields.io/badge/tests-3%2C634-brightgreen)](tests)
+[![Tests](https://img.shields.io/badge/tests-3%2C782-brightgreen)](tests)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE.md)
 [![tests](https://github.com/qrak/LLM_trader/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/qrak/LLM_trader/actions/workflows/tests.yml)
 [![CodeQL](https://github.com/qrak/LLM_trader/actions/workflows/codeql.yml/badge.svg?branch=master)](https://github.com/qrak/LLM_trader/actions/workflows/codeql.yml)
@@ -67,25 +67,36 @@ Method, per-trade table and limits: [`results/bench/report.md`](results/bench/re
 
 ```bash
 git clone https://github.com/qrak/LLM_trader.git && cd LLM_trader
+sh install.sh         # Linux/macOS; on Windows run install.cmd
+```
+
+The installer needs no Docker and no administrator rights. It detects the system and CPU, creates a private
+Python 3.13 environment and configures paper trading on `127.0.0.1`. No embedding model is downloaded or loaded:
+trade memory is ranked deterministically by declared entry conditions, evidence and recency.
+
+Manual installation is still supported:
+
+```bash
+git clone https://github.com/qrak/LLM_trader.git && cd LLM_trader
 python -m venv .venv && source .venv/bin/activate  # Windows: .venv\Scripts\Activate.ps1
-pip install --no-compile -r requirements.txt -r requirements-torch.txt -c constraints.txt  # drop the second file for [embedding] backend = onnx
+pip install --no-compile -r requirements.txt -c constraints.txt
 for f in config/*.ini.example; do cp "$f" "${f%.example}"; done  # tracked templates; edit provider if needed
 cp keys.env.example keys.env  # or export one provider key; `provider = custom` on a local server needs none
 python start.py               # dashboard at http://localhost:8000
 ```
 
-Python **3.13** only, ~3 GB of disk, one API key (or any local OpenAI- or Anthropic-compatible server). Platform launchers,
-ARM hosts, Windows quirks and the full secret table: [docs/SETUP.md](docs/SETUP.md).
+Python **3.13.x** only, one API key (or any local OpenAI- or Anthropic-compatible server).
+Platform support and the full secret table: [docs/SETUP.md](docs/SETUP.md).
 
 ## Learn more
 
 - [Features and implementation](docs/FEATURES.md) · [Configuration](docs/CONFIGURATION.md) · [Local settings panel](docs/SETTINGS_PANEL.md)
 - [Contributing](CONTRIBUTING.md) · [Agent instructions](AGENTS.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
-Test suite: 3,634 collected.
+Test suite: 3,782 collected.
 
 ```bash
-python -m pytest tests -q  # 3,634 tests, ~62 s
+python -m pytest tests -q  # 3,782 tests, ~37 s
 ```
 
 ## License

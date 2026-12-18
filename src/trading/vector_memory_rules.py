@@ -11,6 +11,7 @@ _LOG1P_FULL_SAMPLE: float = math.log1p(20)
 class VectorMemoryRulesMixin:
     logger: Any
     _semantic_rules_collection: Any
+    _placeholder_embedding: Any
     _decay_half_life_days: int
     _max_age_days: int
     _timeframe_minutes: int
@@ -18,16 +19,12 @@ class VectorMemoryRulesMixin:
     def _ensure_initialized(self) -> bool:
         raise NotImplementedError
 
-    def _encode_embedding(self, text: str) -> list[float]:
-        raise NotImplementedError
-
     def _sanitize_metadata(self, metadata: dict[str, Any]) -> dict[str, Any]:
         raise NotImplementedError
 
-    RULE_SIMILARITY_WEIGHT = 0.55
-    RULE_EVIDENCE_WEIGHT = 0.25
-    RULE_FRESHNESS_WEIGHT = 0.15
-    RULE_CONTRADICTION_WEIGHT = 0.05
+    RULE_EVIDENCE_WEIGHT = 0.56
+    RULE_FRESHNESS_WEIGHT = 0.33
+    RULE_CONTRADICTION_WEIGHT = 0.11
     DECLARED_ADX_BUCKETS = ("HIGH_ADX", "MED_ADX", "LOW_ADX")
     RULE_LIFECYCLE_KEYS = (
         "active",
@@ -155,19 +152,16 @@ class VectorMemoryRulesMixin:
     def _score_rule_metadata(
         self,
         metadata: dict[str, Any],
-        similarity: float,
         now: datetime | None = None,
     ) -> dict[str, Any]:
 
         current_time = now or datetime.now(timezone.utc)
-        normalized_similarity = self._clamp_score(similarity)
         age_days = self._rule_age_days(metadata, current_time)
         freshness_score = self._rule_freshness_score(age_days)
         evidence_score = self._rule_evidence_score(metadata)
         contradiction_penalty = self._rule_contradiction_penalty(metadata)
         final_score = self._clamp_score(
-            normalized_similarity * self.RULE_SIMILARITY_WEIGHT
-            + evidence_score * self.RULE_EVIDENCE_WEIGHT
+            evidence_score * self.RULE_EVIDENCE_WEIGHT
             + freshness_score * self.RULE_FRESHNESS_WEIGHT
             - contradiction_penalty * self.RULE_CONTRADICTION_WEIGHT
         )
@@ -226,16 +220,14 @@ class VectorMemoryRulesMixin:
         rule_id: str,
         text: str,
         metadata: dict[str, Any],
-        similarity: float,
         now: datetime,
     ) -> dict[str, Any]:
         enriched_metadata = self._metadata_with_rule_defaults(metadata)
-        score_fields = self._score_rule_metadata(enriched_metadata, similarity, now)
+        score_fields = self._score_rule_metadata(enriched_metadata, now)
         enriched_metadata.update(score_fields)
         return {
             "rule_id": rule_id,
             "text": text,
-            "similarity": round(similarity * 100, 1),
             "final_score": score_fields["final_score"],
             "metadata": enriched_metadata,
         }
@@ -265,7 +257,8 @@ class VectorMemoryRulesMixin:
 
         try:
             now_iso = datetime.now(timezone.utc).isoformat()
-            embedding = self._encode_embedding(rule_text)
+            collection = self._semantic_rules_collection
+            embedding = self._placeholder_embedding(collection)
             rule_meta = {"active": True, "timestamp": now_iso, "created_at": now_iso}
             rule_meta.update(self._stored_rule_lifecycle(rule_id))
             if metadata:
@@ -273,7 +266,7 @@ class VectorMemoryRulesMixin:
             rule_meta = self._metadata_with_rule_defaults(rule_meta)
             rule_meta = self._sanitize_metadata(rule_meta)
 
-            self._semantic_rules_collection.upsert(
+            collection.upsert(
                 ids=[rule_id],
                 embeddings=[embedding],
                 documents=[rule_text],
@@ -315,7 +308,7 @@ class VectorMemoryRulesMixin:
             self.logger.error("Failed to deactivate semantic rule %s: %s", rule_id, e)
             return False
 
-    def get_active_rules(self, n_results: int = 5) -> list[dict[str, Any]]:
+    def get_active_rules(self, n_results: int | None = 5) -> list[dict[str, Any]]:
 
         if not self._ensure_initialized():
             return []
@@ -325,11 +318,7 @@ class VectorMemoryRulesMixin:
             if count == 0:
                 return []
 
-            fetch_limit = min(max(n_results * 4, n_results), count)
-            all_rules = self._semantic_rules_collection.get(
-                where={"active": True},
-                limit=fetch_limit,
-            )
+            all_rules = self._semantic_rules_collection.get(where={"active": True})
 
             rules: list[dict[str, Any]] = []
             now = datetime.now(timezone.utc)
@@ -339,63 +328,14 @@ class VectorMemoryRulesMixin:
                         rule_id=rule_id,
                         text=all_rules["documents"][i] if all_rules["documents"] else "",
                         metadata=all_rules["metadatas"][i] if all_rules["metadatas"] else {},
-                        similarity=1.0,
                         now=now,
                     ))
 
             rules.sort(key=lambda rule: rule["final_score"], reverse=True)
-            return rules[:n_results]
+            return rules if n_results is None else rules[:n_results]
 
         except Exception as e:  # noqa: BLE001
             self.logger.error("Failed to get active rules: %s", e)
-            return []
-
-    def get_relevant_rules(
-        self,
-        current_context: str,
-        n_results: int = 3,
-        min_similarity: float = 0.4,
-    ) -> list[dict[str, Any]]:
-
-        if not self._ensure_initialized():
-            return []
-
-        try:
-            count = self._semantic_rules_collection.count()
-            if count == 0:
-                return []
-
-            query_embedding = self._encode_embedding(current_context)
-
-            results = self._semantic_rules_collection.query(
-                query_embeddings=[query_embedding],
-                where={"active": True},
-                n_results=min(n_results * 2, count),
-            )
-
-            rules: list[dict[str, Any]] = []
-            now = datetime.now(timezone.utc)
-            if results and results["ids"] and results["ids"][0]:
-                for i, rule_id in enumerate(results["ids"][0]):
-                    distance = results["distances"][0][i] if results["distances"] else 1.0
-                    similarity = 1 - distance
-
-                    if similarity < min_similarity:
-                        continue
-
-                    rules.append(self._rule_result(
-                        rule_id=rule_id,
-                        text=results["documents"][0][i] if results["documents"] else "",
-                        metadata=results["metadatas"][0][i] if results["metadatas"] else {},
-                        similarity=similarity,
-                        now=now,
-                    ))
-
-            rules.sort(key=lambda rule: rule["final_score"], reverse=True)
-            return rules[:n_results]
-
-        except Exception as e:  # noqa: BLE001
-            self.logger.error("Failed to get relevant rules: %s", e)
             return []
 
     @property
@@ -508,4 +448,3 @@ class VectorMemoryRulesMixin:
         except Exception as e:  # noqa: BLE001
             self.logger.error("Failed to update rule validation feedback: %s", e)
             return 0
-

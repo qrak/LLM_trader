@@ -2,7 +2,6 @@
 
 import math
 import os
-import threading
 from datetime import datetime, timezone
 from typing import Any
 
@@ -38,6 +37,7 @@ class VectorMemoryService(
     RETRIEVAL_OVERFETCH_MULTIPLIER = 5
     MIN_EVIDENCE_TRADES = 3
     PRUNE_AGE_MULTIPLIER = 3
+    STORAGE_VECTOR_DIMENSIONS = 768
 
     FACTOR_BUCKETS = ("LOW", "MEDIUM", "HIGH")
     FACTOR_NAMES = (
@@ -61,7 +61,6 @@ class VectorMemoryService(
         self,
         logger: Logger,
         chroma_client: Any,
-        embedding_model: Any = None,
         timeframe_minutes: int | None = None,
     ):
 
@@ -78,81 +77,35 @@ class VectorMemoryService(
         self._collection: Any | None = None
         self._semantic_rules_collection: Any | None = None
         self._blocked_collection: Any | None = None
-        self._embedding_model = embedding_model
-        self._embedding_lock = threading.Lock()
         self._initialized = False
         self._timeframe_minutes = minutes
         self._decay_half_life_days, self._max_age_days = self._derive_decay_window(
             minutes
         )
-        self._embedding_cache: dict[str, list[float]] = {}
-        self._max_embedding_cache_size: int = 256
+        self._placeholder_vectors: dict[int, list[float]] = {}
 
     @property
     def timeframe_minutes(self) -> int:
 
         return self._timeframe_minutes
 
-    @property
-    def embedding_model(self) -> Any:
-
-        return self._embedding_model
-
-    def _encode_embedding(self, text: str) -> list[float]:
-
-        if text in self._embedding_cache:
-            return self._embedding_cache[text]
-
-        with self._embedding_lock:
-            encoded = self._embedding_model.encode(text)
-        try:
-            result = encoded.tolist()
-        except AttributeError:
-            result = list(encoded)
-
-        if len(self._embedding_cache) >= self._max_embedding_cache_size:
-            first_key = next(iter(self._embedding_cache))
-            del self._embedding_cache[first_key]
-
-        self._embedding_cache[text] = result
-        return result
+    def _placeholder_embedding(self, collection: Any) -> list[float]:
+        key = id(collection)
+        if key not in self._placeholder_vectors:
+            dimensions = self.STORAGE_VECTOR_DIMENSIONS
+            try:
+                sample = collection.get(limit=1, include=["embeddings"])
+                embeddings = sample.get("embeddings") if isinstance(sample, dict) else None
+                if embeddings is not None and len(embeddings):
+                    dimensions = len(embeddings[0])
+            except Exception as error:  # noqa: BLE001
+                self.logger.debug("Could not inspect collection vector dimension: %s", error)
+            self._placeholder_vectors[key] = [1.0] + [0.0] * (max(1, dimensions) - 1)
+        return self._placeholder_vectors[key]
 
     def _get_or_create_clean_collection(self, name: str) -> Any:
 
-        collection = self._client.get_or_create_collection(
-            name=name,
-            metadata={"hnsw:space": "cosine"}
-        )
-        try:
-            count = collection.count()
-        except Exception:  # noqa: BLE001
-            return collection
-
-        if isinstance(count, int) and count > 0 and self._embedding_model is not None:
-            try:
-                test_vector = self._encode_embedding("dimension_check")
-                collection.query(query_embeddings=[test_vector], n_results=1)
-            except Exception as err:
-                err_msg = str(err).lower()
-                if any(kw in err_msg for kw in ("dimension", "expect", "incompatible", "invalid")):
-                    self.logger.warning(
-                        "Embedding dimension mismatch in collection '%s' (%s). "
-                        "Re-creating collection for new model dimensions...",
-                        name, err
-                    )
-                    try:
-                        self._client.delete_collection(name=name)
-                    except Exception as error:  # noqa: BLE001
-                        self.logger.debug(
-                            "Could not drop stale collection '%s': %s", name, error
-                        )
-                    collection = self._client.create_collection(
-                        name=name,
-                        metadata={"hnsw:space": "cosine"}
-                    )
-                else:
-                    raise
-        return collection
+        return self._client.get_or_create_collection(name=name, metadata={"hnsw:space": "cosine"})
 
     def _ensure_initialized(self) -> bool:
 
@@ -272,7 +225,7 @@ class VectorMemoryService(
                 ),
             )
 
-            embedding = self._encode_embedding(document)
+            embedding = self._placeholder_embedding(collection)
 
             trade_metadata: dict[str, Any] = {
                 "outcome": outcome,
@@ -352,7 +305,7 @@ class VectorMemoryService(
                 document_parts.append(f"AI reasoning: {reasoning_snippet}")
             document = " ".join(document_parts)
 
-            embedding = self._encode_embedding(document)
+            embedding = self._placeholder_embedding(collection)
 
             block_metadata: dict[str, Any] = {
                 "guard_type": guard_type,
@@ -617,4 +570,3 @@ class VectorMemoryService(
                 removed[name] = 0
 
         return removed
-

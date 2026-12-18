@@ -229,3 +229,25 @@ def test_tab_activation_is_announced_to_the_lazy_panels():
         text = (STATIC_DIR / "modules" / panel).read_text(encoding="utf-8")
         assert "tab-activated" in text
         assert "dashboard:invalidate" in text
+
+async def test_shared_account_trade_closed_updates_peer_panels():
+    state_a, manager_a = _state()
+    state_b, manager_b = _state()
+    publisher_a = DashboardPublisher(state_a, _providers(), logging.getLogger("test"))
+    publisher_b = DashboardPublisher(state_b, _providers(), logging.getLogger("test"))
+    state_a.publisher = publisher_a
+    state_b.publisher = publisher_b
+    state_a.account_peers = [state_b]
+    state_a.set_cached("statistics", {"stale": True})
+    state_b.set_cached("statistics", {"stale": True})
+    state_b.set_cached("performance_history", {"stale": True})
+
+    await state_a.publish_trade_closed()
+
+    assert _kinds(manager_a.messages) == ["position", "stats", "costs", "invalidate"]
+    assert _kinds(manager_b.messages) == ["stats", "costs", "invalidate"]
+    assert manager_b.messages[0]["data"] == {"total_trades": 3}
+    assert manager_b.messages[2]["channels"] == ["history"]
+    assert state_a.get_cached("statistics") is None
+    assert state_b.get_cached("statistics") is None
+    assert state_b.get_cached("performance_history") is None

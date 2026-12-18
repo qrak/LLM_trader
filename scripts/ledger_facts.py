@@ -13,6 +13,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts.cost_report import build_report
+from scripts.cost_report import load_cycles as load_cycle_records
+from scripts.market_paths import MarketPaths
 from src.trading.statistics_calculator import StatisticsCalculator
 
 BINANCE_KLINES = "https://api.binance.com/api/v3/klines"
@@ -30,7 +33,7 @@ def load_json(path: Path) -> dict:
 
 
 def load_costs(data_dir: Path) -> dict:
-    raw = load_json(data_dir / "api_costs.json")
+    raw = load_json(MarketPaths.costs_path(data_dir))
     providers = {k: v for k, v in raw.items() if isinstance(v, dict) and "total_cost" in v}
     return {
         "total": round(sum(v.get("total_cost", 0.0) for v in providers.values()), 4),
@@ -38,6 +41,34 @@ def load_costs(data_dir: Path) -> dict:
         "tokens_in": sum(v.get("total_input_tokens", 0) for v in providers.values()),
         "tokens_out": sum(v.get("total_output_tokens", 0) for v in providers.values()),
     }
+
+
+def ledger_costs(data_dir: Path, market: dict | None) -> dict:
+    if market is None or not market.get("market_id"):
+        return {**load_costs(data_dir), "scope": "account", "coverage": None}
+    report = build_report(data_dir)
+    cycles = load_cycle_records(data_dir / "metrics" / "cycles.jsonl")
+
+    def tokens(key: str) -> int:
+        return sum(
+            value for cycle in cycles
+            if isinstance(value := cycle.get(key), int) and not isinstance(value, bool) and value >= 0
+        )
+
+    return {
+        "total": round(report["inference_total"], 4) if report else 0.0,
+        "providers": {},
+        "tokens_in": tokens("prompt_tokens"),
+        "tokens_out": tokens("completion_tokens"),
+        "scope": "market",
+        "coverage": report["coverage"] if report else 0.0,
+    }
+
+
+def net_after_inference(pnl_quote: float | None, costs: dict) -> float | None:
+    if pnl_quote is None or (costs["scope"] == "market" and costs["coverage"] < 1.0):
+        return None
+    return round(float(pnl_quote) - costs["total"], 2)
 
 
 def _open_ledger(data_dir: Path) -> sqlite3.Connection | None:
@@ -156,7 +187,8 @@ def ledger_facts(
     snapshot_at: str | None = None,
 ) -> dict:
     stats = load_json(data_dir / "statistics.json")
-    costs = load_costs(data_dir)
+    market = MarketPaths.identity(data_dir)
+    costs = ledger_costs(data_dir, market)
     cycles = load_cycles(data_dir)
     first, last = load_period(data_dir)
     if first is None or last is None:
@@ -172,8 +204,8 @@ def ledger_facts(
         "window_start": first,
         "window_end": last,
         "window_days": (end - start).days + 1,
-        "pair": "BTC/USDC",
-        "timeframe": "4h",
+        "pair": market.get("pair") if market else None,
+        "timeframe": market.get("timeframe") if market else None,
         "capital_usdc": stats.get("initial_capital"),
         "closed_trades": stats.get("total_trades"),
         "counted_trades": counted,
@@ -190,7 +222,9 @@ def ledger_facts(
         "inference_usd": costs["total"],
         "tokens_in": costs["tokens_in"],
         "tokens_out": costs["tokens_out"],
-        "net_after_inference_usd": round(float(pnl_quote) - costs["total"], 2) if pnl_quote is not None else None,
+        "inference_scope": costs["scope"],
+        "inference_coverage": round(costs["coverage"], 4) if costs["coverage"] is not None else None,
+        "net_after_inference_usd": net_after_inference(pnl_quote, costs),
         "cycles": cycles.get("count", 0),
         "cycle_latency_median_s": cycles.get("latency_median", 0.0),
         "cycle_cost_usd": cycles.get("avg_cost", 0.0),

@@ -1,6 +1,7 @@
 
 
 import asyncio
+import re
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -13,6 +14,11 @@ VERDICT_PATTERN = r"^[a-z0-9]+(?:_[a-z0-9]+)*$"
 MAX_VERDICT_LENGTH = 64
 MAX_TEXT_FIELD_LENGTH = 4000
 RESPONSE_PREVIEW_LENGTH = 200
+UNSAFE_PROTECTION_DIRECTIVE = re.compile(
+    r"\b(widen|move|loosen|remove|expand|increase|relax|ignore)\b[^.;]{0,60}"
+    r"\b(stop(?:[- ]loss)?|sl|risk)\b",
+    re.IGNORECASE,
+)
 
 
 class PostMortemResult(BaseModel):
@@ -47,6 +53,13 @@ class PostMortemResult(BaseModel):
             raise ValueError("must not be blank")
         return value.strip()
 
+    @field_validator("lesson_learned")
+    @classmethod
+    def _reject_protection_directive(cls, value: str) -> str:
+        if UNSAFE_PROTECTION_DIRECTIVE.search(value):
+            raise ValueError("lesson_learned must not direct changes to protection or risk")
+        return value
+
 
 
 POST_MORTEM_SYSTEM_PROMPT = """\
@@ -59,6 +72,12 @@ You will receive:
 - Exit data (exit reason, exit fill price, P&L %, hold duration)
 - Market conditions at entry
 
+Separate facts from claims:
+- Entry Data, Protection Recorded at Close, Exit Data and Market Conditions at Entry are bot records. Original Entry Reasoning is the trader's claim at entry, not independently verified fact; treat it as the expectation you are reviewing.
+- Never invent or infer a level, indicator value, candle, distance or relationship that the prompt does not state. Cite a level from the original reasoning only as what that reasoning claimed.
+- If the original reasoning says a pattern existed (for example a lower-high rejection candle), do not call it absent. Distinguish a missing setup from a setup that failed to follow through.
+- Do not repeat a percentage or price move from Original Entry Reasoning as an observed outcome. Only bot records are observed facts.
+
 Produce a JSON object with EXACTLY these fields:
 {
   "verdict": "snake_case_tag",           // e.g. overestimated_breakout, good_exit, plan_followed, premature_entry, held_too_long
@@ -70,8 +89,9 @@ Produce a JSON object with EXACTLY these fields:
 Rules:
 - Output ONLY the JSON object, no markdown, no explanation before or after.
 - verdict must be snake_case, no spaces.
-- lesson_learned must be phrased as guidance ("When X, do Y").
+- lesson_learned must be phrased as guidance ("When X, do Y") about entry confirmation or exit evaluation.
 - Do not treat a protection level moved by an update as part of the original entry.
+- Never recommend widening, moving, removing, loosening or ignoring a stop or risk limit. Protection is bot policy; a losing trade does not by itself mean the stop was misplaced.
 - Be honest: if the trade was good, say so. If it was bad, identify the specific mistake."""
 
 
@@ -187,6 +207,7 @@ class PostMortemService:
 
         lines = [
             "Analyze the following closed trade and produce a post-mortem.",
+            "Verified outcome blocks are bot records; the original entry reasoning is the trader's claim, not verified fact.",
             "",
             f"## Trade: {closed_position.symbol} {closed_position.direction}",
             f"## Close Reason: {reason}",
@@ -209,7 +230,11 @@ class PostMortemService:
         ]
 
         entry_reasoning = entry_decision.reasoning or "(no reasoning recorded)"
-        lines.extend(["", "## Original Entry Reasoning:", entry_reasoning])
+        lines.extend([
+            "",
+            "## Original Entry Reasoning (the trader's claim at entry; not verified fact):",
+            entry_reasoning,
+        ])
 
         lines.extend([
             "",
@@ -293,4 +318,3 @@ class PostMortemService:
         if len(preview) > limit:
             preview = preview[:limit] + "..."
         return preview
-

@@ -29,7 +29,6 @@ from src.trading.vector_memory import VectorMemoryService
 from src.utils.prompt_budget import PromptBudgetPolicy
 from src.utils.token_counter import TokenCounter
 from tests.conftest import (
-    HashingEmbedder,
     make_config,
     mock_brain,
     mock_extractor,
@@ -183,7 +182,7 @@ def empty_state_brain(respond: Callable[[], str]) -> tuple[TradingBrainService, 
     vector_memory.trade_count = 0
     vector_memory.get_blocked_trade_feedback.side_effect = feedback
     vector_memory.get_context_for_prompt.return_value = ""
-    vector_memory.get_relevant_rules.return_value = []
+    vector_memory.get_active_rules.return_value = []
     vector_memory.compute_confidence_stats.return_value = {}
     vector_memory.get_confidence_recommendation.return_value = ""
     vector_memory.get_direction_bias.return_value = None
@@ -211,12 +210,11 @@ def chroma_client() -> chromadb.ClientAPI:
     return client
 
 
-def opened_vector_memory(embedding_model: HashingEmbedder) -> VectorMemoryService:
+def opened_vector_memory() -> VectorMemoryService:
 
     service = VectorMemoryService(
         logger=MagicMock(),
         chroma_client=chroma_client(),
-        embedding_model=embedding_model,
         timeframe_minutes=240,
     )
     service._ensure_initialized()
@@ -256,22 +254,16 @@ def store_block(
     )
 
 
-@pytest.fixture(scope="module")
-def embedding_model() -> HashingEmbedder:
+@pytest.fixture
+def vector_memory() -> VectorMemoryService:
 
-    return HashingEmbedder()
+    return opened_vector_memory()
 
 
 @pytest.fixture
-def vector_memory(embedding_model: HashingEmbedder) -> VectorMemoryService:
+def saturated_vector_memory() -> VectorMemoryService:
 
-    return opened_vector_memory(embedding_model)
-
-
-@pytest.fixture
-def saturated_vector_memory(embedding_model: HashingEmbedder) -> VectorMemoryService:
-
-    service = opened_vector_memory(embedding_model)
+    service = opened_vector_memory()
     guards = [
         "rr_minimum",
         "sl_distance_max",
@@ -1216,7 +1208,7 @@ def test_brain_context_survives_saturated_feedback(
         lambda **kwargs: service.get_blocked_trade_feedback(**kwargs)
     )
     vector_memory.get_context_for_prompt.return_value = ""
-    vector_memory.get_relevant_rules.return_value = []
+    vector_memory.get_active_rules.return_value = []
     vector_memory.compute_confidence_stats.return_value = {}
     vector_memory.get_confidence_recommendation.return_value = ""
     vector_memory.get_direction_bias.return_value = None
@@ -1269,7 +1261,7 @@ def test_snippet_is_capped_and_unknown_guards_render(vector_memory: VectorMemory
 def test_uninitialized_vector_memory_degrades_to_no_ops() -> None:
 
     service = VectorMemoryService(
-        logger=MagicMock(), chroma_client=None, embedding_model=None, timeframe_minutes=240
+        logger=MagicMock(), chroma_client=None, timeframe_minutes=240
     )
 
     assert store_block(service) is False

@@ -1,7 +1,7 @@
 
 import { escapeHtml } from './html_utils.js?v=1.0';
+import { getApiBase, getMarketId } from './market_context.js?v=1.1';
 
-const LESSONS_ENDPOINT = '/api/brain/post-mortems';
 const RECENT_LIMIT = 5;
 const ARCHIVE_LIMIT = 100;
 const TAB_ID = 'tab-brain';
@@ -57,14 +57,16 @@ function refreshIfStale() {
 export async function updateLessonsPanel() {
     const container = document.getElementById('post-mortem-content');
     if (!container) return;
+    const requestedMarket = getMarketId();
     const limit = showAll || activeQuery ? ARCHIVE_LIMIT : RECENT_LIMIT;
     syncToggle();
     try {
-        let url = `${LESSONS_ENDPOINT}?limit=${limit}`;
+        let url = `${getApiBase()}/api/brain/post-mortems?limit=${limit}`;
         if (activeQuery) url += `&q=${encodeURIComponent(activeQuery)}`;
         const response = await fetch(url);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
+        if (requestedMarket !== getMarketId()) return;
         if (data.error) throw new Error(String(data.error));
         const items = Array.isArray(data.post_mortems) ? data.post_mortems : [];
         renderMeta(items.length);
@@ -72,6 +74,7 @@ export async function updateLessonsPanel() {
             items.length ? renderPostMortems(items) : emptyStateHtml()
         );
     } catch (error) {
+        if (requestedMarket !== getMarketId()) return;
         console.error('Failed to update the lessons panel', error);
         renderMeta(null);
         container.innerHTML = DOMPurify.sanitize(errorStateHtml(error.message || String(error)));

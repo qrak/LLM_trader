@@ -11,6 +11,7 @@ from rich.console import Console
 
 from src.dashboard.log_stream import LogStreamHandler, LogStreamManager
 from src.logger.logger import Logger
+from src.logger.market_log_context import MarketLogContext, MarketLogIdentity
 
 
 @pytest.fixture
@@ -102,7 +103,9 @@ def test_debug_is_file_only_and_other_levels_still_reach_public_stream(log_manag
     assert "Level 10" not in error_log and "Level 40" in error_log
     assert "Level 10" not in terminal.getvalue() and "Level 20" in terminal.getvalue()
     lines = [queue.get_nowait() for _ in range(queue.qsize())]
-    assert [line.split("] ", 1)[1] for line in lines] == ["test: Level 20", "test: Level 30", "test: Level 40"]
+    assert [line.split("] ", 1)[1] for line in lines] == [
+        "test: [system] Level 20", "test: [system] Level 30", "test: [system] Level 40"
+    ]
     late_id, late_queue = log_manager.handler.subscribe()
     assert [late_queue.get_nowait() for _ in range(late_queue.qsize())] == lines
     log_manager.handler.unsubscribe(late_id)
@@ -183,3 +186,31 @@ def test_a_display_message_reaches_the_console_but_not_the_file(tmp_path):
     assert "Full prompt content: <truncated>" in terminal.getvalue()
     assert "xxxx" not in terminal.getvalue()
     assert "x" * 5000 in next(tmp_path.glob("test/*/test.log")).read_text(encoding="utf-8")
+
+
+def test_market_log_context_tags_records_and_filters_live_subscribers(tmp_path):
+    btc = MarketLogIdentity("a" * 64, "BTC/USDC 4h")
+    eth = MarketLogIdentity("b" * 64, "ETH/USDT 1h")
+    logger = Logger("test", log_dir=str(tmp_path), console=Console(file=io.StringIO()))
+    handler = LogStreamHandler(max_queue_size=20)
+    logger.addHandler(handler)
+    btc_id, btc_queue = handler.subscribe(btc.market_id)
+    all_id, all_queue = handler.subscribe()
+    try:
+        with MarketLogContext.bind(btc):
+            logger.info("BTC work")
+        with MarketLogContext.bind(eth):
+            logger.info("ETH work")
+        logger.info("Shared work")
+    finally:
+        btc_lines = [btc_queue.get_nowait() for _ in range(btc_queue.qsize())]
+        all_lines = [all_queue.get_nowait() for _ in range(all_queue.qsize())]
+        handler.unsubscribe(btc_id)
+        handler.unsubscribe(all_id)
+        logger.close()
+
+    assert any("[BTC/USDC 4h] BTC work" in line for line in btc_lines)
+    assert any("[system] Shared work" in line for line in btc_lines)
+    assert not any("ETH work" in line for line in btc_lines)
+    joined = "\n".join(all_lines)
+    assert all(prefix in joined for prefix in ("[BTC/USDC 4h] BTC work", "[ETH/USDT 1h] ETH work", "[system] Shared work"))

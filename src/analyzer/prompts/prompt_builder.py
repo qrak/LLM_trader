@@ -1,12 +1,9 @@
 
-import math
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
-
 from src.logger.logger import Logger
-from src.utils.data_utils import last_or_scalar
+from src.utils.timeframe_validator import TimeframeValidator
 
 from ..analysis_context import AnalysisContext
 from ..ev_diagnostics import EVInputs
@@ -97,6 +94,8 @@ class PromptBuilder:
         *,
         ev_inputs: EVInputs | None = None,
         history: str = "",
+        pattern_quality: int | None = None,
+        timeframe_alignment: str | None = None,
     ) -> str:
 
         self.context = context
@@ -112,11 +111,12 @@ class PromptBuilder:
                 self.ev_formatter.build_payoff_table(ev_inputs, context.current_price, context.technical_data)
                 if self.ev_formatter is not None and ev_inputs is not None else ""
             ),
+            "computed": self.build_computed_section(pattern_quality, timeframe_alignment),
         })
 
     SECTION_ORDER = (
         "trading_context", "ohlcv", "external", "history", "account",
-        "market_state", "market_data", "payoff",
+        "market_state", "market_data", "payoff", "computed",
     )
     TASK = (
         "## TASK\n"
@@ -129,6 +129,19 @@ class PromptBuilder:
     def assemble(self, blocks: dict[str, str]) -> str:
 
         return "\n\n".join(filter(None, [*(blocks.get(name, "") for name in self.SECTION_ORDER), self.TASK]))
+
+    def build_computed_section(self, pattern_quality: int | None, timeframe_alignment: str | None) -> str:
+
+        lines = [
+            "## Computed This Cycle",
+            f"- pattern_quality: {pattern_quality if pattern_quality is not None else 'unavailable'}",
+        ]
+        if self.timeframe_validator.to_minutes(self.timeframe) < TimeframeValidator.MINUTES_IN_DAY:
+            lines.append(
+                f'- timeframe_alignment: "{timeframe_alignment}"' if timeframe_alignment
+                else "- timeframe_alignment: null (the readings are unavailable this cycle; do not guess)"
+            )
+        return "\n".join(lines)
 
     def build_external_context(self, additional_context: str | None) -> str:
 
@@ -404,50 +417,20 @@ class PromptBuilder:
 
     def build_system_prompt(
         self,
-        symbol: str,
         context: AnalysisContext,
         dynamic_thresholds: dict[str, Any] | None = None,
         model_verbosity: str | None = None,
-        *,
-        pattern_quality: int | None = None,
-        timeframe_alignment: str | None = None,
     ) -> str:
 
         self.context = context
         eff_verbosity = model_verbosity or self.config.MODEL_VERBOSITY
-        base_prompt = self.template_manager.build_system_prompt(
-            symbol,
+        return self.template_manager.build_system_prompt(
             self.timeframe,
             dynamic_thresholds=dynamic_thresholds,
             model_verbosity=eff_verbosity,
+            supplied_windows=self._supplied_windows(),
         )
-        analysis_steps = self.template_manager.build_analysis_steps(
-            symbol,
-            self._has_retested_support_resistance(),
-            self._supplied_windows()
-        )
-        decision_rules = self.template_manager.build_decision_rules(
-            model_verbosity=eff_verbosity,
-            dynamic_thresholds=dynamic_thresholds
-        )
-        response_template = self.template_manager.build_response_template(
-            model_verbosity=eff_verbosity,
-            timeframe=self.timeframe,
-            pattern_quality=pattern_quality,
-            timeframe_alignment=timeframe_alignment,
-        )
-        return f"{base_prompt}\n\n{decision_rules}\n\n{analysis_steps}\n\n{response_template}"
 
     def add_custom_instruction(self, instruction: str) -> None:
 
         self.custom_instructions.append(instruction)
-
-    def _has_retested_support_resistance(self) -> bool:
-
-        if self.context is None:
-            return False
-        td = self.context.technical_data
-
-        support = last_or_scalar(td.get("retested_support", np.nan))
-        resistance = last_or_scalar(td.get("retested_resistance", np.nan))
-        return math.isfinite(support) or math.isfinite(resistance)

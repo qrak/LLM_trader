@@ -31,12 +31,17 @@ def seeded(entries: dict[str, list[str]]) -> ConsoleBuffer:
     return buffer
 
 
-def console_router(buffer: ConsoleBuffer, handler: LogStreamHandler | None = None) -> ConsoleRouter:
+def console_router(
+    buffer: ConsoleBuffer,
+    handler: LogStreamHandler | None = None,
+    market_labels: dict[str, str] | None = None,
+) -> ConsoleRouter:
     return ConsoleRouter(
         buffer=buffer,
         log_stream_handler=handler or LogStreamHandler(max_queue_size=10),
         logger=MagicMock(),
         connection_manager=ConnectionManager(),
+        market_labels=market_labels,
     )
 
 
@@ -206,6 +211,65 @@ async def test_a_new_day_pushes_a_fresh_index_before_the_line(monkeypatch: pytes
         assert socket.sent[0]["today"] == "2026_12_06"
         assert socket.sent[1]["type"] == "log"
         assert "fresh line" in socket.sent[1]["line"]
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        handler.unsubscribe(sid)
+
+
+def test_market_scoped_console_filters_live_pages_and_rejects_unknown_market(no_page_throttle):
+    btc_id = "a" * 64
+    eth_id = "b" * 64
+    buffer = seeded({
+        "2026_12_05": [
+            "06.12.2026 10:00:01 +01:00 [INFO] app.py.run - [BTC/USDC 4h] btc line",
+            "06.12.2026 10:00:02 +01:00 [INFO] app.py.run - [ETH/USDT 1h] eth line",
+            "06.12.2026 10:00:03 +01:00 [INFO] app.py.run - [system] shared line",
+            "06.12.2026 10:00:04 +01:00 [INFO] app.py.run - legacy untagged line",
+        ]
+    })
+    router = console_router(buffer, market_labels={btc_id: "BTC/USDC 4h", eth_id: "ETH/USDT 1h"})
+    app = FastAPI()
+    app.include_router(router.router)
+
+    with TestClient(app) as client:
+        with client.websocket_connect(f"/api/console/live?market={btc_id}") as socket:
+            index = socket.receive_json()
+            assert index["days"][0]["lines"] == 2
+            socket.send_json({"type": "page", "date": "2026_12_05"})
+            page = socket.receive_json()
+            assert page["total"] == 2
+            assert [line.split("] ", 1)[1] for line in page["lines"]] == [
+                "app.py.run - [BTC/USDC 4h] btc line",
+                "app.py.run - [system] shared line",
+            ]
+
+        with pytest.raises(WebSocketDisconnect) as closed:
+            with client.websocket_connect("/api/console/live?market=bad"):
+                pass
+        assert closed.value.code == 1008
+
+
+async def test_market_scoped_console_stream_only_receives_that_market_and_system_lines():
+    btc_id = "a" * 64
+    eth_id = "b" * 64
+    handler = LogStreamHandler(max_queue_size=10)
+    router = console_router(
+        ConsoleBuffer(), handler, market_labels={btc_id: "BTC/USDC 4h", eth_id: "ETH/USDT 1h"}
+    )
+    sid, queue = handler.subscribe(btc_id)
+    socket = RecordingSocket()
+    task = asyncio.create_task(router._stream(socket, queue, asyncio.Lock(), btc_id))
+    try:
+        for market_id, message in ((btc_id, "btc work"), (eth_id, "eth work"), ("", "shared work")):
+            record = logging.LogRecord("Bot", logging.INFO, "", 0, message, (), None)
+            record.market_id = market_id
+            handler.emit(record)
+        await wait_for_messages(socket, 2)
+        lines = [message["line"] for message in socket.sent if message["type"] == "log"]
+        assert any("btc work" in line for line in lines)
+        assert any("shared work" in line for line in lines)
+        assert not any("eth work" in line for line in lines)
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)

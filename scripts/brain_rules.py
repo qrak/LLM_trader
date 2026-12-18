@@ -14,6 +14,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import chromadb
 
+from scripts.market_paths import MarketPaths
 from src.trading.vector_memory import (
     VectorMemoryService,
     brain_store_path,
@@ -46,7 +47,6 @@ class BrainRuleStore:
         self.service = VectorMemoryService(
             self.logger,
             self.client,
-            embedding_model=None,
             timeframe_minutes=timeframe_minutes,
         )
 
@@ -140,7 +140,7 @@ def _print_prompt_block(store: BrainRuleStore) -> None:
     print(f"\nfingerprint {_fingerprint(store.brain_dir)}")
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -160,10 +160,12 @@ def main() -> int:
         ("check", "print the anti-pattern block this service renders"),
     ):
         command = sub.add_parser(name, help=help_text)
+        command.add_argument("--market", default=None)
         command.add_argument("--brain-dir", type=Path, default=None)
         command.add_argument("--timeframe", default=None)
 
     retire = sub.add_parser("deactivate", help="retire one or more rules by id")
+    retire.add_argument("--market", default=None)
     retire.add_argument("--id", dest="ids", action="append", required=True)
     retire.add_argument("--reason", default="")
     retire.add_argument("--dry-run", action="store_true")
@@ -171,22 +173,26 @@ def main() -> int:
     retire.add_argument("--timeframe", default=None)
 
     restore = sub.add_parser("reactivate", help="make a retired rule active again by id")
+    restore.add_argument("--market", default=None)
     restore.add_argument("--id", dest="ids", action="append", required=True)
     restore.add_argument("--dry-run", action="store_true")
     restore.add_argument("--brain-dir", type=Path, default=None)
     restore.add_argument("--timeframe", default=None)
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.brain_dir is not None and args.timeframe is not None:
         timeframe = TimeframeValidator.validate_and_normalize(args.timeframe)
         brain_dir = args.brain_dir
     else:
-        from src.config.loader import config as live_config
-
-        timeframe = TimeframeValidator.validate_and_normalize(args.timeframe or live_config.TIMEFRAME)
+        try:
+            location = MarketPaths.locate(args.market)
+        except LookupError as error:
+            MarketPaths.report_lookup_error(error)
+            return 2
+        timeframe = TimeframeValidator.validate_and_normalize(args.timeframe or location.timeframe)
         brain_dir = args.brain_dir or Path(
-            brain_store_path(live_config.DATA_DIR, live_config.CRYPTO_PAIR, timeframe)
+            brain_store_path(location.market_dir, location.pair, timeframe)
         )
     timeframe_minutes = TimeframeValidator.to_minutes(timeframe)
 

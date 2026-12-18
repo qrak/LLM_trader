@@ -13,6 +13,8 @@ const state = {
     settingIndex: 0,
     statusTimer: null,
     docsCache: new Map(),
+    markets: null,
+    marketSeq: 0,
 };
 
 document.addEventListener('DOMContentLoaded', init);
@@ -46,6 +48,9 @@ function bindNav() {
     document.getElementById('nav-settings').addEventListener('click', () => {
         window.location.hash = 'settings';
     });
+    document.getElementById('nav-markets').addEventListener('click', () => {
+        window.location.hash = 'markets';
+    });
     document.getElementById('nav-keys').addEventListener('click', () => {
         window.location.hash = 'keys';
     });
@@ -54,13 +59,28 @@ function bindNav() {
         window.location.hash = `docs/${slug}`;
     });
     document.getElementById('settings-search').addEventListener('input', filterSettings);
-    document.getElementById('settings-save').addEventListener('click', saveSettings);
-    document.getElementById('settings-discard').addEventListener('click', discardSettings);
+    document.getElementById('settings-save').addEventListener('click', () => {
+        if (state.view === 'markets') {
+            saveMarkets();
+        } else {
+            saveSettings();
+        }
+    });
+    document.getElementById('settings-discard').addEventListener('click', () => {
+        if (state.view === 'markets') {
+            discardMarkets();
+        } else {
+            discardSettings();
+        }
+    });
+    document.getElementById('markets-add').addEventListener('click', addMarketRow);
+    document.getElementById('markets-save').addEventListener('click', saveMarkets);
+    document.getElementById('markets-discard').addEventListener('click', discardMarkets);
     document.getElementById('keys-create').addEventListener('click', createKeys);
     document.getElementById('settings-restart').addEventListener('click', restartBot);
     window.addEventListener('hashchange', route);
     window.addEventListener('beforeunload', (event) => {
-        if (state.dirty.size > 0) {
+        if (state.dirty.size > 0 || (state.markets && state.markets.dirty)) {
             event.preventDefault();
             event.returnValue = '';
         }
@@ -87,6 +107,7 @@ async function api(path, options = {}) {
     if (!response.ok) {
         const problem = new Error(errorText(payload, response.status));
         problem.payload = payload;
+        problem.status = response.status;
         throw problem;
     }
     return payload;
@@ -134,6 +155,7 @@ function renderAccess(local) {
     pill.textContent = local ? 'SETTINGS · enabled' : 'DOCUMENTATION · only';
     pill.classList.toggle('local', local);
     document.getElementById('nav-settings').hidden = !local;
+    document.getElementById('nav-markets').hidden = !local;
     document.getElementById('nav-keys').hidden = !local;
     document.getElementById('settings-restart').hidden = !local;
 }
@@ -147,6 +169,8 @@ function route() {
         slug = hash.slice(5);
     } else if (hash === 'keys' && state.local) {
         view = 'keys';
+    } else if (hash === 'markets' && state.local) {
+        view = 'markets';
     } else if (hash === 'settings' && state.local) {
         view = 'settings';
     } else if (!state.local) {
@@ -155,6 +179,8 @@ function route() {
     setView(view);
     if (view === 'settings') {
         loadSettings();
+    } else if (view === 'markets') {
+        loadMarkets();
     } else if (view === 'keys') {
         loadKeys();
     } else {
@@ -164,7 +190,7 @@ function route() {
 
 function setView(view) {
     state.view = view;
-    for (const name of ['settings', 'keys', 'docs']) {
+    for (const name of ['settings', 'markets', 'keys', 'docs']) {
         document.getElementById(`view-${name}`).hidden = name !== view;
         const button = document.getElementById(`nav-${name}`);
         button.classList.toggle('active', name === view);
@@ -419,13 +445,25 @@ function markDirty(row, section, setting, input) {
 }
 
 function updateSavebar() {
-    const count = state.dirty.size;
+    const view = state.view;
+    const markets = state.markets;
+    const marketsDirty = Boolean(view === 'markets' && markets && markets.dirty);
+    const changedMarkets = marketsDirty
+        ? markets.rows.filter((row, index) => !sameMarketRow(row, markets.original[index])).length
+        : 0;
+    const count = view === 'settings' ? state.dirty.size : changedMarkets;
+    const visible = (view === 'settings' && state.dirty.size > 0) || marketsDirty;
+    const busy = Boolean(state.saving || (markets && markets.saving));
     const bar = document.getElementById('settings-savebar');
-    document.getElementById('settings-dirty').textContent =
-        `${count} unsaved change${count === 1 ? '' : 's'}`;
-    bar.hidden = state.view !== 'settings' || count === 0;
-    document.getElementById('settings-save').disabled = count === 0 || state.saving;
-    document.getElementById('settings-discard').disabled = count === 0 || state.saving;
+    document.getElementById('settings-dirty').textContent = view === 'markets'
+        ? `Niezapisane zmiany w rynkach: ${changedMarkets}`
+        : `${count} unsaved change${count === 1 ? '' : 's'}`;
+    bar.hidden = !visible;
+    document.getElementById('settings-save').disabled = !visible || busy;
+    document.getElementById('settings-discard').disabled = !visible || busy;
+    document.getElementById('markets-save').disabled = !marketsDirty || busy;
+    document.getElementById('markets-discard').disabled = !marketsDirty || busy;
+    document.getElementById('markets-add').disabled = Boolean(markets && markets.saving);
 }
 
 async function restartBot() {
@@ -483,12 +521,16 @@ async function saveSettings() {
     state.saving = true;
     updateSavebar();
     const updates = Array.from(state.dirty.values());
+    const base = state.config.etag;
     try {
         const result = await api('/api/settings/config', {
             method: 'POST',
-            body: JSON.stringify({ etag: state.config.etag, updates }),
+            body: JSON.stringify({ etag: base, updates }),
         });
         state.config.etag = result.etag;
+        if (state.markets && !state.markets.dirty) {
+            state.markets = null;
+        }
         applyUpdated(result.updated || []);
         state.dirty.clear();
         updateSavebar();
@@ -498,6 +540,7 @@ async function saveSettings() {
         if (error.message.toLowerCase().includes('changed on disk')) {
             showStatus(error.message, 'error', 'Reload', () => {
                 state.config = null;
+                state.markets = null;
                 loadSettings();
             });
         } else {
@@ -755,6 +798,578 @@ async function createKeys() {
         showStatus(error.message, 'error');
     } finally {
         button.disabled = false;
+    }
+}
+
+function sameMarketRow(first, second) {
+    if (!first || !second) {
+        return false;
+    }
+    return String(first.pair) === String(second.pair)
+        && String(first.timeframe) === String(second.timeframe)
+        && String(first.exchange) === String(second.exchange)
+        && String(first.provider) === String(second.provider);
+}
+
+function normalizeMarketRow(item) {
+    return {
+        pair: item && item.pair ? String(item.pair) : '',
+        timeframe: item && item.timeframe ? String(item.timeframe) : '4h',
+        exchange: item && item.exchange ? String(item.exchange) : 'auto',
+        provider: item && item.provider ? String(item.provider) : 'default',
+    };
+}
+
+function marketOptions() {
+    return state.markets && state.markets.options ? state.markets.options : {};
+}
+
+function timeframeMinutes(timeframe) {
+    const match = /^(\d+)([mhdw])$/.exec(String(timeframe || '').trim().toLowerCase());
+    if (!match) {
+        return null;
+    }
+    const units = { m: 1, h: 60, d: 1440, w: 10080 };
+    const factor = units[match[2]] || 0;
+    const minutes = Number(match[1]) * factor;
+    return minutes > 0 ? minutes : null;
+}
+
+function formatMarketNumber(value) {
+    if (!Number.isFinite(value)) {
+        return '—';
+    }
+    return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2)));
+}
+
+function analysesPerDay(timeframe) {
+    if (String(timeframe || '').trim().toLowerCase() === '1w') {
+        return 1 / 7;
+    }
+    const minutes = timeframeMinutes(timeframe);
+    return minutes ? 1440 / minutes : 0;
+}
+
+function analysesLabel(timeframe) {
+    if (String(timeframe || '').trim().toLowerCase() === '1w') {
+        return '1/tydz.';
+    }
+    const minutes = timeframeMinutes(timeframe);
+    return minutes ? formatMarketNumber(1440 / minutes) : '—';
+}
+
+function providerOptionText(provider) {
+    const label = provider && (provider.label || provider.name) ? (provider.label || provider.name) : 'default';
+    const model = provider && provider.model ? provider.model : 'brak modelu';
+    const readiness = provider && provider.ready ? 'klucz gotowy' : 'brak klucza';
+    return label + ' — ' + model + ' · ' + readiness;
+}
+
+function marketChipText(row) {
+    if (!row || typeof row !== 'object') {
+        return String(row);
+    }
+    const parts = [row.pair, row.timeframe, row.exchange, row.provider]
+        .filter((item) => item !== undefined && item !== null && item !== '');
+    if (row.status) {
+        parts.push(row.status);
+    }
+    if (parts.length === 0) {
+        parts.push(row.market_id || row.label || row.name || '—');
+    }
+    return parts.join(' · ');
+}
+
+function renderMarketChips(container, items, emptyText, chipClass) {
+    if (!container) {
+        return;
+    }
+    container.replaceChildren();
+    if (!Array.isArray(items) || items.length === 0) {
+        container.append(node('p', 'markets-chips-empty', emptyText));
+        return;
+    }
+    for (const item of items) {
+        container.append(node('span', 'market-chip ' + chipClass, marketChipText(item)));
+    }
+}
+
+function renderMarketSaved() {
+    renderMarketChips(
+        document.getElementById('markets-saved'),
+        state.markets ? state.markets.original : [],
+        'Brak zapisanych rynków.',
+        'pending',
+    );
+}
+
+function renderMarketActive() {
+    renderMarketChips(
+        document.getElementById('markets-active'),
+        state.markets ? state.markets.active : [],
+        'Brak danych z działającego procesu.',
+        'active',
+    );
+}
+
+function hideMarketsError() {
+    const box = document.getElementById('markets-error');
+    if (box) {
+        box.hidden = true;
+        box.textContent = '';
+    }
+}
+
+function showMarketsError(message) {
+    const box = document.getElementById('markets-error');
+    if (!box) {
+        return;
+    }
+    box.textContent = message;
+    box.hidden = false;
+}
+
+function clearMarketRowErrors() {
+    for (const row of document.querySelectorAll('#markets-rows .market-row')) {
+        row.classList.remove('market-row-error');
+        for (const control of row.querySelectorAll('.market-field-error')) {
+            control.classList.remove('market-field-error');
+            control.removeAttribute('aria-invalid');
+        }
+    }
+}
+
+function renderMarketsTotal() {
+    const markets = state.markets;
+    const total = document.getElementById('markets-total');
+    const hint = document.getElementById('markets-hint');
+    if (!markets || !total || !hint) {
+        return;
+    }
+    const sum = markets.rows.reduce((value, row) => value + analysesPerDay(row.timeframe), 0);
+    total.textContent = 'Łącznie: ' + formatMarketNumber(sum) + ' analiz/dobę';
+    hint.textContent = markets.rows.length === 1
+        ? 'Ostatniego wiersza nie można usunąć.'
+        : 'Usunięcie wiersza dotyczy tylko formularza do czasu zapisu.';
+}
+
+function syncMarketsDirty() {
+    const markets = state.markets;
+    if (!markets) {
+        updateSavebar();
+        return;
+    }
+    markets.dirty = markets.rows.length !== markets.original.length
+        || markets.rows.some((row, index) => !sameMarketRow(row, markets.original[index]));
+    renderMarketsTotal();
+    updateSavebar();
+}
+
+function createMarketSelect(field, value, choices, ariaLabel) {
+    const select = document.createElement('select');
+    select.dataset.field = field;
+    select.setAttribute('aria-label', ariaLabel);
+    const resolved = [];
+    for (const choice of Array.isArray(choices) ? choices : []) {
+        if (choice && typeof choice === 'object') {
+            resolved.push({ value: String(choice.value), label: String(choice.label) });
+        } else {
+            resolved.push({ value: String(choice), label: String(choice) });
+        }
+    }
+    if (!resolved.some((choice) => choice.value === String(value))) {
+        resolved.push({ value: String(value), label: String(value) + ' (obecny)' });
+    }
+    for (const choice of resolved) {
+        const option = document.createElement('option');
+        option.value = choice.value;
+        option.textContent = choice.label;
+        select.append(option);
+    }
+    select.value = String(value);
+    return select;
+}
+
+function applyMarketRowLabels(tr, row, index) {
+    const names = { pair: 'Para', timeframe: 'Interwał', exchange: 'Giełda', provider: 'Provider LLM' };
+    for (const control of tr.querySelectorAll('[data-field]')) {
+        const field = control.dataset.field;
+        control.setAttribute('aria-label', (names[field] || field) + ' w wierszu ' + (index + 1));
+    }
+    const label = row.pair ? row.pair : 'wiersz ' + (index + 1);
+    const up = tr.querySelector('.market-up');
+    const down = tr.querySelector('.market-down');
+    const remove = tr.querySelector('.market-remove');
+    if (up) {
+        up.setAttribute('aria-label', 'Przesuń ' + label + ' w górę');
+    }
+    if (down) {
+        down.setAttribute('aria-label', 'Przesuń ' + label + ' w dół');
+    }
+    if (remove) {
+        if (tr.dataset.single === 'true') {
+            remove.setAttribute('aria-label', 'Usuń ' + label + ' — nie można usunąć ostatniego rynku');
+            remove.title = 'Nie można usunąć ostatniego rynku';
+        } else {
+            remove.setAttribute('aria-label', 'Usuń ' + label);
+            remove.title = 'Usuń wiersz z formularza';
+        }
+    }
+}
+
+function createMarketRow(row, index) {
+    const markets = state.markets;
+    const options = marketOptions();
+    const tr = node('tr', 'market-row');
+    tr.dataset.uid = String(row.uid);
+    tr.dataset.single = String(markets.rows.length === 1);
+
+    const pairCell = node('td', '');
+    pairCell.dataset.label = 'Para';
+    const pairInput = document.createElement('input');
+    pairInput.type = 'text';
+    pairInput.className = 'market-pair';
+    pairInput.dataset.field = 'pair';
+    pairInput.value = row.pair;
+    pairInput.placeholder = 'np. BTC/USDC';
+    pairInput.spellcheck = false;
+    pairInput.autocomplete = 'off';
+    pairCell.append(pairInput);
+
+    const timeframeCell = node('td', '');
+    timeframeCell.dataset.label = 'Interwał';
+    const timeframeSelect = createMarketSelect(
+        'timeframe',
+        row.timeframe,
+        options.timeframes || [],
+        'Interwał w wierszu ' + (index + 1),
+    );
+    timeframeCell.append(timeframeSelect);
+
+    const exchangeCell = node('td', '');
+    exchangeCell.dataset.label = 'Giełda';
+    const exchangeSelect = createMarketSelect(
+        'exchange',
+        row.exchange,
+        options.exchanges || ['auto'],
+        'Giełda w wierszu ' + (index + 1),
+    );
+    exchangeCell.append(exchangeSelect);
+
+    const providerCell = node('td', '');
+    providerCell.dataset.label = 'Provider LLM';
+    const providerChoices = (Array.isArray(options.providers) ? options.providers : []).map((item) => ({
+        value: item.name,
+        label: providerOptionText(item),
+    }));
+    const providerSelect = createMarketSelect(
+        'provider',
+        row.provider,
+        providerChoices,
+        'Provider LLM w wierszu ' + (index + 1),
+    );
+    providerCell.append(providerSelect);
+
+    const analysesCell = node('td', 'market-analyses', analysesLabel(row.timeframe));
+    analysesCell.dataset.label = 'Analizy/dobę';
+
+    const actionsCell = node('td', 'market-actions');
+    actionsCell.dataset.label = 'Akcje';
+    const upButton = node('button', 'market-btn market-up', '↑');
+    upButton.type = 'button';
+    upButton.disabled = index === 0;
+    upButton.classList.add('market-up');
+    upButton.dataset.action = 'up';
+    upButton.addEventListener('click', () => moveMarketRow(row.uid, -1));
+    const downButton = node('button', 'market-btn market-down', '↓');
+    downButton.type = 'button';
+    downButton.disabled = index === markets.rows.length - 1;
+    downButton.dataset.action = 'down';
+    downButton.addEventListener('click', () => moveMarketRow(row.uid, 1));
+    const removeButton = node('button', 'market-btn market-remove', '− Usuń');
+    removeButton.type = 'button';
+    removeButton.disabled = markets.rows.length === 1;
+    removeButton.dataset.action = 'remove';
+    removeButton.addEventListener('click', () => removeMarketRow(row.uid));
+    actionsCell.append(upButton, downButton, removeButton);
+
+    tr.append(pairCell, timeframeCell, exchangeCell, providerCell, analysesCell, actionsCell);
+    applyMarketRowLabels(tr, row, index);
+
+    const bindControl = (control) => {
+        const field = control.dataset.field;
+        const handler = () => {
+            row[field] = control.value;
+            tr.classList.remove('market-row-error');
+            control.classList.remove('market-field-error');
+            control.removeAttribute('aria-invalid');
+            hideMarketsError();
+            if (field === 'timeframe') {
+                analysesCell.textContent = analysesLabel(row.timeframe);
+            }
+            const currentIndex = markets.rows.findIndex((item) => item.uid === row.uid);
+            applyMarketRowLabels(tr, row, currentIndex >= 0 ? currentIndex : index);
+            syncMarketsDirty();
+        };
+        control.addEventListener(field === 'pair' ? 'input' : 'change', handler);
+    };
+    bindControl(pairInput);
+    bindControl(timeframeSelect);
+    bindControl(exchangeSelect);
+    bindControl(providerSelect);
+    return tr;
+}
+
+function renderMarketsRows(focusUid = null, focusSelector = null) {
+    const tbody = document.getElementById('markets-rows');
+    if (!tbody) {
+        return;
+    }
+    const markets = state.markets;
+    if (!markets) {
+        tbody.replaceChildren();
+        return;
+    }
+    tbody.replaceChildren();
+    markets.rows.forEach((row, index) => {
+        tbody.append(createMarketRow(row, index));
+    });
+    syncMarketsDirty();
+    if (focusUid !== null) {
+        const tr = Array.from(tbody.children).find((item) => item.dataset && item.dataset.uid === String(focusUid));
+        if (tr) {
+            let target = focusSelector ? tr.querySelector(focusSelector) : null;
+            if (!target || target.disabled) {
+                target = tr.querySelector('input, select, button:not(:disabled)');
+            }
+            if (target) {
+                target.focus();
+            }
+        }
+    }
+}
+
+function addMarketRow() {
+    const markets = state.markets;
+    if (!markets || markets.saving) {
+        return;
+    }
+    const row = {
+        uid: ++state.marketSeq,
+        pair: '',
+        timeframe: '4h',
+        exchange: 'auto',
+        provider: 'default',
+    };
+    markets.rows.push(row);
+    renderMarketsRows(row.uid, '.market-pair');
+}
+
+function removeMarketRow(uid) {
+    const markets = state.markets;
+    if (!markets || markets.saving || markets.rows.length <= 1) {
+        return;
+    }
+    const index = markets.rows.findIndex((row) => row.uid === uid);
+    if (index < 0) {
+        return;
+    }
+    markets.rows.splice(index, 1);
+    renderMarketsRows();
+    const nextIndex = Math.min(index, markets.rows.length - 1);
+    const nextRow = markets.rows[nextIndex];
+    const tbody = document.getElementById('markets-rows');
+    const tr = tbody ? Array.from(tbody.children).find((item) => item.dataset.uid === String(nextRow.uid)) : null;
+    const removeButton = tr ? tr.querySelector('.market-remove') : null;
+    if (removeButton && !removeButton.disabled) {
+        removeButton.focus();
+    } else {
+        const addButton = document.getElementById('markets-add');
+        if (addButton) {
+            addButton.focus();
+        }
+    }
+}
+
+function moveMarketRow(uid, direction) {
+    const markets = state.markets;
+    if (!markets || markets.saving) {
+        return;
+    }
+    const index = markets.rows.findIndex((row) => row.uid === uid);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= markets.rows.length) {
+        return;
+    }
+    const rows = markets.rows;
+    const current = rows[index];
+    rows[index] = rows[target];
+    rows[target] = current;
+    renderMarketsRows(uid, direction < 0 ? '.market-up' : '.market-down');
+}
+
+function setMarketsLoading() {
+    const tbody = document.getElementById('markets-rows');
+    if (tbody) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 6;
+        td.append(node('p', 'settings-muted', 'Ładowanie rynków…'));
+        tr.append(td);
+        tbody.replaceChildren(tr);
+    }
+    const saved = document.getElementById('markets-saved');
+    if (saved) {
+        saved.replaceChildren(node('p', 'markets-chips-empty', 'Ładowanie…'));
+    }
+    const active = document.getElementById('markets-active');
+    if (active) {
+        active.replaceChildren(node('p', 'markets-chips-empty', 'Ładowanie…'));
+    }
+    updateSavebar();
+}
+
+function renderMarketsFailure(error) {
+    state.markets = null;
+    const tbody = document.getElementById('markets-rows');
+    if (tbody) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 6;
+        td.append(errorBlock(error.message, () => loadMarkets(true)));
+        tr.append(td);
+        tbody.replaceChildren(tr);
+    }
+    renderMarketSaved();
+    renderMarketActive();
+    showMarketsError('Nie udało się wczytać rynków: ' + error.message);
+    updateSavebar();
+}
+
+function renderMarkets(config) {
+    const markets = {
+        loaded: true,
+        etag: config.etag,
+        options: config.market_options && typeof config.market_options === 'object' ? config.market_options : {},
+        active: Array.isArray(config.active_markets) ? config.active_markets : [],
+        rows: [],
+        original: [],
+        dirty: false,
+        saving: false,
+    };
+    const rows = (Array.isArray(config.markets) ? config.markets : []).map(normalizeMarketRow);
+    markets.rows = rows.map((row) => ({ ...row, uid: ++state.marketSeq }));
+    markets.original = rows.map((row) => ({ ...row }));
+    state.markets = markets;
+    hideMarketsError();
+    renderMarketSaved();
+    renderMarketActive();
+    renderMarketsRows();
+}
+
+async function loadMarkets(force = false) {
+    if (!force && state.markets && state.markets.loaded && document.querySelector('#markets-rows .market-row')) {
+        return;
+    }
+    if (force) {
+        state.markets = null;
+    }
+    hideMarketsError();
+    setMarketsLoading();
+    try {
+        const config = await api('/api/settings/config');
+        renderMarkets(config);
+    } catch (error) {
+        renderMarketsFailure(error);
+    }
+}
+
+function discardMarkets() {
+    const markets = state.markets;
+    if (!markets || !markets.dirty || markets.saving) {
+        return;
+    }
+    markets.rows = markets.original.map((row) => ({ ...row, uid: ++state.marketSeq }));
+    clearMarketRowErrors();
+    hideMarketsError();
+    renderMarketsRows();
+    showStatus('Zmiany w rynkach odrzucone.', 'info');
+}
+
+function markMarketError(payload, message) {
+    const markets = state.markets;
+    const tbody = document.getElementById('markets-rows');
+    if (!markets || !tbody) {
+        showMarketsError(message);
+        return;
+    }
+    const allowedFields = ['pair', 'timeframe', 'exchange', 'provider'];
+    if (payload && Number.isInteger(payload.row) && payload.row >= 1 && payload.row <= markets.rows.length) {
+        const tr = tbody.children[payload.row - 1];
+        if (tr) {
+            tr.classList.add('market-row-error');
+            let control = null;
+            if (payload.field && allowedFields.includes(payload.field)) {
+                control = tr.querySelector('[data-field="' + payload.field + '"]');
+            }
+            if (control) {
+                control.classList.add('market-field-error');
+                control.setAttribute('aria-invalid', 'true');
+                control.focus();
+            }
+            const suffix = payload.field
+                ? ' (wiersz ' + payload.row + ', pole ' + payload.field + ')'
+                : ' (wiersz ' + payload.row + ')';
+            showMarketsError(message + suffix);
+            return;
+        }
+    }
+    showMarketsError(message);
+}
+
+async function saveMarkets() {
+    const markets = state.markets;
+    if (!markets || markets.saving || !markets.dirty) {
+        return;
+    }
+    markets.saving = true;
+    clearMarketRowErrors();
+    hideMarketsError();
+    updateSavebar();
+    const rows = markets.rows.map((row) => ({
+        pair: row.pair,
+        timeframe: row.timeframe,
+        exchange: row.exchange,
+        provider: row.provider,
+    }));
+    const base = markets.etag;
+    try {
+        const result = await api('/api/settings/config', {
+            method: 'POST',
+            body: JSON.stringify({ etag: base, updates: [], markets: rows }),
+        });
+        const savedRows = (Array.isArray(result.markets) ? result.markets : rows).map(normalizeMarketRow);
+        markets.etag = result.etag;
+        markets.original = savedRows.map((row) => ({ ...row }));
+        markets.rows = savedRows.map((row) => ({ ...row, uid: ++state.marketSeq }));
+        markets.dirty = false;
+        if (state.config && state.config.etag === base) {
+            state.config.etag = result.etag;
+        }
+        renderMarketSaved();
+        renderMarketsRows();
+        showStatus('Zapisano. Zrestartuj bota, aby zastosować', 'success', 'Restart now', restartBot);
+    } catch (error) {
+        const payload = error && error.payload ? error.payload : null;
+        markMarketError(payload, error && error.message ? error.message : 'Nie udało się zapisać rynków.');
+        if ((error && error.status === 409) || /changed on disk/i.test(error && error.message ? error.message : '')) {
+            showStatus(error.message, 'error', 'Reload', () => loadMarkets(true));
+        } else {
+            showStatus(error && error.message ? error.message : 'Nie udało się zapisać rynków.', 'error');
+        }
+    } finally {
+        markets.saving = false;
+        updateSavebar();
     }
 }
 

@@ -33,7 +33,6 @@ from src.trading.stop_loss_tightening_policy import StopLossTighteningPolicy
 from src.trading.trading_strategy import TradingStrategy
 from src.trading.vector_memory import VectorMemoryService
 from tests.conftest import (
-    HashingEmbedder,
     make_config,
     make_market_conditions,
     make_position,
@@ -202,14 +201,8 @@ def _store_block(service: VectorMemoryService, **overrides: Any) -> bool:
     return service.store_blocked_trade(**values)
 
 
-@pytest.fixture(scope="module")
-def embedding_model() -> HashingEmbedder:
-
-    return HashingEmbedder()
-
-
 @pytest.fixture
-def blocked_memory(embedding_model: HashingEmbedder) -> VectorMemoryService:
+def blocked_memory() -> VectorMemoryService:
 
     client = chromadb.Client(
         chromadb.config.Settings(anonymized_telemetry=False, allow_reset=True, is_persistent=False)
@@ -218,7 +211,6 @@ def blocked_memory(embedding_model: HashingEmbedder) -> VectorMemoryService:
     service = VectorMemoryService(
         logger=null_logger(),
         chroma_client=client,
-        embedding_model=embedding_model,
         timeframe_minutes=240,
     )
     assert service._ensure_initialized() is True
@@ -1725,6 +1717,7 @@ class TestExecutorHandshake:
         assert "- Stop Loss: $51,000.00" in eligible_context
         assert "- Execution proof: Unverified — do not assume exchange protection" in context
         assert "- Position Snapshot Price (ticker; position metrics only): $49,500.00" in context
+        assert "- Unrealized P&L at Position Snapshot Price:" in context
         assert "- Remaining to TP: -1,500.00 USDT price move; +15.00 USDT gross P&L change" in context
         assert "- To bot SL: +1,500.00 USDT price move; -15.00 USDT gross P&L change" in context
         for snapshot in (48000.0, 47000.0):
@@ -2404,4 +2397,3 @@ class TestBookedFillQuantity:
 
         assert booked == pytest.approx(0.01005)
         assert note == ""
-

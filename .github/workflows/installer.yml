@@ -1,0 +1,62 @@
+name: installer
+
+on:
+  push:
+    branches: [master, develop]
+  pull_request:
+    branches: [master, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  smoke:
+    name: fresh install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      LLM_TRADER_FORCE_UV: "1"
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+          - windows-latest
+          - macos-15
+          - macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install from scratch into a private Python environment
+        if: runner.os != 'Windows'
+        run: sh install.sh --yes --provider custom --ai-model local-model --custom-base-url http://127.0.0.1:8000/v1 --no-browser
+      - name: Install from scratch into a private Python environment
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: install.cmd --yes --provider custom --ai-model local-model --custom-base-url http://127.0.0.1:8000/v1 --no-browser
+      - name: Check the Linux installation result
+        if: runner.os != 'Windows'
+        run: |
+          test -x .installer/tools/uv
+          .venv/bin/python -m installer --check
+          .venv/bin/python -c "from pathlib import Path; m=Path('config/models.ini').read_text(encoding='utf-8'); t=Path('config/trading.ini').read_text(encoding='utf-8'); a=Path('config/app.ini').read_text(encoding='utf-8'); assert '[embedding]' not in m; assert 'enabled = false' in t; assert 'host = 127.0.0.1' in a"
+          .venv/bin/python -c "import importlib.util; assert importlib.util.find_spec('torch') is None, 'install pulled torch'"
+      - name: Check the Windows installation result
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path '.installer/tools/uv.exe')) { throw 'uv bootstrap missing' }
+          .venv/Scripts/python.exe -m installer --check
+          .venv/Scripts/python.exe -c "from pathlib import Path; m=Path('config/models.ini').read_text(encoding='utf-8'); t=Path('config/trading.ini').read_text(encoding='utf-8'); a=Path('config/app.ini').read_text(encoding='utf-8'); assert '[embedding]' not in m; assert 'enabled = false' in t; assert 'host = 127.0.0.1' in a"
+          .venv/Scripts/python.exe -c "import importlib.util; assert importlib.util.find_spec('torch') is None, 'install pulled torch'"
+      - name: Unit tests for installer
+        shell: bash
+        run: |
+          PYTHON=$([ "$RUNNER_OS" = "Windows" ] && echo ".venv/Scripts/python.exe" || echo ".venv/bin/python")
+          "$PYTHON" -m pip install --no-compile -c constraints.txt -r requirements-dev.txt
+          "$PYTHON" -m pytest tests/installer -q

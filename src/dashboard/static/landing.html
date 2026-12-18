@@ -307,7 +307,7 @@
     <p class="tagline">
         An autonomous AI trading agent that <strong>reads the market as numbers</strong>,
         <strong>remembers outcomes</strong>, and
-        <strong>learns from every trade</strong> — powered by an LLM, ChromaDB vector memory, and a multi-stage reasoning pipeline.
+        <strong>learns from every trade</strong> — powered by an LLM, ChromaDB trade memory ranked by declared market conditions, and a multi-stage reasoning pipeline.
     </p>
     <div class="claim">
         An experimental, local-first research loop combining a text-only market prompt, semantic trade
@@ -369,7 +369,7 @@
                 <span class="cyan"># 5. Risk Governance &amp; Execution</span><br>
                 <span class="green">✔</span> Signal: BUY | Position: 1-3% (confidence-scaled) | SL: 2x ATR (profile-scaled) | TP: structure-based, R/R floor learned from expectancy (min_rr_entry = 0.0)<br><br>
                 <span class="cyan"># 6. Reflection &amp; Memory (ChromaDB)</span><br>
-                <span class="green">✔</span> Outcome embedded as 768D vector experience; semantic rule base updated<br><br>
+                <span class="green">✔</span> Outcome stored as a trade experience; rule base and evidence scores updated<br><br>
                 <span class="dim">[17:00:14] [INFO] [TradingStrategy] Cycle complete. Decision logged to SQLite audit trail.</span>
             </div>
         </div>
@@ -393,7 +393,7 @@
             <div class="card">
                 <div class="icon">🧬</div>
                 <h3>Learn From It</h3>
-                <p>When a trade closes, its outcome is embedded as a 768D vector in ChromaDB. The reflection engine periodically synthesizes new rules from what worked and what didn't — flagging surprising outcomes so luck isn't confused with skill. Next cycle, the bot remembers.</p>
+                <p>When a trade closes, its outcome, entry conditions and reasoning are stored in ChromaDB. The reflection engine periodically synthesizes new rules from what worked and what didn't — flagging surprising outcomes so luck isn't confused with skill. Next cycle, the bot reviews those records against the current market conditions.</p>
             </div>
         </div>
     </div>
@@ -420,8 +420,8 @@
             <div class="card">
                 <div class="icon">🧠</div>
                 <h3>Long-Term Memory</h3>
-                <p>Every closed trade is embedded as a vector in a semantic database. On the next cycle, the bot queries its own brain: <em>"Have I seen this pattern before? What happened?"</em></p>
-                <p style="margin-top:8px">Trade experiences, semantic rules and blocked trades live in three ChromaDB collections, embedded with BAAI/bge-base-en-v1.5 at 768 dimensions. Before each decision the brain retrieves the <strong>three most similar past trades</strong> plus the rules matched to current conditions — scored by similarity, evidence quality, and timeframe freshness. The bot literally reviews its own history before acting.</p>
+                <p>Every closed trade is stored as a record in a local memory database. On the next cycle, the bot ranks its own history by how many declared entry conditions match today's market: <em>"Have I seen this pattern before? What happened?"</em></p>
+                <p style="margin-top:8px">Trade experiences, rules and blocked trades live in three ChromaDB collections. Before each decision the brain ranks the <strong>three best condition-matched past trades</strong> plus the rules eligible for the current market — scored by entry-condition match, recency, evidence quality and timeframe freshness. No embedding model is loaded. The bot literally reviews its own history before acting.</p>
             </div>
             <div class="card">
                 <div class="icon">🎯</div>
@@ -533,7 +533,7 @@
             <div class="card"><div class="icon">⚡</div><h3>FastAPI + uvicorn</h3><p>REST API, WebSocket streaming, middleware pipeline</p></div>
             <div class="card"><div class="icon">🤖</div><h3>LLM Analysis</h3><p>Technical reasoning, trade debates, explicit invalidation</p></div>
             <div class="card"><div class="icon">🔢</div><h3>Pure Python + Numba JIT</h3><p>65 Numba-compiled indicator functions, 0 external TA dependencies</p></div>
-            <div class="card"><div class="icon">🧬</div><h3>ChromaDB</h3><p>Vector embeddings, semantic trade memory, full-text search</p></div>
+            <div class="card"><div class="icon">🧬</div><h3>ChromaDB</h3><p>Local trade memory, condition-ranked experiences, evidence-scored rules</p></div>
             <div class="card"><div class="icon">📊</div><h3>Vis.js + ApexCharts</h3><p>Decision graphs, candlestick charts, live KPI cards</p></div>
             <div class="card"><div class="icon">🌐</div><h3>Cloudflare</h3><p>Tunnel, CDN, Page Rules, zero-downtime deploys</p></div>
             <div class="card"><div class="icon">🧪</div><h3>pytest + ruff</h3><p>2,747 automated tests, all passing, ruff clean on <code>src/</code> and <code>scripts/</code></p></div>

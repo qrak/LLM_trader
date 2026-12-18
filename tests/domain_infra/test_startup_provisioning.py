@@ -11,8 +11,6 @@ from unittest.mock import MagicMock
 import pytest
 
 import start as start_module
-from src.composition import startup_support
-from src.composition.startup_support import EMBEDDING_MODEL, configure_hf_hub_auth
 from start import CompositionRoot
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -35,51 +33,19 @@ def _module_level_imports(relative: str) -> set[str]:
 )
 def test_huggingface_hub_is_not_imported_at_module_level(relative):
     assert "sentence_transformers" not in _module_level_imports(relative)
-    assert "huggingface_hub" not in _module_level_imports(relative)
+    assert "torch" not in _module_level_imports(relative)
 
 
-def _write_cache(root: Path, model_id: str, with_snapshot: bool) -> Path:
-    snapshots = root / f"models--{model_id.replace('/', '--')}" / "snapshots"
-    snapshots.mkdir(parents=True)
-    if with_snapshot:
-        (snapshots / "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a").mkdir()
-    return root
 
 
-def test_a_cached_model_is_detected(tmp_path, monkeypatch):
-    monkeypatch.setenv("HF_HUB_CACHE", str(_write_cache(tmp_path, EMBEDDING_MODEL, True)))
-
-    assert startup_support._is_model_cached(EMBEDDING_MODEL) is True
 
 
-def test_an_empty_snapshot_folder_is_not_a_cache(tmp_path, monkeypatch):
-    monkeypatch.setenv("HF_HUB_CACHE", str(_write_cache(tmp_path, EMBEDDING_MODEL, False)))
-
-    assert startup_support._is_model_cached(EMBEDDING_MODEL) is False
 
 
-def test_a_missing_cache_is_not_a_cache(tmp_path, monkeypatch):
-    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "absent"))
-
-    assert startup_support._is_model_cached(EMBEDDING_MODEL) is False
 
 
-def test_a_cached_model_switches_the_hub_offline(monkeypatch):
-    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
-    monkeypatch.setattr(startup_support, "_is_model_cached", lambda _model: True)
-
-    configure_hf_hub_auth()
-
-    assert startup_support.os.environ["HF_HUB_OFFLINE"] == "1"
 
 
-def test_an_uncached_model_stays_online(monkeypatch):
-    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
-    monkeypatch.setattr(startup_support, "_is_model_cached", lambda _model: False)
-
-    configure_hf_hub_auth()
-
-    assert "HF_HUB_OFFLINE" not in startup_support.os.environ
 
 
 def _probe(name: str, daemon: bool) -> threading.Thread:

@@ -18,7 +18,6 @@ class VectorMemoryContextMixin:
     if TYPE_CHECKING:
         logger: Any
         _collection: Any
-        _embedding_model: Any
         _decay_half_life_days: int
         _max_age_days: int
         RETRIEVAL_OVERFETCH_MULTIPLIER: int
@@ -28,8 +27,6 @@ class VectorMemoryContextMixin:
         def trade_count(self) -> int: ...
 
         def _ensure_initialized(self) -> bool: ...
-
-        def _encode_embedding(self, text: str) -> list[float]: ...
 
         def get_anti_patterns_for_prompt(self, k: int = 3) -> str: ...
 
@@ -251,6 +248,7 @@ class VectorMemoryContextMixin:
         decay_half_life_days: int | None = None,
         max_age_days: int | None = None,
         where: dict[str, Any] | None = None,
+        current_atr_percentage: float | None = None,
     ) -> list[VectorSearchResult]:
 
         if not self._ensure_initialized():
@@ -260,7 +258,6 @@ class VectorMemoryContextMixin:
             if self._collection.count() == 0:
                 return []
 
-            query_embedding = self._encode_embedding(current_context)
             effective_half_life_days = (
                 decay_half_life_days
                 if decay_half_life_days is not None else self._decay_half_life_days
@@ -269,49 +266,44 @@ class VectorMemoryContextMixin:
                 max_age_days
                 if max_age_days is not None else self._max_age_days
             )
-            overfetch_k = max(1, k * self.RETRIEVAL_OVERFETCH_MULTIPLIER)
-
-            query_kwargs = {
-                "query_embeddings": [query_embedding],
-                "n_results": min(overfetch_k, self._collection.count()),
-            }
+            get_kwargs: dict[str, Any] = {"include": ["metadatas", "documents"]}
             if where:
-                query_kwargs["where"] = where
-            results = self._collection.query(**query_kwargs)
+                get_kwargs["where"] = where
+            results = self._collection.get(**get_kwargs)
 
             experiences: list[VectorSearchResult] = []
-            if results and results["ids"] and results["ids"][0]:
-                for i, doc_id in enumerate(results["ids"][0]):
-                    similarity = 1 - results["distances"][0][i] if results["distances"] else 0
-                    meta = results["metadatas"][0][i] if results["metadatas"] else {}
-
-                    if use_decay:
-                        timestamp = meta.get("timestamp", "")
-                        recency = self._calculate_recency_score(timestamp, effective_half_life_days)
-                        hybrid_score = similarity * 0.7 + recency * 0.3
-                    else:
-                        recency = 1.0
-                        hybrid_score = similarity
-
+            cutoff_dt = datetime.now(timezone.utc) - timedelta(days=effective_max_age_days)
+            if results and results.get("ids"):
+                for i, doc_id in enumerate(results["ids"]):
+                    meta = results["metadatas"][i] if results.get("metadatas") else {}
+                    document = results["documents"][i] if results.get("documents") else ""
+                    timestamp = meta.get("timestamp", "")
+                    if use_decay and self._parse_trade_timestamp(timestamp) < cutoff_dt:
+                        continue
+                    recency = (
+                        self._calculate_recency_score(timestamp, effective_half_life_days)
+                        if use_decay else 1.0
+                    )
+                    score = self.condition_match_score(meta, current_context, current_atr_percentage)
                     experiences.append(VectorSearchResult(
                         id=doc_id,
-                        document=results["documents"][0][i] if results["documents"] else "",
-                        similarity=round(similarity * 100, 1),
+                        document=document,
+                        similarity=score,
                         recency=round(recency * 100, 1),
-                        hybrid_score=round(hybrid_score * 100, 1),
+                        hybrid_score=round(recency * 100, 1),
                         metadata=meta,
                     ))
 
-            if use_decay:
-                cutoff_dt = datetime.now(timezone.utc) - timedelta(days=effective_max_age_days)
-                experiences = [
-                    item for item in experiences
-                    if self._parse_trade_timestamp(item.metadata.get("timestamp", "")) >= cutoff_dt
-                ]
-                experiences.sort(key=lambda item: item.hybrid_score, reverse=True)
-                experiences = experiences[:k]
-
-            return experiences
+            experiences.sort(
+                key=lambda item: (
+                    item.similarity is not None,
+                    item.similarity if item.similarity is not None else 0.0,
+                    item.recency,
+                    item.id,
+                ),
+                reverse=True,
+            )
+            return experiences[:k]
 
         except Exception as e:  # noqa: BLE001
             self.logger.error("Failed to retrieve experiences: %s", e)
@@ -333,8 +325,9 @@ class VectorMemoryContextMixin:
             scored,
             key=lambda pair: (
                 pair[1] is not None,
-                pair[1] if pair[1] is not None else pair[0].hybrid_score,
-                pair[0].hybrid_score,
+                pair[1] if pair[1] is not None else 0.0,
+                pair[0].recency,
+                pair[0].id,
             ),
             reverse=True,
         )[:k]
@@ -353,6 +346,7 @@ class VectorMemoryContextMixin:
             current_context,
             k * self.RETRIEVAL_OVERFETCH_MULTIPLIER,
             where={"outcome": {"$ne": "UPDATE"}},
+            current_atr_percentage=current_atr_percentage,
         )
 
         if not candidates:
@@ -361,7 +355,9 @@ class VectorMemoryContextMixin:
         ranked = self._rank_by_condition_match(candidates, current_context, current_atr_percentage, k)
         experiences = [experience for experience, _ in ranked]
         scores = [score for _, score in ranked]
-        max_match = scores[0] if scores[0] is not None else max(exp.similarity for exp in experiences)
+        max_match = scores[0] if scores[0] is not None else max(
+            (exp.similarity if exp.similarity is not None else 0.0) for exp in experiences
+        )
         shown = len(experiences)
         brain_trades = self.trade_count
         context_header = (
@@ -404,7 +400,7 @@ class VectorMemoryContextMixin:
             match_label = (
                 f"[CONDITION MATCH {score:.0f}%] "
                 if score is not None
-                else f"[SIMILARITY {exp.similarity:.0f}%] "
+                else "[RECENT] "
             )
             lines.append(f"{i}. {match_label}{direction} trade")
             lines.append(f"   - Result: {outcome} ({pnl:+.2f}%)")
@@ -724,6 +720,7 @@ class VectorMemoryContextMixin:
             current_context,
             self.STATS_COHORT_CANDIDATES,
             where={"outcome": {"$ne": "UPDATE"}},
+            current_atr_percentage=current_atr_percentage,
         )
 
         matched = []
@@ -745,4 +742,3 @@ class VectorMemoryContextMixin:
             "avg_pnl": sum(pnls) / len(pnls) if pnls else 0,
             "total_trades": len(matched),
         }
-

@@ -19,6 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts.market_paths import MarketPaths
 from src.analyzer.decision_gate import DecisionGate, DecisionsClient
 from src.analyzer.technical_calculator import TechnicalCalculator
 from src.config.loader import config as live_config
@@ -103,6 +104,7 @@ class GateReport:
         data_dir: Path,
         symbol: str = BINANCE_SYMBOL,
         timeframe: str = "4h",
+        pair: str = "BTC/USDC",
     ) -> None:
 
         self.logger = logger
@@ -110,6 +112,7 @@ class GateReport:
         self.data_dir = data_dir
         self.symbol = symbol
         self.timeframe = timeframe
+        self.pair = pair
         self.frame_minutes = TimeframeValidator.to_minutes(timeframe)
         self.calculator = TechnicalCalculator(None, FormatUtils())
 
@@ -201,7 +204,7 @@ class GateReport:
             "trend": {"direction": stored.get("trend_direction_at_entry")},
         }
         context = SimpleNamespace(
-            symbol="BTC/USDC",
+            symbol=self.pair,
             timeframe=self.timeframe,
             current_price=entry["price"],
             technical_data=technical,
@@ -405,7 +408,7 @@ class GateReport:
         return " ".join(f"{index}:{count}" for index, count in enumerate(counts))
 
 
-def build_gate(args: argparse.Namespace, logger: logging.Logger) -> DecisionGate:
+def build_gate(args: argparse.Namespace, logger: logging.Logger, journal_path: Path) -> DecisionGate:
 
     client = DecisionsClient(
         url=args.url or live_config.DECISION_GATE_URL,
@@ -418,7 +421,7 @@ def build_gate(args: argparse.Namespace, logger: logging.Logger) -> DecisionGate
         client=client,
         mode="shadow",
         min_confidence_pct=live_config.DECISION_GATE_MIN_CONFIDENCE_PCT,
-        journal_path=Path(live_config.DATA_DIR) / "trading" / "decisions_gate_replay.jsonl",
+        journal_path=journal_path,
     )
 
 
@@ -436,23 +439,33 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     replay = sub.add_parser("replay", help="score the closed trades the bot already took")
+    replay.add_argument("--market", default=None)
     replay.add_argument("--limit", type=int, default=None)
     replay.add_argument("--dry-run", action="store_true")
     replay.add_argument("--url", default=None)
     replay.add_argument("--model", default=None)
 
-    sub.add_parser("journal", help="summarise the live shadow journal")
+    journal = sub.add_parser("journal", help="summarise the live shadow journal")
+    journal.add_argument("--market", default=None)
 
     args = parser.parse_args()
     logger = logging.getLogger("decision_gate_report")
-    data_dir = Path(live_config.DATA_DIR) / "trading"
+    try:
+        location = MarketPaths.locate(args.market)
+    except LookupError as error:
+        MarketPaths.report_lookup_error(error)
+        return 2
+    data_dir = location.trading_dir
+    symbol = location.pair.replace("/", "")
 
     if args.command == "journal":
-        report = GateReport(logger, None, data_dir, timeframe=live_config.TIMEFRAME)
+        report = GateReport(logger, None, data_dir, symbol=symbol, timeframe=location.timeframe,
+                            pair=location.pair)
         return report.journal()
 
-    gate = build_gate(args, logger)
-    report = GateReport(logger, gate, data_dir, timeframe=live_config.TIMEFRAME)
+    gate = build_gate(args, logger, data_dir / "decisions_gate_replay.jsonl")
+    report = GateReport(logger, gate, data_dir, symbol=symbol, timeframe=location.timeframe,
+                        pair=location.pair)
     return asyncio.run(report.replay(args.limit, args.dry_run))
 
 

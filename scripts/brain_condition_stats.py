@@ -13,6 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts.market_paths import MarketLocation, MarketPaths
 from src.config.loader import config
 from src.dashboard.decision_presenter import (
     build_current_market_context,
@@ -98,10 +99,11 @@ def report(
     return "\n".join(lines)
 
 
-def current_market() -> tuple[str, float | None]:
+def current_market(location: MarketLocation) -> tuple[str, float | None]:
 
-    _, query_document = build_current_market_context(config, logging.getLogger("brain_condition_stats"))
-    return query_document, extract_current_atr_percentage(config)
+    bound = config.for_market(location.spec, data_dir=str(location.market_dir))
+    _, query_document = build_current_market_context(bound, logging.getLogger("brain_condition_stats"))
+    return query_document, extract_current_atr_percentage(bound)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -109,13 +111,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Per-condition win rates over stored closed trades, split by the prompt's condition match"
     )
-    parser.add_argument("--brain", default="", help="brain directory (default: newest under data/trading)")
+    parser.add_argument("--market", default=None, help="market id prefix or label; default: the only active market")
+    parser.add_argument("--brain", default="", help="brain directory (default: newest under the market's trading dir)")
     parser.add_argument("--min-n", type=int, default=3, help="minimum trades per bucket")
     parser.add_argument("--context", default="", help="query document to compare against (default: last decision)")
     parser.add_argument("--atr-pct", type=float, default=None, help="current ATR%% when --context is given")
     args = parser.parse_args(argv)
 
-    root = REPO_ROOT / "data" / "trading"
+    try:
+        location = MarketPaths.locate(args.market)
+    except LookupError as error:
+        MarketPaths.report_lookup_error(error)
+        return 2
+    root = location.trading_dir
     reader = BrainStoreReader(args.brain) if args.brain else BrainStoreReader.latest(root)
     if reader is None or not reader.database.is_file():
         print(f"no brain store under {root}", file=sys.stderr)
@@ -124,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
     if not experiences:
         print(f"no closed trades in {reader.database}", file=sys.stderr)
         return 1
-    query_document, atr_pct = (args.context, args.atr_pct) if args.context else current_market()
+    query_document, atr_pct = (args.context, args.atr_pct) if args.context else current_market(location)
     if not query_document:
         print("no current market context: pass --context or run one analysis first", file=sys.stderr)
         return 1

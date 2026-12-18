@@ -9,7 +9,7 @@ truth for key names and validation — if this page and the loader disagree, the
 | File | Sections |
 |------|----------|
 | `config/trading.ini` | `[general]`, `[risk_management]`, `[executor_api]`, `[demo_trading]`, `[exchanges]`, `[decisions_gate]` |
-| `config/models.ini` | `[ai_providers]`, `[model_config]`, `[prompt_budget]`, `[model_context_windows]`, `[embedding]` |
+| `config/models.ini` | `[ai_providers]`, `[model_config]`, `[prompt_budget]`, `[model_context_windows]` |
 | `config/research.ini` | `[rag]`, `[research_team]`, `[social_sentiment]` |
 | `config/app.ini` | `[dashboard]`, `[directories]`, `[debug]`, `[cooldowns]` |
 
@@ -38,11 +38,17 @@ log stream stay at INFO and above. Set the flag to `false` and restart to stop r
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `crypto_pair` | `BTC/USDT` (loader fallback; the key is normally required and the template ships `BTC/USDC`) | Any CCXT market the exchange lists; `ConfiguredSymbolGuard` rejects a decision that names another pair. |
-| `timeframe` | required | Analysis candle timeframe. No default: startup aborts naming the key when it is missing. The template uses 4h. The prompt's trend labels and the brain's decay/freshness/reflection windows all derive from this value |
+| `crypto_pairs` | required | Comma-separated markets, one per row (`BTC/USDC, ETH/USDC`). Lists in `[general]` pair **by index**, never as a cross product: row 1 is the first pair with the first timeframe, exchange and provider. Every row is an independent analysis with its own prompt, position, trade history, brain store and cost line under `data/markets/<market_id>/`; rows on the same exchange and market type share one paper capital account (see `demo_quote_capital`). Several rows run in paper mode only: `[executor_api] enabled = true` with more than one row aborts startup and every settings-desk save, and so does an explicit `[executor_api] intent_journal_path`, which every row would share (each row keeps `data/markets/<market_id>/trading/bot_position_intents.jsonl`). `ConfiguredSymbolGuard` rejects a decision that names another pair than its row. |
+| `timeframes` | required | Analysis candle timeframe per row, same length as `crypto_pairs` (`4h, 1h`). Startup aborts naming the key when it is missing. Exit check intervals are validated against every row's frame. The prompt's trend labels and the brain's decay/freshness/reflection windows derive from the row's frame. |
+| `pair_exchanges` | absent = `auto` for every row | Optional. ccxt id from `[exchanges] supported` per row, or `auto`. Several rows may share one exchange. `auto` picks the first supported exchange that lists the pair and pins it in `data/markets/index.json`; a pinned exchange never changes on restart or outage. When present, the list has exactly as many entries as `crypto_pairs`. |
+| `pair_providers` | absent = `default` for every row | Optional. `[ai_providers]` provider name per row, or `default` (= `[ai_providers] provider`). Several rows may share one provider; the model and its keys come from that provider's settings, and only providers a row uses need their API key. One request per provider runs at a time. When present, the list has exactly as many entries as `crypto_pairs`. |
+
+`market_id` is the SHA-256 of `[exchange, pair, timeframe, market_type, sandbox]`; the provider and the row position are not part of it, so reordering rows or switching a row's provider keeps its history. One exchange + pair + timeframe may run only once.
+
 | `model_verbosity` | full | New-analysis detail: low (~300), medium (~800), high (~1500), full (~4000 narrative output tokens) |
 | `provider` | `googleai` | The one AI provider (`googleai`, `openrouter`, `deepseek`, `opencode`, `commandcode`, `meta`, `custom`). There is no fallback to another provider or model. |
-| `demo_quote_capital` | 10000 | Simulated capital (USDC) |
+| `custom_headers` | `{}` | Extra HTTP headers for the `custom` provider only (OpenAI and Anthropic protocol), as a one-line JSON object: `{"CommandCode-Session-Id": "llm-trader-bot"}`. Header names must be valid HTTP tokens; values are 1–4096 printable ASCII characters. Never put API keys here — they appear in the settings desk like other config values; use `CUSTOM_API_KEY`. |
+| `demo_quote_capital` | 10000 | Initial simulated capital (USDC) for each capital account: one account per exchange + market type (spot/futures) + sandbox. All pairs on the same exchange and market type share it (current capital = initial + realized P&L across their closed trades, including inactive markets in `index.json`); a different exchange or market type starts its own account |
 | `max_position_size` | 0.10 | Hard ceiling for a position as a fraction of capital; a regime profile may only tighten it, and the prompt renders the resulting effective caps |
 | `min_rr_entry` | 0.0 | Baseline R/R floor for the entry gate (0 = no fixed floor; the brain can raise it) |
 | `stop_loss_type` | `soft` | `hard` (interval polling) or `soft` (candle close). The template uses `hard` |
@@ -87,6 +93,8 @@ posts to `{custom_base_url}/chat/completions`, `anthropic` posts to `{custom_bas
 `custom_reasoning_effort` set its output cap and thinking effort. `CUSTOM_API_KEY` comes from the
 environment or `keys.env` and may stay empty for a local server. The loader refuses to start with
 `provider = custom` and an empty `custom_base_url`.
+
+Optional extra HTTP headers for the custom endpoint go in `[ai_providers] custom_headers` as a one-line JSON object, for example `custom_headers = {"CommandCode-Session-Id": "llm-trader-bot"}` or `custom_headers = {"X-My-Header": "value"}`. The same mapping is sent by both `custom_protocol = openai` and `anthropic`; it is added to `User-Agent` (OpenAI protocol) or to `anthropic-version`/`x-api-key` (Anthropic protocol). An empty value or `{}` sends no extra headers. Invalid JSON, a non-object, an invalid header name, duplicate names differing only by case, or non-printable/oversized values abort configuration loading with a message naming `custom_headers`. The key applies only to `provider = custom`, not to the other providers.
 
 Every provider gets the same retry policy (`src/utils/decorators.py`): a reply that failed for a
 transient reason — `connection:`, `timeout:`, `overloaded:` (5xx, 529) or `rate_limit:` (429) — is
@@ -140,26 +148,14 @@ comes from the provider API (including Google thinking tokens); OpenRouter cost 
 generation endpoint when available. Google/DeepSeek dollar figures are rate-table estimates,
 not invoice reconciliation; the current calculation does not apply cache-hit discounts.
 
-## Embedding backend
+## Trade memory ranking
 
-The brain embeds trade records and queries with `BAAI/bge-base-en-v1.5`. The backend swaps how those
-weights are loaded, not the vectors they produce.
-
-| key | default | meaning |
-|---|---|---|
-| `[embedding] backend` | `torch` | `torch` loads `sentence-transformers`, which imports torch and transformers (about 20 s of startup and 0.5 GB of RAM on a slow host). `onnx` loads `OnnxEmbedder` (`onnxruntime` + `tokenizers`) and keeps torch out of the process. Both return normalized 768-dim vectors. Any other value aborts startup. |
-| `[embedding] onnx_dir` | `<data_dir>/models/bge-base-en-v1.5-onnx` | Directory holding `model.onnx` and `tokenizer.json`. `scripts/prepare_embedding_onnx.py` fetches them and refuses to pass unless the ONNX vectors match torch at cosine ≥ 0.9999 (measured 0.99999994). |
-| `[embedding] onnx_idle_release_seconds` | empty | With the `onnx` backend, drop the ONNX session after this many seconds without an embedding and reload it on the next one. The session is the largest block of the bot's memory (about 640 MB PSS measured on the ARM phone) and reloads in about 1 s, so a host short of RAM sets it; empty keeps the session loaded for the life of the process. Must be > 0. |
-
-Pooling is CLS plus L2 normalization, exactly as the model's own `1_Pooling/config.json` declares, and
-the ONNX export has to keep it. Both backends produce a 768-dim vector either way, so a mismatch in
-pooling would change nothing visible while quietly degrading recall.
-
-The backend also decides what is installed: `torch` needs `requirements-torch.txt` (torch and
-sentence-transformers, ~1.6 GB), `onnx` needs nothing beyond `requirements.txt`, because `chromadb`
-already pulls `onnxruntime` and `tokenizers`. Every launcher and CI ask
-`scripts/check_requirements.py --extra-files`, which prints the torch file only when the config says
-torch, so switching backends is a config edit plus a restart.
+No embedding model is configured or loaded. `ChromaDB` persists trade experiences, semantic rules and blocked-entry
+records as documents and metadata. Vector similarity is not used: `VectorMemoryService` ranks experiences by the
+share of declared entry conditions that match the current query (ADX, RSI, ATR scale, volatility, MACD, Bollinger
+position, volume state, Supertrend, choppiness, MFI, CMF, trend strength, sentiment and order-book bias), then by
+recency, and ranks rules by evidence quality, freshness and contradiction penalty. Blocked feedback is selected by
+age. The `[embedding]` sections that older template versions contained are ignored and can be deleted.
 
 ## Billing windows (`config/peak_rates.json`)
 

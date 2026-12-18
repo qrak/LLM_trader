@@ -3,13 +3,14 @@
 import asyncio
 import hashlib
 import os
+import re
 import time as time_module
 from collections import defaultdict
 from collections.abc import Callable
 from contextlib import asynccontextmanager, nullcontext
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (
     FileResponse,
@@ -21,12 +22,14 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
+from src.config.loader import Config
+
 from .client_ip import resolve_client_ip
 from .console_archive import ConsoleArchive
 from .console_buffer import ConsoleBuffer
-from .dashboard_state import DashboardState
 from .docs import DOCS_ASSETS_DIR
 from .log_stream import LogStreamManager
+from .market_panel import MarketPanel
 from .publisher import DashboardProviders, DashboardPublisher
 from .routers import brain, monitor, performance, settings, ws_router
 from .routers.console import ConsoleRouter
@@ -39,42 +42,37 @@ NO_STORE_HEADERS = (
 
 class DashboardServer:
     # pylint: disable=too-many-instance-attributes,too-many-arguments,too-many-positional-arguments
+    MARKET_PATH_PATTERN = re.compile(r"^/m/[0-9a-f]{64}(?=/|$)")
+    MARKET_REQUIRED_PREFIXES = ("/api/brain", "/api/monitor", "/api/performance", "/api/status")
+
     def __init__(
         self,
-        brain_service,
-        vector_memory,
-        analysis_engine,
+        markets: list[MarketPanel],
         config,
         logger,
         unified_parser=None,
-        persistence=None,
         exchange_manager=None,
         host="0.0.0.0",
         port=8000,
-        post_mortem_repo=None,
-        connection_manager=None,
         cost_storage=None,
         log_archive: ConsoleArchive | None = None,
     ):
+        if not markets:
+            raise ValueError("DashboardServer requires at least one market panel")
+        self.markets = list(markets)
         self.cost_storage = cost_storage
-        self.brain_service = brain_service
-        self.vector_memory = vector_memory
-        self.analysis_engine = analysis_engine
         self.config = config
         self.logger = logger
         self.unified_parser = unified_parser
-        self.persistence = persistence
         self.exchange_manager = exchange_manager
-        self.post_mortem_repo = post_mortem_repo
         self.host = host
         self.port = port
         self.server_task = None
         self._server = None
         self.started_at = time_module.time()
         self.reload_requester: Callable[[], str | None] | None = None
-        self.dashboard_state = DashboardState(
-            connection_manager=connection_manager or ws_router.ConnectionManager()
-        )
+        self.market_guard: Callable[[Config], str | None] | None = None
+        self.active_markets_provider: Callable[[], list[dict]] | None = None
 
         self.log_stream_manager = LogStreamManager()
         self.console_buffer = ConsoleBuffer(max_days=7, max_lines_per_day=10000)
@@ -174,84 +172,154 @@ class DashboardServer:
         heavy_requests: dict[str, float],
     ) -> None:
 
-        app.state.brain_service = self.brain_service
-        app.state.vector_memory = self.vector_memory
-        app.state.analysis_engine = self.analysis_engine
+        app.state.markets = self.markets
         app.state.config = self.config
         app.state.logger = self.logger
         app.state.unified_parser = self.unified_parser
-        app.state.persistence = self.persistence
         app.state.exchange_manager = self.exchange_manager
-        app.state.dashboard_state = self.dashboard_state
         app.state.log_stream_manager = self.log_stream_manager
         app.state.request_counts = request_counts
         app.state.heavy_requests = heavy_requests
 
+    def _market_guard(self, candidate: Config) -> str | None:
+
+        guard = self.market_guard
+        if guard is None:
+            return None
+        return guard(candidate)
+
+    def _active_markets(self) -> list[dict]:
+
+        provider = self.active_markets_provider
+        if provider is None:
+            return []
+        return provider()
+
+    @staticmethod
+    def _market_model(panel: MarketPanel) -> str | None:
+
+        engine = panel.analysis_engine
+        if engine is None:
+            return None
+        manager = engine.model_manager
+        if manager is None:
+            return None
+        try:
+            _provider, model = manager.describe_provider_and_model(None, None)
+        except Exception:  # noqa: BLE001
+            return None
+        return model if isinstance(model, str) else None
+
+    def _market_position(self, panel: MarketPanel) -> dict | None:
+
+        if panel.persistence is None:
+            return None
+        try:
+            position = panel.persistence.load_position()
+        except Exception:
+            self.logger.warning("Market %s position unavailable", panel.market_id, exc_info=True)
+            return None
+        if not position:
+            return None
+        return {
+            "side": position.direction,
+            "entry_price": position.entry_price,
+            "size": position.size,
+        }
+
+    def _markets_payload(self) -> dict:
+
+        multi = len(self.markets) > 1
+        rows = []
+        for panel in self.markets:
+            next_check = panel.dashboard_state.next_check_utc
+            rows.append({
+                "market_id": panel.market_id,
+                "pair": panel.config.CRYPTO_PAIR,
+                "timeframe": panel.config.TIMEFRAME,
+                "exchange": panel.config.MARKET.exchange,
+                "provider": panel.config.PROVIDER,
+                "model": self._market_model(panel),
+                "next_check_utc": next_check.isoformat() if next_check is not None else None,
+                "current_price": panel.dashboard_state.current_price,
+                "position": self._market_position(panel),
+                "analyses_per_day": 1440 / panel.config.TIMEFRAME_MINUTES,
+                "path_prefix": f"/m/{panel.market_id}" if multi else "",
+            })
+        return {"markets": rows, "multi": multi}
+
     def _register_routers(self, app: FastAPI) -> None:
 
-        brain_router = brain.BrainRouter(
-            config=self.config,
-            logger=self.logger,
-            dashboard_state=self.dashboard_state,
-            vector_memory=self.vector_memory,
-            unified_parser=self.unified_parser,
-            persistence=self.persistence,
-            exchange_manager=self.exchange_manager,
-            post_mortem_repo=self.post_mortem_repo,
-        )
-        rag_engine = self.analysis_engine.rag_engine if self.analysis_engine else None
+        multi = len(self.markets) > 1
+        for panel in self.markets:
+            brain_router = brain.BrainRouter(
+                config=panel.config,
+                logger=self.logger,
+                dashboard_state=panel.dashboard_state,
+                vector_memory=panel.vector_memory,
+                unified_parser=self.unified_parser,
+                persistence=panel.persistence,
+                exchange_manager=self.exchange_manager,
+                post_mortem_repo=panel.post_mortem_repo,
+            )
+            rag_engine = panel.analysis_engine.rag_engine if panel.analysis_engine else None
+            monitor_router = monitor.MonitorRouter(
+                config=panel.config,
+                logger=self.logger,
+                dashboard_state=panel.dashboard_state,
+                analysis_engine=panel.analysis_engine,
+                rag_engine=rag_engine,
+                cost_storage=self.cost_storage,
+            )
+            performance_router = performance.PerformanceRouter(
+                config=panel.config,
+                logger=self.logger,
+                dashboard_state=panel.dashboard_state,
+                persistence=panel.persistence,
+                exchange_manager=self.exchange_manager,
+                account=panel.account,
+            )
+            websocket_router = ws_router.WebSocketRouter(
+                manager_instance=panel.dashboard_state.connection_manager,
+                config=panel.config,
+                dashboard_state=panel.dashboard_state,
+            )
+            publisher = DashboardPublisher(
+                panel.dashboard_state,
+                DashboardProviders(
+                    status=brain_router.get_brain_status,
+                    position=brain_router.get_current_position,
+                    costs=monitor_router.get_api_costs,
+                    stats=performance_router.get_statistics,
+                    decision=lambda router=brain_router: router.get_decision_summary(
+                        experience_limit=5,
+                        rule_limit=5,
+                        journal_limit=5,
+                        blocked_limit=5,
+                    ),
+                    rules=brain_router.get_active_rules,
+                ),
+                self.logger,
+            )
+            panel.dashboard_state.publisher = publisher
+            websocket_router.snapshot_provider = publisher.snapshot
+            prefix = f"/m/{panel.market_id}" if multi else ""
+            for router in (
+                brain_router.router,
+                monitor_router.router,
+                performance_router.router,
+                websocket_router.router,
+            ):
+                app.include_router(router, prefix=prefix)
 
-        monitor_router = monitor.MonitorRouter(
-            config=self.config,
-            logger=self.logger,
-            dashboard_state=self.dashboard_state,
-            analysis_engine=self.analysis_engine,
-            rag_engine=rag_engine,
-            cost_storage=self.cost_storage,
-        )
-        performance_router = performance.PerformanceRouter(
-            config=self.config,
-            logger=self.logger,
-            dashboard_state=self.dashboard_state,
-            persistence=self.persistence,
-            exchange_manager=self.exchange_manager,
-        )
         settings_router = settings.SettingsRouter(
             logger=self.logger,
             started_at=self.started_at,
             reload_requester=self.request_reload,
+            market_guard=self._market_guard,
+            active_markets_provider=self._active_markets,
         )
-        websocket_router = ws_router.WebSocketRouter(
-            manager_instance=self.dashboard_state.connection_manager,
-            config=self.config,
-            dashboard_state=self.dashboard_state,
-        )
-
-        app.include_router(brain_router.router)
-        app.include_router(monitor_router.router)
-        app.include_router(performance_router.router)
         app.include_router(settings_router.router)
-        app.include_router(websocket_router.router)
-
-        publisher = DashboardPublisher(
-            self.dashboard_state,
-            DashboardProviders(
-                status=brain_router.get_brain_status,
-                position=brain_router.get_current_position,
-                costs=monitor_router.get_api_costs,
-                stats=performance_router.get_statistics,
-                decision=lambda: brain_router.get_decision_summary(
-                    experience_limit=5,
-                    rule_limit=5,
-                    journal_limit=5,
-                    blocked_limit=5,
-                ),
-                rules=brain_router.get_active_rules,
-            ),
-            self.logger,
-        )
-        self.dashboard_state.publisher = publisher
-        websocket_router.snapshot_provider = publisher.snapshot
 
         console_connections = ws_router.ConnectionManager()
         self.console_connections = console_connections
@@ -260,8 +328,44 @@ class DashboardServer:
             log_stream_handler=self.log_stream_manager.handler,
             logger=self.logger,
             connection_manager=console_connections,
+            market_labels={
+                panel.market_id: f"{panel.config.CRYPTO_PAIR} {panel.config.TIMEFRAME}"
+                for panel in self.markets
+            },
         )
         app.include_router(console_router.router)
+        self._register_markets_route(app)
+        if multi:
+            self._register_market_required_routes(app)
+
+    def _register_markets_route(self, app: FastAPI) -> None:
+
+        @app.get("/api/markets")
+        async def get_markets() -> dict:
+            return self._markets_payload()
+
+    def _register_market_required_routes(self, app: FastAPI) -> None:
+
+        market_ids = [panel.market_id for panel in self.markets]
+
+        async def market_required() -> JSONResponse:
+            return JSONResponse(
+                status_code=400,
+                content={"detail": "market required", "markets": market_ids},
+            )
+
+        for prefix in self.MARKET_REQUIRED_PREFIXES:
+            for path in (prefix, f"{prefix}/{{rest:path}}"):
+                app.add_api_route(
+                    path,
+                    market_required,
+                    methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
+                    include_in_schema=False,
+                )
+
+        @app.websocket("/ws")
+        async def market_required_websocket(websocket: WebSocket) -> None:
+            await websocket.close(code=1008, reason="market required")
 
     def _register_pages(self, app: FastAPI) -> None:
 
@@ -373,7 +477,16 @@ class DashboardServer:
         return "no-store" in cache_control or "no-store" in edge_control
 
     @staticmethod
+    def _normalized_path(path: str) -> str:
+        match = DashboardServer.MARKET_PATH_PATTERN.match(path)
+        if not match:
+            return path
+        remainder = path[match.end():]
+        return remainder or "/"
+
+    @staticmethod
     def _build_etag(request, response, path):
+        path = DashboardServer._normalized_path(path)
         try:
             body = response.body
         except AttributeError:
@@ -427,6 +540,7 @@ class DashboardServer:
     @staticmethod
     def _page_cache_policies(path: str) -> tuple[str, str]:
 
+        path = DashboardServer._normalized_path(path)
         if path == "/admin" or path.startswith("/admin/"):
             return NO_STORE_HEADERS
         return (
@@ -437,7 +551,9 @@ class DashboardServer:
     @staticmethod
     def _api_cache_policies(path, query_params):
 
-        if path.startswith("/api/settings/"):
+        path = DashboardServer._normalized_path(path)
+
+        if path == "/api/markets" or path.startswith("/api/settings/"):
             return NO_STORE_HEADERS
 
         if path.endswith(("/status/state", "/brain/position", "/brain/status")):
@@ -500,7 +616,7 @@ class DashboardServer:
                 "https://cdn.jsdelivr.net;"
             )
             response.headers["Content-Security-Policy"] = csp
-            path = request.url.path
+            path = DashboardServer._normalized_path(request.url.path)
 
             if request.method not in ("GET", "HEAD"):
                 DashboardServer._set_cache_headers(response, *NO_STORE_HEADERS)
@@ -566,7 +682,7 @@ class DashboardServer:
     @staticmethod
     def _is_heavy_path(path: str) -> bool:
 
-        return path.startswith(DashboardServer.HEAVY_PATH_PREFIXES)
+        return DashboardServer._normalized_path(path).startswith(DashboardServer.HEAVY_PATH_PREFIXES)
 
     @staticmethod
     def _register_concurrency_middleware(app: FastAPI) -> dict[str, float]:
@@ -622,7 +738,7 @@ class DashboardServer:
 
         @app.middleware("http")
         async def rate_limit_middleware(request, call_next):
-            path = request.url.path
+            path = DashboardServer._normalized_path(request.url.path)
             if path.startswith(
                 "/static"
             ) or not path.startswith("/api"):

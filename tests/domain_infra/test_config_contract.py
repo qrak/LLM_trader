@@ -119,7 +119,7 @@ def test_a_duplicate_section_across_active_files_is_reported(tmp_path):
 
 
 def test_a_required_key_missing_from_the_template_is_reported(tmp_path):
-    write_contract_tree(tmp_path, "[general]\ncrypto_pair = BTC/USDC\n")
+    write_contract_tree(tmp_path, "[general]\ncandle_limit = 999\n")
 
     violations = ConfigContractChecker(tmp_path).check()
 
@@ -175,7 +175,7 @@ def test_a_timeframe_inside_a_docstring_is_not_reported(tmp_path):
 def test_missing_timeframe_key_fails_startup_by_name(tmp_path, monkeypatch):
     ini = tmp_path / "config.ini"
     ini.write_text(
-        "[general]\ncrypto_pair = BTC/USDC\ncandle_limit = 999\n"
+        "[general]\ncrypto_pairs = BTC/USDC\ncandle_limit = 999\n"
         "ai_chart_candle_limit = 125\nmarket_type = spot\n"
         "[ai_providers]\nprovider = custom\ncustom_base_url = http://localhost:1234/v1\n[model_config]\nmax_tokens = 1024\n",
         encoding="utf-8",
@@ -196,7 +196,7 @@ def test_a_missing_general_section_is_named_key_by_key(tmp_path, monkeypatch):
     monkeypatch.setattr(loader, "CONFIG_DIR", tmp_path)
     monkeypatch.setattr(loader, "CONFIG_FILES", ("config.ini",))
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
-    with patch.dict(os.environ, {}, clear=True), pytest.raises(RuntimeError, match=r"\[general\] crypto_pair"):
+    with patch.dict(os.environ, {}, clear=True), pytest.raises(RuntimeError, match=r"\[general\] crypto_pairs"):
         Config()
 
 
@@ -209,8 +209,10 @@ def test_the_shipped_configuration_is_internally_consistent():
     parser.optionxform = lambda option: option
     for path in ACTIVE_CONFIGS:
         parser.read(path, encoding="utf-8")
-    timeframe = TimeframeValidator.validate_and_normalize(parser.get("general", "timeframe"))
-    timeframe_minutes = TimeframeValidator.to_minutes(timeframe)
+    timeframe_minutes = min(
+        TimeframeValidator.to_minutes(TimeframeValidator.validate_and_normalize(frame.strip()))
+        for frame in parser.get("general", "timeframes").split(",")
+    )
 
     assert int(parser.get("general", "ai_chart_candle_limit")) <= int(parser.get("general", "candle_limit"))
     for key in ("stop_loss_check_interval", "take_profit_check_interval"):

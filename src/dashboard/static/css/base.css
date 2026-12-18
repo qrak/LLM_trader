@@ -19,6 +19,11 @@
     --accent-secondary: var(--accent-success);
     --accent-warning: #e0a84a;
     --accent-danger: #f0616d;
+    --log-debug: #1e90ff;
+    --log-info: #00af00;
+    --log-warning: #ff8700;
+    --log-error: #ff4d4d;
+    --log-critical: #ff2020;
     --text-main: #e8eaed;
     --text-muted: #8f97a1;
     --text-nav: #b4bac2;

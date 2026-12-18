@@ -127,8 +127,6 @@ PRODUCTION_DEFAULTS: dict[str, Any] = {
     "REFERENCE_EXIT_CHECK_SECONDS": 10.0,
     "TIMEZONE": "",
     "FILE_MESSAGE_EXPIRY": 604800,
-    "EMBEDDING_BACKEND": "torch",
-    "EMBEDDING_ONNX_DIR": "data/models/bge-base-en-v1.5-onnx",
 }
 
 
@@ -154,18 +152,6 @@ def make_config(**overrides: Any) -> SimpleNamespace:
     values.setdefault("TAKE_PROFIT_CHECK_INTERVAL", timeframe)
     values["QUOTE_CURRENCY"] = overrides.get("QUOTE_CURRENCY", values["CRYPTO_PAIR"].split("/")[1])
     return SimpleNamespace(**values)
-
-
-class HashingEmbedder:
-    DIMENSIONS = 32
-
-    def encode(self, text: str) -> np.ndarray:
-
-        vector = np.zeros(self.DIMENSIONS, dtype=np.float32)
-        for token in re.findall(r"[a-z0-9]+", str(text).lower()):
-            vector[zlib.crc32(token.encode("utf-8")) % self.DIMENSIONS] += 1.0
-        norm = float(np.linalg.norm(vector))
-        return vector / norm if norm else vector
 
 
 def null_logger() -> MagicMock:

@@ -15,10 +15,10 @@ from src.dashboard.routers.settings import SettingsRouter
 
 CONFIG_TEXT = (
     "[general]\n"
-    "# Pair comment\n"
-    "crypto_pair = BTC/USDC\n"
-    "# Frame comment\n"
-    "timeframe = 4h\n"
+    "# Markets comment\n"
+    "crypto_pairs = BTC/USDC\n"
+    "timeframes = 4h\n"
+    "# Candle comment\n"
     "candle_limit = 999\n"
     "ai_chart_candle_limit = 125\n"
     "market_type = spot\n"
@@ -125,7 +125,10 @@ def test_remote_settings_are_forbidden(remote_client):
     update = {
         "etag": etag,
         "updates": [
-            {"section": "general", "key": "crypto_pair", "value": "ETH/USDC"}
+            {"section": "general", "key": "candle_limit", "value": "500"}
+        ],
+        "markets": [
+            {"pair": "BTC/USDC", "timeframe": "4h", "exchange": "auto", "provider": "default"}
         ],
     }
     key = {"etag": etag, "key": "DEEPSEEK_API_KEY", "value": "new-secret"}
@@ -284,7 +287,21 @@ def test_local_can_read_config_and_keys_without_values(local_client):
     keys = local_client.get("/api/settings/keys")
 
     assert config.status_code == 200
-    assert config.json()["sections"][0]["keys"][0]["key"] == "crypto_pair"
+    payload = config.json()
+    assert payload["sections"][0]["keys"][0]["key"] == "candle_limit"
+    assert payload["markets"] == [
+        {"pair": "BTC/USDC", "timeframe": "4h", "exchange": "auto", "provider": "default"}
+    ]
+    assert payload["active_markets"] == []
+    options = payload["market_options"]
+    assert options["timeframes"][0] == "5m"
+    assert options["exchanges"] == ["auto", "binance", "kucoin"]
+    providers = {item["name"]: item for item in options["providers"]}
+    assert providers["default"]["name"] == "default"
+    assert providers["deepseek"]["ready"] is True
+    assert providers["openrouter"]["ready"] is False
+    assert "file-secret-value" not in config.text
+    assert "other-secret-value" not in config.text
     assert keys.status_code == 200
     assert "file-secret-value" not in keys.text
     assert "other-secret-value" not in keys.text
@@ -297,16 +314,17 @@ def test_config_save_persists_the_value_and_keeps_comments(local_client, desk):
         json={
             "etag": etag,
             "updates": [
-                {"section": "general", "key": "crypto_pair", "value": "ETH/USDC"}
+                {"section": "general", "key": "candle_limit", "value": "500"}
             ],
         },
     )
 
     assert response.status_code == 200
-    assert response.json()["updated"][0]["value"] == "ETH/USDC"
+    assert response.json()["updated"][0]["value"] == "500"
     text = desk.config.read_text(encoding="utf-8")
-    assert "crypto_pair = ETH/USDC" in text
-    assert "# Pair comment" in text
+    assert "candle_limit = 500" in text
+    assert "# Markets comment" in text
+    assert "# Candle comment" in text
 
 
 def test_config_save_returns_the_key_on_validation_error(local_client, desk):
@@ -338,7 +356,7 @@ def test_config_save_rejects_a_stale_etag(local_client, desk):
         json={
             "etag": etag,
             "updates": [
-                {"section": "general", "key": "crypto_pair", "value": "ETH/USDC"}
+                {"section": "general", "key": "candle_limit", "value": "500"}
             ],
         },
     )
@@ -403,7 +421,6 @@ def test_reload_is_accepted_once_from_loopback(desk):
 
     def requester():
         calls.append("reload")
-        return None
 
     with local_client_with_reload(desk, requester) as client:
         response = client.post("/api/settings/reload")
@@ -483,3 +500,303 @@ def test_both_pages_request_the_same_stylesheet_version():
     }
 
     assert len(versions) == 1
+
+
+def client_with_router(desk, **kwargs):
+    router = SettingsRouter(
+        logger=MagicMock(),
+        settings_editor=desk.editor,
+        docs_library=desk.docs,
+        **kwargs,
+    )
+    app = FastAPI()
+    app.include_router(router.router)
+    client = TestClient(
+        app,
+        client=("127.0.0.1", 50000),
+        headers={"host": "localhost:8000", "origin": "http://localhost:8000"},
+    )
+    return router, client
+
+
+def test_markets_save_round_trips_two_rows_and_inserts_optional_keys(local_client, desk, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "env-test-secret")
+    snapshot = local_client.get("/api/settings/config").json()
+    rows = [
+        {"pair": "BTC/USDC", "timeframe": "4h", "exchange": "binance", "provider": "deepseek"},
+        {"pair": "ETH/USDC", "timeframe": "1h", "exchange": "binance", "provider": "openrouter"},
+    ]
+
+    response = local_client.post(
+        "/api/settings/config",
+        json={"etag": snapshot["etag"], "updates": [], "markets": rows},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["markets"] == rows
+    assert payload["restart_required"] is True
+    assert "env-test-secret" not in response.text
+    text = desk.config.read_text(encoding="utf-8")
+    assert "crypto_pairs = BTC/USDC, ETH/USDC" in text
+    assert "timeframes = 4h, 1h" in text
+    assert "pair_exchanges = binance, binance" in text
+    assert "pair_providers = deepseek, openrouter" in text
+    assert "# Markets comment" in text
+    assert "# Candle comment" in text
+    again = local_client.get("/api/settings/config").json()
+    assert again["markets"] == rows
+    assert again["etag"] == payload["etag"]
+
+
+def test_config_get_reads_active_markets_provider_at_call_time(desk):
+    router, client = client_with_router(desk)
+    active = [
+        {
+            "pair": "BTC/USDC",
+            "timeframe": "4h",
+            "exchange": "binance",
+            "provider": "deepseek",
+            "status": "running",
+        }
+    ]
+    with client:
+        assert client.get("/api/settings/config").json()["active_markets"] == []
+        router.active_markets_provider = lambda: active
+        assert client.get("/api/settings/config").json()["active_markets"] == active
+        router.active_markets_provider = None
+        assert client.get("/api/settings/config").json()["active_markets"] == []
+
+
+def test_market_row_validation_error_returns_422_row_and_field_without_writing(local_client, desk):
+    before = desk.config.read_bytes()
+    etag = local_client.get("/api/settings/config").json()["etag"]
+    rows = [
+        {"pair": "BTC/USDC", "timeframe": "4h", "exchange": "binance", "provider": "default"},
+        {"pair": "ETH/USDC", "timeframe": "1h", "exchange": "nope", "provider": "default"},
+    ]
+
+    response = local_client.post(
+        "/api/settings/config",
+        json={"etag": etag, "updates": [], "markets": rows},
+    )
+
+    assert response.status_code == 422
+    payload = response.json()
+    assert payload["row"] == 2
+    assert payload["field"] == "exchange"
+    assert "error" in payload
+    assert desk.config.read_bytes() == before
+
+
+def test_empty_markets_and_both_empty_requests_are_422(local_client, desk):
+    before = desk.config.read_bytes()
+    etag = local_client.get("/api/settings/config").json()["etag"]
+
+    empty_markets = local_client.post(
+        "/api/settings/config", json={"etag": etag, "updates": [], "markets": []}
+    )
+    both_empty = local_client.post(
+        "/api/settings/config", json={"etag": etag, "updates": []}
+    )
+
+    assert empty_markets.status_code == 422
+    assert both_empty.status_code == 422
+    assert desk.config.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("crypto_pairs", "ETH/USDC"),
+        ("timeframes", "1h"),
+        ("pair_exchanges", "binance"),
+        ("pair_providers", "default"),
+    ],
+)
+def test_regular_update_of_a_market_key_is_422(local_client, desk, key, value):
+    before = desk.config.read_bytes()
+    etag = local_client.get("/api/settings/config").json()["etag"]
+
+    response = local_client.post(
+        "/api/settings/config",
+        json={
+            "etag": etag,
+            "updates": [{"section": "general", "key": key, "value": value}],
+        },
+    )
+
+    assert response.status_code == 422
+    assert response.json()["key"] == key
+    assert desk.config.read_bytes() == before
+
+
+def test_two_admins_with_the_same_etag_second_save_is_409_and_file_stays(local_client, desk, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "env-test-secret")
+    etag_a = local_client.get("/api/settings/config").json()["etag"]
+    rows_a = [
+        {"pair": "BTC/USDC", "timeframe": "4h", "exchange": "binance", "provider": "deepseek"},
+        {"pair": "ETH/USDC", "timeframe": "1h", "exchange": "binance", "provider": "openrouter"},
+    ]
+    rows_b = [
+        {"pair": "BTC/USDC", "timeframe": "4h", "exchange": "binance", "provider": "deepseek"}
+    ]
+
+    response_a = local_client.post(
+        "/api/settings/config",
+        json={"etag": etag_a, "updates": [], "markets": rows_a},
+    )
+    assert response_a.status_code == 200
+    saved_by_a = desk.config.read_bytes()
+    response_b = local_client.post(
+        "/api/settings/config",
+        json={"etag": etag_a, "updates": [], "markets": rows_b},
+    )
+
+    assert response_b.status_code == 409
+    assert desk.config.read_bytes() == saved_by_a
+    assert local_client.get("/api/settings/config").json()["markets"] == rows_a
+
+
+def test_market_guard_refusal_returns_409_without_writing(desk):
+    before = desk.config.read_bytes()
+    seen = []
+
+    def guard(candidate):
+        seen.append(candidate.MARKETS)
+        return "BTC/USDC 4h @ auto has an open position."
+
+    router, client = client_with_router(desk)
+    rows = [
+        {"pair": "BTC/USDC", "timeframe": "4h", "exchange": "auto", "provider": "default"},
+        {"pair": "ETH/USDC", "timeframe": "1h", "exchange": "auto", "provider": "default"},
+    ]
+    with client:
+        router.market_guard = guard
+        etag = client.get("/api/settings/config").json()["etag"]
+        response = client.post(
+            "/api/settings/config",
+            json={"etag": etag, "updates": [], "markets": rows},
+        )
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "BTC/USDC 4h @ auto has an open position."
+    assert desk.config.read_bytes() == before
+    assert len(seen) == 1
+    assert [spec.pair for spec in seen[0]] == ["BTC/USDC", "ETH/USDC"]
+
+
+def test_market_guard_acceptance_allows_the_save(desk):
+    seen = []
+    router, client = client_with_router(desk)
+    with client:
+        router.market_guard = lambda candidate: seen.append(len(candidate.MARKETS)) or None
+        etag = client.get("/api/settings/config").json()["etag"]
+        response = client.post(
+            "/api/settings/config",
+            json={
+                "etag": etag,
+                "updates": [],
+                "markets": [
+                    {"pair": "ETH/USDC", "timeframe": "1h", "exchange": "auto", "provider": "default"}
+                ],
+            },
+        )
+
+    assert response.status_code == 200
+    assert seen == [1]
+    assert "crypto_pairs = ETH/USDC" in desk.config.read_text(encoding="utf-8")
+
+
+def test_reload_market_guard_refusal_returns_409_and_skips_the_reload(desk):
+    events = []
+
+    def guard(candidate):
+        events.append(("guard", candidate.MARKETS))
+        return "Position is open on BTC/USDC."
+
+    router, client = client_with_router(
+        desk, reload_requester=lambda: events.append(("reload",)) or None
+    )
+    router.market_guard = guard
+    with client:
+        response = client.post("/api/settings/reload")
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "Position is open on BTC/USDC."
+    assert len(events) == 1
+    assert events[0][0] == "guard"
+    specs = events[0][1]
+    assert [(spec.pair, spec.timeframe, spec.exchange, spec.provider) for spec in specs] == [
+        ("BTC/USDC", "4h", "auto", "default")
+    ]
+
+
+def test_reload_calls_market_guard_and_accepts_when_it_returns_none(desk):
+    events = []
+    _router, client = client_with_router(
+        desk,
+        reload_requester=lambda: events.append("reload") or None,
+        market_guard=lambda candidate: events.append(len(candidate.MARKETS)) or None,
+    )
+    with client:
+        response = client.post("/api/settings/reload")
+
+    assert response.status_code == 202
+    assert events == [1, "reload"]
+
+
+def test_executor_enabled_with_two_markets_is_422_over_http(local_client, desk):
+    write(desk.config, CONFIG_TEXT + "\n[executor_api]\nenabled = true\n")
+    before = desk.config.read_bytes()
+    etag = local_client.get("/api/settings/config").json()["etag"]
+    rows = [
+        {"pair": "BTC/USDC", "timeframe": "4h", "exchange": "auto", "provider": "default"},
+        {"pair": "ETH/USDC", "timeframe": "1h", "exchange": "auto", "provider": "default"},
+    ]
+
+    response = local_client.post(
+        "/api/settings/config",
+        json={"etag": etag, "updates": [], "markets": rows},
+    )
+
+    assert response.status_code == 422
+    assert "paper mode only" in response.json()["error"]
+    assert desk.config.read_bytes() == before
+
+
+
+def test_a_plain_setting_update_is_checked_by_the_market_guard_before_writing(desk):
+    before = desk.config.read_bytes()
+    seen = []
+
+    def guard(candidate):
+        seen.append(candidate.CANDLE_LIMIT)
+        return "ETH/USDC 1h @ binance holds an open position."
+
+    router, client = client_with_router(desk)
+    with client:
+        router.market_guard = guard
+        etag = client.get("/api/settings/config").json()["etag"]
+        response = client.post(
+            "/api/settings/config",
+            json={"etag": etag, "updates": [{"section": "general", "key": "candle_limit", "value": "500"}]},
+        )
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "ETH/USDC 1h @ binance holds an open position."
+    assert seen == [500]
+    assert desk.config.read_bytes() == before
+
+
+def test_the_desk_ties_each_save_to_the_etag_its_form_was_read_with():
+    source = (Path(__file__).resolve().parents[2] / "src" / "dashboard" / "static" / "admin" / "admin.js").read_text(
+        encoding="utf-8"
+    )
+    render = source[source.index("function renderMarkets(config)"):source.index("async function loadMarkets")]
+
+    assert "state.config.etag" not in render
+    save_settings = source[source.index("async function saveSettings"):source.index("function renderMarkets(config)")]
+    assert "state.markets.etag" not in save_settings
+    assert "state.markets && !state.markets.dirty" in save_settings
+    assert "state.config && state.config.etag === base" in source

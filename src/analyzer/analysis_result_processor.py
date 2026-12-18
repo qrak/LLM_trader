@@ -23,6 +23,7 @@ from src.utils.timeframe_validator import TimeframeValidator
 if TYPE_CHECKING:
     from src.analyzer.analysis_context import AnalysisContext
     from src.analyzer.decision_gate import DecisionGate
+    from src.analyzer.formatters.level_ladder_formatter import PriceLevelLadderFormatter
     from src.managers.model_manager import ModelManager
 
 
@@ -38,6 +39,7 @@ class AnalysisResultProcessor:
         *,
         decision_gate: DecisionGate | None = None,
         ev_scenario_extractor: EVScenarioExtractor | None = None,
+        level_ladder_formatter: PriceLevelLadderFormatter | None = None,
     ):
 
         self.model_manager = model_manager
@@ -49,6 +51,7 @@ class AnalysisResultProcessor:
         self._risk_reward_validator = risk_reward_validator
         self._decision_gate = decision_gate
         self._ev_scenario_extractor = ev_scenario_extractor or EVScenarioExtractor()
+        self._level_ladder_formatter = level_ladder_formatter
 
     def compute_pattern_quality(self, context: AnalysisContext) -> int:
         return round(self._quality_scorer.score(context.technical_patterns, context.technical_data).overall)
@@ -138,6 +141,7 @@ class AnalysisResultProcessor:
         if "narrative" not in parsed_response and "```json" in cleaned_response.lower():
             parsed_response["narrative"] = self.unified_parser.extract_text_before_json(cleaned_response)
         self._validate_llm_claims(parsed_response)
+        self._filter_key_levels(parsed_response)
         self._record_structure_check(parsed_response)
         rr_issues = self._risk_reward_validator.validate(parsed_response)
         if rr_issues and str((parsed_response.get("analysis") or {}).get("signal", "")).upper() in ("BUY", "SELL"):
@@ -321,6 +325,59 @@ class AnalysisResultProcessor:
                 details = pattern.get("details")
                 return details.get("basis") if isinstance(details, dict) else None
         return None
+
+    @staticmethod
+    def _source_allows_key_level_role(source: str, bucket: str) -> bool:
+        text = source.lower()
+        if bucket == "support":
+            return bool(
+                text.startswith(("retested support", "donchian low"))
+                or " low (" in text
+                or re.search(r"pivot s[123]\b", text)
+            )
+        if bucket == "resistance":
+            return bool(
+                text.startswith(("retested resistance", "donchian high"))
+                or " high (" in text
+                or re.search(r"pivot r[123]\b", text)
+            )
+        return False
+
+    def _filter_key_levels(self, parsed_response: dict[str, Any]) -> None:
+
+        analysis = parsed_response.get("analysis")
+        if not isinstance(analysis, dict) or self.context is None or self._level_ladder_formatter is None:
+            return
+        levels = analysis.get("key_levels")
+        timeframe = getattr(self.context, "timeframe", None)
+        if not isinstance(levels, dict) or not timeframe:
+            return
+        grouped = self._level_ladder_formatter.grouped_levels(self.context, timeframe)
+        for bucket in ("support", "resistance"):
+            raw_levels = levels.get(bucket)
+            if not isinstance(raw_levels, list):
+                continue
+            kept: list[Any] = []
+            dropped: list[str] = []
+            seen: set[float] = set()
+            for raw in raw_levels:
+                try:
+                    numeric = float(raw)
+                except (TypeError, ValueError):
+                    dropped.append(f"{raw!r} ({bucket}; not numeric)")
+                    continue
+                key = self._level_ladder_formatter.format_utils.fmt(numeric)
+                sources = grouped[key][1] if key in grouped else []
+                if not any(self._source_allows_key_level_role(source, bucket) for source in sources):
+                    dropped.append(f"{raw} ({bucket}; {'; '.join(sources) if sources else 'not in ladder'})")
+                    continue
+                if numeric in seen:
+                    continue
+                seen.add(numeric)
+                kept.append(raw)
+            levels[bucket] = kept
+            if dropped:
+                self.logger.warning("Key levels role filter removed: %s", ", ".join(dropped))
 
     def _record_structure_check(self, parsed_response: dict[str, Any]) -> None:
 

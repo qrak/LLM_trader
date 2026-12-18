@@ -1,4 +1,4 @@
-import { getLastPosition } from './position_panel.js?v=4.20';
+import { getLastPosition } from './position_panel.js?v=4.22';
 
 function formatAge(seconds) {
     if (seconds === null || seconds === undefined) return '';

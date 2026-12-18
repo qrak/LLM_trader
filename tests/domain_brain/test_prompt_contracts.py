@@ -273,7 +273,7 @@ def test_update_gating_wording_has_no_competing_percentage_thresholds(config):
 
     manager = manager_for(config)
     combined = "\n".join([
-        manager.build_system_prompt(SYMBOL),
+        manager.build_system_prompt(),
         manager.build_decision_rules(),
         manager.build_response_template(),
     ])

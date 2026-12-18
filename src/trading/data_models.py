@@ -303,7 +303,7 @@ class UnconfirmedIntentAlert:
 class VectorSearchResult(SerializableMixin):
     id: str
     document: str
-    similarity: float
+    similarity: float | None
     recency: float
     hybrid_score: float
     metadata: dict[str, Any]
@@ -366,6 +366,8 @@ class ClosedTradeResult(SerializableMixin):
     pnl_quote: float
     quantity: float
     direction: str
+    entry_time: str | None = None
+    exit_time: str | None = None
 
 
 @dataclass(slots=True)
@@ -418,4 +420,3 @@ class MarketSnapshot:
             order_book_bias=conditions.order_book_bias,
             exit_execution_context=exit_execution_context,
         )
-

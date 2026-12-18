@@ -61,6 +61,13 @@ class DashboardPublisher:
         await self._publish("costs", self._providers.costs)
         await self._invalidate("history", "vectors", "post_mortems")
 
+    async def account_trade_closed(self) -> None:
+        self._state.invalidate_cache("costs")
+        self._state.invalidate_brain_caches()
+        await self._publish("stats", self._providers.stats)
+        await self._publish("costs", self._providers.costs)
+        await self._invalidate("history")
+
     async def brain_updated(self) -> None:
         self._state.invalidate_brain_caches()
         await self._publish("status", self._providers.status)

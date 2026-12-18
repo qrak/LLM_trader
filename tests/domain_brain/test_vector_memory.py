@@ -30,7 +30,6 @@ def make_service(timeframe_minutes: int = 240) -> ServiceDouble:
     service = ServiceDouble(
         logger=null_logger(),
         chroma_client=MagicMock(),
-        embedding_model=MagicMock(),
         timeframe_minutes=timeframe_minutes,
     )
     service._initialized = True
@@ -130,21 +129,64 @@ def store_blocked(service: VectorMemoryService, **overrides) -> bool:
     return service.store_blocked_trade(**payload)
 
 
-def experience(similarity: float) -> VectorSearchResult:
+QUERY_DOCUMENT = (
+    "BEARISH + Medium ADX + MEDIUM Volatility + RSI WEAK + MACD BEARISH + Volume DISTRIBUTION "
+    "Indicators: ADX=23.9 (Medium ADX) | RSI=36.2 (WEAK) | Vol=MEDIUM | MACD=BEARISH | BB=MIDDLE "
+    "| Chop=41 (Transitional) | VolState=DISTRIBUTION | STrend=Bullish "
+    "Structure: VWAP=60831.64 | MFI=45.4 | CMF=-0.118"
+)
 
+
+def matching_meta(**overrides) -> dict:
+    meta = {
+        "trend_direction_at_entry": "BEARISH",
+        "adx_at_entry": 24.5,
+        "rsi_at_entry": 35.0,
+        "volatility_level": "MEDIUM",
+        "macd_signal": "BEARISH",
+        "bb_pos": "MIDDLE",
+        "volume_state": "DISTRIBUTION",
+        "supertrend_signal": "Bullish",
+        "choppiness_at_entry": 45.0,
+        "atr_percentage_at_entry": 2.4,
+    }
+    meta.update(overrides)
+    return meta
+
+
+def mismatched_meta() -> dict:
+    return matching_meta(
+        trend_direction_at_entry="BULLISH",
+        adx_at_entry=40.0,
+        rsi_at_entry=75.0,
+        volatility_level="LOW",
+        macd_signal="BULLISH",
+        bb_pos="UPPER",
+        volume_state="ACCUMULATION",
+        supertrend_signal="Bearish",
+        choppiness_at_entry=70.0,
+        atr_percentage_at_entry=6.0,
+    )
+
+
+def experience(similarity: float, metadata: dict[str, Any] | None = None) -> VectorSearchResult:
+
+    meta = {
+        "outcome": "LOSS",
+        "pnl_pct": -1.28,
+        "direction": "LONG",
+        "market_context": "NEUTRAL + Medium ADX + LOW Volatility + MACD BEARISH",
+        "reasoning": "Mean-reversion buy at range support",
+        **matching_meta(),
+    }
+    meta.update(metadata or {})
     return VectorSearchResult(
         id="exp-1",
         document="doc-1",
         similarity=similarity,
         recency=85.0,
         hybrid_score=similarity,
-        metadata={
-            "outcome": "LOSS",
-            "pnl_pct": -1.28,
-            "direction": "LONG",
-            "market_context": "NEUTRAL + Medium ADX + LOW Volatility + MACD BEARISH",
-            "reasoning": "Mean-reversion buy at range support",
-        },
+        metadata=meta,
     )
 
 
@@ -156,7 +198,7 @@ def gated_prompt(service, experiences, brain_trades, atr_pct=None) -> str:
         service, "get_anti_patterns_for_prompt", return_value=""
     ):
         return service.get_context_for_prompt(
-            "BULLISH", k=3, display_context="BULLISH + High ADX", current_atr_percentage=atr_pct
+            QUERY_DOCUMENT, k=3, display_context="BULLISH + High ADX", current_atr_percentage=atr_pct
         )
 
 
@@ -452,7 +494,6 @@ def test_service_setup_outage_disables_every_store_and_read():
     service = VectorMemoryService(
         logger=null_logger(),
         chroma_client=client,
-        embedding_model=MagicMock(),
         timeframe_minutes=240,
     )
 
@@ -489,57 +530,15 @@ def test_store_experience_upserts_one_row_per_trade_id():
     assert [call.kwargs["metadatas"][0]["outcome"] for call in calls] == ["WIN", "LOSS"]
 
 
-def test_concurrent_writes_to_one_trade_id_serialize_on_embedding_lock():
-
-    service = make_service()
-    events: list[str] = []
-    events_lock = threading.Lock()
-
-    def slow_encode(text: str) -> list[float]:
-        with events_lock:
-            events.append(f"start_{text}")
-        time.sleep(0.05)
-        with events_lock:
-            events.append(f"end_{text}")
-        return [0.1, 0.2, 0.3]
-
-    service._embedding_model.encode.side_effect = slow_encode
-    outcomes: list[bool] = []
-    encoded: list[list[float]] = []
-
-    def write(outcome: str, pnl: float) -> None:
-        outcomes.append(store(service, trade_id="race-1", outcome=outcome, pnl_pct=pnl))
-
-    threads = [
-        threading.Thread(target=write, args=("WIN", 3.0)),
-        threading.Thread(target=write, args=("LOSS", -1.0)),
-        threading.Thread(target=lambda: encoded.append(service._encode_embedding("ETH/USDC"))),
-    ]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-
-    assert outcomes == [True, True]
-    assert encoded == [[0.1, 0.2, 0.3]]
-    assert len(events) == 6
-    assert [call.kwargs["ids"] for call in service._collection.upsert.call_args_list] == [
-        ["race-1"],
-        ["race-1"],
-    ]
-    for index in range(0, len(events), 2):
-        assert events[index].startswith("start_")
-        assert events[index + 1] == "end_" + events[index].replace("start_", "")
 
 
 def test_retrieve_passes_instance_half_life_to_recency_scoring():
     service = make_service()
     service._collection.count.return_value = 5
-    service._collection.query.return_value = {
-        "ids": [["recent-trade"]],
-        "documents": [["doc-1"]],
-        "metadatas": [[{"timestamp": "2026-03-20T00:00:00+00:00"}]],
-        "distances": [[0.10]],
+    service._collection.get.return_value = {
+        "ids": ["recent-trade"],
+        "documents": ["doc-1"],
+        "metadatas": [{"timestamp": datetime.now(timezone.utc).isoformat()}],
     }
 
     with patch.object(service, "_calculate_recency_score", return_value=0.9) as recency:
@@ -548,17 +547,16 @@ def test_retrieve_passes_instance_half_life_to_recency_scoring():
     assert recency.call_args.args[1] == service._decay_half_life_days
 
 
-def test_retrieve_orders_experiences_by_hybrid_score():
+def test_retrieve_orders_experiences_by_recency_when_conditions_are_not_comparable():
     service = make_service()
     service._collection.count.return_value = 10
     now = datetime.now(timezone.utc)
     older = (now - timedelta(days=max(2, service._max_age_days - 1))).isoformat()
     newer = (now - timedelta(days=1)).isoformat()
-    service._collection.query.return_value = {
-        "ids": [["older-better-match", "newer-slightly-weaker"]],
-        "documents": [["doc-1", "doc-2"]],
-        "metadatas": [[{"timestamp": older}, {"timestamp": newer}]],
-        "distances": [[0.10, 0.20]],
+    service._collection.get.return_value = {
+        "ids": ["older-better-match", "newer-slightly-weaker"],
+        "documents": ["doc-1", "doc-2"],
+        "metadatas": [{"timestamp": older}, {"timestamp": newer}],
     }
 
     with patch.object(service, "_calculate_recency_score", side_effect=[0.1, 0.9]):
@@ -592,8 +590,7 @@ def test_vector_memory_refuses_to_invent_a_frame():
             VectorMemoryService(
                 logger=null_logger(),
                 chroma_client=MagicMock(),
-                embedding_model=MagicMock(),
-                timeframe_minutes=missing,
+                        timeframe_minutes=missing,
             )
 
 
@@ -627,16 +624,13 @@ def test_retrieve_excludes_experiences_beyond_max_age():
     service = make_service()
     service._collection.count.return_value = 10
     now = datetime.now(timezone.utc)
-    service._collection.query.return_value = {
-        "ids": [["fresh", "too-old"]],
-        "documents": [["doc-1", "doc-2"]],
+    service._collection.get.return_value = {
+        "ids": ["fresh", "too-old"],
+        "documents": ["doc-1", "doc-2"],
         "metadatas": [
-            [
-                {"timestamp": (now - timedelta(days=1)).isoformat()},
-                {"timestamp": (now - timedelta(days=service._max_age_days + 10)).isoformat()},
-            ]
+            {"timestamp": (now - timedelta(days=1)).isoformat()},
+            {"timestamp": (now - timedelta(days=service._max_age_days + 10)).isoformat()},
         ],
-        "distances": [[0.20, 0.10]],
     }
 
     with patch.object(service, "_calculate_recency_score", side_effect=[0.9, 0.2]):
@@ -649,11 +643,10 @@ def test_retrieve_excludes_unparseable_timestamps():
     service = make_service()
     service._collection.count.return_value = 10
     fresh = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
-    service._collection.query.return_value = {
-        "ids": [["valid", "invalid-ts"]],
-        "documents": [["doc-1", "doc-2"]],
-        "metadatas": [[{"timestamp": fresh}, {"timestamp": "not-a-timestamp"}]],
-        "distances": [[0.30, 0.05]],
+    service._collection.get.return_value = {
+        "ids": ["valid", "invalid-ts"],
+        "documents": ["doc-1", "doc-2"],
+        "metadatas": [{"timestamp": fresh}, {"timestamp": "not-a-timestamp"}],
     }
 
     with patch.object(service, "_calculate_recency_score", side_effect=[0.8, 0.4]):
@@ -667,11 +660,10 @@ def test_retrieve_drops_timestampless_records_only_under_decay(use_decay):
 
     service = make_service()
     service._collection.count.return_value = 1
-    service._collection.query.return_value = {
-        "ids": [["no-timestamp"]],
-        "documents": [["doc-1"]],
-        "metadatas": [[{"outcome": "WIN", "direction": "LONG"}]],
-        "distances": [[0.10]],
+    service._collection.get.return_value = {
+        "ids": ["no-timestamp"],
+        "documents": ["doc-1"],
+        "metadatas": [{"outcome": "WIN", "direction": "LONG"}],
     }
 
     results = service.retrieve_similar_experiences("BULLISH", k=1, use_decay=use_decay)
@@ -679,33 +671,6 @@ def test_retrieve_drops_timestampless_records_only_under_decay(use_decay):
     assert [result.id for result in results] == ([] if use_decay else ["no-timestamp"])
 
 
-def test_retrieve_scores_identical_vectors_as_full_similarity():
-    service = make_service()
-    service._collection.count.return_value = 1
-    service._collection.query.return_value = {
-        "ids": [["exp-1"]],
-        "distances": [[0.0]],
-        "documents": [["BTC went up. Long trade won +5%."]],
-        "metadatas": [
-            [
-                {
-                    "outcome": "WIN",
-                    "pnl_pct": 5.0,
-                    "direction": "LONG",
-                    "confidence": "HIGH",
-                    "market_context": "BULLISH",
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "reasoning": "good call",
-                }
-            ]
-        ],
-    }
-
-    results = service.retrieve_similar_experiences("BTC analysis", k=5)
-
-    assert len(results) == 1
-    assert results[0].similarity == 100.0
-    assert results[0].document == "BTC went up. Long trade won +5%."
 
 
 def test_empty_collection_returns_empty_context_and_stats():
@@ -743,31 +708,8 @@ def test_collection_read_failures_separate_safe_retrieval_from_unguarded_analyti
             reader()
 
 
-def test_encode_embedding_caches_repeated_text():
-    service = make_service()
-    service._embedding_model.encode = MagicMock(
-        return_value=MagicMock(tolist=lambda: [0.1, 0.2, 0.3])
-    )
-
-    first = service._encode_embedding("test query text")
-    second = service._encode_embedding("test query text")
-
-    assert first == [0.1, 0.2, 0.3]
-    assert second == [0.1, 0.2, 0.3]
-    service._embedding_model.encode.assert_called_once_with("test query text")
 
 
-def test_embedding_cache_evicts_oldest_entry_at_capacity():
-
-    service = make_service()
-    service._embedding_model.encode.return_value = [0.1]
-
-    for index in range(service._max_embedding_cache_size + 1):
-        service._encode_embedding(f"text-{index}")
-
-    assert len(service._embedding_cache) == service._max_embedding_cache_size
-    assert "text-0" not in service._embedding_cache
-    assert f"text-{service._max_embedding_cache_size}" in service._embedding_cache
 
 
 def test_context_for_prompt_renders_header_limited_data_and_anti_patterns():
@@ -785,6 +727,7 @@ def test_context_for_prompt_renders_header_limited_data_and_anti_patterns():
                 "direction": "SHORT",
                 "market_context": "BEARISH + Low ADX",
                 "reasoning": "Fade failed breakdown",
+                **mismatched_meta(),
             },
         ),
         VectorSearchResult(
@@ -799,6 +742,7 @@ def test_context_for_prompt_renders_header_limited_data_and_anti_patterns():
                 "direction": "LONG",
                 "market_context": "RANGING + Medium ADX",
                 "reasoning": "Quick mean reversion",
+                **mismatched_meta(),
             },
         ),
     ]
@@ -824,7 +768,7 @@ def test_context_for_prompt_renders_header_limited_data_and_anti_patterns():
     )
     assert "LIMITED DATA" in prompt
     assert "below 50% condition match" in prompt
-    assert "[SIMILARITY 42%] SHORT trade" in prompt
+    assert "SHORT trade" in prompt
     assert "- Result: LOSS (-1.50%)" in prompt
     assert "Avoid weak breakouts into resistance" in prompt
 
@@ -838,21 +782,21 @@ def test_experience_context_can_leave_rules_to_the_brain_renderer():
     ), patch.object(service, "get_anti_patterns_for_prompt") as render_rules:
         prompt = service.get_context_for_prompt("BEARISH", include_rules=False)
     assert "Key Insight:" in prompt
-    assert "[SIMILARITY 90%] LONG trade" in prompt
+    assert "[RECENT] LONG trade" in prompt
     render_rules.assert_not_called()
 
 
 @pytest.mark.parametrize(
-    ("similarity", "brain_trades", "reason"),
+    ("metadata", "brain_trades", "reason"),
     [
-        (90.0, 1, "only 1 trade(s) closed in total"),
-        (35.0, 8, "below 50% condition match"),
+        ({}, 1, "only 1 trade(s) closed in total"),
+        (mismatched_meta(), 8, "below 50% condition match"),
     ],
     ids=["thin_brain", "weak_match"],
 )
-def test_thin_evidence_is_flagged_as_anecdotal(similarity, brain_trades, reason):
+def test_thin_evidence_is_flagged_as_anecdotal(metadata, brain_trades, reason):
 
-    prompt = gated_prompt(make_service(), [experience(similarity)], brain_trades)
+    prompt = gated_prompt(make_service(), [experience(90.0, metadata=metadata)], brain_trades)
 
     assert "LIMITED DATA" in prompt
     assert reason in prompt
@@ -864,7 +808,7 @@ def test_sufficient_evidence_keeps_full_unflagged_context():
     prompt = gated_prompt(make_service(), [experience(90.0)], brain_trades=3)
 
     assert "LIMITED DATA" not in prompt
-    assert "[SIMILARITY 90%] LONG trade" in prompt
+    assert "[CONDITION MATCH 100%] LONG trade" in prompt
 
 
 def test_match_factors_flag_volatility_scale_drift():
@@ -930,25 +874,24 @@ def test_context_for_prompt_defaults_missing_outcome_to_unknown():
 
     service = make_service()
     service._collection.count.return_value = 1
-    service._collection.query.return_value = {
-        "ids": [["exp-1"]],
-        "distances": [[0.5]],
-        "documents": [["some trade description"]],
+    service._collection.get.return_value = {
+        "ids": ["exp-1"],
+        "documents": ["some trade description"],
         "metadatas": [
-            [
-                {
-                    "pnl_pct": 5.0,
-                    "direction": "LONG",
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                }
-            ]
+            {
+                "pnl_pct": 5.0,
+                "direction": "LONG",
+                "market_context": "BULLISH + High ADX",
+                "reasoning": "kept",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
         ],
     }
 
     context = service.get_context_for_prompt("BTC analysis", k=5)
 
     assert type(context) is str
-    assert "[SIMILARITY 50%] LONG trade" in context
+    assert "[RECENT] LONG trade" in context
     assert "Result: UNKNOWN (+5.00%)" in context
     assert "some trade description" not in context
 
@@ -1057,24 +1000,9 @@ def test_an_explicit_active_flag_reactivates_a_retired_rule():
     assert "deactivation_reason" not in stored
 
 
-def test_get_relevant_rules_filters_below_similarity_threshold():
-    service = make_service()
-    service._semantic_rules_collection.count.return_value = 2
-    service._semantic_rules_collection.query.return_value = {
-        "ids": [["rule-strong", "rule-weak"]],
-        "documents": [["Strong rule", "Weak rule"]],
-        "metadatas": [[{"rule_type": "best_practice"}, {"rule_type": "best_practice"}]],
-        "distances": [[0.2, 0.75]],
-    }
-
-    rules = service.get_relevant_rules("BULLISH", n_results=3, min_similarity=0.4)
-
-    assert [rule["rule_id"] for rule in rules] == ["rule-strong"]
-    assert rules[0]["similarity"] == 80.0
-    assert rules[0]["text"] == "Strong rule"
 
 
-def test_get_relevant_rules_downweights_stale_rule_at_equal_similarity():
+def test_get_active_rules_downweights_stale_rule():
     service = make_service()
     service._semantic_rules_collection.count.return_value = 2
     now = datetime.now(timezone.utc)
@@ -1086,14 +1014,13 @@ def test_get_relevant_rules_downweights_stale_rule_at_equal_similarity():
         "expectancy_pct": 1.0,
     }
     fresh = {**stale, "timestamp": now.isoformat()}
-    service._semantic_rules_collection.query.return_value = {
-        "ids": [["rule-old", "rule-fresh"]],
-        "documents": [["Old rule", "Fresh rule"]],
-        "metadatas": [[stale, fresh]],
-        "distances": [[0.1, 0.1]],
+    service._semantic_rules_collection.get.return_value = {
+        "ids": ["rule-old", "rule-fresh"],
+        "documents": ["Old rule", "Fresh rule"],
+        "metadatas": [stale, fresh],
     }
 
-    rules = service.get_relevant_rules("BULLISH", n_results=2, min_similarity=0.4)
+    rules = service.get_active_rules(n_results=2)
 
     assert [rule["rule_id"] for rule in rules] == ["rule-fresh", "rule-old"]
     assert rules[0]["metadata"]["freshness_label"] == "fresh"
@@ -1106,8 +1033,8 @@ def test_rule_freshness_score_is_timeframe_aware():
     scalping = make_service(15)
     swing = make_service(240)
 
-    scalping_score = scalping._score_rule_metadata({"timestamp": timestamp}, similarity=1.0)
-    swing_score = swing._score_rule_metadata({"timestamp": timestamp}, similarity=1.0)
+    scalping_score = scalping._score_rule_metadata({"timestamp": timestamp})
+    swing_score = swing._score_rule_metadata({"timestamp": timestamp})
 
     assert scalping_score["freshness_score"] < swing_score["freshness_score"]
     assert scalping_score["freshness_label"] == "legacy"
@@ -1748,46 +1675,6 @@ def test_sl_decay_counts_only_the_candidate_eligible_subset():
     assert "sl_tightening" not in thresholds
 
 
-QUERY_DOCUMENT = (
-    "BEARISH + Medium ADX + MEDIUM Volatility + RSI WEAK + MACD BEARISH + Volume DISTRIBUTION "
-    "Indicators: ADX=23.9 (Medium ADX) | RSI=36.2 (WEAK) | Vol=MEDIUM | MACD=BEARISH | BB=MIDDLE "
-    "| Chop=41 (Transitional) | VolState=DISTRIBUTION | STrend=Bullish "
-    "Structure: VWAP=60831.64 | MFI=45.4 | CMF=-0.118"
-)
-
-
-def matching_meta(**overrides) -> dict:
-    meta = {
-        "trend_direction_at_entry": "BEARISH",
-        "adx_at_entry": 24.5,
-        "rsi_at_entry": 35.0,
-        "volatility_level": "MEDIUM",
-        "macd_signal": "BEARISH",
-        "bb_pos": "MIDDLE",
-        "volume_state": "DISTRIBUTION",
-        "supertrend_signal": "Bullish",
-        "choppiness_at_entry": 45.0,
-        "atr_percentage_at_entry": 2.4,
-    }
-    meta.update(overrides)
-    return meta
-
-
-def mismatched_meta() -> dict:
-    return matching_meta(
-        trend_direction_at_entry="BULLISH",
-        adx_at_entry=40.0,
-        rsi_at_entry=75.0,
-        volatility_level="LOW",
-        macd_signal="BULLISH",
-        bb_pos="UPPER",
-        volume_state="ACCUMULATION",
-        supertrend_signal="Bearish",
-        choppiness_at_entry=70.0,
-        atr_percentage_at_entry=6.0,
-    )
-
-
 def test_parse_current_conditions_reads_every_field_from_the_query_document():
     assert VectorMemoryContextMixin._parse_current_conditions(QUERY_DOCUMENT) == {
         "adx": 23.9,
@@ -2013,8 +1900,8 @@ def test_context_ranks_condition_match_ahead_of_cosine_similarity():
 
 def test_context_keeps_hybrid_order_when_no_conditions_are_comparable():
     service = make_service()
-    strong = VectorSearchResult("a", "doc", 90.0, 0.0, 90.0, {"outcome": "WIN", "pnl_pct": 1.0, "market_context": "first pick"})
-    weak = VectorSearchResult("b", "doc", 40.0, 0.0, 40.0, {"outcome": "LOSS", "pnl_pct": -1.0, "market_context": "second pick"})
+    strong = VectorSearchResult("a", "doc", None, 80.0, 80.0, {"outcome": "WIN", "pnl_pct": 1.0, "market_context": "first pick"})
+    weak = VectorSearchResult("b", "doc", None, 20.0, 20.0, {"outcome": "LOSS", "pnl_pct": -1.0, "market_context": "second pick"})
 
     with patch.object(VectorMemoryService, "trade_count", new_callable=PropertyMock, return_value=8), patch.object(
         service, "retrieve_similar_experiences", return_value=[strong, weak]
@@ -2022,7 +1909,7 @@ def test_context_keeps_hybrid_order_when_no_conditions_are_comparable():
         prompt = service.get_context_for_prompt(QUERY_DOCUMENT, k=5)
 
     assert prompt.index("first pick") < prompt.index("second pick")
-    assert "[SIMILARITY" in prompt
+    assert "[RECENT]" in prompt
 
 
 def test_stats_cohort_reads_more_than_the_cosine_top_k():

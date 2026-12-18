@@ -57,6 +57,14 @@ class StatisticsCalculator:
     ) -> TradingStatistics:
 
         trades = StatisticsCalculator.scan_closed_trades(trade_history, warn).trades
+        return StatisticsCalculator.calculate_from_closed_trades(trades, initial_capital)
+
+    @staticmethod
+    def calculate_from_closed_trades(
+        trades: list[ClosedTradeResult],
+        initial_capital: float = 10000.0,
+    ) -> TradingStatistics:
+
         if not trades:
             return TradingStatistics(initial_capital=initial_capital, current_capital=initial_capital)
 
@@ -108,6 +116,30 @@ class StatisticsCalculator:
             profit_factor=profit_factor,
             last_updated=datetime.now(timezone.utc),
         )
+
+    @staticmethod
+    def format_context(stats: TradingStatistics) -> str:
+
+        if stats.total_trades == 0:
+            return ""
+
+        lines = [
+            "PERFORMANCE STATISTICS:",
+            f"- Total Trades: {stats.total_trades} (Win Rate: {stats.win_rate:.1f}%)",
+            f"- Avg Trade: {stats.avg_trade_pct:+.2f}% | Best: {stats.best_trade_pct:+.2f}% | Worst: {stats.worst_trade_pct:+.2f}%",
+            f"- Total P&L: ${stats.total_pnl_quote:+,.2f} ({stats.total_pnl_pct:+.2f}%)",
+            f"- Max Drawdown: {stats.max_drawdown_pct:.2f}%",
+        ]
+
+        if math.isfinite(stats.sharpe_ratio) and math.isfinite(stats.sortino_ratio):
+            lines.append(f"- Sharpe Ratio: {stats.sharpe_ratio:.2f} | Sortino: {stats.sortino_ratio:.2f}")
+        elif math.isfinite(stats.sharpe_ratio):
+            lines.append(f"- Sharpe Ratio: {stats.sharpe_ratio:.2f}")
+
+        if stats.profit_factor > 0 and stats.profit_factor != float("inf"):
+            lines.append(f"- Profit Factor: {stats.profit_factor:.2f}")
+
+        return "\n".join(lines)
 
     @staticmethod
     def _extract_closed_trades(trade_history: list[dict[str, Any]]) -> list[ClosedTradeResult]:
@@ -172,6 +204,8 @@ class StatisticsCalculator:
                     pnl_quote=pnl_quote,
                     quantity=quantity,
                     direction="LONG" if is_long else "SHORT",
+                    entry_time=str(open_position.get("timestamp") or "") or None,
+                    exit_time=str(trade.get("timestamp") or "") or None,
                 ))
                 open_position = None
         return scan

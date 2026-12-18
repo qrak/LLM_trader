@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from src.analyzer.ev_diagnostics import EVCalculator, EVInputs, EVScenarioExtractor
 from src.logger.logger import Logger
 from src.managers.cycle_metrics import DEFAULT_RELATIVE_PATH, append_cycle, load_cycles
+from src.managers.model_manager import ModelManager
 from src.managers.persistence_manager import PersistenceManager
 from src.platforms.ai_providers.response_models import ConfluenceFactorsModel
 from src.platforms.binance_trade_stream import BinanceTradeStream, MarketPrint
@@ -49,7 +50,6 @@ if TYPE_CHECKING:
     from src.analyzer.analysis_engine import AnalysisEngine
     from src.config.loader import Config
     from src.dashboard.dashboard_state import DashboardState
-    from src.managers.model_manager import ModelManager
     from src.trading.trading_strategy import TradingStrategy
 
 
@@ -91,7 +91,7 @@ class BotServices:
     alternative_me_api: Any
     http_session: Any
     persistence: PersistenceManager
-    model_manager: "ModelManager"
+    model_manager: ModelManager
     brain_service: TradingBrainService
     statistics_service: TradingStatisticsService
     memory_service: TradingMemoryService
@@ -318,22 +318,8 @@ class CryptoTradingBot:
 
         if self.model_manager is None:
             return None
-        storage = self.model_manager.cost_storage
-        if storage is None:
-            return None
-        try:
-            raw = storage.snapshot()
-        except Exception:
-            self.logger.debug("Could not read the inference cost snapshot", exc_info=True)
-            return None
-        if not isinstance(raw, dict):
-            return None
-        return {
-            key: self._finite_non_negative(raw.get(key)) or 0.0
-            for key in (
-                "cost_usd", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens",
-            )
-        }
+        raw = self.model_manager.usage_snapshot()
+        return {key: self._finite_non_negative(raw.get(key)) or 0.0 for key in ModelManager.USAGE_KEYS}
 
     def _inference_usage(self, before: dict[str, float] | None) -> dict[str, float] | None:
 
@@ -404,40 +390,37 @@ class CryptoTradingBot:
         if self.shutdown_manager:
             self.shutdown_manager.register_shutdown_callback(self.shutdown)
 
-            if self.keyboard_handler:
-                self.shutdown_manager.register_shutdown_callback(self.keyboard_handler.stop_listening)
-
             if self.model_manager:
                 self.shutdown_manager.register_shutdown_callback(self.model_manager.close)
 
             if self.executor_handler:
                 self.shutdown_manager.register_shutdown_callback(self.executor_handler.close)
 
-            if self.market_analyzer:
-                self.shutdown_manager.register_shutdown_callback(self.market_analyzer.close)
+    def register_process_shutdown(self) -> None:
 
-            if self.rag_engine:
-                self.shutdown_manager.register_shutdown_callback(self.rag_engine.close)
+        if not self.shutdown_manager:
+            return
+        if self.keyboard_handler:
+            self.shutdown_manager.register_shutdown_callback(self.keyboard_handler.stop_listening)
+        if self.rag_engine:
+            self.shutdown_manager.register_shutdown_callback(self.rag_engine.close)
+        if self.exchange_manager:
+            self.shutdown_manager.register_shutdown_callback(self.exchange_manager.shutdown)
+        if self.http_session:
+            self.shutdown_manager.register_shutdown_callback(self.http_session.close)
+        for client in [self.alternative_me_api, self.coingecko_api, self.market_api]:
+            if client:
+                try:
+                    self.shutdown_manager.register_shutdown_callback(client.close)
+                except AttributeError:
+                    pass
 
-            if self.exchange_manager:
-                self.shutdown_manager.register_shutdown_callback(self.exchange_manager.shutdown)
+    def start_keyboard(self, *, force_analysis: bool) -> None:
 
-            if self.http_session:
-                self.shutdown_manager.register_shutdown_callback(self.http_session.close)
-
-            for client in [self.alternative_me_api, self.coingecko_api, self.market_api]:
-                if client:
-                    try:
-                        self.shutdown_manager.register_shutdown_callback(client.close)
-                    except AttributeError:
-                        pass
-
-        self.keyboard_handler.register_command("a", self._force_analysis_now, "Force immediate analysis")
+        if force_analysis:
+            self.keyboard_handler.register_command("a", self._force_analysis_now, "Force immediate analysis")
         self.keyboard_handler.register_command("h", self._show_help, "Show available keyboard commands")
         self.keyboard_handler.register_command("q", self._request_shutdown, "Quit the application")
-        self.keyboard_handler.register_command(
-            "R", self._reload_keyboard_command, "Reload (in-place restart)"
-        )
 
         keyboard_task = asyncio.create_task(
             self.keyboard_handler.start_listening(),
@@ -570,9 +553,10 @@ class CryptoTradingBot:
         delay = EXCHANGE_WAIT_INITIAL_SECONDS
         started = time.monotonic()
         attempt = 0
+        exchange_id = self.config.MARKET.exchange
         while self.running:
             attempt += 1
-            exchange, exchange_id = await self.exchange_manager.find_symbol_exchange(symbol)
+            exchange = await self.exchange_manager.find_symbol_on(exchange_id, symbol)
             if exchange:
                 if attempt > 1:
                     self.logger.info(
@@ -580,12 +564,12 @@ class CryptoTradingBot:
                         time.monotonic() - started, attempt, symbol, exchange_id,
                     )
                 return exchange, exchange_id
-            reason = self.exchange_manager.unavailable_summary()
+            reason = self.exchange_manager.unavailable_reason(exchange_id)
             if not reason:
                 self.logger.error(
-                    "Markets loaded but %s is not listed on any configured exchange — check "
-                    "crypto_pair and [exchanges] supported; trading loop not started",
-                    symbol,
+                    "Markets loaded but %s is not listed on %s — check the market row in [general] "
+                    "crypto_pairs/pair_exchanges; trading loop not started",
+                    symbol, exchange_id,
                 )
                 self.running = False
                 return None, None
@@ -1736,10 +1720,6 @@ class CryptoTradingBot:
         self.logger.info("Reload requested - shutting down for in-place restart...")
         self.running = False
         return None
-
-    async def _reload_keyboard_command(self) -> None:
-
-        self.request_reload()
 
     async def _report_state_divergence(self) -> None:
 

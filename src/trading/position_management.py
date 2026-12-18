@@ -37,6 +37,7 @@ class PositionManagementMixin:
     config: Any
     persistence: Any
     statistics_service: Any
+    account: Any
     risk_manager: Any
     brain_service: Any
     guard_pipeline: Any
@@ -419,6 +420,50 @@ class PositionManagementMixin:
         )
         if blocked is not None:
             return blocked
+
+        if self.account is not None:
+            available = self.account.get_available_capital()
+            if available <= 0:
+                self.logger.warning(
+                    "Entry rejected: shared %s %s account has no available capital "
+                    "(capital $%s, allocated $%s)",
+                    self.account.exchange,
+                    self.account.market_type,
+                    f"{capital:,.2f}",
+                    f"{self.account.get_allocated_capital():,.2f}",
+                )
+                intent.transition_to(
+                    OrderLifecycle.REJECTED,
+                    reason="shared account has no available capital",
+                )
+                return TradeDecision(
+                    timestamp=datetime.now(timezone.utc),
+                    symbol=symbol,
+                    action="HOLD",
+                    confidence=confidence,
+                    price=current_price,
+                    fee=0.0,
+                    reasoning=(
+                        f"Entry blocked: shared account has no available capital "
+                        f"(${self.account.get_available_capital():,.2f} available)."
+                    ),
+                )
+            if risk.quote_amount > available:
+                scale = available / risk.quote_amount
+                self.logger.warning(
+                    "Shared account capital clamp: $%.2f exceeds $%.2f available — "
+                    "scaling size %.2f%% to %.2f%%",
+                    risk.quote_amount,
+                    available,
+                    risk.size_pct * 100,
+                    risk.size_pct * scale * 100,
+                )
+                risk = dataclasses.replace(
+                    risk,
+                    quantity=risk.quantity * scale,
+                    size_pct=risk.size_pct * scale,
+                    quote_amount=available,
+                )
 
         quantity = risk.quantity
         size_pct = risk.size_pct

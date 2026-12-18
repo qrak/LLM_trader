@@ -46,8 +46,8 @@ def write_config(
     )
     ini.write_text(
         "[general]\n"
-        f"crypto_pair = {pair}\n"
-        f"timeframe = {timeframe}\n"
+        f"crypto_pairs = {pair}\n"
+        f"timeframes = {timeframe}\n"
         "candle_limit = 999\n"
         "ai_chart_candle_limit = 125\n"
         "market_type = spot\n"
@@ -107,13 +107,9 @@ def test_the_complete_system_prompt_carries_the_configured_frame_and_no_other(bu
     config = build_config("6h")
     manager = TemplateManager(config, null_logger(), TimeframeValidator)
 
-    prompt = "\n\n".join([
-        manager.build_system_prompt("BTC/USDC"),
-        manager.build_decision_rules(),
-        manager.build_analysis_steps("BTC/USDC"),
-        manager.build_response_template(),
-    ])
+    prompt = manager.build_system_prompt()
 
+    assert prompt.count("## ACTIVE PARAMETERS\n") == 1
     assert re.search(r"\b6h\b", prompt)
     assert not re.search(r"\b4h\b", prompt)
     assert not re.search(r"\b1h\b", prompt)
@@ -126,8 +122,11 @@ def test_the_response_contract_names_only_the_configured_frame(build_config, tim
     manager = TemplateManager(config, null_logger(), TimeframeValidator)
 
     template = manager.build_response_template()
+    prompt = manager.build_system_prompt()
 
-    assert frame_tokens(template) == {timeframe}
+    assert frame_tokens(template) == set()
+    assert "<PRIMARY_TIMEFRAME>" in template
+    assert f"- PRIMARY_TIMEFRAME = {timeframe}" in prompt
     assert "strength_4h" not in template
 
 
@@ -138,8 +137,11 @@ def test_the_response_contract_names_the_configured_symbol(build_config):
     )
 
     template = manager.build_response_template()
+    prompt = manager.build_system_prompt()
 
-    assert '"symbol": "ETH/USDT"' in template
+    assert '"symbol": "<SYMBOL>"' in template
+    assert "ETH/USDT" not in template
+    assert "- SYMBOL = ETH/USDT" in prompt
     assert "BTC/USDC" not in template
 
 

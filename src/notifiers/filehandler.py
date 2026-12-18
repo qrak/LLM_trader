@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import discord
 
+from src.utils.data_utils import atomic_write_json
 from src.utils.decorators import retry_async_default
 
 if TYPE_CHECKING:
@@ -170,6 +171,7 @@ class DiscordFileHandler:
                 return json.load(file)
         except json.JSONDecodeError:
             self.logger.warning("Corrupted tracking file. Creating new.")
+            await self._save_tracking_data({})
             return {}
         except Exception as e:  # noqa: BLE001
             self.logger.error("Error loading tracking data: %s", e)
@@ -177,8 +179,7 @@ class DiscordFileHandler:
 
     async def _save_tracking_data(self, data: dict[str, Any]) -> bool:
         try:
-            with open(self.tracking_file, "w", encoding="utf-8") as file:  # noqa: ASYNC230
-                json.dump(data, file)
+            atomic_write_json(self.tracking_file, data, fsync=True)
             return True
         except Exception as e:  # noqa: BLE001
             self.logger.error("Error saving tracking data: %s", e)
@@ -237,4 +238,3 @@ class DiscordFileHandler:
             self.logger.info("DiscordFileHandler shutdown complete")
         except Exception as e:  # noqa: BLE001
             self.logger.error("Error during DiscordFileHandler shutdown: %s", e)
-

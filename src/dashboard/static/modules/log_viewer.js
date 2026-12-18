@@ -1,5 +1,6 @@
 
 import { escapeHtml } from './html_utils.js?v=1.0';
+import { getApiBase, getMarketId } from './market_context.js?v=1.1';
 let cachedPrompt = null;
 let cachedResponse = null;
 let stale = true;
@@ -16,6 +17,10 @@ export function initLogViewer() {
     });
     document.addEventListener('tab-activated', (event) => {
         if (event.detail && event.detail.target === TAB_ID) refreshIfStale();
+    });
+    document.addEventListener('dashboard:market-changed', () => {
+        cachedPrompt = null;
+        cachedResponse = null;
     });
 }
 
@@ -39,9 +44,11 @@ export async function updatePromptTab() {
     const viewer = document.getElementById('prompt-viewer');
     const meta = document.getElementById('prompt-meta');
     if (!viewer) return;
+    const requestedMarket = getMarketId();
     try {
-        const response = await fetch('/api/monitor/last_prompt');
+        const response = await fetch(`${getApiBase()}/api/monitor/last_prompt`);
         const data = await response.json();
+        if (requestedMarket !== getMarketId()) return;
         const content = data.prompt || 'No prompt available';
         const systemPrompt = data.system_prompt || '';
         const timestamp = data.timestamp ? new Intl.DateTimeFormat(navigator.language, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(data.timestamp)) : 'N/A';
@@ -63,6 +70,7 @@ export async function updatePromptTab() {
         viewer.replaceChildren(...sections);
         cachedPrompt = systemPrompt ? `${systemPrompt}\n\n${content}` : content;
     } catch (e) {
+        if (requestedMarket !== getMarketId()) return;
         viewer.textContent = "Error fetching prompt: " + e.message;
     }
 }
@@ -102,9 +110,11 @@ export async function updateResponseTab() {
     const viewer = document.getElementById('response-viewer');
     const meta = document.getElementById('response-meta');
     if (!viewer) return;
+    const requestedMarket = getMarketId();
     try {
-        const response = await fetch('/api/monitor/last_response');
+        const response = await fetch(`${getApiBase()}/api/monitor/last_response`);
         const data = await response.json();
+        if (requestedMarket !== getMarketId()) return;
         const content = data.response || 'No response available';
         const timestamp = data.timestamp ? new Intl.DateTimeFormat(navigator.language, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(data.timestamp)) : 'N/A';
         const source = data.source === 'disk' ? 'from disk' : 'from memory';
@@ -130,6 +140,7 @@ export async function updateResponseTab() {
         }
         cachedResponse = content;
     } catch (e) {
+        if (requestedMarket !== getMarketId()) return;
         viewer.textContent = "Error fetching response: " + e.message;
     }
 }

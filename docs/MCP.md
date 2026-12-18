@@ -15,13 +15,13 @@ The win rate lives in [`results/`](../results) and `claims.json`, where it is co
 trades only.
 
 `similar_context` ranks the stored closed trades with the same `condition_match_score` the prompt uses,
-without loading the embedding model: it reads `data/trading/brain_*/chroma.sqlite3` read-only and
+without any embedding model: it reads `data/trading/brain_*/chroma.sqlite3` read-only and
 scores every stored trade's condition fields against the document you pass. Numeric conditions match
 within tolerance (ADX ±5 points, RSI ±7, choppiness ±10, MFI ±10, trend strength ±10, CMF ±0.10) and
 categorical ones — including sentiment and order book — require the same label, so up to fifteen
 conditions are compared.
-It skips the prompt's cosine pre-selection (25 nearest candidates), so it can surface a trade the
-prompt would not have considered. The document format is the one the prompt uses, so the score is
+It scores every stored closed trade without the prompt's recency window, so it can surface an older
+trade the prompt would not have considered. The document format is the one the prompt uses, so the score is
 comparable with the `[CONDITION MATCH %]` labels in the bot's own recall block:
 
 ```

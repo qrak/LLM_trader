@@ -1,7 +1,0 @@
-# Installed only when config/models.ini sets `[embedding] backend = torch`. The launchers ask
-# scripts/check_requirements.py --extra-files for this file and pass it to pip next to
-# requirements.txt; with backend = onnx nothing here is installed, because the bot then embeds
-# through OnnxEmbedder (onnxruntime + tokenizers, both pulled by chromadb) and never imports torch.
-torch~=2.14.0
-# sentence-transformers 6.x changes the embedding path; see AGENTS.md "Ask before".
-sentence-transformers~=5.6.1

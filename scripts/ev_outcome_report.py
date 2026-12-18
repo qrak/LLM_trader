@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 import urllib.request
 from collections import defaultdict
 from dataclasses import dataclass
@@ -11,7 +12,11 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CYCLES = REPO_ROOT / "data" / "trading" / "metrics" / "cycles.jsonl"
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.market_paths import MarketPaths
+
 BINANCE_KLINES = "https://api.binance.com/api/v3/klines"
 HORIZONS = (("24h_godz", 24 * 60), ("3d_godz", 3 * 24 * 60), ("7d_godz", 7 * 24 * 60))
 TIMEFRAME_MINUTES = {
@@ -590,10 +595,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Rozlicz scenariusze EV (LONG/SHORT) z cycles.jsonl na przyszłych świecach. Tylko odczyt; bez LLM."
     )
-    parser.add_argument("--cycles", default=DEFAULT_CYCLES, type=Path)
+    parser.add_argument("--cycles", default=None, type=Path)
+    parser.add_argument("--market", default=None, help="market id prefix or label; default: the only active market")
     parser.add_argument("--symbol", default=None, help="np. BTC/USDC; wymagane dla pliku z wieloma symbolami")
     parser.add_argument(
-        "--timeframe", default="4h", choices=sorted(TIMEFRAME_MINUTES),
+        "--timeframe", default=None, choices=sorted(TIMEFRAME_MINUTES),
         help="interwał analizy (etykieta raportu)",
     )
     parser.add_argument(
@@ -606,8 +612,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json-out", default=None, type=Path, help="zapisz dane raportu jako JSON")
     args = parser.parse_args(argv)
 
+    if args.cycles is not None and args.market is not None:
+        parser.error("--cycles cannot be combined with --market")
+    if args.cycles is not None:
+        cycles_path = args.cycles
+        symbol = args.symbol
+        timeframe = args.timeframe or "4h"
+    else:
+        try:
+            location = MarketPaths.locate(args.market)
+        except LookupError as error:
+            MarketPaths.report_lookup_error(error)
+            return 2
+        cycles_path = location.trading_dir / "metrics" / "cycles.jsonl"
+        symbol = args.symbol or location.pair
+        timeframe = args.timeframe or location.timeframe
     try:
-        rows, symbol, stats = CycleMetricsReader.load(args.cycles, args.symbol)
+        rows, symbol, stats = CycleMetricsReader.load(cycles_path, symbol)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     if not rows:
@@ -630,7 +651,7 @@ def main(argv: list[str] | None = None) -> int:
     if not series.bars:
         parser.error("brak świec w źródle")
     report = EvOutcomeReport(
-        rows, series, symbol, args.timeframe, stats, invalid_bars, settlement_timeframe=settlement
+        rows, series, symbol, timeframe, stats, invalid_bars, settlement_timeframe=settlement
     )
     markdown = report.markdown()
     if args.out is not None:

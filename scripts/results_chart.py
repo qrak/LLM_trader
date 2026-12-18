@@ -7,9 +7,12 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
-from results_report import benchmark, load_json, load_period
+from scripts.market_paths import MarketPaths
+from scripts.results_report import benchmark, load_json, load_period
 
 HTML = """<!doctype html>
 <meta charset="utf-8">
@@ -42,32 +45,48 @@ HTML = """<!doctype html>
     <span class="val {bot_class}">{bot}%</span>
   </div>
   <div class="row">
-    <span class="name muted">BTC buy &amp; hold</span>
+    <span class="name muted">{bench_name} buy &amp; hold</span>
     <div class="track"><div class="bar btc" style="width:{btc_w}px"></div></div>
     <span class="val {btc_class}">{btc}%</span>
   </div>
 </div>
 <p class="foot">{trades} closed trades · {win:.1f}% win rate · max drawdown {dd:.2f}% ·
-BTC {start:,.0f} → {end:,.0f} (buy-and-hold {btc_pct}%)</p>
+{bench_name} {start:,.0f} → {end:,.0f} (buy-and-hold {btc_pct}%)</p>
 """
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Render results-vs-btc.png for the showcase site from the runtime files.")
-    parser.add_argument("--data-dir", default="data/trading", type=Path)
-    parser.add_argument("--symbol", default="BTCUSDC")
+    parser.add_argument("--data-dir", default=None, type=Path)
+    parser.add_argument("--market", default=None, help="market id prefix or label; default: the only active market")
+    parser.add_argument("--symbol", default="BTCUSDC", help="buy-and-hold benchmark, not the traded pair")
     parser.add_argument("--out", default="docs/assets/results-vs-btc.png", type=Path)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.data_dir is not None and args.market is not None:
+        parser.error("--data-dir cannot be combined with --market")
+    if args.data_dir is not None:
+        data_dir = args.data_dir
+    else:
+        try:
+            data_dir = MarketPaths.trading_dir(args.market)
+        except LookupError as error:
+            MarketPaths.report_lookup_error(error)
+            return 2
+    symbol = args.symbol
+    market = MarketPaths.identity(data_dir)
+    if market is None or not market.get("pair"):
+        print(f"cannot tell which market {data_dir} holds; pass --market or a snapshot with a manifest")
+        return 2
 
-    stats = load_json(args.data_dir / "statistics.json")
-    first_day, last_day = load_period(args.data_dir)
+    stats = load_json(data_dir / "statistics.json")
+    first_day, last_day = load_period(data_dir)
     if not first_day or not last_day:
         print("no trades in trade_history.db")
         return 1
 
     first = datetime.fromisoformat(first_day).replace(tzinfo=timezone.utc)
     last = datetime.fromisoformat(last_day).replace(tzinfo=timezone.utc)
-    bench = benchmark(args.symbol, first, last)
+    bench = benchmark(symbol, first, last)
     if "error" in bench:
         print(f"benchmark failed: {bench['error']}")
         return 1
@@ -81,7 +100,8 @@ def main() -> int:
 
     html = HTML.format(
         window=f"{first:%d %b} – {last:%d %b %Y}",
-        pair=args.symbol.replace("USDC", "/USDC"),
+        pair=f"{market['pair']} {market['timeframe']}",
+        bench_name=symbol.removesuffix("USDC").removesuffix("USDT"),
         bot_w=bot_w,
         btc_w=btc_w,
         bot=f"{bot:+.2f}",

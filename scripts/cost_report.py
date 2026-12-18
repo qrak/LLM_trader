@@ -5,10 +5,15 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 from pathlib import Path
 from typing import Any
 
-DEFAULT_DATA_DIR = Path("data/trading")
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.market_paths import MarketPaths
 
 
 def _finite_non_negative(value: Any) -> float | None:
@@ -142,11 +147,22 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--data-dir",
-        default=str(DEFAULT_DATA_DIR),
+        default=None,
+        type=Path,
         help="Trading data directory containing metrics/cycles.jsonl and statistics.json",
     )
+    parser.add_argument("--market", default=None, help="market id prefix or label; default: the only active market")
     args = parser.parse_args(argv)
-    data_dir = Path(args.data_dir)
+    if args.data_dir is not None and args.market is not None:
+        parser.error("--data-dir cannot be combined with --market")
+    if args.data_dir is not None:
+        data_dir = args.data_dir
+    else:
+        try:
+            data_dir = MarketPaths.trading_dir(args.market)
+        except LookupError as error:
+            MarketPaths.report_lookup_error(error)
+            return 2
     report = build_report(data_dir)
     if report is None:
         print(f"No cycle metrics found under {data_dir} (expected metrics/cycles.jsonl).")

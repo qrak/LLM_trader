@@ -40,12 +40,7 @@ VERBOSITIES = ("low", "medium", "high", "full")
 def static_prompt(verbosity: str) -> str:
 
     manager = make_manager(make_config(RESEARCH_TEAM_ENABLED=True, MODEL_VERBOSITY=verbosity))
-    return "\n".join((
-        manager.build_system_prompt(SYMBOL, model_verbosity=verbosity),
-        manager.build_decision_rules(model_verbosity=verbosity),
-        manager.build_analysis_steps(SYMBOL),
-        manager.build_response_template(model_verbosity=verbosity),
-    ))
+    return manager.build_system_prompt(model_verbosity=verbosity)
 
 
 @pytest.mark.parametrize("verbosity", VERBOSITIES)

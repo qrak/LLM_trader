@@ -22,6 +22,8 @@ from src.analyzer.formatters import (
 from src.analyzer.prompts.prompt_builder import PromptBuilder
 from src.analyzer.prompts.template_manager import TemplateManager
 from src.analyzer.technical_calculator import TechnicalCalculator
+from src.dashboard.dashboard_state import DashboardState
+from src.dashboard.market_panel import MarketPanel
 from src.dashboard.server import DashboardServer
 from src.trading.brain import TradingBrainService
 from src.trading.brain_exit_profiles import ExitProfileResolver
@@ -235,7 +237,7 @@ def test_extracted_portfolio_pnl_survives_position_storage_and_brain_context(tmp
     embedding = MagicMock()
     embedding.encode.return_value = np.array([1.0, 0.0, 0.0])
     client = chromadb.PersistentClient(path=str(tmp_path / "brain"), settings=Settings(anonymized_telemetry=False))
-    memory = VectorMemoryService(logger, client, embedding, timeframe_minutes=240)
+    memory = VectorMemoryService(logger, client, timeframe_minutes=240)
     brain = TradingBrainService(
         logger, MagicMock(), memory, timeframe_minutes=240,
         prompt_budget=PromptBudgetPolicy(TokenCounter(), logger),
@@ -265,7 +267,7 @@ def test_a_closed_trade_without_a_frame_stores_no_frame(tmp_path):
     embedding = MagicMock()
     embedding.encode.return_value = np.array([1.0, 0.0, 0.0])
     client = chromadb.PersistentClient(path=str(tmp_path / "brain"), settings=Settings(anonymized_telemetry=False))
-    memory = VectorMemoryService(logger, client, embedding, timeframe_minutes=240)
+    memory = VectorMemoryService(logger, client, timeframe_minutes=240)
     brain = TradingBrainService(
         logger, MagicMock(), memory, timeframe_minutes=240,
         prompt_budget=PromptBudgetPolicy(TokenCounter(), logger),
@@ -293,7 +295,7 @@ def vector_memory_double(trade_count: int = 0) -> MagicMock:
     memory.get_context_for_prompt.return_value = ""
     memory.get_stats_for_context.return_value = {"total_trades": 0, "win_rate": 0.0, "avg_pnl": 0.0}
     memory.get_blocked_trade_feedback.return_value = ""
-    memory.get_relevant_rules.return_value = []
+    memory.get_active_rules.return_value = []
     memory.compute_confidence_stats.return_value = {}
     memory.get_direction_bias.return_value = None
     memory.get_confidence_recommendation.return_value = None
@@ -637,7 +639,7 @@ def test_closed_trades_round_trip_through_chroma_to_dashboard_and_prompt(tmp_pat
     embedding = MagicMock()
     embedding.encode.return_value = np.array([1.0, 0.0, 0.0])
     client = chromadb.PersistentClient(path=str(tmp_path / "brain"), settings=Settings(anonymized_telemetry=False))
-    memory = VectorMemoryService(logger, client, embedding, timeframe_minutes=15)
+    memory = VectorMemoryService(logger, client, timeframe_minutes=15)
     brain = TradingBrainService(logger, MagicMock(), memory, timeframe_minutes=15, prompt_budget=PromptBudgetPolicy(TokenCounter(), logger))
     config = make_config(DATA_DIR=str(tmp_path), TIMEFRAME="15m")
     formatter = FormatUtils()
@@ -677,7 +679,7 @@ def test_closed_trades_round_trip_through_chroma_to_dashboard_and_prompt(tmp_pat
     assert all(row["timeframe_bucket"] == "scalping" for row in stored)
     thresholds = brain.get_dynamic_thresholds()
     prompt = builder.build_system_prompt(
-        "BTC/USDC", AnalysisContext(symbol="BTC/USDC", current_price=50000.0),
+        AnalysisContext(symbol="BTC/USDC", current_price=50000.0),
         dynamic_thresholds=thresholds,
     )
     if expected is None:
@@ -694,9 +696,18 @@ def test_closed_trades_round_trip_through_chroma_to_dashboard_and_prompt(tmp_pat
             assert "survived up to 5.00% drawdown" in prompt
         else:
             assert "had no observed adverse move" in prompt
+    panel = MarketPanel(
+        market_id="1" * 64,
+        config=config,
+        brain_service=brain,
+        vector_memory=memory,
+        analysis_engine=None,
+        persistence=None,
+        post_mortem_repo=None,
+        dashboard_state=DashboardState(),
+    )
     server = DashboardServer(
-        brain_service=brain, vector_memory=memory, analysis_engine=None, config=config,
-        logger=logger, unified_parser=None, persistence=None, exchange_manager=None,
+        markets=[panel], config=config, logger=logger, unified_parser=None, exchange_manager=None,
     )
     with TestClient(server.app) as http:
         response = http.get("/api/brain/vectors")
@@ -1386,7 +1397,7 @@ def test_deactivate_semantic_rule_hides_it_from_reads_and_keeps_its_text(tmp_pat
     embedding = MagicMock()
     embedding.encode.return_value = np.array([1.0, 0.0, 0.0])
     client = chromadb.PersistentClient(path=str(tmp_path / "brain"), settings=Settings(anonymized_telemetry=False))
-    memory = VectorMemoryService(logger, client, embedding, timeframe_minutes=240)
+    memory = VectorMemoryService(logger, client, timeframe_minutes=240)
     rule_text = "⚠️ AVOID: LONG trades in BULLISH market exit most often via stop_loss (5 losses, n=5)."
     assert memory.store_semantic_rule(
         rule_id="rule_anti_pattern_long_bullish",
@@ -1451,7 +1462,7 @@ def test_three_wins_retire_the_anti_pattern_they_contradicted(tmp_path):
     embedding = MagicMock()
     embedding.encode.return_value = np.array([1.0, 0.0, 0.0])
     client = chromadb.PersistentClient(path=str(tmp_path / "brain"), settings=Settings(anonymized_telemetry=False))
-    memory = VectorMemoryService(logger, client, embedding, timeframe_minutes=240)
+    memory = VectorMemoryService(logger, client, timeframe_minutes=240)
     assert memory.store_semantic_rule(
         rule_id="rule_long_bullish",
         rule_text="⚠️ AVOID: LONG trades in BULLISH market exit most often via stop_loss (2 losses, n=2).",
@@ -1643,7 +1654,7 @@ def test_critical_feedback_coexists_with_bias_vector_context_and_rules(trade_cou
     brain = learning_brain(trade_count=trade_count)
     brain.vector_memory.get_blocked_trade_feedback.return_value = FEEDBACK
     brain.vector_memory.get_context_for_prompt.return_value = "## Vector Context: Similar Past Trades"
-    brain.vector_memory.get_relevant_rules.return_value = [
+    brain.vector_memory.get_active_rules.return_value = [
         {"similarity": 85, "metadata": {"rule_type": "anti_pattern"}, "text": "Avoid longs into resistance"},
     ]
     brain.vector_memory.get_direction_bias.return_value = {"long_count": 4, "short_count": 0}
@@ -1674,7 +1685,7 @@ def test_critical_feedback_coexists_with_bias_vector_context_and_rules(trade_cou
 
 def test_brain_renders_the_declared_scope_of_a_rule():
     brain = learning_brain(trade_count=5)
-    brain.vector_memory.get_relevant_rules.return_value = [
+    brain.vector_memory.get_active_rules.return_value = [
         {
             "similarity": 80,
             "metadata": {
@@ -1697,7 +1708,7 @@ def test_brain_renders_the_declared_scope_of_a_rule():
 def test_brain_recall_telemetry_reports_what_reached_the_prompt():
     brain = learning_brain(trade_count=7)
     brain.vector_memory.semantic_rule_count = 4
-    brain.vector_memory.get_relevant_rules.return_value = [
+    brain.vector_memory.get_active_rules.return_value = [
         {
             "similarity": 85,
             "metadata": {
@@ -1728,7 +1739,7 @@ def test_brain_recall_telemetry_reports_what_reached_the_prompt():
 
 def test_a_rule_learned_in_another_regime_is_left_out_of_the_prompt():
     brain = learning_brain(trade_count=5)
-    brain.vector_memory.get_relevant_rules.return_value = [
+    brain.vector_memory.get_active_rules.return_value = [
         {
             "similarity": 90,
             "metadata": {"rule_type": "anti_pattern", "regime": "BULLISH"},
@@ -1911,7 +1922,7 @@ def test_a_rule_that_stops_passing_its_evidence_is_withheld_and_can_recover(tmp_
     embedding = MagicMock()
     embedding.encode.return_value = np.array([1.0, 0.0, 0.0])
     client = chromadb.PersistentClient(path=str(tmp_path / "brain"), settings=Settings(anonymized_telemetry=False))
-    memory = VectorMemoryService(logger, client, embedding, timeframe_minutes=240)
+    memory = VectorMemoryService(logger, client, timeframe_minutes=240)
     brain = TradingBrainService(
         logger, MagicMock(), memory, timeframe_minutes=240,
         prompt_budget=PromptBudgetPolicy(TokenCounter(), logger),
@@ -1975,7 +1986,7 @@ def test_rules_served_counts_only_rules_that_survive_the_brain_budget():
     baseline = brain.get_context(snapshot)
     budget.brain_max_tokens = counter.count_tokens(baseline + "\n\n" + PromptBudgetPolicy.BRAIN_NOTICE) + 5
     brain.vector_memory.semantic_rule_count = 1
-    brain.vector_memory.get_relevant_rules.return_value = [
+    brain.vector_memory.get_active_rules.return_value = [
         {
             "rule_id": "rule-budgeted",
             "similarity": 80,
@@ -2150,7 +2161,7 @@ def test_request_budget_updates_the_recorded_served_rules_and_logs_the_correctio
 def test_rule_prompt_gates_and_counters(meta, snapshot, included, withheld, suppressed):
     brain = learning_brain(trade_count=5)
     brain.vector_memory.semantic_rule_count = 1
-    brain.vector_memory.get_relevant_rules.return_value = [
+    brain.vector_memory.get_active_rules.return_value = [
         {
             "rule_id": "rule-under-test",
             "similarity": 80,
@@ -2158,8 +2169,8 @@ def test_rule_prompt_gates_and_counters(meta, snapshot, included, withheld, supp
             "text": "Rule text marker",
         }
     ]
-    brain.vector_memory.get_relevant_rules.return_value[0]["metadata"] = {
-        **brain.vector_memory.get_relevant_rules.return_value[0]["metadata"],
+    brain.vector_memory.get_active_rules.return_value[0]["metadata"] = {
+        **brain.vector_memory.get_active_rules.return_value[0]["metadata"],
         **meta,
     }
 
@@ -2196,7 +2207,7 @@ def test_candidate_window_backfills_three_supported_rules_after_suppression():
         }
         for index in range(4)
     ]
-    brain.vector_memory.get_relevant_rules.return_value = [suppressed, *supported]
+    brain.vector_memory.get_active_rules.return_value = [suppressed, *supported]
 
     context = brain.get_context(MarketSnapshot(adx=40, trend_direction="BEARISH"))
 
@@ -2277,9 +2288,7 @@ def test_large_brain_context_keeps_recent_lessons_without_growing_between_calls(
         display_context=brain.context_provider.build_rich_context_string(MarketSnapshot(adx=25)),
         current_atr_percentage=None, include_rules=False,
     )
-    brain.vector_memory.get_relevant_rules.assert_called_with(
-        current_context="NEUTRAL + High ADX + MEDIUM Volatility", n_results=9,
-    )
+    brain.vector_memory.get_active_rules.assert_called_with(n_results=None)
     brain.logger.warning.assert_not_called()
 
 
@@ -2322,9 +2331,8 @@ def test_empty_brain_context_only_contains_the_regime_risk_profile():
     assert "###" not in context
     assert "Trading Brain" not in context
     assert "CRITICAL FEEDBACK" not in context
-    assert brain.vector_memory.get_relevant_rules.call_args.kwargs == {
-        "current_context": "BULLISH + High ADX + MEDIUM Volatility",
-        "n_results": 9,
+    assert brain.vector_memory.get_active_rules.call_args.kwargs == {
+        "n_results": None,
     }
 
 
@@ -2830,7 +2838,7 @@ def test_sl_decay_chroma_round_trip_expires_to_config_and_updates_prompt(tmp_pat
     embedding = MagicMock()
     embedding.encode.return_value = np.array([1.0, 0.0, 0.0])
     client = chromadb.PersistentClient(path=str(tmp_path / "brain"), settings=Settings(anonymized_telemetry=False))
-    memory = VectorMemoryService(logger, client, embedding, timeframe_minutes=240)
+    memory = VectorMemoryService(logger, client, timeframe_minutes=240)
     config = make_config(TIMEFRAME="4h")
     policy = StopLossTighteningPolicy.from_config(config)
     brain = TradingBrainService(logger, MagicMock(), memory, timeframe_minutes=240, tightening_policy=policy)
@@ -2861,7 +2869,7 @@ def test_sl_decay_chroma_round_trip_expires_to_config_and_updates_prompt(tmp_pat
     assert first["sl_tightening"]["sample_count"] == 12
     assert first["sl_tightening"]["effective_sample_count"] == pytest.approx(12)
     template = TemplateManager(config, logger, TimeframeValidator)
-    assert "source: brain" in template.build_system_prompt("BTC/USDT", "4h", dynamic_thresholds=first)
+    assert "source: brain" in template.build_system_prompt("4h", dynamic_thresholds=first)
     wall[0] += timedelta(days=57)
     clock[0] += 300
     expired = brain.get_dynamic_thresholds()
@@ -2869,8 +2877,8 @@ def test_sl_decay_chroma_round_trip_expires_to_config_and_updates_prompt(tmp_pat
     assert expired["sl_tightening_source"] == "config"
     assert expired["sl_tightening_pct"] == 15
     assert "learned_threshold" not in expired["sl_tightening"]
-    assert "15%+" in template.build_system_prompt("BTC/USDT", "4h", dynamic_thresholds=expired)
-    assert "source: config" in template.build_system_prompt("BTC/USDT", "4h", dynamic_thresholds=expired)
+    assert "15%+" in template.build_system_prompt("4h", dynamic_thresholds=expired)
+    assert "source: config" in template.build_system_prompt("4h", dynamic_thresholds=expired)
 
 
 def test_a_closed_trade_whose_experience_was_not_stored_learns_nothing():

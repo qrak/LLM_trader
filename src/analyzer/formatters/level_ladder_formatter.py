@@ -23,24 +23,18 @@ class PriceLevelLadderFormatter:
         price = self._positive(context.current_price)
         td = context.technical_data or {}
         atr = self._positive(get_indicator_value(td, "atr"))
-        levels = self._collect(context, timeframe, price, atr)
-        if not levels and price is None:
+        grouped = self.grouped_levels(context, timeframe)
+        if not grouped and price is None:
             return ""
-        rows: dict[str, list[str]] = {}
-        values: dict[str, float] = {}
-        for value, source in levels:
-            key = self.format_utils.fmt(value)
-            rows.setdefault(key, []).append(source)
-            values[key] = value
-        ordered = sorted(values, key=lambda k: values[k], reverse=True)
+        ordered = sorted(grouped, key=lambda k: grouped[k][0], reverse=True)
         lines = [f"### Price Level Ladder (highest first; distance = level minus live price{'' if price else ', live price unavailable'})"]
         live_written = price is None
         for key in ordered:
-            value = values[key]
+            value, rows = grouped[key]
             if not live_written and price is not None and value < price:
                 lines.append(f">>> live price {self.format_utils.fmt(price)} <<<")
                 live_written = True
-            lines.append(f"{key} | {'; '.join(rows[key])}{self._distance(value, price, atr)}")
+            lines.append(f"{key} | {'; '.join(rows)}{self._distance(value, price, atr)}")
         if not live_written:
             lines.append(f">>> live price {self.format_utils.fmt(price)} <<<")
         position = self._donchian_position(td, price)
@@ -53,6 +47,19 @@ class PriceLevelLadderFormatter:
         if missing:
             lines.append(f"Retested S/R ({TechnicalCalculator.RETEST_WINDOW} bars): no {' or '.join(missing)} level this cycle")
         return "\n".join(lines)
+
+    def grouped_levels(self, context: Any, timeframe: str) -> dict[str, tuple[float, list[str]]]:
+
+        td = context.technical_data or {}
+        price = self._positive(context.current_price)
+        atr = self._positive(get_indicator_value(td, "atr"))
+        grouped: dict[str, tuple[float, list[str]]] = {}
+        for value, source in self._collect(context, timeframe, price, atr):
+            key = self.format_utils.fmt(value)
+            if key not in grouped:
+                grouped[key] = (value, [])
+            grouped[key][1].append(source)
+        return grouped
 
     def _collect(self, context: Any, timeframe: str, price: float | None, atr: float | None) -> list[tuple[float, str]]:
 

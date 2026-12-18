@@ -84,7 +84,7 @@ def test_a_log_line_carries_the_offset_of_the_configured_zone(tmp_path, warsaw):
     current_offset = format_offset(datetime.now(warsaw))
 
     assert re.search(
-        rf"^\[\d{{2}}\.\d{{2}}\.\d{{4}} \d{{2}}:\d{{2}}:\d{{2}} {re.escape(current_offset)}\] - offset check$",
+        rf"^\[\d{{2}}\.\d{{2}}\.\d{{4}} \d{{2}}:\d{{2}}:\d{{2}} {re.escape(current_offset)}\] - \[system\] offset check$",
         written,
         re.MULTILINE,
     )

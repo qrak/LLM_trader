@@ -24,17 +24,24 @@ class AnthropicCompatibleClient(BaseAIClient):
     }
 
     def __init__(
-        self, api_key: str | None, base_url: str, logger: Logger, retry_timeframe: str | None = None,
+        self,
+        api_key: str | None,
+        base_url: str,
+        logger: Logger,
+        retry_timeframe: str | None = None,
+        default_headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(logger, retry_timeframe)
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
+        self.default_headers = default_headers or {}
 
     def _build_client(self) -> httpx.AsyncClient:
 
         headers = {"anthropic-version": self.API_VERSION}
         if self.api_key:
             headers["x-api-key"] = self.api_key
+        headers.update(self.default_headers)
         return httpx.AsyncClient(
             base_url=self.base_url, headers=headers, timeout=self.REQUEST_TIMEOUT_SECONDS,
         )

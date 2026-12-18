@@ -16,6 +16,7 @@ import pytest
 
 from src.config import loader
 from src.config.loader import Config
+from src.config.markets import MarketSpec
 from src.trading.data_models import MarketConditions, Position, TradeDecision
 from src.trading.statistics_calculator import StatisticsCalculator, TradingStatistics
 from src.utils.data_utils import (
@@ -28,7 +29,7 @@ from src.utils.peak_rates import PeakRates
 from src.utils.token_counter import ModelPricing, TokenCounter
 
 REQUIRED_GENERAL = (
-    "[general]\ncrypto_pair = BTC/USDC\ntimeframe = 4h\ncandle_limit = 999\n"
+    "[general]\ncrypto_pairs = BTC/USDC\ntimeframes = 4h\ncandle_limit = 999\n"
     "ai_chart_candle_limit = 125\nmarket_type = spot\n"
 )
 
@@ -49,6 +50,7 @@ def config_with(config_data: dict[str, dict[str, Any]]) -> Config:
     config = object.__new__(Config)
     config._config_data = config_data
     config._env_vars = {}
+    config._markets = (MarketSpec("BTC/USDC", "4h", "auto", "default"),)
     if "model_config" in config_data:
         config._build_model_configs()
     return config
@@ -1117,7 +1119,7 @@ def test_config_merges_sections_across_files(tmp_path, monkeypatch):
     first = tmp_path / "first.ini"
     second = tmp_path / "second.ini"
     first.write_text(
-        "[general]\ncrypto_pair = BTC/USDC\ntimeframe = 4h\ncandle_limit = 999\n"
+        "[general]\ncrypto_pairs = BTC/USDC\ntimeframes = 4h\ncandle_limit = 999\n"
         "ai_chart_candle_limit = 125\nmarket_type = spot\n",
         encoding="utf-8",
     )
@@ -1137,7 +1139,7 @@ def test_config_merges_sections_across_files(tmp_path, monkeypatch):
 
 def test_config_names_a_missing_file(tmp_path, monkeypatch):
     first = tmp_path / "first.ini"
-    first.write_text("[general]\ncrypto_pair = BTC/USDC\n", encoding="utf-8")
+    first.write_text("[general]\ncrypto_pairs = BTC/USDC\n", encoding="utf-8")
     missing = tmp_path / "second.ini"
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
     with patch.dict(os.environ, {}, clear=True), pytest.raises(FileNotFoundError, match="second\\.ini"):
@@ -1147,8 +1149,8 @@ def test_config_names_a_missing_file(tmp_path, monkeypatch):
 def test_config_rejects_a_section_in_two_files(tmp_path, monkeypatch):
     first = tmp_path / "first.ini"
     second = tmp_path / "second.ini"
-    first.write_text("[general]\ncrypto_pair = BTC/USDC\n", encoding="utf-8")
-    second.write_text("[general]\ncrypto_pair = ETH/USDC\n", encoding="utf-8")
+    first.write_text("[general]\ncrypto_pairs = BTC/USDC\n", encoding="utf-8")
+    second.write_text("[general]\ncrypto_pairs = ETH/USDC\n", encoding="utf-8")
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
     with patch.dict(os.environ, {}, clear=True), pytest.raises(RuntimeError, match="first\\.ini.*second\\.ini"):
         Config(config_paths=[first, second])
@@ -1158,7 +1160,7 @@ def test_config_finds_required_keys_in_a_later_file(tmp_path, monkeypatch):
     first = tmp_path / "first.ini"
     second = tmp_path / "second.ini"
     first.write_text(
-        "[general]\ncrypto_pair = BTC/USDC\ntimeframe = 4h\ncandle_limit = 999\n"
+        "[general]\ncrypto_pairs = BTC/USDC\ntimeframes = 4h\ncandle_limit = 999\n"
         "ai_chart_candle_limit = 125\nmarket_type = spot\n",
         encoding="utf-8",
     )
@@ -1173,3 +1175,45 @@ def test_config_finds_required_keys_in_a_later_file(tmp_path, monkeypatch):
 
     assert config.TIMEFRAME == "4h"
     assert config.PROVIDER == "custom"
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    ('{"CommandCode-Session-Id": "llm-trader-bot"}', {"CommandCode-Session-Id": "llm-trader-bot"}),
+    (' { "X-Test" : " a b " } ', {"X-Test": "a b"}),
+    ("", {}),
+    ("{}", {}),
+])
+def test_custom_headers_parse_a_json_object(raw: str, expected: dict[str, str]) -> None:
+    assert Config._parse_custom_headers(raw) == expected
+
+
+@pytest.mark.parametrize("raw", [
+    "not-json",
+    json.dumps(["X-Test"]),
+    json.dumps({"Bad Name": "x"}),
+    json.dumps({"X-Test": 1}),
+    json.dumps({"X-Test": "   "}),
+    json.dumps({"X-Test": "line\nbreak"}),
+    json.dumps({"X-Test": "x", "x-test": "y"}),
+    json.dumps({"X-Test": "x" * 4097}),
+    json.dumps({"X-Test:evil": "x"}),
+    '{"X-Test": "a", "X-Test": "b"}',
+    '{"X-Test\\n": "a"}',
+    '{"X-Test": {"nested": "x"}}',
+])
+def test_custom_headers_reject_invalid_names_or_values(raw: str) -> None:
+    with pytest.raises(ValueError, match="custom_headers"):
+        Config._parse_custom_headers(raw)
+
+
+def test_the_ini_loader_parses_custom_headers_with_commas_and_colons(tmp_path, monkeypatch) -> None:
+    config_path = tmp_path / "config.ini"
+    config_path.write_text(
+        '[ai_providers]\ncustom_headers = {"CommandCode-Session-Id": "llm-trader:abc,def"}\n',
+        encoding="utf-8",
+    )
+    config = Config.__new__(Config)
+    config._config_data = {}
+    config._config_paths = [config_path]
+    config._load_ini_config()
+
+    assert config.CUSTOM_HEADERS == {"CommandCode-Session-Id": "llm-trader:abc,def"}

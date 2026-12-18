@@ -12,7 +12,7 @@ live dashboard https://semanticsignal.qrak.org
 
 ## 1. System
 
-Asyncio trading bot: market data, RAG news and the numeric indicator stack become BUY / SELL / HOLD decisions from one LLM provider. Filled orders are executed by a separate service; this repository keeps the decision loop and books what the venue actually did. The chart image is rendered for the dashboard and Discord and never reaches the model.
+Asyncio trading bot: market data, RAG news and the numeric indicator stack become BUY / SELL / HOLD decisions, one independent analysis per configured market row (pair + timeframe + exchange + LLM provider) in one process. Paper capital is shared by all pairs on the same exchange and market type (spot/futures; plus sandbox flag), while trade history, position and brain stay per market. Filled orders are executed by a separate service; this repository keeps the decision loop and books what the venue actually did. The chart image is rendered for the dashboard and Discord and never reaches the model.
 
 ```
 DataFetcher → AnalysisEngine → ProviderOrchestrator → UnifiedParser
@@ -26,7 +26,7 @@ DataFetcher → AnalysisEngine → ProviderOrchestrator → UnifiedParser
 | Component | File | Responsibility | Must not |
 |---|---|---|---|
 | Brain (`TradingBrainService`) | `src/trading/brain.py` | Outcome-aware enricher: vector memory, reflection, calibration, confidence and rules injected into the prompt | Call an LLM, execute a trade or compute an indicator |
-| Embedding backend | `src/trading/onnx_embedder.py`, `src/composition/provisioners.py` | `[embedding] backend` picks `sentence-transformers` or the torch-free `OnnxEmbedder` for the same 768-dim bge vectors | Change the model, the pooling or the dimension without re-verifying recall |
+| Trade memory ranking | `src/trading/vector_memory.py`, `src/trading/vector_memory_context.py`, `src/trading/vector_memory_rules.py` | ChromaDB stores trade records; experiences rank by declared entry-condition match then recency, rules by evidence quality, freshness and contradiction penalty | Load an embedding model, call a vector query, or add `[embedding]`/torch/ONNX requirements |
 | Analysis engine | `src/analyzer/analysis_engine.py` | Market data, 50+ indicators, patterns, prompt assembly, chart render for humans | Attach an image or a second model pass |
 | RAG engine | `src/rag/rag_engine.py` | RSS news, article enrichment, fundamentals, relevance scoring, context retrieval | Call an LLM |
 | Risk manager | `src/managers/risk_manager.py` | SL/TP scaling, sizing, signal validation, frictions | Reject on R:R (enforced in the strategy) |
@@ -64,21 +64,21 @@ Invariant: every service is constructed in the composition layer and injected th
 8. `ExitMonitor` soft at candle close, hard at `reference_exit_check_seconds`; `PositionStatusMonitor` reschedules dynamically.
 9. `BrainAgent.update_from_closed_trade()`: vector memory → reflection when the interval is reached (best-practice → anti-pattern → AI-mistake, sequentially).
 
-Per cycle, `CostStorage` is snapshotted before and after the LLM work and the delta is appended to `data/trading/metrics/cycles.jsonl` (`inference_cost_usd`, `prompt_tokens`, `completion_tokens`, `cache_read_tokens`, `cache_write_tokens`). The last 20 measured costs feed the offline EV diagnostic; the prompt shows only the fee. Cache counters are measurement and change no decision.
+Per cycle, the market's own `ModelManager.usage_snapshot()` is read before and after the LLM work and the delta is appended to the market's `trading/metrics/cycles.jsonl`; the shared `CostStorage` (`data/trading/api_costs.json`) books every call once for all markets (`inference_cost_usd`, `prompt_tokens`, `completion_tokens`, `cache_read_tokens`, `cache_write_tokens`). The last 20 measured costs feed the offline EV diagnostic; the prompt shows only the fee. Cache counters are measurement and change no decision.
 
 ### 3.3 Shutdown
 
-`GracefulShutdownManager`: SIGINT/SIGTERM → drain active analysis → persist state → close providers → flush logs. A signal never asks for confirmation; only the console `Ctrl+C` path does. Each callback is bounded (15 s, 60 s total) and named in the log when abandoned, and an exit that still has non-daemon threads is forced after 8 s. The keyboard handler stops manually with state preservation.
+`GracefulShutdownManager`: SIGINT/SIGTERM → drain active analysis → persist state → close providers → flush logs. A signal never asks for confirmation; only the console `Ctrl+C` path does. Each callback is bounded (15 s, 60 s total) and named in the log when abandoned, and an exit that still has non-daemon threads is forced after 8 s. The keyboard handler stops manually with state preservation. With several markets `_run_markets` supervises each loop: a market whose loop raises is logged at once and stopped while the others keep trading, the process exits 1 once no loop is left; an accepted reload (dashboard or Shift+R) stops every loop so the launcher's exit-42 restart happens.
 
 ## 4. State and data
 
 ### 4.1 Learning loop
 
-Closed trade → `BrainExperienceRecorder` → ChromaDB. Matched semantic rules get validation or contradiction counters; at the reflection interval three loops run sequentially; the next cycle queries the store for similar trades and matching rules.
+Closed trade → `BrainExperienceRecorder` → ChromaDB. Matched semantic rules get validation or contradiction counters; at the reflection interval three loops run sequentially; the next cycle reads the store and ranks trades and rules by the declared conditions, evidence and recency.
 
 - Condition matching and its tolerances are specified in `src/trading/AGENTS.md`; do not restate them here or in the prompt.
 - Active semantic rules are durable learned policy: never deleted by age, only deactivated by evidence. Inactive old rules may be pruned as storage maintenance.
-- Rule ranking is soft: similarity, evidence quality, timeframe-aware freshness, minus a contradiction penalty.
+- Rule ranking is soft: evidence quality (56%), timeframe-aware freshness (33%), minus a contradiction penalty (11%).
 - A rule declares the direction, regime and ADX bucket it was learned under and the prompt prints that scope in front of the text. A rule whose declared regime or ADX bucket does not match the current snapshot is withheld from the prompt, not prefixed and not deleted from the store; matching rules, rules with no declared scope and cases where the current ADX is missing stay eligible. Direction is not compared because the next decision's side is unknown.
 - A best-practice rule needs statistical and economic evidence. The Holm–Bonferroni family is every closed-trade pattern group (`direction|regime|ADX bucket|exit profile`) with at least 3 closed trades, selected without looking at its win rate or P&L; after the correction the rule must also have at least 3 wins, at least 60% win rate, positive `expectancy_pct` (above 0 after rounding to 0.01%) and a one-sided exact Fisher test of the group's wins/losses against the other closed trades (`TradePatternAnalyzer.fisher_exact_greater`) passing the Holm-adjusted α = 0.05. Storing also needs ≥5 total wins, ≥10 closed trades and a baseline rate strictly inside (0, 1). Metadata carries `evidence_method` (`fisher_exact_one_sided`), `evidence_baseline_win_rate` (win rate on the other trades), `evidence_p_value`, `evidence_alpha` (the applied threshold, or `0.0` when withheld), `evidence_tested_at` and `expectancy_pct`; the text cites the comparison group, `n` and expectancy. `rule_evidence_supported` requires the Fisher method, p ≤ alpha and positive expectancy, so rules carrying the old binomial evidence are withheld until re-tested. Every reflection re-evaluates active best-practice rules whose group exists: a failing rule is re-stored under the same ID with updated text and counters, `evidence_alpha = 0.0`, and returns to the prompt only after passing again. Loss, corrective and AI-mistake rules are not subject to this evidence gate. The 5% bound is per reflection family, not across the bot's lifetime.
 - Re-synthesising a rule under the same id keeps its counters, first-seen timestamp and retirement state; a retired id returns only through `python scripts/brain_rules.py reactivate --id <rule>`.
@@ -87,7 +87,8 @@ Closed trade → `BrainExperienceRecorder` → ChromaDB. Matched semantic rules 
 
 ### 4.2 Trade persistence
 
-- Trade history is SQLite-only at `data/trading/trade_history.db`, through `SQLiteTradeHistory` and `PersistenceManager`.
+- Trade history is SQLite-only at `data/markets/<market_id>/trading/trade_history.db` (one per market row), through `SQLiteTradeHistory` and `PersistenceManager`.
+- **Markets:** `[general] crypto_pairs`/`timeframes` (+ optional `pair_exchanges`, `pair_providers`) pair by index into `MarketSpec` rows (`src/config/markets.py`). The composition root binds one `Config.for_market(spec, data_dir)` per row and builds that row's services from it; process services (exchanges, HTTP, RAG, notifier client, dashboard, `CostStorage`) are built once from the unbound `Config`, whose `CRYPTO_PAIR`/`TIMEFRAME`/`PROVIDER` raise with more than one row. Several rows are paper-only. `MarketRegistry` pins `auto` exchanges and refuses a start that drops a market holding an open position. **Shared capital:** one `TradingAccountService` per exchange + market type + sandbox (including inactive markets recorded in `data/markets/index.json`) funds every member with one `demo_quote_capital` initial amount; its realized P&L across their closed trades sets sizing/guard/prompt/EV capital and sums open allocations. Per-market history, position, brain and `statistics.json` stay separate; `TradingAccountService` is the only shared-account implementation. Gate: `pytest tests/domain_infra/test_market_table.py tests/domain_infra/test_multi_market_composition.py tests/domain_trading/test_shared_capital_account.py`.
 - Runtime code never reads, writes or auto-migrates `trade_history.json`; `.json.migrated` files are backups, not inputs.
 - `PersistenceManager.save_trade_decision()` fails loudly when SQLite fails. Never add a JSON fallback.
 - Dashboard, brain entry lookup and query scripts reach history only through injected persistence or SQLite APIs.
@@ -98,7 +99,7 @@ Closed trade → `BrainExperienceRecorder` → ChromaDB. Matched semantic rules 
 
 Operator values live in the gitignored `config/trading.ini`, `config/models.ini`, `config/research.ini` and `config/app.ini`; the tracked templates are the matching `*.ini.example` files.
 
-- **Frame:** `timeframe` lives in `[general]` and is read only through `Config.TIMEFRAME` / `Config.TIMEFRAME_MINUTES`. A literal `"4h"` or `240` outside `TimeframeValidator` and the `DataFetcher` macro constants is a defect.
+- **Frame:** `timeframes` lives in `[general]` (one per market row) and a consumer reads its row's frame only through the bound `Config.TIMEFRAME` / `Config.TIMEFRAME_MINUTES`. A literal `"4h"` or `240` outside `TimeframeValidator` and the `DataFetcher` macro constants is a defect.
 - **Prompt consumes config too:** `build_system_prompt()` and `build_response_template()` render `Config.TIMEFRAME`; a frame embedded in a sentence is still a literal, and the AST gate matches only a whole string constant. Render gate: `tests/domain_infra/test_config_propagation.py`.
 - **No consumer defaults:** a consumer never carries its own default — the default lives in the loader or nowhere. A missing required key aborts startup naming file and key (`Config.REQUIRED_CONFIG_KEYS`).
 - **Prompt prose mirrors runtime:** position caps come from `RegimeRiskProfileSelector.effective_caps(MAX_POSITION_SIZE)`, thresholds from `src/trading/threshold_defaults.py`. A hardcoded `10%` or a second `.get(key, default)` is the same defect as a hardcoded `4h`. An unresolvable value is an error, never a plausible substitute.
@@ -137,7 +138,7 @@ data/, logs/Bot/YYYY_MM_DD/   runtime state (not committed) and logs
 
 - Exchanges: Binance, KuCoin, MEXC, Hyperliquid via CCXT. An unknown ccxt id is logged and skipped, never reported as an outage.
 - Market data: CoinGecko, Alternative.me, DeFiLlama, CCXT.
-- AI providers: exactly one per deployment and no fallback — Command Code, OpenCode Go, DeepSeek, OpenRouter, Google AI, Meta Model API, and `custom` (OpenAI- or Anthropic-compatible).
+- AI providers: exactly one per market row (`pair_providers`, `default` = `[ai_providers] provider`), and no fallback — Command Code, OpenCode Go, DeepSeek, OpenRouter, Google AI, Meta Model API, and `custom` (OpenAI- or Anthropic-compatible). Markets sharing one provider call it concurrently: there is no in-process lock or semaphore, the provider's own concurrency limit applies, and a `rate_limit:` reply is retried by the client retry policy. Command Code sends `CommandCode-Session-Id` and OpenCode sends `x-opencode-session`, one stable printable session id per provider + base URL + model for the life of the run, shared by every market on that model so they reuse one prompt cache (a fresh id at each start).
 - Decision gate: OpenRouter alpha Decisions endpoint (`/api/alpha/decisions`, `openai/gpt-6-luna-decisions`) over the same `OPENROUTER_API_KEY`; it scores an entry and may only shrink the size (`[decisions_gate] mode = off|shadow|size`), never veto.
 - Execution: external `llm_trader_executor` over HTTP, which places venue orders, writes the verdict/exit journals the bot reads, and is the only source of a real fill.
 - News: CoinDesk, CoinTelegraph, Decrypt, CryptoSlate RSS plus full-article enrichment over plain HTTP.
@@ -159,7 +160,7 @@ Safety:
 
 - Execution mode is a config fact: with `[executor_api] enabled = true` intents are forwarded to the executor on the venue; with `enabled = false` the bot is in paper mode and books its own simulated exits. Check the value before describing the mode.
 - Hard SL/TP exits run at 15-minute intervals, soft exits at candle close.
-- Max position 10% of portfolio; $10,000 simulated capital with a 0.075% fee model.
+- Max position 10% of the shared paper account; one account per exchange + market type (spot/futures) + sandbox, each starting with $10,000 simulated capital at a 0.075% fee model.
 - Fail closed when governance or risk validation cannot decide safely.
 
 ## 9. Documentation governance
@@ -238,9 +239,9 @@ No comments, no docstrings, no bare string standing in for one. A `#` comment in
 
 - Optimise only against measured evidence, never at the cost of readability: a clear 10% win beats an opaque 15% win.
 - Keep an optimisation self-contained (well under 50 lines), behaviour-preserving and safe under the event loop and threads.
-- Ask before adding a dependency, changing queue sizes or thread boundaries, touching the core loop (`src/app.py`, `start.py`), or changing ChromaDB schemas or embedding logic.
+- Ask before adding a dependency, changing queue sizes or thread boundaries, touching the core loop (`src/app.py`, `start.py`), or changing ChromaDB schemas or trade-memory ranking logic.
 - Bumping an existing pin is allowed with the full suite, `ruff` and `pyright` green in the same change; the venv version and the `requirements.txt` line move together, and a deliberate hold keeps a comment naming the conflict (`CONTRIBUTING.md`, "Dependency Changes").
-- `torch` and `sentence-transformers` live in `requirements-torch.txt`, never in `requirements.txt`: they are installed only for `[embedding] backend = torch`, and every installer asks `scripts/check_requirements.py --extra-files` for that file. Moving them back into `requirements.txt` puts a ~1.6 GB torch back on hosts that run the onnx backend, and a test that imports `SentenceTransformer` at module level makes the suite unrunnable there — use `HashingEmbedder` from `tests/conftest.py` when a test only needs vectors.
+- No embedding model is installed or loaded. The brain stores documents and metadata in ChromaDB with a placeholder vector for write compatibility, never queries vectors, and ranks experiences by declared conditions; do not reintroduce `torch`, `sentence-transformers`, ONNX or BGE weights.
 
 ### 10.8 Dead code and deletion
 
@@ -324,6 +325,12 @@ Every mechanically provable rule names its gate, so an omission fails a command 
 | A secret value reaches the public console | `pytest tests/domain_infra/test_console_secrets.py` |
 | The console serves log data over HTTP or reads a client path | `pytest tests/domain_infra/test_dashboard_console.py -k "no_http_route or never_a_path"` |
 | The committed benchmark or README block drifts from a rerun | `python scripts/replay_bench.py --check` |
+| A market loop failure is swallowed or a reload leaves a market running | `pytest tests/domain_infra/test_multi_market_composition.py -k "failing_market or single_market_failure or accepted_reload or reload_key"` |
+| Two markets on one exchange open two CCXT clients | `pytest tests/domain_infra/test_platform_utils.py -k "single_client or after_shutdown"` |
+| A settings save or reload is accepted that would make startup refuse | `pytest tests/domain_infra/test_dashboard_settings.py -k "market_guard or plain_setting"` and `pytest tests/domain_infra/test_multi_market_composition.py -k whole_target` |
+| Several markets share one intent journal | `pytest tests/domain_infra/test_market_table.py -k intent_journal` |
+| A report labels or nets one market with another's data | `pytest tests/domain_infra/test_ledger_facts.py tests/domain_infra/test_snapshot_results.py tests/domain_infra/test_publish_public_numbers.py -k "market or another"` |
+| A market sizes from its own paper capital or drops a peer's P&L | `pytest tests/domain_infra/test_multi_market_composition.py tests/domain_trading/test_shared_capital_account.py -k "shared or account or separate_state"` |
 
 A "the agent forgot X" bug adds a row here and the gate that would have caught it, in the same change.
 

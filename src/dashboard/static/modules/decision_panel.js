@@ -2,6 +2,14 @@ import { escapeHtml } from './html_utils.js?v=1.0';
 
 export function initDecisionPanel() {
     document.addEventListener('dashboard:decision', (event) => renderDecision(event.detail));
+    document.addEventListener('dashboard:market-changed', () => {
+        const verdict = document.getElementById('decision-verdict');
+        if (verdict) verdict.innerHTML = '<span class="verdict-plain">Loading decision…</span>';
+        const meta = document.getElementById('decision-meta');
+        if (meta) meta.textContent = 'Loading decision…';
+        const context = document.getElementById('decision-context');
+        if (context) context.innerHTML = '';
+    });
 }
 
 export function renderDecision(data) {

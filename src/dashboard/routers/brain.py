@@ -233,6 +233,7 @@ class BrainRouter:
             "min_trades": min_evidence_trades,
             "limited": trade_count < min_evidence_trades,
         }
+        current_atr_percentage = extract_current_atr_percentage(self.config)
 
         where_filter = {"outcome": {"$ne": "UPDATE"}}
         embed_query = query
@@ -253,11 +254,11 @@ class BrainRouter:
                 embed_query,
                 k=limit * self.vector_memory.RETRIEVAL_OVERFETCH_MULTIPLIER,
                 where=where_filter,
+                current_atr_percentage=current_atr_percentage,
             )
         else:
             experiences = self.vector_memory.get_all_experiences(limit=limit, where=where_filter)
 
-        current_atr_percentage = extract_current_atr_percentage(self.config)
         scores: dict[str, float | None] = {}
         match_counts: dict[str, tuple[int, int]] = {}
         if embed_query:

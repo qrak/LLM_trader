@@ -40,9 +40,7 @@ python-dotenv~=1.2.4
 # The chart image is rendered by Playwright's bundled Chromium; the browser itself comes from
 # `python -m playwright install chromium` (docs/SETUP.md), not from pip.
 playwright==1.61.0
-# The embedding backend decides whether torch and sentence-transformers are needed: they live in
-# requirements-torch.txt, which the launchers install only for `[embedding] backend = torch`. chromadb
-# already pulls onnxruntime and tokenizers, which is everything the onnx backend imports.
+# ChromaDB persists trade records and metadata; no embedding model is loaded by the bot.
 chromadb~=1.5.9
 fastapi==0.162.0
 # uvicorn must keep `ws="wsproto"`: src/dashboard/server.py passes it explicitly.
