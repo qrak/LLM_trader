@@ -73,22 +73,23 @@ def test_context_uses_recent_unique_messages_without_a_keyword_verdict(analyst):
     assert "states no price claim" in context.text
     assert "future price direction or price level for the traded asset" in context.text
     assert "insults, profanity, regret about a past purchase or missed sale" in context.text
+    assert "a wish or personal target" in context.text
     assert "Another coin, a wallet, an ETF, or general market mood is not evidence" in context.text
     assert '"id":1,"quote":"short verbatim excerpt"' in context.text
     assert "INSUFFICIENT_EVIDENCE" in context.text
     assert sanitize_external_text(context.text)[0] == context.text.strip()
     assert "2026-10-11 11:00" in context.text
-    assert TokenCounter().count_tokens(context.text) <= 600
+    assert TokenCounter().count_tokens(context.text) <= SocialSentimentAnalyst.MAX_CONTEXT_TOKENS
 
 
-def test_context_has_at_most_fifteen_posts_and_six_hundred_tokens(analyst):
+def test_context_has_at_most_fifteen_posts_within_the_token_budget(analyst):
     context = analyst.build_context(
         {"posts": [post(f"Bitcoin price outlook number {i}") for i in range(40)]}, now=NOW
     )
     assert len(context.messages) == 15
     assert "15. [" in context.text
     assert "16. [" not in context.text
-    assert TokenCounter().count_tokens(context.text) <= 600
+    assert TokenCounter().count_tokens(context.text) <= SocialSentimentAnalyst.MAX_CONTEXT_TOKENS
 
 
 def test_budget_does_not_cut_titles_or_create_gaps_in_evidence_ids(analyst):
@@ -101,7 +102,7 @@ def test_budget_does_not_cut_titles_or_create_gaps_in_evidence_ids(analyst):
     assert len(context.messages) > 0
     assert "1. [" in context.text
     assert f"{len(context.messages)}. [" in context.text
-    assert TokenCounter().count_tokens(context.text) <= 600
+    assert TokenCounter().count_tokens(context.text) <= SocialSentimentAnalyst.MAX_CONTEXT_TOKENS
 
 
 def test_duplicate_messages_and_missing_dates_are_not_selected(analyst):
@@ -166,7 +167,7 @@ def test_titles_cannot_create_prompt_sections(analyst):
     context = analyst.build_context({"posts": [post(title)]}, now=NOW)
     assert context.messages == ()
     assert "\n## TASK" not in context.text
-    assert TokenCounter().count_tokens(context.text) <= 600
+    assert TokenCounter().count_tokens(context.text) <= SocialSentimentAnalyst.MAX_CONTEXT_TOKENS
 
 
 def test_fetch_errors_are_bounded_in_an_empty_section(analyst):
@@ -174,7 +175,7 @@ def test_fetch_errors_are_bounded_in_an_empty_section(analyst):
     assert len(context.messages) == 0
     assert "null" in context.text
     assert "x" * 121 not in context.text
-    assert TokenCounter().count_tokens(context.text) <= 600
+    assert TokenCounter().count_tokens(context.text) <= SocialSentimentAnalyst.MAX_CONTEXT_TOKENS
 
 
 def test_social_quote_must_belong_to_its_cited_message(analyst):

@@ -256,7 +256,7 @@ def test_prompt_metadata_is_backend_only():
 
     manager = make_manager()
     assert manager.build_prompt_metadata() == {
-        "prompt_version": "trading-analysis-prompt-v2.51",
+        "prompt_version": "trading-analysis-prompt-v2.52",
         "response_contract_version": "trading-analysis-response-v1",
         "prompt_variant": "decision-gated",
         "model_verbosity": "high",
@@ -367,7 +367,8 @@ def test_system_prompt_renders_mandated_sections():
         "today's value. An \"N bars now\" line counts the bars on which that state held, not "
         "consecutive moves or the time a value has spent on one side of zero: "
         "\"MACD hist majority-up for N bars\" means most of the last 3 histogram changes "
-        "were up on each of those bars — the histogram need not have risen on every one. "
+        "were up on each of those bars — the histogram need not have risen on every one, "
+        "so never write that it rose, or stayed positive, for N bars. "
         "For its sign use the printed current value, not the count. That count is also not "
         "the 12-candle direction: state the printed 'change over last 12 closed candles' "
         "for direction and the printed 'now' value for its sign. "

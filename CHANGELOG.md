@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-18 — Prompt v2.52: social wishes, indicator key levels and stop anchors
+
+- Cycle audits of v2.51 repeatedly showed four reading errors with no effect on the HOLD decisions: social evidence built on a speaker's wish or personal target ("not satisfied until 7000"), a question or a ratio to another coin; moving averages, VWAP, bands, Kijun or the 1x ATR SL floor sent into `key_levels` (the role filter dropped them); a hypothetical stop anchored on an SMA20/VWAP; and "MACD hist majority-up for N bars" restated as a histogram that rose or stayed positive for N bars.
+- The social contract (`SocialSentimentAnalyst.build_context`) now excludes wishes/personal targets, questions and ratios to another coin; `MAX_CONTEXT_TOKENS` 600 → 625 so the longer contract does not cost a message. A frozen regression case (`20261218_2000_eth_social`, expected `INSUFFICIENT_EVIDENCE`) records the adjudicated sample.
+- The system prompt names the allowed `key_levels` sources (retested support/resistance, window or Donchian highs/lows, pivot S/R), says an indicator line is not an SL level, and forbids restating the majority-up count as a rise or sign. `PROMPT_VERSION` → `trading-analysis-prompt-v2.52`; takes effect at the next bot restart.
+- Verification: targeted prompt/social/pattern tests 652 passed; full suite 3,788 passed with 2 failures that also fail on the unchanged tree (local `config/models.ini` contract and provider-key test); ruff on the changed files reports only the 4 pre-existing ISC004 findings.
+
 ## 2026-12-18 — Memory: labelled context pills and a working Match sort
 
 - Memory context pills now carry their source (for example `Trend BEARISH` and `MACD BULLISH` beside `LOW VOL` and `RSI OVERSOLD`) instead of substring-matching bare `BULLISH`/`BEARISH` anywhere in the header; a bearish trend with a bullish MACD no longer reads as one contradictory signal.

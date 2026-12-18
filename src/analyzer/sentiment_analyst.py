@@ -32,7 +32,7 @@ class SocialSentimentAnalyst:
     DEFAULT_PAIR = "BTC/USDC"
     POST_LIMIT = 30
     MAX_CONTEXT_POSTS = 15
-    MAX_CONTEXT_TOKENS = 600
+    MAX_CONTEXT_TOKENS = 625
     MAX_POST_AGE_SECONDS = 48 * 3600
     MAX_SAMPLE_STALENESS_SECONDS = 2 * 3600
     MIN_BODY_CHARS = 20
@@ -198,8 +198,9 @@ class SocialSentimentAnalyst:
                 'coin, a wallet, an ETF, or general market mood is not evidence; nor are manipulation or '
                 'liquidity complaints (mechanics is not a price expectation), insults, profanity, regret about a '
                 'past purchase or missed sale, or a joke, meme or exclamation that sounds directional but states '
-                'no price claim. BULLISH/BEARISH/MIXED need evidence; otherwise use INSUFFICIENT_EVIDENCE with '
-                '[].'
+                'no price claim; nor is a wish or personal target ("not satisfied until X"), a question, '
+                'or a ratio to another coin. '
+                'BULLISH/BEARISH/MIXED need evidence; otherwise use INSUFFICIENT_EVIDENCE with [].'
             ),
             "Messages from the last 48h; dates UTC:",
         ]

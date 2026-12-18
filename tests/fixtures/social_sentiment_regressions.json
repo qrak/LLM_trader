@@ -88,6 +88,49 @@
       "rejected_evidence_ids": [
         6
       ]
+    },
+    {
+      "id": "20261218_2000_eth_social",
+      "source_cycle": "Trading Check #2 (process PID10607)",
+      "analysis_time": "2026-12-18T20:00:20Z",
+      "messages": [
+        {
+          "published_utc": "2026-12-18T19:19:00Z",
+          "text": "$ALGO.X HEY GUY‘S WE ARE READY TO RUN🚀 I believe ALGO could skyrocket again, just like it did in December 2024, when it surged by over 400 percent. Let’s get the ALGO community excited again and aim for another 400 percent rally or even higher🚀🚀🚀🚀🚀🚀🚀🚀🚀 $BTC.X $DOGE.X -$XRP.X $ETH.X"
+        },
+        {
+          "published_utc": "2026-12-18T19:11:00Z",
+          "text": "$ETH.X $SOL.X Upgrades to Ethereum and Solana could boost network activity and create new opportunities for investors in 2027."
+        },
+        {
+          "published_utc": "2026-12-18T19:11:00Z",
+          "text": "@Firecaptain9 - Thanks. I didn't know about that correlation. $ETH.X Price x .01 = Approximate $BMNR Price is the general rule. 🤘"
+        },
+        {
+          "published_utc": "2026-12-18T18:53:00Z",
+          "text": "$ETH.X not satisfied until 7000"
+        },
+        {
+          "published_utc": "2026-12-18T18:42:00Z",
+          "text": "$ETH.X not satisfied until 1800"
+        },
+        {
+          "published_utc": "2026-12-18T18:37:00Z",
+          "text": "$RETIRE.X The resilience this mini gem of a token has shown all year is parallel to none this year!! I am a holder for life.. $BTC.X $ETH.X $SOL.X"
+        },
+        {
+          "published_utc": "2026-12-18T17:59:00Z",
+          "text": "$DOGE.X $BTC.X $ETH.X"
+        }
+      ],
+      "expected": {
+        "outlook": "INSUFFICIENT_EVIDENCE",
+        "evidence": []
+      },
+      "rejected_evidence_ids": [
+        4,
+        5
+      ]
     }
   ]
 }
