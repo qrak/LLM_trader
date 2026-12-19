@@ -8,8 +8,12 @@ const RULE_TYPES = {
 };
 
 export function initRulesPanel() {
-    document.addEventListener('dashboard:rules', (event) => renderRules(event.detail));
-    document.addEventListener('dashboard:market-changed', () => {
+    document.addEventListener('dashboard:view', (event) => {
+        const data = event.detail || {};
+        if (data.view !== 'brain' || !Array.isArray(data.rules)) return;
+        renderRules(data.rules);
+    });
+    document.addEventListener('dashboard:selection', () => {
         const container = document.getElementById('rules-content');
         if (container) container.innerHTML = '<div class="empty-state"><div class="spinner"></div><div class="empty-state-text">Loading rules…</div></div>';
         setMeta('Loading…');

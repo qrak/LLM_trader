@@ -83,6 +83,7 @@ function attachPanelButtons() {
 
         controls.appendChild(btn);
         header.appendChild(controls);
+        header.classList.add('has-controls');
     });
 }
 
@@ -121,7 +122,7 @@ export function openFullscreen(panelId) {
 function getContentId(panelId) {
     const mapping = {
         'panel-price-chart': 'price-chart',
-        'panel-performance': 'performance-chart',
+        'panel-performance': 'stats-dashboard',
         'panel-memory': 'vector-content',
         'panel-lessons': 'lessons-body',
         'panel-rules': 'rules-content',

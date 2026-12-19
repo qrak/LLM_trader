@@ -142,7 +142,7 @@ def market_panel(config, *, market_id="a" * 64, brain_service=None, vector_memor
         analysis_engine=analysis_engine,
         persistence=persistence,
         post_mortem_repo=post_mortem_repo,
-        dashboard_state=DashboardState(connection_manager=ConnectionManager()),
+        dashboard_state=DashboardState(),
     )
 
 
@@ -1150,13 +1150,10 @@ async def test_brain_status_carries_the_uncapped_active_rule_count(tmp_path):
     assert status["rule_count"] == 37
 
 
-async def test_overview_rule_count_is_read_from_the_status_not_the_capped_list():
-
+def test_overview_rule_count_is_read_from_the_status_not_the_capped_list():
     source = (REPO_ROOT / "src/dashboard/static/main.js").read_text(encoding="utf-8")
-
-    assert "data.rule_count" in source
+    assert "status.rule_count" in source
     assert "/api/brain/rules" not in source
-
 
 async def test_get_blocked_trades_returns_friction_report_and_query_bounds(tmp_path):
 
@@ -1638,16 +1635,16 @@ async def test_scheduling_the_next_analysis_drops_every_cached_price_frame(tmp_p
     assert [call[1] for call in exchange.calls] == ["1h", "1d", "1h", "1d"]
 
 
-def test_price_chart_refreshes_on_the_price_invalidation():
-    socket_js = (STATIC_DIR / "modules" / "websocket.js").read_text(encoding="utf-8")
+def test_price_chart_refreshes_from_the_pushed_trading_view():
+    stream_js = (STATIC_DIR / "modules" / "dashboard_stream.js").read_text(encoding="utf-8")
     price_js = (STATIC_DIR / "modules" / "price_chart.js").read_text(encoding="utf-8")
-
-    assert "dashboard:invalidate" in socket_js
-    assert "dashboard:invalidate" in price_js
-    assert "channels.includes('price')" in price_js
+    assert "dashboard:view" in price_js
+    assert "renderPriceChart" in price_js
+    assert "fetch(" not in price_js
+    assert "fetch(" not in stream_js
+    assert "dashboard:invalidate" not in price_js
     assert "hoveredInfo" in price_js
     assert "'series-marker'" in price_js
-
 
 async def test_get_price_chart_drops_trades_before_the_first_candle(tmp_path):
     exchange = _PriceExchange(price_candles(2))
@@ -2035,20 +2032,31 @@ def test_position_payload_embeds_the_lifecycle_snapshot(client, dashboard_server
 
 def test_index_html_exposes_lifecycle_risk_and_decision_bindings():
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-
     for element_id in (
         "brain-lifecycle-badge",
-        "risk-policy-strip",
-        "overview-sl-policy",
-        "overview-tp-policy",
+        "stream-banner",
         "state-strip",
         "state-cycle",
         "state-position",
         "state-proof",
+        "portfolio-kpis",
+        "panel-markets",
+        "markets-body",
+        "market-picker",
+        "selected-market-name",
+        "panel-market-detail",
+        "panel-performance",
+        "stats-dashboard",
+        "stats-equity-chart",
+        "stats-drawdown-chart",
+        "stats-trades-body",
+        "tab-overview",
         "panel-decision",
         "decision-verdict",
         "decision-context",
         "decision-meta",
+        "panel-news",
+        "news-content",
         "panel-memory",
         "memory-meta",
         "vector-content",
@@ -2067,17 +2075,14 @@ def test_index_html_exposes_lifecycle_risk_and_decision_bindings():
         "price-chart",
         "price-chart-legend",
         "price-chart-meta",
-        "stats-summary",
         "decision-line",
         "panel-position",
         "position-content",
-        "performance-chart",
-        "performance-legend",
         "tab-model",
         "prompt-viewer",
         "response-viewer",
     ):
-        assert f'id="{element_id}"' in html
+        assert f'id="{element_id}"' in html, element_id
     for retired in (
         'id="decision-chain"',
         'id="nav-memory"',
@@ -2088,6 +2093,18 @@ def test_index_html_exposes_lifecycle_risk_and_decision_bindings():
         'id="panel-post-mortems"',
         'id="panel-visuals"',
         'id="analysis-chart"',
+        'id="nav-stats"',
+        'id="tab-stats"',
+        'id="nav-news"',
+        'id="tab-news"',
+        'id="market-bar"',
+        'id="stats-summary"',
+        'id="stats-pairs-body"',
+        'id="stats-retry"',
+        'id="performance-chart"',
+        'id="risk-policy-strip"',
+        'id="overview-sl-policy"',
+        'id="overview-tp-policy"',
         "Chart (for you",
         "Hollow dot",
         "Trade Journal",
@@ -2102,7 +2119,7 @@ def test_index_html_exposes_lifecycle_risk_and_decision_bindings():
         "supporter-banner",
         "Live Dashboard",
     ):
-        assert retired not in html
+        assert retired not in html, retired
     assert "Last decision" in html
     assert "Lessons" in html
     assert "Documentation" in html
@@ -2112,7 +2129,6 @@ def test_index_html_exposes_lifecycle_risk_and_decision_bindings():
     assert "vis-network" not in html
     assert "synapse-network" not in html
     assert "main.js?v=" in html
-
 
 def test_the_documentation_link_sits_above_the_dashboard_tabs():
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
@@ -2125,15 +2141,23 @@ def test_the_documentation_link_sits_above_the_dashboard_tabs():
     assert 'class="sidebar-docs-nav"' in html
 
 
+def test_the_market_switcher_is_shared_outside_the_trading_tab():
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+
+    switcher = html.index('id="market-switcher"')
+    picker = html.index('id="market-picker"')
+    overview = html.index('id="tab-overview"')
+
+    assert switcher < picker < overview
+
+
 def test_dashboard_scripts_reference_the_new_bindings():
     main_js = (STATIC_DIR / "main.js").read_text(encoding="utf-8")
-    websocket_js = (STATIC_DIR / "modules" / "websocket.js").read_text(encoding="utf-8")
+    stream_js = (STATIC_DIR / "modules" / "dashboard_stream.js").read_text(encoding="utf-8")
     position_js = (STATIC_DIR / "modules" / "position_panel.js").read_text(encoding="utf-8")
     rules_js = (STATIC_DIR / "modules" / "rules_panel.js").read_text(encoding="utf-8")
-
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     for reference in (
-        "overview-sl-policy",
-        "overview-tp-policy",
         "brain-lifecycle-badge",
         "decision_panel.js",
         "initDecisionPanel",
@@ -2145,19 +2169,25 @@ def test_dashboard_scripts_reference_the_new_bindings():
         "initRulesPanel",
         "lifecycle_panel.js",
         "updateLifecyclePanel",
+        "portfolio_panel.js",
+        "initPortfolioPanel",
+        "dashboard_stream.js",
+        "initDashboardStream",
     ):
-        assert reference in main_js
-    assert "rules_panel.js?v=1.6" in main_js
+        assert reference in main_js, reference
+    assert "rules_panel.js?v=2.0" in main_js
     assert "brak potwierdzenia statystycznego — nie trafia do promptu" in rules_js
     assert "poza zakresem — nie trafia do promptu" in rules_js
     assert "rule.prompt_exclusion === 'evidence'" in rules_js
     assert "rule.prompt_exclusion === 'scope'" in rules_js
     assert "rule.prompt_exclusion === 'limit'" in rules_js
     assert "rule.prompt_exclusion === 'budget'" in rules_js
-    assert 'main.js?v=9.63' in (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-    assert "brain_rebuild_completed" in websocket_js
-    assert "dashboard:position" in position_js
-    assert "updatePositionPrice" in position_js
+    assert 'main.js?v=10.6' in html
+    assert 'markets.css?v=2.3' in html
+    assert "WebSocket(" in stream_js
+    assert "fetch(" not in stream_js
+    assert "bootstrap" in stream_js and "portfolio" in stream_js and "query_result" in stream_js
+    assert "dashboard:market" in position_js
     assert "age_seconds" in position_js
     assert "gauge-label gauge-label--" in position_js
     for marker in ("Bot SL", "Entry", "TP", "Current"):
@@ -2168,25 +2198,30 @@ def test_dashboard_scripts_reference_the_new_bindings():
     assert "gaugeScale" in position_js
     assert "hasGaugeRange" not in position_js
     assert "calculateGaugePosition" not in position_js
+    assert "unrealized_pnl_quote" in position_js
+    assert "calculatePnL" not in position_js
     assert "initSynapseNetwork" not in main_js
     assert "synapse_viewer.js" not in main_js
     assert "decision_pathways_panel.js" not in main_js
     assert "updateDecisionPathways" not in main_js
     assert "post_mortem_panel.js" not in main_js
     assert "updatePostMortemData" not in main_js
-
     assert not (STATIC_DIR / "modules" / "post_mortem_panel.js").exists()
     for asset in STATIC_DIR.rglob("*"):
         if asset.suffix in (".js", ".html", ".css"):
-            text = asset.read_text(encoding="utf-8")
-            assert "initSynapseNetwork" not in text
-            assert "synapse_viewer.js" not in text
-            assert "decision_pathways_panel.js" not in text
-            assert "vis-network" not in text
-            assert "post_mortem_panel.js" not in text
-            assert "updatePostMortemData" not in text
-            assert "decision-chain" not in text
-
+            source = asset.read_text(encoding="utf-8")
+            assert "initSynapseNetwork" not in source
+            assert "synapse_viewer.js" not in source
+            assert "decision_pathways_panel.js" not in source
+            assert "vis-network" not in source
+            assert "post_mortem_panel.js" not in source
+            assert "updatePostMortemData" not in source
+            assert "decision-chain" not in source
+    for module in (STATIC_DIR / "modules").glob("*.js"):
+        source = module.read_text(encoding="utf-8")
+        assert "fetch(" not in source, module.name
+        assert "XMLHttpRequest" not in source, module.name
+        assert "EventSource" not in source, module.name
 
 def test_memory_panel_labels_context_sources_and_keeps_match_sortable():
     source = (STATIC_DIR / "modules" / "vector_panel.js").read_text(encoding="utf-8")
@@ -2207,19 +2242,15 @@ def test_memory_panel_labels_context_sources_and_keeps_match_sortable():
 
 
 def test_the_live_channel_owns_the_connection_badge_and_always_reconnects():
-
     main_js = (STATIC_DIR / "main.js").read_text(encoding="utf-8")
-    socket_js = (STATIC_DIR / "modules" / "websocket.js").read_text(encoding="utf-8")
-
+    stream_js = (STATIC_DIR / "modules" / "dashboard_stream.js").read_text(encoding="utf-8")
     assert "connection-status" not in main_js
-    assert "connection-status" in socket_js
-    assert "maxReconnectAttempts" not in socket_js
-    assert "/api/status/countdown" not in socket_js
-    on_open = socket_js.split("socket.onopen = () => {", 1)[1].split("    };", 1)[0]
-    assert "updateConnectionStatus('connected')" in on_open
-    assert "invalidateAll()" in on_open
-    assert "hasConnectedBefore" in on_open
-
+    assert "connection-status" in stream_js
+    assert "maxReconnectAttempts" not in stream_js
+    assert "/api/status/countdown" not in stream_js
+    assert "scheduleReconnect" in stream_js
+    assert "state.connected = true" in stream_js
+    assert "setInterval(updateCountdown" in stream_js
 
 def test_public_shell_carries_no_decorative_emoji():
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
@@ -2228,12 +2259,10 @@ def test_public_shell_carries_no_decorative_emoji():
 
 
 def test_only_the_price_chart_keeps_the_tradingview_logo():
-    performance_js = (STATIC_DIR / "modules" / "performance_chart.js").read_text(encoding="utf-8")
+    stats_js = (STATIC_DIR / "modules" / "statistics_panel.js").read_text(encoding="utf-8")
     price_js = (STATIC_DIR / "modules" / "price_chart.js").read_text(encoding="utf-8")
-
-    assert "attributionLogo: false" in performance_js
+    assert "attributionLogo: false" in stats_js
     assert "attributionLogo" not in price_js
-
 
 def test_price_chart_ships_the_measure_toolbar():
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
@@ -2256,17 +2285,15 @@ def test_price_chart_ships_the_measure_toolbar():
 
 
 def test_both_charts_use_lightweight_charts_and_apexcharts_is_gone():
-    performance_js = (STATIC_DIR / "modules" / "performance_chart.js").read_text(encoding="utf-8")
+    stats_js = (STATIC_DIR / "modules" / "statistics_panel.js").read_text(encoding="utf-8")
     price_js = (STATIC_DIR / "modules" / "price_chart.js").read_text(encoding="utf-8")
-
-    for source in (performance_js, price_js):
+    for source in (stats_js, price_js):
         assert "window.LightweightCharts" in source
         assert "ApexCharts" not in source
-    assert "BaselineSeries" in performance_js
+    assert "BaselineSeries" in stats_js
     for asset in STATIC_DIR.rglob("*"):
         if asset.suffix in (".js", ".html", ".css") and asset.name != "landing.html":
             assert "apexcharts" not in asset.read_text(encoding="utf-8").lower()
-
 
 def test_main_js_binds_only_element_ids_present_in_the_html_shell():
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
@@ -2341,20 +2368,6 @@ class _FakeSocket:
         self.sent.append(json.loads(text))
 
 
-async def test_broadcast_reaches_every_connected_socket_and_drops_after_disconnect():
-    manager = ConnectionManager()
-    sockets = [_FakeSocket(), _FakeSocket()]
-    for socket in sockets:
-        assert await manager.connect(socket) is True
-
-    await manager.broadcast({"type": "status", "data": {}})
-    manager.disconnect(sockets[0])
-    await manager.broadcast({"type": "price", "data": {}})
-
-    assert [message["type"] for message in sockets[0].sent] == ["status"]
-    assert [message["type"] for message in sockets[1].sent] == ["status", "price"]
-
-
 async def test_concurrent_sends_share_one_per_connection_lock():
     manager = ConnectionManager()
     socket = _FakeSocket()
@@ -2369,37 +2382,57 @@ async def test_concurrent_sends_share_one_per_connection_lock():
     assert [message["n"] for message in socket.sent] == [1, 2, 3]
 
 
-def test_console_keeps_its_own_connection_manager(dashboard_server):
-    assert dashboard_server.console_connections is not dashboard_server.markets[0].dashboard_state.connection_manager
-
-
 def test_removed_brain_endpoints_are_gone(client):
     assert client.get("/api/brain/refresh-price").status_code == 404
     assert client.post("/api/brain/refresh").status_code in (404, 405)
 
 
-def test_websocket_sends_a_snapshot_on_connect(client):
-    with client.websocket_connect("/ws") as socket:
-        message = socket.receive_json()
-
-    assert message["type"] == "snapshot"
-    assert "countdown" in message["data"]
-    assert isinstance(message["data"]["countdown"], dict)
-
-
-def test_websocket_replays_a_snapshot_on_request(client):
-    with client.websocket_connect("/ws") as socket:
-        assert socket.receive_json()["type"] == "snapshot"
-        socket.send_json({"type": "snapshot"})
-        replayed = socket.receive_json()
-
-    assert replayed["type"] == "snapshot"
+def test_websocket_sends_the_pushed_dashboard_state_on_connect(client):
+    with client.websocket_connect("/ws?tab=trading&frame=1h") as socket:
+        messages = [socket.receive_json() for _ in range(4)]
+    assert [message["type"] for message in messages] == ["bootstrap", "portfolio", "market", "view"]
+    bootstrap, portfolio, market, view = (message["data"] for message in messages)
+    assert bootstrap["tab"] == "trading"
+    assert bootstrap["frame"] == "1h"
+    assert bootstrap["markets"][0]["market_id"] == market["market_id"]
+    assert portfolio["totals"]["market_count"] == 1
+    assert "markets" in portfolio and isinstance(portfolio["markets"], list)
+    assert view["view"] == "trading"
+    assert "price_chart" in view and "account" in view and "costs" in view
 
 
-def test_websocket_ignores_unrelated_client_messages(client):
-    with client.websocket_connect("/ws") as socket:
-        assert socket.receive_json()["type"] == "snapshot"
+def test_websocket_rebuilds_the_view_on_select(client):
+    with client.websocket_connect("/ws?tab=trading&frame=1h") as socket:
+        bootstrap = socket.receive_json()["data"]
+        for _ in range(3):
+            socket.receive_json()
+        socket.send_json({"type": "select", "tab": "brain", "market": bootstrap["market_id"], "frame": "4h"})
+        selection, market, view = (socket.receive_json() for _ in range(3))
+    assert selection["type"] == "selection"
+    assert selection["data"] == {"tab": "brain", "market_id": bootstrap["market_id"], "frame": "4h"}
+    assert market["type"] == "market"
+    assert view["type"] == "view"
+    assert view["data"]["view"] == "brain"
+    assert "decision" in view["data"] and "news" in view["data"]
+
+
+def test_websocket_ignores_unrelated_client_messages_and_answers_queries(client):
+    with client.websocket_connect("/ws?tab=trading") as socket:
+        for _ in range(4):
+            socket.receive_json()
         socket.send_text("not-json")
         socket.send_json({"type": "attack"})
-        socket.send_json({"type": "snapshot"})
-        assert socket.receive_json()["type"] == "snapshot"
+        socket.send_json({"type": "query", "request_id": "q1", "panel": "post_mortems", "params": {"limit": 2}})
+        answer = socket.receive_json()
+    assert answer["type"] == "query_result"
+    assert answer["data"]["request_id"] == "q1"
+    assert answer["data"]["panel"] == "post_mortems"
+
+
+def test_every_shared_module_import_uses_the_same_version_as_the_shell():
+    pattern = r"from '\./(?:modules/)?([a-z0-9_]+\.js)\?v=([0-9.]+)'"
+    shell_versions = dict(re.findall(pattern, (STATIC_DIR / "main.js").read_text(encoding="utf-8")))
+    for module in (STATIC_DIR / "modules").glob("*.js"):
+        for name, version in re.findall(pattern, module.read_text(encoding="utf-8")):
+            if name in shell_versions:
+                assert version == shell_versions[name], f"{module.name} imports {name} v{version}, shell has v{shell_versions[name]}"

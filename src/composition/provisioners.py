@@ -41,7 +41,6 @@ from src.composition.startup_support import (
 )
 from src.dashboard.dashboard_state import DashboardState
 from src.dashboard.market_panel import MarketPanel
-from src.dashboard.routers.ws_router import ConnectionManager
 from src.dashboard.server import DashboardServer
 from src.logger.logger import Logger
 from src.logger.market_log_context import MarketLogContext
@@ -901,7 +900,7 @@ class ProvisioningMixin:
 
         panels = []
         for market in markets:
-            state = DashboardState(connection_manager=ConnectionManager())
+            state = DashboardState()
             strategy: TradingStrategy = market["trading"]["strategy"]
             strategy.set_dashboard_state(state)
             state.venue_stop_provider = lambda view, owner=strategy: owner.dashboard_venue_stop(
@@ -921,16 +920,6 @@ class ProvisioningMixin:
                 dashboard_state=state,
                 account=market["trading"].get("account"),
             ))
-
-        states_by_account: dict[int, list[DashboardState]] = {}
-        for market, panel in zip(markets, panels):
-            account = market["trading"].get("account")
-            if account is not None:
-                states_by_account.setdefault(id(account), []).append(panel.dashboard_state)
-        for states in states_by_account.values():
-            if len(states) > 1:
-                for state in states:
-                    state.account_peers = [peer for peer in states if peer is not state]
 
         dashboard_server = DashboardServer(
             markets=panels,

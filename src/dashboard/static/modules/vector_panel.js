@@ -1,5 +1,5 @@
 import { escapeHtml } from './html_utils.js?v=1.0';
-import { getApiBase, getMarketId } from './market_context.js?v=1.1';
+import { getSelection, requestQuery } from './dashboard_stream.js?v=1.1';
 
 const RECALL_LIMIT = 5;
 const STORE_LIMIT = 200;
@@ -19,8 +19,6 @@ const TREND_CLASSES = {
     RANGING: 'pill-low-vol'
 };
 
-const TAB_ID = 'tab-brain';
-let stale = true;
 let requestSeq = 0;
 
 export function initVectorPanel() {
@@ -34,45 +32,38 @@ export function initVectorPanel() {
         }
         await updateVectorData();
     };
-    document.addEventListener('dashboard:invalidate', (event) => {
-        const channels = (event.detail && event.detail.channels) || [];
-        if (!channels.includes('vectors')) return;
-        stale = true;
-        refreshIfStale();
+    document.addEventListener('dashboard:view', (event) => {
+        const data = event.detail || {};
+        if (data.view !== 'brain' || !data.vectors) return;
+        if (showAll) updateVectorData();
+        else { requestSeq += 1; renderVectorPanel(data.vectors); }
     });
-    document.addEventListener('tab-activated', (event) => {
-        if (event.detail && event.detail.target === TAB_ID) refreshIfStale();
+    document.addEventListener('dashboard:selection', () => {
+        showAll = false;
+        currentSort.by = 'similarity';
+        currentSort.order = 'desc';
+        const container = document.getElementById('vector-content');
+        if (container) container.innerHTML = '<div class="empty-state"><div class="spinner"></div><div class="empty-state-text">Loading experiences…</div></div>';
+        setMeta('Loading…');
     });
-}
-function isActive() {
-    const tab = document.getElementById(TAB_ID);
-    return Boolean(tab && tab.classList.contains('active'));
-}
-
-function refreshIfStale() {
-    if (!stale || !isActive()) return;
-    stale = false;
-    updateVectorData();
 }
 
 export async function updateVectorData() {
-    const requestedMarket = getMarketId();
+    const requestedMarket = getSelection().market_id;
     const requestedShowAll = showAll;
     const seq = ++requestSeq;
     const limit = requestedShowAll ? STORE_LIMIT : RECALL_LIMIT;
     const sortBy = requestedShowAll && currentSort.by === 'similarity' ? 'date' : currentSort.by;
     const order = requestedShowAll && currentSort.by === 'similarity' ? 'desc' : currentSort.order;
-    const scope = requestedShowAll ? '&scope=store' : '';
+    const scope = requestedShowAll ? 'store' : 'recall';
     try {
-        const response = await fetch(
-            `${getApiBase()}/api/brain/vectors?limit=${limit}&sort_by=${sortBy}&order=${order}${scope}`
-        );
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const data = await response.json();
-        if (requestedMarket !== getMarketId() || seq !== requestSeq) return;
+        const data = await requestQuery('vectors', {
+            limit, sort_by: sortBy, order, scope,
+        });
+        if (requestedMarket !== getSelection().market_id || seq !== requestSeq) return;
         renderVectorPanel(data);
     } catch (error) {
-        if (requestedMarket !== getMarketId() || seq !== requestSeq) return;
+        if (requestedMarket !== getSelection().market_id || seq !== requestSeq) return;
         console.error('Failed to fetch vector data', error);
         renderEmptyState();
     }
@@ -165,8 +156,16 @@ function renderMeta(data) {
     const total = Number(data.experience_count) || 0;
     const shown = Array.isArray(data.experiences) ? data.experiences.length : 0;
     const mode = showAll ? 'shown' : 'recalled';
-    const clock = new Intl.DateTimeFormat(navigator.language, { timeStyle: 'medium' }).format(new Date());
-    meta.textContent = `${total} stored · ${shown} ${mode} · updated ${clock}`;
+    const parsed = Date.parse(data.generated_at || '');
+    const clock = Number.isFinite(parsed)
+        ? ` · updated ${new Intl.DateTimeFormat(navigator.language, { timeStyle: 'medium' }).format(new Date(parsed))}`
+        : '';
+    meta.textContent = `${total} stored · ${shown} ${mode}${clock}`;
+}
+
+function setMeta(text) {
+    const meta = document.getElementById('memory-meta');
+    if (meta) meta.textContent = text;
 }
 
 function renderFreshness(data) {

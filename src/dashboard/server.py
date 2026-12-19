@@ -10,7 +10,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager, nullcontext
 
 import uvicorn
-from fastapi import FastAPI, WebSocket
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (
     FileResponse,
@@ -30,9 +30,9 @@ from .console_buffer import ConsoleBuffer
 from .docs import DOCS_ASSETS_DIR
 from .log_stream import LogStreamManager
 from .market_panel import MarketPanel
-from .publisher import DashboardProviders, DashboardPublisher
 from .routers import brain, monitor, performance, settings, ws_router
 from .routers.console import ConsoleRouter
+from .stream import DashboardStream
 
 NO_STORE_HEADERS = (
     "no-store, no-cache, must-revalidate, proxy-revalidate",
@@ -251,6 +251,7 @@ class DashboardServer:
     def _register_routers(self, app: FastAPI) -> None:
 
         multi = len(self.markets) > 1
+        routers_by_market: dict[str, dict] = {}
         for panel in self.markets:
             brain_router = brain.BrainRouter(
                 config=panel.config,
@@ -280,29 +281,14 @@ class DashboardServer:
                 account=panel.account,
             )
             websocket_router = ws_router.WebSocketRouter(
-                manager_instance=panel.dashboard_state.connection_manager,
                 config=panel.config,
                 dashboard_state=panel.dashboard_state,
             )
-            publisher = DashboardPublisher(
-                panel.dashboard_state,
-                DashboardProviders(
-                    status=brain_router.get_brain_status,
-                    position=brain_router.get_current_position,
-                    costs=monitor_router.get_api_costs,
-                    stats=performance_router.get_statistics,
-                    decision=lambda router=brain_router: router.get_decision_summary(
-                        experience_limit=5,
-                        rule_limit=5,
-                        journal_limit=5,
-                        blocked_limit=5,
-                    ),
-                    rules=brain_router.get_active_rules,
-                ),
-                self.logger,
-            )
-            panel.dashboard_state.publisher = publisher
-            websocket_router.snapshot_provider = publisher.snapshot
+            routers_by_market[panel.market_id] = {
+                "brain": brain_router,
+                "monitor": monitor_router,
+                "performance": performance_router,
+            }
             prefix = f"/m/{panel.market_id}" if multi else ""
             for router in (
                 brain_router.router,
@@ -311,6 +297,14 @@ class DashboardServer:
                 websocket_router.router,
             ):
                 app.include_router(router, prefix=prefix)
+
+        stream = DashboardStream(self.markets, routers_by_market, self.config, self.logger)
+        self.dashboard_stream = stream
+        app.state.dashboard_stream = stream
+        for panel in self.markets:
+            panel.dashboard_state.market_id = panel.market_id
+            panel.dashboard_state.stream = stream
+        app.add_api_websocket_route("/ws", stream.handle_websocket)
 
         settings_router = settings.SettingsRouter(
             logger=self.logger,
@@ -362,10 +356,6 @@ class DashboardServer:
                     methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
                     include_in_schema=False,
                 )
-
-        @app.websocket("/ws")
-        async def market_required_websocket(websocket: WebSocket) -> None:
-            await websocket.close(code=1008, reason="market required")
 
     def _register_pages(self, app: FastAPI) -> None:
 

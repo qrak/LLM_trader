@@ -1,17 +1,27 @@
 
 import { escapeHtml } from './html_utils.js?v=1.0';
+import { getPortfolioRow } from './dashboard_stream.js?v=1.1';
 let lastPosition = null;
+let lastRow = null;
 
 export function initPositionPanel() {
-    document.addEventListener('dashboard:position', (event) => renderPosition(event.detail));
-    document.addEventListener('dashboard:price', (event) => {
-        updatePositionPrice(Number(event.detail && event.detail.current_price));
+    document.addEventListener('dashboard:market', (event) => {
+        lastPosition = (event.detail && event.detail.position) || null;
+        renderPosition(lastPosition, currentRow());
     });
-    document.addEventListener('dashboard:market-changed', () => {
+    document.addEventListener('dashboard:portfolio', () => {
+        if (lastPosition) renderPosition(lastPosition, currentRow());
+    });
+    document.addEventListener('dashboard:selection', () => {
         lastPosition = null;
+        lastRow = null;
         const container = document.getElementById('position-content');
         if (container) container.innerHTML = '<div class="no-position">Loading position…</div>';
     });
+}
+
+function currentRow() {
+    return getPortfolioRow();
 }
 
 function formatDuration(seconds) {
@@ -23,14 +33,6 @@ function formatDuration(seconds) {
     if (hours > 0) return `${hours}h ${minutes}m`;
     if (minutes > 0) return `${minutes}m`;
     return `${Math.floor(seconds)}s`;
-}
-
-function calculatePnL(entryPrice, currentPrice, direction) {
-    if (!entryPrice || !currentPrice) return 0;
-    const diff = direction === 'LONG'
-        ? (currentPrice - entryPrice) / entryPrice
-        : (entryPrice - currentPrice) / entryPrice;
-    return diff * 100;
 }
 
 function toNumber(value, fallback = 0) {
@@ -89,10 +91,21 @@ function formatExecutionPolicy(policy, prefix) {
     return `${executionType} / ${checkInterval}`;
 }
 
-export function renderPosition(data) {
+function signedMoney(value) {
+    const number = Number(value);
+    if (!Number.isFinite(number)) return '—';
+    const abs = usdFormat.format(Math.abs(number));
+    return number > 0 ? `+${abs}` : number < 0 ? `−${abs}` : abs;
+}
+
+export function renderPosition(data, row = null) {
     const container = document.getElementById('position-content');
     if (!container) return;
-    const currentPrice = data.current_price ? Number(data.current_price) : null;
+    lastRow = row;
+    const liveRow = row || currentRow();
+    const currentPrice = liveRow && Number.isFinite(Number(liveRow.live_price))
+        ? Number(liveRow.live_price)
+        : (data.current_price ? Number(data.current_price) : null);
     try {
         lastPosition = data;
         if (!data.has_position) {
@@ -102,8 +115,11 @@ export function renderPosition(data) {
         const entryTime = new Date(data.entry_time);
         const timeInPosition = (Date.now() - entryTime.getTime()) / 1000;
         const priceToUse = currentPrice;
-        const pnl = priceToUse ? calculatePnL(data.entry_price, priceToUse, data.direction) : null;
-        const isProfit = pnl !== null && pnl >= 0;
+        const pnlQuote = liveRow && Number.isFinite(Number(liveRow.unrealized_pnl_quote))
+            ? Number(liveRow.unrealized_pnl_quote) : null;
+        const pnlPct = liveRow && Number.isFinite(Number(liveRow.unrealized_pnl_pct))
+            ? Number(liveRow.unrealized_pnl_pct) : null;
+        const isProfit = pnlQuote !== null && pnlQuote >= 0;
         const directionClass = data.direction === 'LONG' ? 'long' : 'short';
         const exitManagement = data.exit_management_at_entry || data.exit_management || {};
         const lifecycle = data.lifecycle && data.lifecycle.available !== false ? data.lifecycle : null;
@@ -178,8 +194,10 @@ export function renderPosition(data) {
                     <span class="label">Current</span>
                 <span class="value" id="current-price">${priceToUse ? formatUsd(priceToUse) : '--'}</span>
                 </div>
-                <div class="position-pnl ${isProfit ? 'profit' : 'loss'}" id="position-pnl">
-                    ${pnl !== null ? (pnl >= 0 ? '+' : '') + pnl.toFixed(2) + '%' : '--'}
+                <div class="position-pnl ${pnlQuote === null ? '' : (isProfit ? 'profit' : 'loss')}" id="position-pnl" title="Net of estimated exit fees">
+                    ${pnlQuote !== null && pnlPct !== null
+                        ? `${escapeHtml(signedMoney(pnlQuote))} (${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%)`
+                        : '—'}
                 </div>
                 ${formatRiskBadges(data.risk_management, exitManagement)}
                 ${proofLine}
@@ -217,6 +235,7 @@ export function renderPosition(data) {
             </div>
         `;
         container.innerHTML = window.DOMPurify ? DOMPurify.sanitize(posHtml) : posHtml;
+        document.dispatchEvent(new CustomEvent('dashboard:position-rendered', { detail: data }));
     } catch (error) {
         container.innerHTML = '<div class="error">Error loading position data</div>';
     }
@@ -224,22 +243,4 @@ export function renderPosition(data) {
 
 export function getLastPosition() {
     return lastPosition;
-}
-
-export function updatePositionPrice(price) {
-
-    if (!lastPosition || !lastPosition.has_position || !Number.isFinite(price)) return;
-    const container = document.getElementById('position-content');
-    if (!container) return;
-    const current = container.querySelector('#current-price');
-    if (current) current.textContent = formatUsd(price);
-    const pnl = calculatePnL(lastPosition.entry_price, price, lastPosition.direction);
-    const pnlElement = container.querySelector('#position-pnl');
-    if (pnlElement) {
-        pnlElement.textContent = `${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}%`;
-        pnlElement.className = `position-pnl ${pnl >= 0 ? 'profit' : 'loss'}`;
-    }
-    const dot = container.querySelector('#gauge-current');
-    const scale = gaugeScale(lastPosition);
-    if (dot && scale) dot.style.left = `${scale.leftOf(price)}%`;
 }

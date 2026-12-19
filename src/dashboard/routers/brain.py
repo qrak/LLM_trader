@@ -315,16 +315,31 @@ class BrainRouter:
     ) -> dict[str, Any]:
 
         sort_by = request.query_params.get("sort_by", "date")
+        order = request.query_params.get("order", "desc")
+        scope = request.query_params.get("scope", "recall")
+        return await self.vector_payload(
+            query=query, limit=limit, sort_by=sort_by, order=order, scope=scope
+        )
+
+    async def vector_payload(
+        self,
+        *,
+        query: str | None = None,
+        limit: int = 50,
+        sort_by: str = "date",
+        order: str = "desc",
+        scope: str = "recall",
+    ) -> dict[str, Any]:
+
+        limit = max(1, min(int(limit), 500))
         if sort_by not in ["date", "similarity", "pnl", "outcome", "confidence", "direction"]:
             sort_by = "date"
-
-        order = request.query_params.get("order", "desc")
         if order not in ["asc", "desc"]:
             order = "desc"
-
-        scope = request.query_params.get("scope", "recall")
         if scope not in ["recall", "store"]:
             scope = "recall"
+        if query is not None:
+            query = str(query)[:500]
 
         cache_key = f"vectors_{scope}_{limit}_{sort_by}_{order}"
         if not query:

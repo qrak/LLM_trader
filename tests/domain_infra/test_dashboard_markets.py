@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 from src.config.settings_editor import SettingsError
 from src.dashboard.dashboard_state import DashboardState
 from src.dashboard.market_panel import MarketPanel
-from src.dashboard.routers.ws_router import ConnectionManager
 from src.dashboard.server import DashboardServer
 from src.managers.persistence_manager import PersistenceManager
 from src.trading.account import TradingAccountService
@@ -69,7 +68,7 @@ def _config(data_dir: Path, **overrides):
 
 
 def _panel(market_id: str, config, *, position=None, model="model-x", state=None, account=None):
-    panel_state = state or DashboardState(connection_manager=ConnectionManager())
+    panel_state = state or DashboardState()
     return MarketPanel(
         market_id=market_id,
         config=config,
@@ -280,43 +279,43 @@ def test_prefixed_api_paths_keep_the_unprefixed_cache_and_heavy_policies(tmp_pat
         assert DashboardServer._api_cache_policies("/api/markets", {}) == NO_STORE
 
 
-def test_websocket_snapshots_are_isolated_per_market(tmp_path):
+def test_root_websocket_streams_portfolio_and_selected_market(tmp_path):
     server, panel_a, panel_b = _two_markets(tmp_path)
     with (
         TestClient(server.app) as client,
-        client.websocket_connect(f"/m/{ID_A}/ws") as socket_a,
-        client.websocket_connect(f"/m/{ID_B}/ws") as socket_b,
+        client.websocket_connect(f"/ws?tab=trading&market={ID_A}&frame=4h") as socket,
     ):
-        snapshot_a = socket_a.receive_json()
-        snapshot_b = socket_b.receive_json()
-        assert snapshot_a["type"] == "snapshot"
-        assert snapshot_b["type"] == "snapshot"
-        assert snapshot_a["data"]["position"]["symbol"] == "BTC/USDC"
-        assert snapshot_b["data"]["position"]["symbol"] == "ETH/USDC"
-        assert snapshot_a["data"]["countdown"]["next_check_utc"] == "2026-12-18T10:00:00+00:00"
-        assert snapshot_b["data"]["countdown"]["next_check_utc"] == "2026-12-18T11:00:00+00:00"
-        client.portal.call(
-            panel_a.dashboard_state.broadcast,
-            {"type": "price", "data": {"current_price": 111.0, "at": "now"}},
-        )
-        assert socket_a.receive_json() == {"type": "price", "data": {"current_price": 111.0, "at": "now"}}
-        client.portal.call(
-            panel_b.dashboard_state.broadcast,
-            {"type": "price", "data": {"current_price": 222.0, "at": "now"}},
-        )
-        assert socket_b.receive_json() == {"type": "price", "data": {"current_price": 222.0, "at": "now"}}
-    assert panel_a.dashboard_state.connection_manager is not panel_b.dashboard_state.connection_manager
+        messages = [socket.receive_json() for _ in range(4)]
+        assert [message["type"] for message in messages] == ["bootstrap", "portfolio", "market", "view"]
+        bootstrap, portfolio, market, view = (message["data"] for message in messages)
+        assert bootstrap["market_id"] == ID_A
+        assert {row["market_id"] for row in portfolio["markets"]} == {ID_A, ID_B}
+        assert market["market_id"] == ID_A
+        assert market["position"]["symbol"] == "BTC/USDC"
+        assert view["view"] == "trading"
+        assert view["market_id"] == ID_A
+        assert view["price_chart"]["pair"] == "BTC/USDC"
+        socket.send_json({"type": "select", "tab": "trading", "market": ID_B, "frame": "1h"})
+        selection, switched_market, switched_view = (socket.receive_json() for _ in range(3))
+        assert selection["data"] == {"tab": "trading", "market_id": ID_B, "frame": "1h"}
+        assert switched_market["data"]["market_id"] == ID_B
+        assert switched_market["data"]["position"]["symbol"] == "ETH/USDC"
+        assert switched_view["data"]["market_id"] == ID_B
+        assert switched_view["data"]["price_chart"]["timeframe"] == "1h"
+    assert panel_a.dashboard_state.stream is panel_b.dashboard_state.stream
 
-
-def test_unprefixed_websocket_is_rejected_when_multi(tmp_path):
+def test_root_websocket_lists_every_market_when_multi(tmp_path):
     server, _, _ = _two_markets(tmp_path)
-    with TestClient(server.app) as client:
-        try:
-            with client.websocket_connect("/ws"):
-                raise AssertionError("websocket should be rejected")
-        except Exception as error:  # noqa: BLE001
-            assert "market required" in str(error) or getattr(error, "code", None) == 1008
-
+    with (
+        TestClient(server.app) as client,
+        client.websocket_connect("/ws") as socket,
+    ):
+        bootstrap = socket.receive_json()
+        assert bootstrap["type"] == "bootstrap"
+        assert {row["market_id"] for row in bootstrap["data"]["markets"]} == {ID_A, ID_B}
+        portfolio = socket.receive_json()
+        assert portfolio["type"] == "portfolio"
+        assert len(portfolio["data"]["markets"]) == 2
 
 def test_monitor_routes_share_global_cost_storage(tmp_path):
     server, panel_a, panel_b = _two_markets(tmp_path)
@@ -429,119 +428,42 @@ def test_price_chart_uses_each_markets_exchange_and_default_timeframe(tmp_path):
     assert not any(call[0] == "kucoin" and call[1] == "BTC/USDC" for call in calls)
 
 
-def test_dashboard_shell_has_market_bar_and_market_scoped_api_base():
-    context = (STATIC_DIR / "modules" / "market_context.js").read_text(encoding="utf-8")
-    bar = (STATIC_DIR / "modules" / "market_bar.js").read_text(encoding="utf-8")
-    main_js = (STATIC_DIR / "main.js").read_text(encoding="utf-8")
+def test_dashboard_shell_uses_one_root_stream_and_no_client_data_fetch():
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-    assert "export function getApiBase" in context
-    assert "export function setMarketId" in context
-    assert "[0-9a-f]{64}" in context
-    assert "/api/markets" in bar
-    assert "aria-current" in bar
-    assert "history.pushState" in bar
-    assert "history.replaceState" in bar
-    assert "params.delete('market')" in bar
-    assert "dashboard:market-changed" in bar
-    assert "const MARKET_TAB_IDS = new Set(['tab-overview', 'tab-brain', 'tab-model', 'tab-console'])" in bar
-    assert "document.addEventListener('tab-activated', syncVisibility)" in bar
-    assert "const marketTab = MARKET_TAB_IDS.has(activeTabId())" in bar
-    assert "bar.hidden = !(multiMarket || listFailed) || !marketTab" in bar
-    assert "header.insertAdjacentElement('afterend', bar)" in bar
-    assert "setMarketId(id)" in bar
-    assert "popstate" in bar
-    assert "window.location.href" not in bar
-    assert "proceed = await initMarketBar()" in main_js
-    assert main_js.index("proceed = await initMarketBar()") < main_js.index("_safeInit('initWebSocket'")
-    price = (STATIC_DIR / "modules" / "price_chart.js").read_text(encoding="utf-8")
-    assert "document.documentElement.dataset.marketId" in price
-    assert "localStorage.getItem(LEVELS_KEY)" not in price
-    assert "initMarketBar" in main_js
-    assert 'id="market-bar"' in html
-    assert html.index('id="market-bar"') > html.index('id="tab-overview"')
-    assert html.index('id="market-bar"') < html.index('id="stats-summary"')
-    assert 'id="nav-stats"' in html
-    assert 'id="tab-stats"' in html
-    assert 'id="statistics-content"' in html
-    assert 'id="stats-dashboard"' in html
-    assert 'id="stats-equity-chart"' in html
-    assert 'id="stats-drawdown-chart"' in html
-    assert 'id="stats-pairs-body"' in html
-    assert 'id="stats-trades-body"' in html
-    assert 'id="stats-retry"' in html
-    assert 'data-stats-range="all"' in html
-    assert "nav-summary" not in html
-    assert "tab-summary" not in html
-    assert "summary-content" not in html
-    assert "sidebar-markets" not in html
-    assert "initSummaryPanel" not in main_js
-    assert "summary_panel" not in main_js
-    assert not (STATIC_DIR / "modules" / "summary_panel.js").exists()
-    assert 'main.js?v=9.63' in html
-    assert 'style.css?v=9.4' in html
-    assert 'style.css?v=9.4' in (STATIC_DIR / "admin" / "index.html").read_text(encoding="utf-8")
-    assert "markets.css?v=1.4" in html
-    assert "sidebar-market-btn" not in bar
-    markets_css = (STATIC_DIR / "css" / "markets.css").read_text(encoding="utf-8")
-    assert "summary-table" not in markets_css
-    stats_js = (STATIC_DIR / "modules" / "statistics_panel.js").read_text(encoding="utf-8")
-    assert "/api/performance/account" in stats_js
-    assert "tab-activated" in stats_js
-    assert "dashboard:market-changed" in stats_js
-    assert "dashboard:stats" in stats_js
-    assert "dashboard:position" in stats_js
-    assert "dashboard:costs" in stats_js
-    assert "data-label=" in stats_js
-    assert "BaselineSeries" in stats_js
-    assert "destroyCharts" in stats_js
-    assert "setInterval" not in stats_js
-    assert "value === null || value === undefined" in stats_js
-    performance_js = (STATIC_DIR / "modules" / "performance_chart.js").read_text(encoding="utf-8")
-    assert "function finite(value)" in performance_js
-    assert "const profitFactor = finite(stats.profit_factor)" in performance_js
-    panels_css = (STATIC_DIR / "css" / "panels.css").read_text(encoding="utf-8")
-    responsive_css = (STATIC_DIR / "css" / "responsive.css").read_text(encoding="utf-8")
-    assert ".stats-data-table" in panels_css
-    assert ".stats-chart" in panels_css
-    assert ".stats-data-table" in responsive_css
-    assert "main.js?v=9.63" in html
-    for name in (
-        "websocket.js", "lessons_panel.js", "log_viewer.js", "news_panel.js",
-        "performance_chart.js", "price_chart.js", "vector_panel.js",
-    ):
-        source = (STATIC_DIR / "modules" / name).read_text(encoding="utf-8")
-        assert "getApiBase" in source, name
-        if name == "websocket.js":
-            assert "import { getApiBase } from './market_context.js?v=" in source, name
-        else:
-            assert "getMarketId" in source, name
-            assert "import { getApiBase, getMarketId } from './market_context.js?v=" in source, name
-        assert "fetch('/api/" not in source, name
-        assert "fetch(`/api/" not in source, name
-        assert "new WebSocket(`/" not in source, name
-    websocket = (STATIC_DIR / "modules" / "websocket.js").read_text(encoding="utf-8")
-    assert "dashboard:market-changed" in websocket
-    assert "${location.host}${getApiBase()}/ws" in websocket
-    assert "${getApiBase()}/api/brain/post-mortems" in (STATIC_DIR / "modules" / "lessons_panel.js").read_text(encoding="utf-8")
-    assert "${getApiBase()}/api/performance/price" in (STATIC_DIR / "modules" / "price_chart.js").read_text(encoding="utf-8")
-    assert "${getApiBase()}/api/brain/vectors" in (STATIC_DIR / "modules" / "vector_panel.js").read_text(encoding="utf-8")
-    for name in ("price_chart.js", "performance_chart.js", "vector_panel.js", "log_viewer.js"):
-        source = (STATIC_DIR / "modules" / name).read_text(encoding="utf-8")
-        assert "requestedMarket !== getMarketId()" in source, name
+    stream_js = (STATIC_DIR / "modules" / "dashboard_stream.js").read_text(encoding="utf-8")
+    main_js = (STATIC_DIR / "main.js").read_text(encoding="utf-8")
+    portfolio_js = (STATIC_DIR / "modules" / "portfolio_panel.js").read_text(encoding="utf-8")
+    assert not (STATIC_DIR / "modules" / "market_context.js").exists()
+    assert not (STATIC_DIR / "modules" / "market_bar.js").exists()
+    assert not (STATIC_DIR / "modules" / "websocket.js").exists()
+    assert 'id="market-bar"' not in html
+    assert 'id="portfolio-kpis"' in html
+    assert 'id="panel-markets"' in html
+    assert 'id="panel-market-detail"' in html
+    assert 'id="market-picker"' in html
+    assert 'id="tab-stats"' not in html
+    assert 'id="tab-news"' not in html
+    assert 'id="panel-news"' in html
+    assert "initDashboardStream" in main_js
+    assert "initPortfolioPanel" in main_js
+    assert "new WebSocket(socketUrl())" in stream_js
+    assert "/ws?" in stream_js
+    assert "type: 'select'" in stream_js
+    assert "type: 'query'" in stream_js
+    assert "getSelection" in portfolio_js
+    assert "selectDashboard" in portfolio_js
+    assert "fetch(" not in stream_js
+    assert "fetch(" not in portfolio_js
+    for module in (STATIC_DIR / "modules").glob("*.js"):
+        source = module.read_text(encoding="utf-8")
+        assert "fetch(" not in source, module.name
+        assert "/api/" not in source or module.name == "console_panel.js", module.name
     console = (STATIC_DIR / "modules" / "console_panel.js").read_text(encoding="utf-8")
     assert "/api/console/live" in console
-    assert "getMarketId" in console
-    assert "dashboard:market-changed" in console
-    assert "?market=${encodeURIComponent(market)}" in console
-    assert "console-market" in console
-    assert "API_BASE" not in console
-    base_css = (STATIC_DIR / "css" / "base.css").read_text(encoding="utf-8")
-    panels_css = (STATIC_DIR / "css" / "panels.css").read_text(encoding="utf-8")
-    for token in ("--log-debug", "--log-info", "--log-warning", "--log-error", "--log-critical"):
-        assert token in base_css
-    assert ".console-market.market-tone-0" in panels_css
-    assert ".console-line.lvl-info .console-level" in panels_css
-    assert ".model-section-body h1" in panels_css
+    assert "getSelection" in console
+    assert "dashboard:selection" in console
+
+
 async def test_account_report_endpoint_serves_shared_statistics_and_equity(tmp_path):
     persistence = PersistenceManager(MagicMock(), data_dir=str(tmp_path / "data" / "trading"))
     persistence.save_trade_decision(TradeDecision(

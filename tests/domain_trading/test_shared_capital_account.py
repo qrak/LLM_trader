@@ -97,6 +97,7 @@ def test_shared_account_sums_realized_pnl_and_open_allocation(tmp_path):
     assert report["account"]["open_positions"] == [{
         "pair": "ETH/USDC", "timeframe": "1h", "side": "LONG",
         "entry_price": 50000.0, "size": 0.01, "quote_amount": 1500.0, "size_pct": 0.0,
+        "entry_fee": None, "paper": False,
     }]
     assert report["stats"]["total_trades"] == 2
     assert report["stats"]["total_pnl_quote"] == pytest.approx(20.0)

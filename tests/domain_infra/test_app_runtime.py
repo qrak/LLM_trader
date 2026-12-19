@@ -1704,7 +1704,9 @@ async def test_a_trade_print_while_flat_does_not_publish() -> None:
 
     await bot._on_market_print(MarketPrint(price=101.0, timestamp_ms=now_ms))
 
-    bot.dashboard_state.update_price.assert_awaited_once_with(101.0)
+    bot.dashboard_state.update_price.assert_awaited_once_with(
+        101.0, datetime.fromtimestamp(now_ms / 1000.0, tz=timezone.utc)
+    )
     bot.dashboard_state.broadcast_price.assert_not_awaited()
 
 

@@ -1,78 +1,50 @@
 
 import { escapeHtml } from './html_utils.js?v=1.0';
-import { getApiBase, getMarketId } from './market_context.js?v=1.1';
 let cachedPrompt = null;
 let cachedResponse = null;
-let stale = true;
 let systemPromptOpen = false;
 
-const TAB_ID = 'tab-model';
-
 export function initLogViewer() {
-    document.addEventListener('dashboard:invalidate', (event) => {
-        const channels = (event.detail && event.detail.channels) || [];
-        if (!channels.includes('last_prompt') && !channels.includes('last_response')) return;
-        stale = true;
-        refreshIfStale();
+    document.addEventListener('dashboard:view', (event) => {
+        const data = event.detail || {};
+        if (data.view !== 'model') return;
+        if (data.prompt) renderPromptData(data.prompt);
+        if (data.response) renderResponseData(data.response);
     });
-    document.addEventListener('tab-activated', (event) => {
-        if (event.detail && event.detail.target === TAB_ID) refreshIfStale();
-    });
-    document.addEventListener('dashboard:market-changed', () => {
+    document.addEventListener('dashboard:selection', () => {
         cachedPrompt = null;
         cachedResponse = null;
+        const promptViewer = document.getElementById('prompt-viewer');
+        const responseViewer = document.getElementById('response-viewer');
+        if (promptViewer) promptViewer.innerHTML = '<div class="empty-state"><div class="spinner"></div><div class="empty-state-text">Loading trading context…</div></div>';
+        if (responseViewer) responseViewer.innerHTML = '<div class="empty-state"><div class="spinner"></div><div class="empty-state-text">Loading analysis output…</div></div>';
     });
 }
 
-function isActive() {
-    const tab = document.getElementById(TAB_ID);
-    return Boolean(tab && tab.classList.contains('active'));
-}
-
-function refreshIfStale() {
-    if (!stale || !isActive()) return;
-    stale = false;
-    updateLogs();
-}
-
-export async function updateLogs() {
-    await updatePromptTab();
-    await updateResponseTab();
-}
-
-export async function updatePromptTab() {
+function renderPromptData(data) {
     const viewer = document.getElementById('prompt-viewer');
     const meta = document.getElementById('prompt-meta');
     if (!viewer) return;
-    const requestedMarket = getMarketId();
-    try {
-        const response = await fetch(`${getApiBase()}/api/monitor/last_prompt`);
-        const data = await response.json();
-        if (requestedMarket !== getMarketId()) return;
-        const content = data.prompt || 'No prompt available';
-        const systemPrompt = data.system_prompt || '';
-        const timestamp = data.timestamp ? new Intl.DateTimeFormat(navigator.language, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(data.timestamp)) : 'N/A';
-        const source = data.source === 'disk' ? 'from disk' : 'from memory';
-        const sections = [];
-        if (systemPrompt) {
-            const details = renderSection(
-                'System prompt',
-                systemPrompt,
-                systemPromptDetail(data.metadata),
-                systemPromptOpen,
-            );
-            details.addEventListener('toggle', () => { systemPromptOpen = details.open; });
-            sections.push(details);
-        }
-        sections.push(renderSection('Trading context', content, null, true));
-        const total = systemPrompt.length + content.length;
-        if (meta) meta.textContent = `${timestamp} · ${source} · ${countLabel(total)}`;
-        viewer.replaceChildren(...sections);
-        cachedPrompt = systemPrompt ? `${systemPrompt}\n\n${content}` : content;
-    } catch (e) {
-        if (requestedMarket !== getMarketId()) return;
-        viewer.textContent = "Error fetching prompt: " + e.message;
+    const content = data.prompt || 'No prompt available';
+    const systemPrompt = data.system_prompt || '';
+    const timestamp = data.timestamp ? new Intl.DateTimeFormat(navigator.language, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(data.timestamp)) : 'N/A';
+    const source = data.source === 'disk' ? 'from disk' : 'from memory';
+    const sections = [];
+    if (systemPrompt) {
+        const details = renderSection(
+            'System prompt',
+            systemPrompt,
+            systemPromptDetail(data.metadata),
+            systemPromptOpen,
+        );
+        details.addEventListener('toggle', () => { systemPromptOpen = details.open; });
+        sections.push(details);
     }
+    sections.push(renderSection('Trading context', content, null, true));
+    const total = systemPrompt.length + content.length;
+    if (meta) meta.textContent = `${timestamp} · ${source} · ${countLabel(total)}`;
+    viewer.replaceChildren(...sections);
+    cachedPrompt = systemPrompt ? `${systemPrompt}\n\n${content}` : content;
 }
 
 function countLabel(value) {
@@ -106,43 +78,34 @@ function renderSection(title, text, detail, open) {
     return details;
 }
 
-export async function updateResponseTab() {
+function renderResponseData(data) {
     const viewer = document.getElementById('response-viewer');
     const meta = document.getElementById('response-meta');
     if (!viewer) return;
-    const requestedMarket = getMarketId();
-    try {
-        const response = await fetch(`${getApiBase()}/api/monitor/last_response`);
-        const data = await response.json();
-        if (requestedMarket !== getMarketId()) return;
-        const content = data.response || 'No response available';
-        const timestamp = data.timestamp ? new Intl.DateTimeFormat(navigator.language, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(data.timestamp)) : 'N/A';
-        const source = data.source === 'disk' ? 'from disk' : 'from memory';
-        if (meta) meta.textContent = `${timestamp} · ${source}`;
-        if (content && window.marked) {
-            let processed = content;
-            processed = processed.replace(/```json[\s\S]*?```/g, '');
-            processed = processed.replace(/\n*\{\s*"analysis"[\s\S]*?\n\}\s*$/g, '');
-            processed = processed.replace(/⚠️\s*([^.]+\.\s*)/g, '<div class="warning-banner">$1</div>');
-            processed = processed.replace(/\n{3,}/g, '\n\n');
-            if (window.DOMPurify) {
-                viewer.innerHTML = DOMPurify.sanitize(marked.parse(processed.trim()));
-            } else {
-                console.warn('DOMPurify not loaded. Rendering as safe text.');
-                viewer.textContent = processed.trim();
-            }
+    const content = data.response || 'No response available';
+    const timestamp = data.timestamp ? new Intl.DateTimeFormat(navigator.language, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(data.timestamp)) : 'N/A';
+    const source = data.source === 'disk' ? 'from disk' : 'from memory';
+    if (meta) meta.textContent = `${timestamp} · ${source}`;
+    if (content && window.marked) {
+        let processed = content;
+        processed = processed.replace(/```json[\s\S]*?```/g, '');
+        processed = processed.replace(/\n*\{\s*"analysis"[\s\S]*?\n\}\s*$/g, '');
+        processed = processed.replace(/⚠️\s*([^.]+\.\s*)/g, '<div class="warning-banner">$1</div>');
+        processed = processed.replace(/\n{3,}/g, '\n\n');
+        if (window.DOMPurify) {
+            viewer.innerHTML = DOMPurify.sanitize(marked.parse(processed.trim()));
         } else {
-            if (window.DOMPurify) {
-                viewer.innerHTML = DOMPurify.sanitize(`<pre>${escapeHtml(content)}</pre>`);
-            } else {
-                viewer.textContent = content;
-            }
+            console.warn('DOMPurify not loaded. Rendering as safe text.');
+            viewer.textContent = processed.trim();
         }
-        cachedResponse = content;
-    } catch (e) {
-        if (requestedMarket !== getMarketId()) return;
-        viewer.textContent = "Error fetching response: " + e.message;
+    } else {
+        if (window.DOMPurify) {
+            viewer.innerHTML = DOMPurify.sanitize(`<pre>${escapeHtml(content)}</pre>`);
+        } else {
+            viewer.textContent = content;
+        }
     }
+    cachedResponse = content;
 }
 
 window.copyPromptContent = function() {

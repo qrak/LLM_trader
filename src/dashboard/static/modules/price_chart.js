@@ -1,5 +1,5 @@
 import { escapeHtml } from './html_utils.js?v=1.0';
-import { getApiBase, getMarketId } from './market_context.js?v=1.1';
+import { selectDashboard } from './dashboard_stream.js?v=1.1';
 
 const EMPTY_TEXT = 'No market data yet — waiting for the exchange.';
 const RIGHT_OFFSET = 3;
@@ -419,26 +419,16 @@ function bindButtons() {
     document.querySelectorAll('.price-chart-frame [data-price-frame]').forEach((button) => {
         button.addEventListener('click', () => {
             if (button.dataset.priceFrame === activeFrame) return;
-            activeFrame = button.dataset.priceFrame;
-            activeWindow = FRAME_WINDOWS[activeFrame][window.innerWidth <= 768 ? 0 : 1];
-            updateFrameButtons();
-            renderWindowButtons();
-            updatePriceChart();
+            selectDashboard({ frame: button.dataset.priceFrame }, { push: true });
         });
     });
 }
 
 function renderMeta(payload, available) {
     const meta = document.getElementById('price-chart-meta');
-    const caption = document.getElementById('price-chart-caption');
     const pair = payload.pair || '';
     const frame = FRAME_LABEL[payload.timeframe] || String(payload.timeframe || '').toUpperCase();
-    if (meta) meta.textContent = available ? `${pair} · ${frame} candles · last ${payload.days} days` : (payload.reason || EMPTY_TEXT);
-    if (caption) {
-        caption.textContent = available
-            ? 'Arrows mark entries (up for long, down for short); dots mark exits, green for profit and red for loss. Drag to scroll, wheel or pinch to zoom.'
-            : "Candles with the bot's entries and exits.";
-    }
+    if (meta) meta.textContent = available ? `${pair} · ${frame}` : (payload.reason || EMPTY_TEXT);
 }
 
 function applyData(payload) {
@@ -539,11 +529,7 @@ export function initPriceChart() {
     bindTools();
     levelPrices = loadLevels();
     renderLevels();
-    document.addEventListener('dashboard:invalidate', (event) => {
-        const channels = (event.detail && event.detail.channels) || [];
-        if (channels.includes('price')) updatePriceChart();
-    });
-    document.addEventListener('dashboard:market-changed', () => {
+    document.addEventListener('dashboard:selection', () => {
         signature = null;
         activeFrame = null;
         activeWindow = window.innerWidth <= 768 ? '7' : '30';
@@ -561,33 +547,32 @@ export function initPriceChart() {
         const meta = document.getElementById('price-chart-meta');
         if (meta) meta.textContent = 'Loading market data…';
     });
-    updatePriceChart();
-}
-
-export async function updatePriceChart() {
-    if (!chart) return;
-    try {
-        const requested = activeFrame;
-        const requestedMarket = getMarketId();
-        const query = requested ? `?timeframe=${encodeURIComponent(requested)}` : '';
-        const response = await fetch(`${getApiBase()}/api/performance/price${query}`);
-        const payload = await response.json();
-        if (requestedMarket !== getMarketId() || requested !== activeFrame) return;
-        if (activeFrame !== payload.timeframe && FRAME_WINDOWS[payload.timeframe]) {
-            activeFrame = payload.timeframe;
-            updateFrameButtons();
-            renderWindowButtons();
-        }
-        const rows = Array.isArray(payload.candles) ? payload.candles : [];
-        renderMeta(payload, Boolean(payload.available) && rows.length > 0);
-        const last = rows[rows.length - 1] || {};
-        const nextSignature = `${requestedMarket}|${payload.timeframe}|${rows.length}|${last.t || 0}|${(payload.trades || []).length}|${payload.available}`;
-        if (nextSignature === signature) return;
-        signature = nextSignature;
-        applyData(payload);
-    } catch (error) {
-        console.error('Failed to update the price chart', error);
+    document.addEventListener('dashboard:view', (event) => {
+        const data = event.detail || {};
+        if (data.view !== 'trading' || !data.price_chart) return;
+        renderPriceChart(data.price_chart, data.market_id);
+    });
+    document.addEventListener('dashboard:unavailable', (event) => {
+        if (!event.detail || event.detail.section !== 'view') return;
         const meta = document.getElementById('price-chart-meta');
         if (meta) meta.textContent = 'Market data unavailable';
+    });
+}
+
+function renderPriceChart(payload, marketId) {
+    if (!chart) return;
+    if (!payload || !FRAME_WINDOWS[payload.timeframe]) return;
+    if (activeFrame !== payload.timeframe) {
+        activeFrame = payload.timeframe;
+        activeWindow = window.innerWidth <= 768 ? FRAME_WINDOWS[activeFrame][0] : FRAME_WINDOWS[activeFrame][1];
     }
+    updateFrameButtons();
+    renderWindowButtons();
+    const rows = Array.isArray(payload.candles) ? payload.candles : [];
+    renderMeta(payload, Boolean(payload.available) && rows.length > 0);
+    const last = rows[rows.length - 1] || {};
+    const nextSignature = `${marketId}|${payload.timeframe}|${rows.length}|${last.t || 0}|${(payload.trades || []).length}|${payload.available}`;
+    if (nextSignature === signature) return;
+    signature = nextSignature;
+    applyData(payload);
 }

@@ -9,7 +9,7 @@
     <meta property="og:title" content="Semantic Signal — LLM trading agent">
     <meta property="og:description" content="Paper-trading LLM agent: price, trades, prompts, memory and every loss.">
     <link rel="stylesheet" href="css/style.css?v=9.4">
-    <link rel="stylesheet" href="css/markets.css?v=1.4">
+    <link rel="stylesheet" href="css/markets.css?v=2.3">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
@@ -58,7 +58,7 @@
                             <line x1="12" y1="20" x2="12" y2="10" />
                             <line x1="18" y1="20" x2="18" y2="4" />
                             <line x1="6" y1="20" x2="6" y2="16" />
-                        </svg></span> Overview
+                        </svg></span> Trading
                 </span>
                 <span class="tab-btn" data-target="tab-brain" role="tab" aria-selected="false" aria-controls="tab-brain"
                     id="nav-brain" tabindex="-1">
@@ -76,24 +76,6 @@
                             stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
                         </svg></span> Prompt &amp; response
-                </span>
-                <span class="tab-btn" data-target="tab-stats" role="tab" aria-selected="false" aria-controls="tab-stats"
-                    id="nav-stats" tabindex="-1">
-                    <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"
-                            stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-                        </svg></span> Statistics
-                </span>
-                <span class="tab-btn" data-target="tab-news" role="tab" aria-selected="false" aria-controls="tab-news"
-                    id="nav-news" tabindex="-1">
-                    <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"
-                            stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                            <path
-                                d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2" />
-                            <path d="M18 14h-8" />
-                            <path d="M15 18h-5" />
-                            <path d="M10 6h8v4h-8V6Z" />
-                        </svg></span> News
                 </span>
                 <span class="tab-btn" data-target="tab-console" role="tab" aria-selected="false"
                     aria-controls="tab-console" id="nav-console" tabindex="-1">
@@ -138,10 +120,21 @@
                     </svg></button>
                 <span class="mobile-brand">Semantic Signal</span>
             </div>
+            <div id="stream-banner" class="stream-banner" role="status" aria-live="polite" hidden></div>
+
+            <div id="market-switcher" class="market-switcher">
+                <div class="market-switcher-inner">
+                    <label class="market-picker-label" for="market-picker">Market
+                        <select id="market-picker" class="select"></select>
+                    </label>
+                </div>
+            </div>
 
             <div id="tab-overview" class="tab-content active" role="tabpanel" aria-labelledby="nav-overview">
                 <header class="tab-header">
-                    <h2>Overview</h2>
+                    <div>
+                        <h2>Trading</h2>
+                    </div>
                     <div class="header-status-row">
                         <span id="brain-lifecycle-badge" class="lifecycle-badge idle" aria-live="polite">Brain
                             idle</span>
@@ -149,87 +142,176 @@
                     </div>
                 </header>
 
-                <nav id="market-bar" class="market-bar" aria-label="Markets" aria-live="polite" hidden></nav>
-
-                <div id="stats-summary" class="kpi-strip" aria-live="polite">
-                    <span class="kpi-loading">Loading stats…</span>
+                <div id="portfolio-kpis" class="kpi-strip portfolio-kpis">
+                    <span class="kpi-loading">Loading portfolio…</span>
                 </div>
 
-                <p id="decision-line" class="decision-line" aria-live="polite">
-                    <span id="overview-action" class="decision-action">—</span>
-                    <span id="overview-conf">—</span>
-                    <span id="overview-trend">—</span>
-                    <span id="overview-rules-count">—</span>
-                    <span id="overview-cost" title="Sum of every model request recorded in data/trading/api_costs.json">—</span>
-                </p>
-
-                <div class="status-row">
-                    <div id="state-strip" class="state-strip" aria-live="polite" hidden>
-                        <span id="state-cycle" class="state-chip state-neutral">Cycle: --</span>
-                        <span id="state-position" class="state-chip state-neutral">Position: --</span>
-                        <span id="state-proof" class="state-chip state-neutral">Proof: --</span>
-                    </div>
-                    <div id="risk-policy-strip" class="risk-policy-strip" aria-live="polite">
-                        <span id="overview-sl-policy" class="risk-badge sl">SL: --</span>
-                        <span id="overview-tp-policy" class="risk-badge tp">TP: --</span>
-                    </div>
-                </div>
-
-                <section id="panel-price-chart" class="panel">
+                <section id="panel-markets" class="panel">
                     <div class="panel-header">
                         <div class="panel-title">
-                            <h3>Price &amp; trades</h3>
-                            <span id="price-chart-meta" class="tab-meta" aria-live="polite">Loading market data…</span>
-                        </div>
-                        <div class="chart-controls">
-                            <div class="chart-range price-chart-frame" role="group" aria-label="Candle timeframe">
-                                <button type="button" class="range-btn" data-price-frame="1h" aria-pressed="false">1H</button>
-                                <button type="button" class="range-btn" data-price-frame="4h" aria-pressed="false">4H</button>
-                                <button type="button" class="range-btn" data-price-frame="1d" aria-pressed="false">1D</button>
-                            </div>
-                            <div class="chart-range price-chart-range" role="group" aria-label="Price chart window"></div>
-                            <div class="chart-tools" role="group" aria-label="Chart tools">
-                                <button type="button" class="range-btn" data-chart-tool="measure" aria-pressed="false"
-                                    title="Drag across the chart to measure move, time and bars">Measure</button>
-                                <button type="button" class="range-btn" data-chart-tool="level" aria-pressed="false"
-                                    title="Click the chart to add a price level">Level</button>
-                                <button type="button" class="range-btn" data-chart-tool="clear"
-                                    title="Remove every saved level">Clear</button>
-                                <button type="button" class="range-btn" data-chart-tool="grid" aria-pressed="true"
-                                    title="Toggle the horizontal grid">Grid</button>
-                                <button type="button" class="range-btn" data-chart-tool="png"
-                                    title="Download the chart as a PNG">PNG</button>
-                            </div>
+                            <h3>Markets</h3>
+                            <span id="markets-meta" class="tab-meta" aria-live="polite"></span>
                         </div>
                     </div>
-                    <div id="price-chart-legend" class="price-chart-legend" aria-hidden="true"></div>
-                    <div id="price-chart" class="chart-container price-chart-container"></div>
-                    <p class="panel-caption" id="price-chart-caption">Daily candles with the bot's entries and
-                        exits.</p>
+                    <div class="table-wrap">
+                        <table class="stats-data-table markets-table">
+                            <thead><tr>
+                                <th scope="col">Market</th>
+                                <th scope="col">Position</th>
+                                <th scope="col" class="num">Entry</th>
+                                <th scope="col" class="num">Live</th>
+                                <th scope="col" class="num">Unrealized P&amp;L</th>
+                                <th scope="col" class="num">Realized P&amp;L</th>
+                            </tr></thead>
+                            <tbody id="markets-body"></tbody>
+                        </table>
+                    </div>
+                    <p id="markets-empty" class="empty-state-text" hidden>No markets configured.</p>
                 </section>
 
-                <section id="panel-performance" class="panel">
+                <section id="panel-market-detail" class="market-detail">
+                    <div class="market-detail-head">
+                        <div class="panel-title">
+                            <h3 id="selected-market-name">Market</h3>
+                            <span id="selected-market-meta" class="tab-meta"></span>
+                        </div>
+                    </div>
+                    <div class="status-row">
+                        <p id="decision-line" class="decision-line" aria-live="polite">
+                            <span id="overview-action" class="decision-action">—</span>
+                            <span id="overview-conf">—</span>
+                            <span id="overview-trend">—</span>
+                            <span id="overview-rules-count">—</span>
+                        </p>
+                        <div id="state-strip" class="state-strip" aria-live="polite" hidden>
+                            <span id="state-cycle" class="state-chip state-neutral">Cycle: --</span>
+                            <span id="state-position" class="state-chip state-neutral">Position: --</span>
+                            <span id="state-proof" class="state-chip state-neutral">Proof: --</span>
+                        </div>
+                    </div>
+                    <div class="market-detail-grid">
+                        <section id="panel-price-chart" class="panel">
+                            <div class="panel-header">
+                                <div class="panel-title">
+                                    <h3>Price &amp; trades</h3>
+                                    <span id="price-chart-meta" class="tab-meta" aria-live="polite">Loading market data…</span>
+                                </div>
+                                <div class="chart-controls">
+                                    <div class="chart-range price-chart-frame" role="group" aria-label="Candle timeframe">
+                                        <button type="button" class="range-btn" data-price-frame="1h" aria-pressed="false">1H</button>
+                                        <button type="button" class="range-btn" data-price-frame="4h" aria-pressed="false">4H</button>
+                                        <button type="button" class="range-btn" data-price-frame="1d" aria-pressed="false">1D</button>
+                                    </div>
+                                    <div class="chart-range price-chart-range" role="group" aria-label="Price chart window"></div>
+                                    <div class="chart-tools" role="group" aria-label="Chart tools">
+                                        <button type="button" class="range-btn" data-chart-tool="measure" aria-pressed="false"
+                                            title="Drag across the chart to measure move, time and bars">Measure</button>
+                                        <button type="button" class="range-btn" data-chart-tool="level" aria-pressed="false"
+                                            title="Click the chart to add a price level">Level</button>
+                                        <button type="button" class="range-btn" data-chart-tool="clear"
+                                            title="Remove every saved level">Clear</button>
+                                        <button type="button" class="range-btn" data-chart-tool="grid" aria-pressed="true"
+                                            title="Toggle the horizontal grid">Grid</button>
+                                        <button type="button" class="range-btn" data-chart-tool="png"
+                                            title="Download the chart as a PNG">PNG</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div id="price-chart-legend" class="price-chart-legend" aria-hidden="true"></div>
+                            <div id="price-chart" class="chart-container price-chart-container"></div>
+                        </section>
+                        <section id="panel-position" class="panel">
+                            <div class="panel-header">
+                                <h3>Position</h3>
+                            </div>
+                            <div id="position-content" class="position-details-container">
+                                <div class="no-position">Loading position…</div>
+                            </div>
+                        </section>
+                    </div>
+                </section>
+
+                <section id="panel-performance" class="panel stats-panel">
                     <div class="panel-header">
                         <div class="panel-title">
-                            <h3>Performance</h3>
-                            <span class="tab-meta">Account change since the first trade</span>
+                            <h3>Account performance</h3>
+                            <span id="stats-account-meta" class="tab-meta">Shared paper account</span>
                         </div>
-                        <div class="chart-range" role="group" aria-label="Performance chart window">
-                            <button type="button" class="range-btn" data-range="7" aria-pressed="false">7D</button>
-                            <button type="button" class="range-btn" data-range="30" aria-pressed="false">30D</button>
-                            <button type="button" class="range-btn is-active" data-range="all" aria-pressed="true">All</button>
+                        <div class="header-status-row">
+                            <span id="stats-updated" class="tab-meta" aria-live="polite"></span>
                         </div>
                     </div>
-                    <div id="performance-legend" class="price-chart-legend" aria-hidden="true"></div>
-                    <div id="performance-chart" class="chart-container perf-chart-container"></div>
-                </section>
-
-                <section id="panel-position" class="panel">
-                    <div class="panel-header">
-                        <h3>Position</h3>
+                    <div id="stats-status" class="empty-state" role="status" aria-live="polite">
+                        <div class="spinner"></div>
+                        <div class="empty-state-text" id="stats-status-text">Loading account…</div>
                     </div>
-                    <div id="position-content" class="position-details-container">
-                        <div class="no-position">No open position</div>
+                    <div id="stats-dashboard" hidden>
+                        <div class="stats-chart-grid">
+                            <section class="panel stats-panel">
+                                <div class="panel-header">
+                                    <div class="panel-title">
+                                        <h3>Equity</h3>
+                                        <span id="stats-equity-meta" class="tab-meta">Realized capital · USD</span>
+                                    </div>
+                                    <div class="chart-range" role="group" aria-label="Account chart window">
+                                        <button type="button" class="range-btn" data-stats-range="7" aria-pressed="false">7D</button>
+                                        <button type="button" class="range-btn" data-stats-range="30" aria-pressed="false">30D</button>
+                                        <button type="button" class="range-btn" data-stats-range="90" aria-pressed="false">90D</button>
+                                        <button type="button" class="range-btn is-active" data-stats-range="all" aria-pressed="true">All</button>
+                                    </div>
+                                </div>
+                                <div id="stats-equity-legend" class="price-chart-legend" aria-hidden="true"></div>
+                                <div id="stats-equity-chart" class="chart-container stats-chart"></div>
+                                <div id="stats-equity-empty" class="stats-chart-empty" hidden>
+                                    <p class="empty-state-text">No closed trades yet.</p>
+                                </div>
+                            </section>
+                            <section class="panel stats-panel">
+                                <div class="panel-header">
+                                    <div class="panel-title">
+                                        <h3>Drawdown</h3>
+                                        <span class="tab-meta">Peak to trough · %</span>
+                                    </div>
+                                </div>
+                                <div id="stats-drawdown-legend" class="price-chart-legend" aria-hidden="true"></div>
+                                <div id="stats-drawdown-chart" class="chart-container stats-chart"></div>
+                                <div id="stats-drawdown-empty" class="stats-chart-empty" hidden>
+                                    <p class="empty-state-text">No closed trades yet.</p>
+                                </div>
+                            </section>
+                        </div>
+                        <div class="stats-tables-grid">
+                            <section class="panel stats-panel">
+                                <div class="panel-header">
+                                    <div class="panel-title">
+                                        <h3>Account metrics</h3>
+                                        <span id="stats-metrics-meta" class="tab-meta"></span>
+                                    </div>
+                                </div>
+                                <div id="stats-metrics-content"></div>
+                            </section>
+                            <section class="panel stats-panel">
+                                <div class="panel-header">
+                                    <div class="panel-title">
+                                        <h3>Recent closed trades</h3>
+                                        <span id="stats-trades-meta" class="tab-meta"></span>
+                                    </div>
+                                </div>
+                                <div class="table-wrap">
+                                    <table class="stats-data-table stats-trades-table">
+                                        <thead><tr>
+                                            <th scope="col">Closed</th>
+                                            <th scope="col">Market</th>
+                                            <th scope="col">Side</th>
+                                            <th scope="col" class="num">Entry → exit</th>
+                                            <th scope="col" class="num">Realized P&amp;L</th>
+                                        </tr></thead>
+                                        <tbody id="stats-trades-body"></tbody>
+                                    </table>
+                                </div>
+                                <p id="stats-trades-empty" class="empty-state-text" hidden>No closed trades yet.</p>
+                            </section>
+                        </div>
                     </div>
                 </section>
             </div>
@@ -325,6 +407,20 @@
                     </div>
                     <div id="friction-content"></div>
                 </section>
+                <section id="panel-news" class="panel">
+                    <div class="panel-header">
+                        <div class="panel-title">
+                            <h3>News</h3>
+                            <span id="news-meta" class="tab-meta"></span>
+                        </div>
+                    </div>
+                    <div id="news-content">
+                        <div class="empty-state">
+                            <div class="spinner"></div>
+                            <div class="empty-state-text">Loading latest news…</div>
+                        </div>
+                    </div>
+                </section>
             </div>
 
             <div id="tab-model" class="tab-content" role="tabpanel" aria-labelledby="nav-model">
@@ -364,127 +460,6 @@
                         </div>
                     </div>
                 </section>
-            </div>
-
-            <div id="tab-stats" class="tab-content" role="tabpanel" aria-labelledby="nav-stats">
-                <header class="tab-header">
-                    <div>
-                        <h2>Statistics</h2>
-                        <p class="tab-subtitle" id="stats-account-meta">Shared paper account</p>
-                    </div>
-                    <div class="header-status-row">
-                        <span id="stats-updated" class="tab-meta" aria-live="polite">Loading…</span>
-                    </div>
-                </header>
-                <div id="statistics-content">
-                    <div id="stats-status" class="empty-state" role="status" aria-live="polite">
-                        <div class="spinner"></div>
-                        <div class="empty-state-text" id="stats-status-text">Loading account…</div>
-                        <button type="button" id="stats-retry" class="btn btn-ghost btn-sm" hidden>Retry</button>
-                    </div>
-                    <div id="stats-dashboard" hidden>
-                        <div id="stats-kpis" class="kpi-strip stats-kpis" aria-live="polite"></div>
-                        <div class="stats-chart-grid">
-                            <section class="panel stats-panel">
-                                <div class="panel-header">
-                                    <div class="panel-title">
-                                        <h3>Equity</h3>
-                                        <span id="stats-equity-meta" class="tab-meta">Realized capital · USD</span>
-                                    </div>
-                                    <div class="chart-range" role="group" aria-label="Account chart window">
-                                        <button type="button" class="range-btn" data-stats-range="7" aria-pressed="false">7D</button>
-                                        <button type="button" class="range-btn" data-stats-range="30" aria-pressed="false">30D</button>
-                                        <button type="button" class="range-btn" data-stats-range="90" aria-pressed="false">90D</button>
-                                        <button type="button" class="range-btn is-active" data-stats-range="all" aria-pressed="true">All</button>
-                                    </div>
-                                </div>
-                                <div id="stats-equity-legend" class="price-chart-legend" aria-hidden="true"></div>
-                                <div id="stats-equity-chart" class="chart-container stats-chart"></div>
-                                <div id="stats-equity-empty" class="stats-chart-empty" hidden>
-                                    <p class="empty-state-text">No closed trades yet.</p>
-                                </div>
-                            </section>
-                            <section class="panel stats-panel">
-                                <div class="panel-header">
-                                    <div class="panel-title">
-                                        <h3>Drawdown</h3>
-                                        <span class="tab-meta">Peak to trough · %</span>
-                                    </div>
-                                </div>
-                                <div id="stats-drawdown-legend" class="price-chart-legend" aria-hidden="true"></div>
-                                <div id="stats-drawdown-chart" class="chart-container stats-chart"></div>
-                                <div id="stats-drawdown-empty" class="stats-chart-empty" hidden>
-                                    <p class="empty-state-text">No closed trades yet.</p>
-                                </div>
-                            </section>
-                        </div>
-                        <section class="panel stats-panel">
-                            <div class="panel-header">
-                                <div class="panel-title">
-                                    <h3>Pairs</h3>
-                                    <span id="stats-pairs-meta" class="tab-meta"></span>
-                                </div>
-                            </div>
-                            <div class="table-wrap">
-                                <table class="stats-data-table stats-pairs-table">
-                                    <thead><tr>
-                                        <th scope="col">Pair</th>
-                                        <th scope="col" class="num">Trades</th>
-                                        <th scope="col" class="num">Win rate</th>
-                                        <th scope="col" class="num">Realized P&amp;L</th>
-                                        <th scope="col">Position</th>
-                                    </tr></thead>
-                                    <tbody id="stats-pairs-body"></tbody>
-                                </table>
-                            </div>
-                            <p id="stats-pairs-empty" class="empty-state-text" hidden>No pairs in this account.</p>
-                        </section>
-                        <div class="stats-tables-grid">
-                            <section class="panel stats-panel">
-                                <div class="panel-header">
-                                    <div class="panel-title">
-                                        <h3>Account metrics</h3>
-                                        <span id="stats-metrics-meta" class="tab-meta"></span>
-                                    </div>
-                                </div>
-                                <div id="stats-metrics-content"></div>
-                            </section>
-                            <section class="panel stats-panel">
-                                <div class="panel-header">
-                                    <div class="panel-title">
-                                        <h3>Recent closed trades</h3>
-                                        <span id="stats-trades-meta" class="tab-meta"></span>
-                                    </div>
-                                </div>
-                                <div class="table-wrap">
-                                    <table class="stats-data-table stats-trades-table">
-                                        <thead><tr>
-                                            <th scope="col">Closed</th>
-                                            <th scope="col">Pair</th>
-                                            <th scope="col">Side</th>
-                                            <th scope="col" class="num">Entry → exit</th>
-                                            <th scope="col" class="num">Realized P&amp;L</th>
-                                        </tr></thead>
-                                        <tbody id="stats-trades-body"></tbody>
-                                    </table>
-                                </div>
-                                <p id="stats-trades-empty" class="empty-state-text" hidden>No closed trades yet.</p>
-                            </section>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div id="tab-news" class="tab-content" role="tabpanel" aria-labelledby="nav-news">
-                <header class="tab-header">
-                    <h2>News</h2>
-                </header>
-                <div id="news-content">
-                    <div class="empty-state">
-                        <div class="spinner"></div>
-                        <div class="empty-state-text">Loading latest news…</div>
-                    </div>
-                </div>
             </div>
 
             <div id="tab-console" class="tab-content" role="tabpanel" aria-labelledby="nav-console">
@@ -548,7 +523,7 @@
         </main>
     </div>
 
-    <script type="module" src="main.js?v=9.63"></script>
+    <script type="module" src="main.js?v=10.6"></script>
 </body>
 
 </html>

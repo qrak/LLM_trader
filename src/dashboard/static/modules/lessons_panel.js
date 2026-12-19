@@ -1,24 +1,31 @@
 
 import { escapeHtml } from './html_utils.js?v=1.0';
-import { getApiBase, getMarketId } from './market_context.js?v=1.1';
+import { getSelection, requestQuery } from './dashboard_stream.js?v=1.1';
 
 const RECENT_LIMIT = 5;
 const ARCHIVE_LIMIT = 100;
-const TAB_ID = 'tab-brain';
-
 let activeQuery = '';
 let showAll = false;
-let stale = true;
+let latest = null;
 
 export function initLessonsPanel() {
-    document.addEventListener('dashboard:invalidate', (event) => {
-        const channels = (event.detail && event.detail.channels) || [];
-        if (!channels.includes('post_mortems')) return;
-        stale = true;
-        refreshIfStale();
+    document.addEventListener('dashboard:view', (event) => {
+        const data = event.detail || {};
+        if (data.view !== 'brain' || !data.post_mortems) return;
+        latest = data.post_mortems;
+        if (!activeQuery && !showAll) renderResult(latest);
     });
-    document.addEventListener('tab-activated', (event) => {
-        if (event.detail && event.detail.target === TAB_ID) refreshIfStale();
+    document.addEventListener('dashboard:selection', () => {
+        activeQuery = '';
+        showAll = false;
+        latest = null;
+        const input = document.getElementById('pm-search-input');
+        if (input) input.value = '';
+        syncToggle();
+        const container = document.getElementById('post-mortem-content');
+        if (container) container.innerHTML = '<div class="empty-state"><div class="spinner"></div><div class="empty-state-text">Loading lessons…</div></div>';
+        const meta = document.getElementById('lessons-meta');
+        if (meta) meta.textContent = 'Loading…';
     });
 
     const searchInput = document.getElementById('pm-search-input');
@@ -43,42 +50,41 @@ export function initLessonsPanel() {
     }
 }
 
-function isActive() {
-    const tab = document.getElementById(TAB_ID);
-    return Boolean(tab && tab.classList.contains('active'));
-}
-
-function refreshIfStale() {
-    if (!stale || !isActive()) return;
-    stale = false;
-    updateLessonsPanel();
-}
-
 export async function updateLessonsPanel() {
     const container = document.getElementById('post-mortem-content');
     if (!container) return;
-    const requestedMarket = getMarketId();
-    const limit = showAll || activeQuery ? ARCHIVE_LIMIT : RECENT_LIMIT;
     syncToggle();
+    if (!activeQuery && !showAll && latest) {
+        renderResult(latest);
+        return;
+    }
+    const requestedMarket = getSelection().market_id;
+    const limit = showAll || activeQuery ? ARCHIVE_LIMIT : RECENT_LIMIT;
     try {
-        let url = `${getApiBase()}/api/brain/post-mortems?limit=${limit}`;
-        if (activeQuery) url += `&q=${encodeURIComponent(activeQuery)}`;
-        const response = await fetch(url);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const data = await response.json();
-        if (requestedMarket !== getMarketId()) return;
-        if (data.error) throw new Error(String(data.error));
-        const items = Array.isArray(data.post_mortems) ? data.post_mortems : [];
-        renderMeta(items.length);
-        container.innerHTML = DOMPurify.sanitize(
-            items.length ? renderPostMortems(items) : emptyStateHtml()
-        );
+        const data = await requestQuery('post_mortems', { limit, q: activeQuery || undefined });
+        if (requestedMarket !== getSelection().market_id) return;
+        renderResult(data);
     } catch (error) {
-        if (requestedMarket !== getMarketId()) return;
+        if (requestedMarket !== getSelection().market_id) return;
         console.error('Failed to update the lessons panel', error);
         renderMeta(null);
         container.innerHTML = DOMPurify.sanitize(errorStateHtml(error.message || String(error)));
     }
+}
+
+function renderResult(data) {
+    const container = document.getElementById('post-mortem-content');
+    if (!container) return;
+    if (data && data.error) {
+        renderMeta(null);
+        container.innerHTML = DOMPurify.sanitize(errorStateHtml(String(data.error)));
+        return;
+    }
+    const items = Array.isArray(data && data.post_mortems) ? data.post_mortems : [];
+    renderMeta(items.length);
+    container.innerHTML = DOMPurify.sanitize(
+        items.length ? renderPostMortems(items) : emptyStateHtml()
+    );
 }
 
 function syncToggle() {

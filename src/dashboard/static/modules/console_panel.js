@@ -1,6 +1,6 @@
 
 import { escapeHtml } from './html_utils.js?v=1.0';
-import { getMarketId } from './market_context.js?v=1.1';
+import { getSelection } from './dashboard_stream.js?v=1.1';
 
 let ws = null;
 let reconnectTimer = null;
@@ -28,7 +28,7 @@ function connect() {
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
 
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const market = getMarketId();
+    const market = getSelection().market_id;
     const query = market ? `?market=${encodeURIComponent(market)}` : '';
     const url = `${protocol}//${location.host}/api/console/live${query}`;
     const generation = ++wsGeneration;
@@ -404,7 +404,11 @@ function switchView(view) {
 export function initConsolePanel() {
     connect();
 
-    document.addEventListener('dashboard:market-changed', () => {
+    let lastMarket = getSelection().market_id;
+    const reconnectForMarket = () => {
+        const market = getSelection().market_id;
+        if (market === lastMarket) return;
+        lastMarket = market;
         resetConnection();
         activeView = 'live';
         todayDate = null;
@@ -419,7 +423,9 @@ export function initConsolePanel() {
         if (el) el.innerHTML = '<div class="empty-state"><div class="spinner"></div><div class="empty-state-text">Loading console…</div></div>';
         updateFindState();
         connect();
-    });
+    };
+    document.addEventListener('dashboard:selection', reconnectForMarket);
+    document.addEventListener('dashboard:bootstrap', reconnectForMarket);
 
     filter()?.addEventListener('change', applyFilter);
     search()?.addEventListener('input', refreshFind);

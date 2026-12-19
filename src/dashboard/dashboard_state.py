@@ -4,12 +4,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any
-
-from src.dashboard.routers.ws_router import ConnectionManager
-
-if TYPE_CHECKING:
-    from src.dashboard.publisher import DashboardPublisher
+from typing import Any
 
 PRICE_CHART_CACHE_PREFIX = "price_chart:"
 
@@ -19,6 +14,7 @@ class DashboardState:
     # pylint: disable=too-many-instance-attributes
     next_check_utc: datetime | None = None
     current_price: float | None = None
+    price_at: datetime | None = None
     brain_rebuild_status: str = "idle"
     brain_rebuild_started_at: datetime | None = None
     brain_rebuild_completed_at: datetime | None = None
@@ -26,68 +22,50 @@ class DashboardState:
     brain_rebuild_sequence: int = 0
     lifecycle_provider: Callable[[], dict[str, Any]] | None = field(default=None, repr=False)
     venue_stop_provider: Callable[[dict[str, Any]], float | None] | None = field(default=None, repr=False)
-    publisher: "DashboardPublisher | None" = field(default=None, repr=False)
+    stream: object | None = field(default=None, repr=False)
+    market_id: str = ""
     _cache: dict[str, Any] = field(default_factory=dict)
     cache_timestamps: dict[str, float] = field(default_factory=dict)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
-    connection_manager: ConnectionManager | None = field(default=None, repr=False)
-    account_peers: list["DashboardState"] = field(default_factory=list, repr=False)
 
-    async def update_price(self, price: float) -> None:
+    async def update_price(self, price: float, at: datetime | None = None) -> None:
 
         async with self._lock:
             self.current_price = price
+            self.price_at = at or datetime.now(timezone.utc)
 
     async def broadcast_price(self, price: float, at: str) -> None:
 
-        await self.broadcast({
-            "type": "price",
-            "data": {"current_price": price, "at": at},
-        })
+        if self.stream is not None:
+            await self.stream.publish_price(self.market_id, price, at)
 
     async def publish_cycle(self) -> None:
 
-        if self.publisher is None:
-            return
-        await self.publisher.cycle()
+        if self.stream is not None:
+            await self.stream.publish_cycle(self.market_id)
 
     async def publish_trade_closed(self) -> None:
 
-        if self.publisher is None:
-            return
-        await self.publisher.trade_closed()
-        for peer in self.account_peers:
-            await peer.publish_account_trade_closed()
-
-    async def publish_account_trade_closed(self) -> None:
-
-        if self.publisher is None:
-            return
-        await self.publisher.account_trade_closed()
+        if self.stream is not None:
+            await self.stream.publish_trade_closed(self.market_id)
 
     async def publish_brain_updated(self) -> None:
 
-        if self.publisher is None:
-            return
-        await self.publisher.brain_updated()
+        if self.stream is not None:
+            await self.stream.publish_brain_updated(self.market_id)
 
     async def publish_news(self) -> None:
 
-        if self.publisher is None:
-            return
-        await self.publisher.news_refreshed()
+        if self.stream is not None:
+            await self.stream.publish_news(self.market_id)
 
     async def update_next_check(self, next_time: datetime) -> None:
 
         async with self._lock:
             self.next_check_utc = next_time
         self.invalidate_cache_prefix(PRICE_CHART_CACHE_PREFIX)
-        await self.broadcast({"type": "countdown", "next_check_utc": next_time.isoformat()})
-
-    async def broadcast(self, data: dict[str, Any]) -> None:
-
-        if self.connection_manager:
-            await self.connection_manager.broadcast(data)
+        if self.stream is not None:
+            await self.stream.publish_countdown(self.market_id)
 
     def get_countdown_data(self) -> dict[str, Any]:
 
@@ -170,9 +148,9 @@ class DashboardState:
             self.brain_rebuild_started_at = datetime.now(timezone.utc)
             self.brain_rebuild_completed_at = None
             self.brain_rebuild_message = message
-            lifecycle = self.get_brain_lifecycle()
         self.invalidate_brain_caches()
-        await self.broadcast({"type": "brain_rebuild_started", "data": lifecycle})
+        if self.stream is not None:
+            await self.stream.publish_lifecycle(self.market_id)
 
     async def mark_brain_rebuild_completed(self, message: str = "Brain state rebuilt") -> None:
 
@@ -180,9 +158,9 @@ class DashboardState:
             self.brain_rebuild_status = "rebuilt"
             self.brain_rebuild_completed_at = datetime.now(timezone.utc)
             self.brain_rebuild_message = message
-            lifecycle = self.get_brain_lifecycle()
         self.invalidate_brain_caches()
-        await self.broadcast({"type": "brain_rebuild_completed", "data": lifecycle})
+        if self.stream is not None:
+            await self.stream.publish_lifecycle(self.market_id)
         await self.publish_brain_updated()
 
     async def mark_brain_rebuild_failed(self, message: str) -> None:
@@ -191,8 +169,7 @@ class DashboardState:
             self.brain_rebuild_status = "error"
             self.brain_rebuild_completed_at = datetime.now(timezone.utc)
             self.brain_rebuild_message = message
-            lifecycle = self.get_brain_lifecycle()
         self.invalidate_brain_caches()
-        await self.broadcast({"type": "brain_rebuild_failed", "data": lifecycle})
+        if self.stream is not None:
+            await self.stream.publish_lifecycle(self.market_id)
         await self.publish_brain_updated()
-

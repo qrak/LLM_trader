@@ -298,10 +298,11 @@ Every mechanically provable rule names its gate, so an omission fails a command 
 | The pattern-quality factor the brain learns is the computed one | `pytest tests/domain_rag_indicators/test_indicators_and_patterns.py -k factor_the_brain_learns` |
 | A warning rule is validated by a loss and re-store keeps its evidence | `pytest tests/domain_brain/test_vector_memory.py -k "corrective or restoring_a_rule"` |
 | A dashboard KPI reads the uncapped source the other tab uses | `pytest tests/domain_infra/test_dashboard_brain.py -k "rule_count or overview_rule_count"` |
-| The dashboard shell polls an HTTP endpoint instead of the WS push | `pytest tests/domain_infra/test_dashboard_publisher.py -k never_polls` |
-| A broadcast lands on a console socket | `pytest tests/domain_infra/test_dashboard_brain.py -k console_keeps_its_own_connection_manager` |
-| A light panel is pushed without dropping its server cache first | `pytest tests/domain_infra/test_dashboard_publisher.py -k cache` |
-| A heavy panel is fetched while its tab is closed | `pytest tests/domain_infra/test_dashboard_publisher.py -k tab_activation` |
+| The dashboard shell fetches market data or opens a market socket instead of the root WS | `pytest tests/domain_infra/test_dashboard_markets.py -k uses_one_root_stream_and_no_client_data_fetch` |
+| A non-Trading tab has no market selector | `pytest tests/domain_infra/test_dashboard_brain.py -k market_switcher_is_shared` |
+| A root WS connect omits the pushed portfolio or view | `pytest tests/domain_infra/test_dashboard_brain.py -k websocket_sends_the_pushed_dashboard_state_on_connect` |
+| A market change does not rebuild the active tab view | `pytest tests/domain_infra/test_dashboard_brain.py -k websocket_rebuilds_the_view_on_select` |
+| A price update does not refresh the pushed portfolio | `pytest tests/domain_infra/test_dashboard_portfolio.py -k price_publish_pushes_updated_portfolio` |
 | The position loop buys a REST ticker while a fresh trade print exists | `pytest tests/domain_trading/test_guards_and_exits.py -k "trade_print or rest_ticker"` |
 | A `@retry_*` body swallows every exception | `pytest tests/domain_infra/test_notifiers.py -k swallows_every_exception` |
 | A memory match flag disagrees with the condition-match score | `pytest tests/domain_brain/test_vector_memory.py -k flags_agree` |

@@ -1,8 +1,12 @@
 import { escapeHtml } from './html_utils.js?v=1.0';
 
 export function initDecisionPanel() {
-    document.addEventListener('dashboard:decision', (event) => renderDecision(event.detail));
-    document.addEventListener('dashboard:market-changed', () => {
+    document.addEventListener('dashboard:view', (event) => {
+        const data = event.detail || {};
+        if (data.view !== 'brain' || !data.decision) return;
+        renderDecision(data.decision);
+    });
+    document.addEventListener('dashboard:selection', () => {
         const verdict = document.getElementById('decision-verdict');
         if (verdict) verdict.innerHTML = '<span class="verdict-plain">Loading decision…</span>';
         const meta = document.getElementById('decision-meta');

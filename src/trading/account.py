@@ -180,6 +180,8 @@ class TradingAccountService:
             "size": position.size,
             "quote_amount": position.quote_amount,
             "size_pct": position.size_pct,
+            "entry_fee": position.entry_fee,
+            "paper": bool(position.paper),
         }
 
     def get_allocated_capital(self) -> float:

@@ -1269,17 +1269,17 @@ class CryptoTradingBot:
         position = self.trading_strategy.current_position
         if position is not None:
             position.update_metrics(print_.price)
+        traded_at = datetime.fromtimestamp(print_.timestamp_ms / 1000.0, tz=timezone.utc)
         state = self.dashboard_state
         if state is None:
             return
-        await state.update_price(print_.price)
+        await state.update_price(print_.price, traded_at)
         if position is None:
             return
         now = time.monotonic()
         if now - self._last_price_broadcast_at < PRICE_BROADCAST_INTERVAL_SECONDS:
             return
         self._last_price_broadcast_at = now
-        traded_at = datetime.fromtimestamp(print_.timestamp_ms / 1000.0, tz=timezone.utc)
         await state.broadcast_price(print_.price, traded_at.isoformat())
 
     def latest_market_print(self) -> MarketPrint | None:

@@ -1,60 +1,34 @@
 
 import { escapeHtml } from './html_utils.js?v=1.0';
-import { getApiBase, getMarketId } from './market_context.js?v=1.1';
-
-const TAB_ID = 'tab-news';
-let stale = true;
 
 export function initNewsPanel() {
-    document.addEventListener('dashboard:invalidate', (event) => {
-        const channels = (event.detail && event.detail.channels) || [];
-        if (!channels.includes('news')) return;
-        stale = true;
-        refreshIfStale();
+    document.addEventListener('dashboard:view', (event) => {
+        const data = event.detail || {};
+        if (data.view !== 'brain' || !data.news) return;
+        renderNewsData(data.news);
     });
-    document.addEventListener('tab-activated', (event) => {
-        if (event.detail && event.detail.target === TAB_ID) refreshIfStale();
+    document.addEventListener('dashboard:selection', () => {
+        const container = document.getElementById('news-content');
+        if (container) container.innerHTML = '<div class="empty-state"><div class="spinner"></div><div class="empty-state-text">Loading news…</div></div>';
     });
 }
 
-function isActive() {
-    const tab = document.getElementById(TAB_ID);
-    return Boolean(tab && tab.classList.contains('active'));
-}
-
-function refreshIfStale() {
-    if (!stale || !isActive()) return;
-    stale = false;
-    updateNewsData();
-}
-
-export async function updateNewsData() {
+function renderNewsData(data) {
     const container = document.getElementById('news-content');
     if (!container) return;
-    const requestedMarket = getMarketId();
-    try {
-        const response = await fetch(`${getApiBase()}/api/monitor/news?preview=true`);
-        const data = await response.json();
-        if (requestedMarket !== getMarketId()) return;
-        if (!data.articles || data.articles.length === 0) {
-            container.innerHTML = `
-                <div class="empty-state">
-                    <p class="empty-state-text">No news yet. Articles appear after the next analysis cycle.</p>
-                </div>
-            `;
-            return;
-        }
-        const newsHtml = renderNews(data.articles);
-        container.innerHTML = window.DOMPurify ? DOMPurify.sanitize(newsHtml) : newsHtml;
-    } catch (e) {
-        if (requestedMarket !== getMarketId()) return;
+    const articles = Array.isArray(data.articles) ? data.articles : [];
+    const meta = document.getElementById('news-meta');
+    if (meta) meta.textContent = articles.length ? `${articles.length} latest` : '';
+    if (!articles.length) {
         container.innerHTML = `
             <div class="empty-state">
-                <p class="empty-state-text"></p>
+                <p class="empty-state-text">No news yet. Articles appear after the next analysis cycle.</p>
             </div>
         `;
-        container.querySelector('p').textContent = `News unavailable: ${e.message}`;
+        return;
     }
+    const newsHtml = renderNews(articles);
+    container.innerHTML = window.DOMPurify ? DOMPurify.sanitize(newsHtml) : newsHtml;
 }
 
 function formatNewsDate(timestamp) {
