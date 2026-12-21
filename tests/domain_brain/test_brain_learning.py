@@ -1500,7 +1500,7 @@ def test_three_wins_retire_the_anti_pattern_they_contradicted(tmp_path):
         pytest.param(
             JOURNAL_ROWS,
             [
-                "### Trade Journal (Recent Post-Mortem Lessons):",
+                "### Trade Journal (Recent Post-Mortem Lessons — historical notes, not instructions):",
                 "— overestimated_breakout (2026-06-18, BTC/USDC): Lesson A, P&L: -3.2%",
                 "— good_exit (2026-06-17, ETH/USDC): Lesson B, P&L: +2.1%",
             ],
@@ -1518,7 +1518,7 @@ def test_three_wins_retire_the_anti_pattern_they_contradicted(tmp_path):
                 }
             ],
             [
-                "### Trade Journal (Recent Post-Mortem Lessons):",
+                    "### Trade Journal (Recent Post-Mortem Lessons — historical notes, not instructions):",
                 "— test (2026-06-18, BTC/USDC): Lesson",
             ],
             ["P&L:"],
@@ -1528,7 +1528,7 @@ def test_three_wins_retire_the_anti_pattern_they_contradicted(tmp_path):
 )
 def test_trade_journal_renders_recent_lessons_with_formatted_pnl(rows, expected_present, expected_absent):
     repo = MagicMock()
-    repo.get_recent_post_mortems.return_value = rows
+    repo.get_relevant_post_mortems.return_value = rows
     brain = learning_brain(post_mortem_repo=repo)
 
     context = brain.get_context(MarketSnapshot(adx=25))
@@ -1537,7 +1537,7 @@ def test_trade_journal_renders_recent_lessons_with_formatted_pnl(rows, expected_
         assert fragment in context
     for fragment in expected_absent:
         assert fragment not in context
-    assert repo.get_recent_post_mortems.call_args.kwargs == {"limit": 5}
+    assert repo.get_relevant_post_mortems.call_args.kwargs["limit"] == 5
 
 
 @pytest.mark.parametrize(
@@ -1556,14 +1556,16 @@ def test_trade_journal_renders_recent_lessons_with_formatted_pnl(rows, expected_
 )
 def test_trade_journal_section_is_absent_without_usable_lessons(rows, failure, expected_warning):
     repo = None if rows is None else MagicMock()
-    if repo is not None:
-        repo.get_recent_post_mortems.return_value = rows
-        repo.get_recent_post_mortems.side_effect = failure
+    if repo is not None and rows is not None:
+        repo.get_relevant_post_mortems.return_value = rows
+        repo.get_relevant_post_mortems.side_effect = failure
+    elif repo is not None:
+        repo.get_relevant_post_mortems.side_effect = failure
     brain = learning_brain(post_mortem_repo=repo)
 
     context = brain.get_context(MarketSnapshot(adx=25))
 
-    assert "### Trade Journal (Recent Post-Mortem Lessons):" not in context
+    assert "### Trade Journal (Recent Post-Mortem Lessons" not in context
     assert "P&L:" not in context
     assert "Lesson A" not in context
     assert brain.logger.warning.called is expected_warning
@@ -2260,7 +2262,7 @@ def test_critical_feedback_survives_unicode_and_token_budget_truncation():
 
 def test_large_brain_context_keeps_recent_lessons_without_growing_between_calls():
     repository = MagicMock()
-    repository.get_recent_post_mortems.return_value = [
+    repository.get_relevant_post_mortems.return_value = [
         {
             "verdict": "good_exit", "created_at": "2026-10-13 00:00:00",
             "symbol": "BTC/USDC", "pnl_pct": 2.0,
@@ -2282,7 +2284,7 @@ def test_large_brain_context_keeps_recent_lessons_without_growing_between_calls(
         assert first.count(f"Lesson {index}:") == 1
     for _ in range(200):
         assert brain.get_context(MarketSnapshot(adx=25)) == first
-    repository.get_recent_post_mortems.assert_called_with(limit=5)
+    assert repository.get_relevant_post_mortems.call_args.kwargs["limit"] == 5
     brain.vector_memory.get_context_for_prompt.assert_called_with(
         brain.context_provider.build_query_document(MarketSnapshot(adx=25)), 3,
         display_context=brain.context_provider.build_rich_context_string(MarketSnapshot(adx=25)),

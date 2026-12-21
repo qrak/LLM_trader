@@ -4,8 +4,9 @@
 on frozen 4h candles, and writes `bench.json`, `report.md` and the block between `<!-- bench:start -->`
 and `<!-- bench:end -->` in the repository `README.md`.
 
-It reads the snapshot and the candle file and nothing else: no network, no API key, no model call.
-The only command that touches the network is `--freeze`, which downloads the candles once.
+It reads the snapshot, the candle file, and the repository's live `[demo_trading] transaction_fee_percent`
+from `config/trading.ini`; no network, no API key, no model call. The only command that touches the
+network is `--freeze`, which downloads the candles once.
 
 ## What it answers
 
@@ -26,9 +27,9 @@ and `results/bench/BTCUSDC-4h.json`. Nothing else.
 ## Run it
 
 ```bash
-python scripts/replay_bench.py --data-dir results/2026-11-27            # print the report
-python scripts/replay_bench.py --data-dir results/2026-11-27 --write    # regenerate the committed files
-python scripts/replay_bench.py --data-dir results/2026-11-27 --check    # verify the committed files
+python scripts/replay_bench.py --data-dir results/2026-12-08            # print the report
+python scripts/replay_bench.py --data-dir results/2026-12-08 --write    # regenerate the committed files
+python scripts/replay_bench.py --data-dir results/2026-12-08 --check    # verify the committed files
 ```
 
 `--data-dir` defaults to the newest `results/<date>/` that holds a `trade_history.db`.
@@ -61,12 +62,13 @@ bracket says how much of the booked result could be luck of timing.
 | flag | effect |
 |---|---|
 | `--data-dir PATH` | snapshot to replay; defaults to the newest `results/<date>/` |
+| `--market ID` | market selector for the live ledger when `--data-dir` is not passed; mutually exclusive with `--data-dir` |
 | `--candles PATH` | candle file; defaults to `results/bench/BTCUSDC-4h.json` |
 | `--out-dir PATH` | where `bench.json` and `report.md` go; defaults to `results/bench/` |
 | `--readme PATH` | file whose bench block is rewritten; defaults to the repository `README.md` |
 | `--write` | rewrite all three outputs |
 | `--check` | exit 1 when a rerun differs from the committed outputs |
-| `--freeze` | download the candles for the snapshot window once and record their sha256 |
+| `--freeze` | download the candles for the snapshot window once and print their metadata; `--write` records the sha256 in `bench.json` |
 | `--validate` | report booked exits that sit outside their own candle; always exits 0 |
 | `--help` | the same list from argparse |
 
@@ -116,9 +118,9 @@ in the committed table for a reader to compare them.
   these three files are regenerated on purpose.
 - The candle file is the only frozen market input. Changing it changes every arm, so it carries its
   sha256 in `bench.json` and a mismatch is a hard failure.
-- Fee and slippage live in the script as `FEE_RATE` and `SLIPPAGE_RATE` and come from
-  `config/config.ini.example`. Change them there only together with a new `--write`, so the table and
-  the cost sentence never disagree.
+- Fee comes from the repository's live `config/trading.ini` (`[demo_trading] transaction_fee_percent`);
+  slippage is the constant `SLIPPAGE_RATE = 0.0005` in the script. Change them only together with a new
+  `--write`, so the table and the cost sentence never disagree.
 
 ## Troubleshooting
 
@@ -136,5 +138,5 @@ in the committed table for a reader to compare them.
   replay.
 - Intrabar ordering beyond "stop before target when a bar spans both".
 - Order-book effects, funding, liquidation or exchange downtime.
-- Statistical significance: 23 counted trades over 67 days. The table is a comparison, and the report
+- Statistical significance: 25 counted trades over 78 days. The table is a comparison, and the report
   says so in its Limits section.

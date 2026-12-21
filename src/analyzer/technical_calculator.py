@@ -342,7 +342,7 @@ class TechnicalCalculator:
                 cross_ts = ohlcv_data[-(death_weeks_ago + 1), 0] / 1000
                 analysis["death_cross_date"] = formatter.format_date_from_timestamp(cross_ts)  # type: ignore[reportOptionalMemberAccess]
                 if self.logger:
-                    self.logger.warning("⚠️ Weekly Death Cross: %sw ago (%s)", death_weeks_ago, analysis["death_cross_date"])
+                    self.logger.info("⚠️ Weekly Death Cross: %sw ago (%s)", death_weeks_ago, analysis["death_cross_date"])
 
             if weekly_sma_values[50] > weekly_sma_values[200]:
                 analysis["sma_50w_vs_200w"] = "Bullish"

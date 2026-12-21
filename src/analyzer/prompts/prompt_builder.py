@@ -254,8 +254,8 @@ class PromptBuilder:
             candle_status += "\n- Data Quality: All indicators based on CLOSED CANDLES ONLY"
 
         raw_history = (
-            f"{OhlcvTableFormatter.CANDLES} {self.timeframe} candles, "
-            f"{OhlcvTableFormatter.CANDLES} daily candles, "
+            f"{OhlcvTableFormatter.limit_for_timeframe(self.timeframe)} {self.timeframe} candles, "
+            f"{OhlcvTableFormatter.DAILY_CANDLES} daily candles, "
             f"{OhlcvTableFormatter.WEEKLY_CANDLES} weekly candles"
         )
         day_of_week = current_time.strftime("%A")

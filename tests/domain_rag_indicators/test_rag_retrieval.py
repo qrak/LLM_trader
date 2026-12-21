@@ -360,9 +360,11 @@ async def test_update_if_needed_refreshes_stale_forced_or_missing_timestamps(log
 
     forced = make_engine()
     forced.engine.refresh_market_data = AsyncMock(return_value=None)
-    forced.engine.last_update = datetime.now(timezone.utc)
+    forced.engine.last_update = datetime.now(timezone.utc) - timedelta(minutes=10)
 
     assert await forced.engine.update_if_needed(force_update=True) is True
+    assert await forced.engine.update_if_needed(force_update=True) is False
+    assert forced.engine.refresh_market_data.await_count == 1
 
     live_categories = make_engine()
     live_categories.category_fetcher.fetch_categories = AsyncMock(

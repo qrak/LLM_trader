@@ -8,8 +8,9 @@ from src.platforms.ai_providers.response_models import ChatResponseModel
 
 class DeepSeekClient(OpenAICompatibleClient):
     def __init__(self, api_key: str, base_url: str, logger: Logger, retry_timeframe: str | None = None) -> None:
-        super().__init__(api_key, base_url, logger, retry_timeframe=retry_timeframe)
-        self.retry_on_empty = True
+        super().__init__(
+            api_key, base_url, logger, retry_timeframe=retry_timeframe, retry_on_empty=True
+        )
 
     async def _chat(
         self, model: str, messages: list[dict[str, Any]], model_config: dict[str, Any]

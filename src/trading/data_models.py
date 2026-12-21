@@ -368,6 +368,8 @@ class ClosedTradeResult(SerializableMixin):
     direction: str
     entry_time: str | None = None
     exit_time: str | None = None
+    quote_amount: float = 0.0
+    position_size: float = 0.0
 
 
 @dataclass(slots=True)

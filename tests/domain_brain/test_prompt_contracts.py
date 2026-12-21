@@ -362,7 +362,8 @@ def test_trading_context_reports_candle_minutes_per_timeframe(
         f"- Windows Supplied: 24h, 2d, 3d, 7d, 30d of {timeframe} candles and 180d of daily candles\n"
         in text
     )
-    assert f"- Raw History: 183 {timeframe} candles, 183 daily candles, 104 weekly candles\n" in text
+    primary = 30 if timeframe == "1d" else 60
+    assert f"- Raw History: {primary} {timeframe} candles, 30 daily candles, 26 weekly candles\n" in text
     assert ("- Next Candle Close: in " in text) is has_candle_status
     assert ("- Data Quality: All indicators based on CLOSED CANDLES ONLY\n" in text) is (
         has_candle_status

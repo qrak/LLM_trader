@@ -188,6 +188,8 @@ class StatisticsCalculator:
                     scan.excluded_trades += 1
                     open_position = None
                     continue
+                if quote_amount <= 0 and quantity > 0:
+                    quote_amount = quantity * entry_price
                 is_long = open_position.get("action", "").upper() in LONG_ENTRY_SIGNALS
                 price_move = exit_price - entry_price if is_long else entry_price - exit_price
                 pnl_pct = (price_move / entry_price) * 100
@@ -206,6 +208,8 @@ class StatisticsCalculator:
                     direction="LONG" if is_long else "SHORT",
                     entry_time=str(open_position.get("timestamp") or "") or None,
                     exit_time=str(trade.get("timestamp") or "") or None,
+                    quote_amount=float(quote_amount or 0.0),
+                    position_size=float(open_position.get("position_size") or 0.0),
                 ))
                 open_position = None
         return scan
@@ -281,4 +285,3 @@ class StatisticsCalculator:
             return float("inf") if gross_profit > 0 else 0.0
 
         return round(float(gross_profit / gross_loss), 2)
-

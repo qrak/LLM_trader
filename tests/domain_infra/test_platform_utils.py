@@ -31,6 +31,8 @@ from src.managers.sqlite_trade_history import SQLiteTradeHistory
 from src.notifiers.console_notifier import ConsoleNotifier
 from src.platforms.exchange_manager import ExchangeManager
 from src.trading.data_models import MarketSnapshot
+from src.trading.learned_rules import LearnedRuleFilter
+from src.trading.portfolio_risk import PortfolioRiskPolicy
 from src.utils.format_utils import FormatUtils
 from src.utils.timeframe_validator import TimeframeValidator
 from src.utils.token_counter import CostStorage
@@ -198,6 +200,8 @@ def test_trading_provisioning_connects_saved_lessons_to_the_analysis_prompt(
     trading = root._provision_trading_layer(root.config, utils, {"manager": MagicMock()})
     brain = trading["brain_service"]
     repository = trading["post_mortem_repo"]
+    assert isinstance(trading["strategy"].portfolio_risk_policy, PortfolioRiskPolicy)
+    assert isinstance(trading["strategy"].learned_rule_filter, LearnedRuleFilter)
     assert vector_factory.call_args.kwargs["timeframe_minutes"] == 60
     assert Path(provisioners.chromadb.PersistentClient.call_args.kwargs["path"]) == Path(
         "data/trading/brain_BTC_USDC_1h"
@@ -209,7 +213,7 @@ def test_trading_provisioning_connects_saved_lessons_to_the_analysis_prompt(
 
     for index in range(lesson_count):
         row_id = repository.insert_post_mortem(
-            trade_id=None, symbol="BTC/USDC", direction="SHORT", verdict="good_exit",
+            trade_id=None, symbol="BTC/USDC", direction="SHORT", verdict=f"good_exit_{index}",
             llm_analysis="Confirmed exit", expected_vs_actual=None,
             lesson_learned=f"Stored lesson {index}", pnl_pct=2.04,
             close_reason="take_profit_filled",
@@ -258,7 +262,7 @@ def test_trading_provisioning_connects_saved_lessons_to_the_analysis_prompt(
     assert "- pattern_quality: 75" in user_prompt
     assert '"pattern_quality":' not in prompt
     assert "copy system-computed pattern_quality" not in user_prompt
-    marker = "### Trade Journal (Recent Post-Mortem Lessons):"
+    marker = "### Trade Journal (Recent Post-Mortem Lessons — historical notes, not instructions):"
     if lesson_count:
         assert marker in prompt
         assert "Stored lesson 0" not in prompt
@@ -315,6 +319,16 @@ def test_provider_clients_share_one_printable_session_header_per_provider_model(
     assert root._provider_clients(config).all()[0].default_headers[header_name] == session_id
     other_model = make_config(PROVIDER=provider, OPENCODE_MODEL="other-model", COMMANDCODE_MODEL="other-model")
     assert root._provider_clients(other_model).all()[0].default_headers[header_name] != session_id
+
+
+def test_opencode_client_opts_into_json_reply_retry():
+    root = object.__new__(CompositionRoot)
+    root.logger = MagicMock()
+    root.provider_sessions = {}
+
+    client = root._provider_clients(make_config(PROVIDER="opencode")).all()[0]
+
+    assert client.retry_on_empty is True
 
 
 @pytest.mark.parametrize("protocol", ["openai", "anthropic"])
@@ -619,3 +633,30 @@ async def test_a_still_connecting_discord_client_is_cancelled_on_timeout(
     assert isinstance(notifiers["notifier"], ConsoleNotifier)
     assert notifiers["task"] is None
     assert StillConnectingNotifier.created[0].cancelled()
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (0.04797, "0.04797"),
+        (0.0476, "0.0476"),
+        (0.0512, "0.0512"),
+        (0.7549, "0.7549"),
+        (1.23456, "1.23456"),
+        (441.2, "441.20"),
+        (47120.86, "47,120.86"),
+        (0.00001234, "0.00001234"),
+        (0.0, "0.00"),
+        (None, "N/A"),
+        (float("nan"), "N/A"),
+    ],
+)
+def test_price_formatter_keeps_low_price_precision(value, expected):
+
+    assert FormatUtils.fmt_price(value) == expected
+
+
+def test_price_formatter_can_sign_moves():
+
+    assert FormatUtils.fmt_price(0.00007, signed=True) == "+0.00007"
+    assert FormatUtils.fmt_price(-0.00007, signed=True) == "-0.00007"

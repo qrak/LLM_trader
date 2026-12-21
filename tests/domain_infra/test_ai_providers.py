@@ -784,6 +784,40 @@ class TestDeepSeekRequestWiring:
 
 
 class TestOpenAICompatibleWiring:
+    async def test_unusable_reply_is_retried_until_a_json_reply_arrives(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+
+        monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+        client = OpenAICompatibleClient(
+            api_key="test-key",
+            base_url="https://opencode.ai/inference/go/openai/v1",
+            logger=MagicMock(),
+            retry_on_empty=True,
+        )
+        calls: list[dict[str, Any]] = []
+        replies = [
+            _sdk_response("1) WHAT IS HAPPENING: cut before the JSON"),
+            _sdk_response('```json\n{"analysis": {"signal": "HOLD"}}\n```'),
+        ]
+
+        async def create(**kwargs: Any) -> SimpleNamespace:
+            calls.append(kwargs)
+            return replies[min(len(calls), len(replies)) - 1]
+
+        client._client = _openai_sdk(create)
+
+        response = await client.chat_completion(
+            model="deepseek-v4.1-flash",
+            messages=[{"role": "user", "content": "hi"}],
+            model_config={"max_tokens": 32},
+        )
+
+        assert len(calls) == 2
+        assert response.choices[0].message.content.startswith("```json")
+        warnings = [str(call) for call in client.logger.warning.call_args_list]
+        assert any("prose without a JSON object (finish_reason=stop)" in warning for warning in warnings)
+
     @pytest.mark.parametrize(
         ("factory", "url", "headers"),
         [
@@ -1206,6 +1240,41 @@ class TestCacheUsage:
         assert response is not None
         assert response.usage is not None
         assert (response.usage.cache_read_tokens, response.usage.cache_write_tokens) == (8000, 140)
+
+    async def test_absent_cache_fields_are_not_treated_as_a_reported_zero(self) -> None:
+
+        client = _opencode_client()
+        create = AsyncMock(return_value=_sdk_response())
+        client._client = _openai_sdk(create)
+
+        response = await client.chat_completion(
+            model="deepseek-v4.1-flash",
+            messages=[{"role": "user", "content": "hi"}],
+            model_config={"max_tokens": 32},
+        )
+
+        assert response is not None and response.usage is not None
+        assert response.usage.cache_reported is False
+
+    async def test_explicit_zero_cache_fields_are_marked_reported(self) -> None:
+
+        client = _opencode_client()
+        create = AsyncMock(return_value=_sdk_response(usage_extra={
+            "opencode": SimpleNamespace(tokens=SimpleNamespace(
+                cache_read=0, cache_write_5m=0, cache_write_1h=0,
+            )),
+        }))
+        client._client = _openai_sdk(create)
+
+        response = await client.chat_completion(
+            model="deepseek-v4.1-flash",
+            messages=[{"role": "user", "content": "hi"}],
+            model_config={"max_tokens": 32},
+        )
+
+        assert response is not None and response.usage is not None
+        assert response.usage.cache_reported is True
+        assert (response.usage.cache_read_tokens, response.usage.cache_write_tokens) == (0, 0)
 
     async def test_commandcode_openai_style_details_fill_both_counters(self) -> None:
 

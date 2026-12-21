@@ -185,6 +185,9 @@ safety_margin_percent = 10
 # === Model context windows (overrides) ===
 # Known hosted targets carry provider-documented defaults in the code
 # (PromptBudgetPolicy.DEFAULT_CONTEXT_WINDOWS); this section only overrides them.
-# Unknown targets are refused before sending, so add an entry for any other model with the
-# context actually served: for a local server the window loaded there, not an advertised maximum.
+# A target without a window is not refused: the request is sent against request_max_tokens alone.
+# Add an entry with the context actually served (for a local server the window loaded there, not an
+# advertised maximum) so the estimate reserves output and trims earlier.
 [model_context_windows]
+# custom/my-model = 131072
+# opencode/gemini-4-argon = 1048576

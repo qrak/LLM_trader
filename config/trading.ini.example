@@ -84,9 +84,17 @@ reference_exit_check_seconds = 10
 # (with 0.10: aggressive 0.10 / neutral 0.08 / conservative 0.05).
 max_position_size = 0.10
 # Baseline floor for the risk/reward gate, shared by the prompt and the bot's own entry gate:
-# entries below the effective R/R are rejected. 0 starts without a hard floor; the brain can add
-# one after enough losing low-R/R trades.
-min_rr_entry = 0.0
+# entries below the effective R/R are rejected. 0 disables the fixed floor; the brain can raise it.
+min_rr_entry = 1.0
+# Portfolio risk limits shared by every market on the same paper account. 0 disables the limit.
+max_daily_loss_pct = 0.02
+max_portfolio_exposure_pct = 0.25
+max_open_positions = 3
+max_same_direction_positions = 2
+loss_streak_limit = 3
+loss_streak_cooldown_hours = 4
+# Deterministic enforcement of learned anti-pattern and AI-mistake rules: off | shadow | active.
+learned_rule_enforcement = shadow
 # Fallback sizes when AI doesn't provide position_size (by confidence)
 position_size_fallback_low = 0.01
 position_size_fallback_medium = 0.02

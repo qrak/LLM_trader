@@ -51,16 +51,16 @@
             </div>
 
             <div class="sidebar-nav" role="tablist" aria-label="Dashboard navigation">
-                <span class="tab-btn active" data-target="tab-overview" role="tab" aria-selected="true"
+                <a class="tab-btn active" href="?tab=trading" data-target="tab-overview" role="tab" aria-selected="true"
                     aria-controls="tab-overview" id="nav-overview" tabindex="0">
                     <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"
                             stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
                             <line x1="12" y1="20" x2="12" y2="10" />
                             <line x1="18" y1="20" x2="18" y2="4" />
                             <line x1="6" y1="20" x2="6" y2="16" />
-                        </svg></span> Trading
-                </span>
-                <span class="tab-btn" data-target="tab-brain" role="tab" aria-selected="false" aria-controls="tab-brain"
+                    </svg></span> Trading
+                </a>
+                <a class="tab-btn" href="?tab=brain" data-target="tab-brain" role="tab" aria-selected="false" aria-controls="tab-brain"
                     id="nav-brain" tabindex="-1">
                     <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"
                             stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -69,22 +69,22 @@
                             <path
                                 d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 14.5 2Z" />
                         </svg></span> Brain
-                </span>
-                <span class="tab-btn" data-target="tab-model" role="tab" aria-selected="false"
+                </a>
+                <a class="tab-btn" href="?tab=model" data-target="tab-model" role="tab" aria-selected="false"
                     aria-controls="tab-model" id="nav-model" tabindex="-1">
                     <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"
                             stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
                         </svg></span> Prompt &amp; response
-                </span>
-                <span class="tab-btn" data-target="tab-console" role="tab" aria-selected="false"
+                </a>
+                <a class="tab-btn" href="?tab=console" data-target="tab-console" role="tab" aria-selected="false"
                     aria-controls="tab-console" id="nav-console" tabindex="-1">
                     <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"
                             stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
                             <polyline points="4 17 10 11 4 5" />
                             <line x1="12" y1="19" x2="20" y2="19" />
                         </svg></span> Console
-                </span>
+                </a>
             </div>
 
             <div class="sidebar-footer">
@@ -161,7 +161,7 @@
                                 <th scope="col" class="num">Entry</th>
                                 <th scope="col" class="num">Live</th>
                                 <th scope="col" class="num">Unrealized P&amp;L</th>
-                                <th scope="col" class="num">Realized P&amp;L</th>
+                                <th scope="col" class="num" title="Realized P&amp;L after fees; percent is share of starting capital. Win rate is share of closed trades that ended positive.">Realized P&amp;L</th>
                             </tr></thead>
                             <tbody id="markets-body"></tbody>
                         </table>
@@ -246,6 +246,39 @@
                         <div class="empty-state-text" id="stats-status-text">Loading account…</div>
                     </div>
                     <div id="stats-dashboard" hidden>
+                        <div class="stats-tables-grid">
+                            <section class="panel stats-panel">
+                                <div class="panel-header">
+                                    <div class="panel-title">
+                                        <h3>Account metrics</h3>
+                                        <span id="stats-metrics-meta" class="tab-meta"></span>
+                                    </div>
+                                </div>
+                                <div id="stats-metrics-content"></div>
+                            </section>
+                            <section class="panel stats-panel">
+                                <div class="panel-header">
+                                    <div class="panel-title">
+                                        <h3>Recent closed trades</h3>
+                                        <span id="stats-trades-meta" class="tab-meta"></span>
+                                    </div>
+                                </div>
+                                <div class="table-wrap">
+                                    <table class="stats-data-table stats-trades-table">
+                                        <thead><tr>
+                                            <th scope="col">Closed</th>
+                                            <th scope="col">Market</th>
+                                            <th scope="col">Side</th>
+                                            <th scope="col" class="num" title="Position notional at entry and share of account capital.">Size</th>
+                                            <th scope="col" class="num">Entry → exit</th>
+                                            <th scope="col" class="num" title="P&amp;L in USD after fees; percent is this trade's return on entry price.">Realized P&amp;L</th>
+                                        </tr></thead>
+                                        <tbody id="stats-trades-body"></tbody>
+                                    </table>
+                                </div>
+                                <p id="stats-trades-empty" class="empty-state-text" hidden>No closed trades yet.</p>
+                            </section>
+                        </div>
                         <div class="stats-chart-grid">
                             <section class="panel stats-panel">
                                 <div class="panel-header">
@@ -278,38 +311,6 @@
                                 <div id="stats-drawdown-empty" class="stats-chart-empty" hidden>
                                     <p class="empty-state-text">No closed trades yet.</p>
                                 </div>
-                            </section>
-                        </div>
-                        <div class="stats-tables-grid">
-                            <section class="panel stats-panel">
-                                <div class="panel-header">
-                                    <div class="panel-title">
-                                        <h3>Account metrics</h3>
-                                        <span id="stats-metrics-meta" class="tab-meta"></span>
-                                    </div>
-                                </div>
-                                <div id="stats-metrics-content"></div>
-                            </section>
-                            <section class="panel stats-panel">
-                                <div class="panel-header">
-                                    <div class="panel-title">
-                                        <h3>Recent closed trades</h3>
-                                        <span id="stats-trades-meta" class="tab-meta"></span>
-                                    </div>
-                                </div>
-                                <div class="table-wrap">
-                                    <table class="stats-data-table stats-trades-table">
-                                        <thead><tr>
-                                            <th scope="col">Closed</th>
-                                            <th scope="col">Market</th>
-                                            <th scope="col">Side</th>
-                                            <th scope="col" class="num">Entry → exit</th>
-                                            <th scope="col" class="num">Realized P&amp;L</th>
-                                        </tr></thead>
-                                        <tbody id="stats-trades-body"></tbody>
-                                    </table>
-                                </div>
-                                <p id="stats-trades-empty" class="empty-state-text" hidden>No closed trades yet.</p>
                             </section>
                         </div>
                     </div>
@@ -523,7 +524,7 @@
         </main>
     </div>
 
-    <script type="module" src="main.js?v=10.6"></script>
+    <script type="module" src="main.js?v=10.8"></script>
 </body>
 
 </html>

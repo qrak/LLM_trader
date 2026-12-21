@@ -25,8 +25,9 @@ in the bot console both relaunch it in place. `Config` is read once at import an
 frame/provider/dependencies during provisioning, so every key is `restart`-scoped. The local settings
 desk at `http://localhost:8000/admin/` edits these keys through a form, uses the comments in the local
 INI as field help, and validates the candidate with this loader before an atomic write; it is
-reachable from the machine and from WireGuard peers (`http://10.0.0.1:8000/admin/`) and never
-promises hot reload. Hand-editing the file remains supported. See
+reachable from the machine and from WireGuard peers when `[dashboard] host` binds a non-loopback
+interface (`http://10.0.0.1:8000/admin/`; the shipped template uses `127.0.0.1`, `0.0.0.0` exposes
+it to the VPN) and never promises hot reload. Hand-editing the file remains supported. See
 [SETTINGS_PANEL.md](SETTINGS_PANEL.md).
 
 `[debug] logger_debug = true` records DEBUG messages and source locations in the local log
@@ -41,7 +42,7 @@ log stream stay at INFO and above. Set the flag to `false` and restart to stop r
 | `crypto_pairs` | required | Comma-separated markets, one per row (`BTC/USDC, ETH/USDC`). Lists in `[general]` pair **by index**, never as a cross product: row 1 is the first pair with the first timeframe, exchange and provider. Every row is an independent analysis with its own prompt, position, trade history, brain store and cost line under `data/markets/<market_id>/`; rows on the same exchange and market type share one paper capital account (see `demo_quote_capital`). Several rows run in paper mode only: `[executor_api] enabled = true` with more than one row aborts startup and every settings-desk save, and so does an explicit `[executor_api] intent_journal_path`, which every row would share (each row keeps `data/markets/<market_id>/trading/bot_position_intents.jsonl`). `ConfiguredSymbolGuard` rejects a decision that names another pair than its row. |
 | `timeframes` | required | Analysis candle timeframe per row, same length as `crypto_pairs` (`4h, 1h`). Startup aborts naming the key when it is missing. Exit check intervals are validated against every row's frame. The prompt's trend labels and the brain's decay/freshness/reflection windows derive from the row's frame. |
 | `pair_exchanges` | absent = `auto` for every row | Optional. ccxt id from `[exchanges] supported` per row, or `auto`. Several rows may share one exchange. `auto` picks the first supported exchange that lists the pair and pins it in `data/markets/index.json`; a pinned exchange never changes on restart or outage. When present, the list has exactly as many entries as `crypto_pairs`. |
-| `pair_providers` | absent = `default` for every row | Optional. `[ai_providers]` provider name per row, or `default` (= `[ai_providers] provider`). Several rows may share one provider; the model and its keys come from that provider's settings, and only providers a row uses need their API key. One request per provider runs at a time. When present, the list has exactly as many entries as `crypto_pairs`. |
+| `pair_providers` | absent = `default` for every row | Optional. `[ai_providers]` provider name per row, or `default` (= `[ai_providers] provider`). Several rows may share one provider and call it concurrently; the model and its keys come from that provider's settings, and only providers a row uses need their API key. When present, the list has exactly as many entries as `crypto_pairs`. |
 
 `market_id` is the SHA-256 of `[exchange, pair, timeframe, market_type, sandbox]`; the provider and the row position are not part of it, so reordering rows or switching a row's provider keeps its history. One exchange + pair + timeframe may run only once.
 
@@ -50,13 +51,20 @@ log stream stay at INFO and above. Set the flag to `false` and restart to stop r
 | `custom_headers` | `{}` | Extra HTTP headers for the `custom` provider only (OpenAI and Anthropic protocol), as a one-line JSON object: `{"CommandCode-Session-Id": "llm-trader-bot"}`. Header names must be valid HTTP tokens; values are 1–4096 printable ASCII characters. Never put API keys here — they appear in the settings desk like other config values; use `CUSTOM_API_KEY`. |
 | `demo_quote_capital` | 10000 | Initial simulated capital (USDC) for each capital account: one account per exchange + market type (spot/futures) + sandbox. All pairs on the same exchange and market type share it (current capital = initial + realized P&L across their closed trades, including inactive markets in `index.json`); a different exchange or market type starts its own account |
 | `max_position_size` | 0.10 | Hard ceiling for a position as a fraction of capital; a regime profile may only tighten it, and the prompt renders the resulting effective caps |
-| `min_rr_entry` | 0.0 | Baseline R/R floor for the entry gate (0 = no fixed floor; the brain can raise it) |
+| `min_rr_entry` | 1.0 | Baseline R/R floor for the entry gate (`0` disables the fixed floor; the brain can raise it) |
+| `max_daily_loss_pct` | 0.02 | Block new entries when the shared account's realized loss for the current UTC day reaches this fraction of current capital (`0` disables) |
+| `max_portfolio_exposure_pct` | 0.25 | Block a new entry when open allocations plus the planned entry exceed this fraction of the shared account's current capital (`0` disables) |
+| `max_open_positions` | 3 | Maximum open positions across every market on the shared account; further entries are blocked (`0` disables) |
+| `max_same_direction_positions` | 2 | Maximum open positions in the same direction across the shared account; further entries in that direction are blocked (`0` disables) |
+| `loss_streak_limit` | 3 | Number of consecutive closed losses across the shared account that starts an entry cooldown (`0` disables) |
+| `loss_streak_cooldown_hours` | 4 | Hours during which new entries are blocked after the loss-streak limit is reached (`0` disables the cooldown) |
+| `learned_rule_enforcement` | `shadow` | Enforcement of learned rules: `anti_pattern` rules must match declared direction and scope; `ai_mistake` rules match stored `entry_confidence` plus the non-trending premise (declared scope, when present, must also match): `off`, `shadow` (log only) or `active` (reject the entry) |
 | `stop_loss_type` | `soft` | `hard` (interval polling) or `soft` (candle close). The template uses `hard` |
 | `stop_loss_check_interval` | configured timeframe (template: 15m) | Hard-exit polling interval, `s`/`m`/`h`/`d`/`w` (`30s`, `15m`); must not exceed the timeframe, the shortest is `5s` |
 | `take_profit_check_interval` | configured timeframe (template: 15m) | Same as `stop_loss_check_interval`, for the take-profit leg |
 | `stop_loss_confirm_seconds` | 0 | Anti-wick guard for hard stops: require consecutive valid observations beyond the stop spanning this many seconds (`0` = first breach). A missing or invalid quote, a gap of at least two polling intervals, or a changed level resets confirmation. Polling does not prove what happened between samples |
 | `take_profit_confirm_seconds` | 0 | Same as `stop_loss_confirm_seconds`, for the take-profit level |
-| `enabled` (`[executor_api]`) | `true` | `false` = **paper mode**: no orders leave the bot, SL/TP/CLOSE exits are simulated at the real production price with `transaction_fee_percent` and booked into history, statistics and the Brain |
+| `enabled` (`[executor_api]`) | `false` | `false` = **paper mode**: no orders leave the bot, SL/TP/CLOSE exits are simulated at the real production price with `transaction_fee_percent` and booked into history, statistics and the Brain |
 | `sl_breakeven_progress` | 0.5 | Fraction of the entry-to-TP distance required to move the SL to entry; the price must also be at least one entry buffer away. The bot does not widen the stop back (`0` disables that automatic move). It is evaluated only during a successful analysis cycle and only against a freshly fetched ticker price, and the bot applies it whichever decision the model sends: a worse proposal is clamped to the floor, a proposal the tightening policy rejects still leaves the floor in force. `0` does not permit widening a stop that already sits at or beyond the entry |
 | `reference_exit_check_seconds` | 10 | How often the SL/TP is checked against the REAL market while a position is open and the executor is live (`0` = off). This is the stop that runs; the exchange leg is only a catastrophe backstop |
 | `market_overview_max_age_hours` | 24 | Age (hours) at which the periodic RAG task rebuilds the market overview |
@@ -79,8 +87,7 @@ branch never reads them.
 `top_k` has no keyword in the OpenAI SDK, so `OpenAICompatibleClient._split_config` moves it into
 `extra_body`. A provider that rejects it there is not retried without it — the parameter retry only
 strips keys it passed to `create()` — unlike a rejected `temperature`/`top_p`, which it drops by
-name. The opencode model advertises all three as supported for `deepseek-v4.1-flash` and accepted
-`temperature 0.4` / `top_p 0.8` / `top_k 20` in a live call on 2026-12-08; the values are not
+name. The opencode model advertises all three as supported for `deepseek-v4.1-flash`; the values are not
 validated by the bot, the provider enforces its own ranges.
 
 ## Custom endpoint and retries
@@ -145,8 +152,9 @@ training, so they are not an option for this bot.
 Local token budgets use `tiktoken`'s `cl100k_base` as an **estimate**, not a Gemini/DeepSeek-native
 counter. Upgrading tiktoken does not supply those tokenizers or pricing. Recorded request usage
 comes from the provider API (including Google thinking tokens); OpenRouter cost comes from its
-generation endpoint when available. Google/DeepSeek dollar figures are rate-table estimates,
-not invoice reconciliation; the current calculation does not apply cache-hit discounts.
+generation endpoint when available. Google non-flash and DeepSeek dollar figures are rate-table
+estimates, not invoice reconciliation; the current calculation does not apply cache-hit discounts.
+Google models with `flash` in the name are treated as free tier and record no cost.
 
 ## Trade memory ranking
 
@@ -155,7 +163,7 @@ records as documents and metadata. Vector similarity is not used: `VectorMemoryS
 share of declared entry conditions that match the current query (ADX, RSI, ATR scale, volatility, MACD, Bollinger
 position, volume state, Supertrend, choppiness, MFI, CMF, trend strength, sentiment and order-book bias), then by
 recency, and ranks rules by evidence quality, freshness and contradiction penalty. Blocked feedback is selected by
-age. The `[embedding]` sections that older template versions contained are ignored and can be deleted.
+age. The `[embedding]` section is ignored by the loader and can be deleted; `scripts/check_config_contract.py` flags it in an active config as unknown.
 
 ## Billing windows (`config/peak_rates.json`)
 
@@ -166,13 +174,14 @@ their off-peak rates and the peak window multiplies them by 2, because both are 
 dollar allowances rather than per-request invoices.
 The bot applies that window when reporting cost, so the log shows the request's tokens, the cost
 (reported by the provider when present, otherwise estimated) and the UTC clock of the request:
-`Model call: 1,234 in + 567 out = 1,801 tokens, $0.007000 (off-peak x0.5 @ 08:16 UTC)`. The clock is
+`Model call: 1,234 in + 567 out = 1,801 tokens, $0.007000 (off-peak x0.5 @ 04:30 UTC)`. The clock is
 UTC because the windows are defined in UTC: a cycle that starts at the same local time every day
 lands on the other side of a boundary when DST changes, and a `:04` cycle misses a window that
 ends at `:00` by four minutes. On OpenCode Go the dollar figure is not an estimate — the response
 carries `usage.opencode.allowance`, the amount the request drew from the monthly allowance, and
-the bot reports that number with `, from provider` after the window; the window label then
-describes the request, not the arithmetic.
+the bot reports that number with `, from provider` after the window label inside the same
+parentheses (`(off-peak x0.5 @ 04:30 UTC, from provider)`); the window label then describes the
+request, not the arithmetic.
 
 Per-token rates live in `config/model_pricing.json` and are treated as the **base rates** the
 multiplier scales: the DeepSeek API is stored at its peak price (off-peak halves it), OpenCode Go
@@ -229,12 +238,13 @@ leaves the decision and the size untouched and logs one warning.
 
 ## Executor handoff
 
-`[executor_api]` points at the separate executor service. `enabled = false` sends nothing over
-HTTP and books no close: only executor fill evidence closes a trade, so a local SL/TP hit or a
-CLOSE signal leaves an `unknown` intent and the position stays open. With
-`enabled = true`, a decision is POSTed to `[executor_api] url`; HTTP 200 means **queued**, not
-executed, and the verdict journal (`[executor_api] verdict_path`) is the evidence of
-what actually happened.
+`[executor_api]` points at the separate executor service. `enabled = false` is paper mode: no
+orders are sent over HTTP, and SL/TP or an analysis CLOSE exit is simulated locally at the real
+production price with `transaction_fee_percent` and booked into history, statistics and the Brain.
+With `enabled = true`, a decision is POSTed to `[executor_api] url`; HTTP 200 means **queued**, not
+executed, and the verdict journal (`[executor_api] verdict_path`) plus the exit journal provide the
+fill evidence that closes a trade. A local SL/TP trigger or CLOSE signal then records a pending or
+unknown intent and the position stays open until the executor confirms.
 
 ## Directories
 

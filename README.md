@@ -1,7 +1,7 @@
 # Semantic Signal — an LLM trading agent that reads the market as text and keeps memory of its closed trades
 
 [![Python 3.13](https://img.shields.io/badge/python-3.13-blue?logo=python&logoColor=white)](https://www.python.org)
-[![Tests](https://img.shields.io/badge/tests-3%2C782-brightgreen)](tests)
+[![Tests](https://img.shields.io/badge/tests-3%2C816-brightgreen)](tests)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE.md)
 [![tests](https://github.com/qrak/LLM_trader/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/qrak/LLM_trader/actions/workflows/tests.yml)
 [![CodeQL](https://github.com/qrak/LLM_trader/actions/workflows/codeql.yml/badge.svg?branch=master)](https://github.com/qrak/LLM_trader/actions/workflows/codeql.yml)
@@ -22,7 +22,7 @@
 
 | metric | bot | buy & hold |
 |---|---|---|
-| Return (gross) | **+0.65%** (+$65.01) | **-25.67%** |
+| Return (gross) | **+0.65%** (+$65.01) | **-42.90%** |
 | Closed trades | 25 (25 counted) + 8 excluded (fill unverified or never executed) | — |
 | Win rate | 52.0% (13W / 12L) | — |
 | Profit factor | 1.58 | — |
@@ -35,8 +35,8 @@
 
 ![Bot vs buy-and-hold over the same window](docs/assets/results-vs-btc.png)
 
-Over those 78 days the bot returned +0.65% while the underlying fell 25.67%. That is
-26.3 percentage points on 25 counted trades — not evidence of an edge.
+Over those 78 days the bot returned +0.65% while the underlying fell 42.90%. That is
+43.5 percentage points on 25 counted trades — not evidence of an edge.
 The return does not deduct trading fees. The statistics exclude eight pairs whose fill could not
 be verified against the real market or whose entry never executed. The bot numbers above come from that frozen snapshot,
 not from the live ledger, so they do not move with every cycle the bot runs.
@@ -93,10 +93,10 @@ Platform support and the full secret table: [docs/SETUP.md](docs/SETUP.md).
 - [Features and implementation](docs/FEATURES.md) · [Configuration](docs/CONFIGURATION.md) · [Local settings panel](docs/SETTINGS_PANEL.md)
 - [Contributing](CONTRIBUTING.md) · [Agent instructions](AGENTS.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
-Test suite: 3,782 collected.
+Test suite: 3,816 collected.
 
 ```bash
-python -m pytest tests -q  # 3,782 tests, ~37 s
+python -m pytest tests -q  # 3,816 tests, ~37 s
 ```
 
 ## License

@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from src.logger.logger import Logger
+from src.utils.format_utils import FormatUtils
 from src.utils.timeframe_validator import TimeframeValidator
 
 from .account import TradingAccountService
@@ -51,6 +52,7 @@ from .statistics import TradingStatisticsService
 from .stop_loss_tightening_policy import StopLossTighteningPolicy, TighteningEvaluation
 
 if TYPE_CHECKING:
+    from src.config.loader import Config
     from src.dashboard.dashboard_state import DashboardState
     from src.managers.persistence_manager import PersistenceManager
     from src.managers.risk_manager import RiskManager
@@ -68,7 +70,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         statistics_service: TradingStatisticsService,
         memory_service: TradingMemoryService,
         risk_manager: "RiskManager",
-        config: Any = None,
+        config: "Config",
         position_extractor=None,
         conditions_extractor: "MarketConditionsExtractor | None" = None,
         dashboard_state: "DashboardState | None" = None,
@@ -76,6 +78,8 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         guard_pipeline: GuardPipeline | None = None,
         post_mortem_service: Any | None = None,
         account: TradingAccountService | None = None,
+        portfolio_risk_policy: Any | None = None,
+        learned_rule_filter: Any | None = None,
     ):
 
         self.logger = logger
@@ -96,6 +100,8 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         self.guard_pipeline = guard_pipeline
         self.post_mortem_service = post_mortem_service
         self.account = account
+        self.portfolio_risk_policy = portfolio_risk_policy
+        self.learned_rule_filter = learned_rule_filter
         self._http_client = None
         self._last_executor_position_payload: dict | None = None
 
@@ -129,7 +135,11 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         if self.current_position is not None and self.current_position.paper:
             self._recover_paper_close(self.current_position)
         if self.current_position:
-            self.logger.info("Loaded existing position: %s %s @ $%s", self.current_position.direction, self.current_position.symbol, f"{self.current_position.entry_price:,.2f}")
+            self.logger.info(
+                "Loaded existing position: %s %s @ $%s",
+                self.current_position.direction, self.current_position.symbol,
+                FormatUtils.fmt_price(self.current_position.entry_price),
+            )
 
         try:
             expected_symbol = config.CRYPTO_PAIR if config else None
@@ -252,7 +262,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                 position_id=position_key,
                 detail=(
                     f"the local exit condition ({reason}) triggered at price "
-                    f"{current_price:,.2f} — CLOSE intent; the ticker price is NOT the exit "
+                    f"{FormatUtils.fmt_price(current_price)} — CLOSE intent; the ticker price is NOT the exit "
                     f"price and books nothing"
                 ),
                 payload={
@@ -273,14 +283,14 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                 fee=0.0,
                 reasoning=(
                     f"The local exit condition ({reason}) triggered at price "
-                    f"{current_price:,.2f}. The exit is NOT booked: booking happens "
+                    f"{FormatUtils.fmt_price(current_price)}. The exit is NOT booked: booking happens "
                     f"only from the executor's fill evidence."
                 ),
                 order_id=order_id,
             )
             state = INTENT_PENDING
             note = (
-                f"the local exit condition {reason} triggered at price {current_price:,.2f} — "
+                f"the local exit condition {reason} triggered at price {FormatUtils.fmt_price(current_price)} — "
                 f"a CLOSE intent was sent to the executor; the local position STAYS, history and "
                 f"statistics unchanged, until fill evidence appears (the ticker price does not "
                 f"book an exit)"
@@ -344,7 +354,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             position.symbol,
             position_id=position_identity(position),
             state=INTENT_CONFIRMED,
-            detail=f"paper mode: the {reason} exit was booked at the real-market price {price:,.2f}",
+            detail=f"paper mode: the {reason} exit was booked at the real-market price {FormatUtils.fmt_price(price)}",
             payload={"local_exit_reason": reason, "observed_price": price, "source": "paper_simulation"},
         )
 
@@ -375,11 +385,13 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                 position.paper = True
                 self.persistence.save_position(position, strict=True)
                 self.logger.warning(
-                    "PAPER MODE: adopting the open %s %s (entry %.2f, SL %.2f, TP %.2f). Any "
+                    "PAPER MODE: adopting the open %s %s (entry %s, SL %s, TP %s). Any "
                     "protection order still resting on the venue is NOT cancelled here — cancel "
                     "it manually; its fill can no longer reach this book.",
-                    position.direction, position.symbol, position.entry_price,
-                    position.stop_loss, position.take_profit,
+                    position.direction, position.symbol,
+                    FormatUtils.fmt_price(position.entry_price),
+                    FormatUtils.fmt_price(position.stop_loss),
+                    FormatUtils.fmt_price(position.take_profit),
                 )
             return
         if position is not None and position.paper:
@@ -508,7 +520,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             ),
         )
 
-        self.logger.info("Closing %s position (%s) @ $%s, P&L: %s%%, %s", closed_position.direction, reason, f"{current_price:,.2f}", f"{pnl:+.2f}", fee_text)
+        self.logger.info("Closing %s position (%s) @ $%s, P&L: %s%%, %s", closed_position.direction, reason, FormatUtils.fmt_price(current_price), f"{pnl:+.2f}", fee_text)
 
         entry_decision = None
         try:
@@ -703,10 +715,10 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         try:
             rows = self.persistence.sqlite_history.query(
                 action=None,
-                limit=20,
+                limit=1000,
                 order="DESC",
             )
-            for row in rows:
+            for index, row in enumerate(rows):
                 action = row.get("action", "")
                 if action in ("CLOSE_LONG", "CLOSE_SHORT"):
                     direction = "LONG" if action == "CLOSE_LONG" else "SHORT"
@@ -723,8 +735,21 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                     delta = now - close_time
                     time_ago = self._format_age(delta.total_seconds())
                     price = row.get("price")
-                    priced = f" at ${price:,.2f}" if isinstance(price, (int, float)) and price > 0 else ""
-                    return f"{direction}, closed {time_ago}{priced}"
+                    priced = f" at ${FormatUtils.fmt_price(price)}" if isinstance(price, (int, float)) and price > 0 else ""
+                    entry_action = "BUY" if action == "CLOSE_LONG" else "SELL"
+                    entry_price = next(
+                        (
+                            entry_row.get("price")
+                            for entry_row in rows[index + 1:]
+                            if entry_row.get("action") == entry_action
+                        ),
+                        None,
+                    )
+                    entry = (
+                        f", entry ${FormatUtils.fmt_price(entry_price)}"
+                        if isinstance(entry_price, (int, float)) and entry_price > 0 else ""
+                    )
+                    return f"{direction}{entry}, closed {time_ago}{priced}"
             return None
         except Exception:  # noqa: BLE001
             return None
@@ -764,9 +789,9 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         proposed_sl = payload.get("requested_stop_loss")
         if isinstance(proposed_sl, (int, float)):
             in_force = payload.get("old_stop_loss")
-            in_force_text = f"${in_force:,.2f}" if isinstance(in_force, (int, float)) else "unchanged"
+            in_force_text = f"${FormatUtils.fmt_price(in_force)}" if isinstance(in_force, (int, float)) else "unchanged"
             lines.append(
-                f"- proposed stop loss ${proposed_sl:,.2f} — stop loss in force stays {in_force_text}"
+                f"- proposed stop loss ${FormatUtils.fmt_price(proposed_sl)} — stop loss in force stays {in_force_text}"
             )
         if rebooked_close:
             lines.append("- This close was rebooked from an operator reconstruction, not an executor-confirmed fill.")
@@ -842,15 +867,15 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             position_header,
             f"- Direction: {pos.direction}",
             f"- Symbol: {pos.symbol}",
-            f"- Entry Price: ${pos.entry_price:,.2f}" if has_entry else "- Entry Price: N/A",
+            f"- Entry Price: ${FormatUtils.fmt_price(pos.entry_price)}" if has_entry else "- Entry Price: N/A",
         ]
         if current_price is not None and (not math.isfinite(current_price) or current_price <= 0):
             current_price = None
         if current_price is not None:
-            lines.append(f"- Position Snapshot Price (ticker; position metrics only): ${current_price:,.2f}")
+            lines.append(f"- Position Snapshot Price (ticker; position metrics only): ${FormatUtils.fmt_price(current_price)}")
         lines.extend([
-            f"- Stop Loss: ${pos.stop_loss:,.2f}" if has_sl else "- Stop Loss: N/A",
-            f"- Take Profit: ${pos.take_profit:,.2f}" if has_tp else "- Take Profit: N/A",
+            f"- Stop Loss: ${FormatUtils.fmt_price(pos.stop_loss)}" if has_sl else "- Stop Loss: N/A",
+            f"- Take Profit: ${FormatUtils.fmt_price(pos.take_profit)}" if has_tp else "- Take Profit: N/A",
             f"- Position Size: {pos.size_pct * 100:.2f}%",
             f"- Quantity: {pos.size:.6f}" if has_size else "- Quantity: N/A",
             f"- Entry {self._commission_text(pos.entry_fee)}",
@@ -876,7 +901,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                     lines.append(f"- {label}: reached or passed at snapshot; not a fill confirmation")
                     continue
                 pnl_change = side * price_move * pos.size
-                move = f"- {label}: {price_move:+,.2f} {currency} price move"
+                move = f"- {label}: {FormatUtils.fmt_price(price_move, signed=True)} {currency} price move"
                 if has_size and math.isfinite(pnl_change):
                     move += f"; {pnl_change:+,.2f} {currency} gross P&L change"
                 lines.append(move)
@@ -935,17 +960,17 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                 f"- Current price progress: {progress_pct:.1f}%",
                 f"- Tightening eligible: {'YES' if eligible else 'NO — wait until price progress reaches the minimum'}",
                 (
-                    f"- Noise buffer: ${self._tightening_policy.entry_buffer(pos):,.2f} minimum distance "
+                    f"- Noise buffer: ${FormatUtils.fmt_price(self._tightening_policy.entry_buffer(pos))} minimum distance "
                     "from entry for a tightening at breakeven or in profit"
                 ),
             ])
             if breakeven_pct:
                 floor_text = (
-                    f"eligible at this snapshot for ${pos.entry_price:,.2f}; "
+                    f"eligible at this snapshot for ${FormatUtils.fmt_price(pos.entry_price)}; "
                     "the bot rechecks both conditions using a fresh price before deciding"
                     if self._tightening_policy.breakeven_floor(pos, current_price) is not None
                     else f"requires both {breakeven_pct:g}% progress and the Noise buffer "
-                    f"between price and entry to move the stop to ${pos.entry_price:,.2f}"
+                    f"between price and entry to move the stop to ${FormatUtils.fmt_price(pos.entry_price)}"
                 )
                 lines.append(f"- Breakeven floor: {floor_text}")
             else:

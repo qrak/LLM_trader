@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from src.managers.post_mortem_repository import PostMortemRepository
 from src.parsing.unified_parser import UnifiedParser
 from src.trading.data_models import Position, TradeDecision
+from src.utils.format_utils import FormatUtils
 
 VERDICT_PATTERN = r"^[a-z0-9]+(?:_[a-z0-9]+)*$"
 MAX_VERDICT_LENGTH = 64
@@ -155,6 +156,14 @@ class PostMortemService:
                 lesson_learned=result.lesson_learned,
                 pnl_pct=pnl,
                 close_reason=reason,
+                conditions={
+                    "trend_direction": closed_position.trend_direction_at_entry,
+                    "adx_at_entry": closed_position.adx_at_entry,
+                    "rsi_at_entry": closed_position.rsi_at_entry,
+                    "atr_percentage_at_entry": closed_position.atr_percentage_at_entry,
+                    "volatility_level": closed_position.volatility_level,
+                    "choppiness_at_entry": closed_position.conditions_at_entry.choppiness,
+                },
             )
             self.logger.info(
                 "Post-mortem stored: %s %s verdict=%s pnl=%.2f%%",
@@ -168,7 +177,7 @@ class PostMortemService:
     @staticmethod
     def _price_text(value: float | None) -> str:
 
-        return "not recorded" if value is None else f"{float(value):,.2f}"
+        return "not recorded" if value is None else FormatUtils.fmt_price(float(value))
 
     @staticmethod
     def _executed_rr_text(position: Position, entry_decision: TradeDecision) -> str:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -43,6 +44,7 @@ class TradingAccountService:
         self._market_statistics: dict[str, TradingStatistics] = {}
         self._equity: list[dict[str, Any]] = []
         self._closed_trades: list[dict[str, Any]] = []
+        self.entry_lock = asyncio.Lock()
         self.statistics = TradingStatistics(
             initial_capital=self.initial_capital,
             current_capital=self.initial_capital,
@@ -145,6 +147,9 @@ class TradingAccountService:
                 "direction": trade.direction,
                 "entry_price": trade.entry_price,
                 "exit_price": trade.exit_price,
+                "quantity": trade.quantity,
+                "quote_amount": round(trade.quote_amount, 2),
+                "capital_pct": round(trade.position_size * 100, 2),
                 "pnl_quote": trade.pnl_quote,
                 "pnl_pct": trade.pnl_pct,
             })
@@ -196,6 +201,50 @@ class TradingAccountService:
             if math.isfinite(amount) and amount > 0:
                 allocated += amount
         return allocated
+
+    def open_positions(self) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for member in self._members.values():
+            summary = self._position_summary(member)
+            if summary is None:
+                continue
+            amount = float(summary.get("quote_amount") or 0.0)
+            if not math.isfinite(amount) or amount <= 0:
+                amount = float(summary.get("entry_price") or 0.0) * float(summary.get("size") or 0.0)
+            if not math.isfinite(amount) or amount <= 0:
+                continue
+            rows.append({
+                "market_id": member.market_id,
+                "pair": member.pair,
+                "timeframe": member.timeframe,
+                "side": summary["side"],
+                "quote_amount": amount,
+                "paper": summary["paper"],
+            })
+        return rows
+
+    def daily_realized_pnl(self, now: datetime | None = None) -> float:
+        day = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).date()
+        total = 0.0
+        for trade in self._closed_trades:
+            closed_at = self._parse_time(trade.get("time"))
+            if closed_at is not None and closed_at.date() == day:
+                total += float(trade.get("pnl_quote") or 0.0)
+        return total
+
+    def consecutive_losses(self) -> int:
+        streak = 0
+        for trade in self._closed_trades:
+            pnl = float(trade.get("pnl_quote") or 0.0)
+            if pnl >= 0:
+                break
+            streak += 1
+        return streak
+
+    def latest_closed_trade_time(self) -> datetime | None:
+        if not self._closed_trades:
+            return None
+        return self._parse_time(self._closed_trades[0].get("time"))
 
     def get_available_capital(self) -> float:
         return self.get_current_capital() - self.get_allocated_capital()

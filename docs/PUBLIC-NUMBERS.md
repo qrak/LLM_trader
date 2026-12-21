@@ -39,20 +39,17 @@ snapshot writer) without `--market`.
 One run: runs the full suite (a red suite publishes nothing), freezes the ledger into
 `results/<date>/`, re-renders the chart, regenerates `claims.json`, rewrites the block between
 `<!-- numbers:start -->` and `<!-- numbers:end -->` in `README.md` (plus the badge and the test
-count), writes the site's ledger JSON, its claims copy and its project summary, and
-runs the bot-side gates before committing and pushing the bot repository. It then copies the site
-files, runs the gates including `check_claims --site-root`, builds and deploys the site, and finally
+count), runs the bot-side gates, and commits and pushes the bot repository. It then writes the site's
+ledger JSON, its claims copy and its project summary, runs the gates including `check_claims --site-root`,
+builds and deploys the site, and finally
 commits and pushes the site repository. This is not an atomic publication across repositories: a site
 failure can occur after the bot push. A dirty worktree in either repository aborts before anything is
 written. An existing `results/<date>/` makes a same-day run a no-op unless `--force` is used.
 
-It runs from Task Scheduler as `LLM_trader publish numbers` (daily 04:30, hidden, `IgnoreNew`), through
-`scripts/publish_public_numbers.ps1`, which loads the Cloudflare credentials from the DPAPI store and
-logs to `logs/publish_public_numbers.log`.
-
-The task runs non-elevated while both repositories are owned by `BUILTIN\\Administratorzy`, so git
-refuses to touch them until both paths are listed in the user's `safe.directory` (git says exactly
-that in its error). Without it the run aborts at the first `git status`.
+Run it directly or from any OS scheduler. The deploy step invokes `wrangler pages deploy`, so its
+Cloudflare credentials must be present in the process environment (`CLOUDFLARE_API_KEY`,
+`CLOUDFLARE_EMAIL`, `CLOUDFLARE_ACCOUNT_ID`). The repository carries no OS-specific wrapper or
+scheduled-task registration.
 
 ## The manual path
 
@@ -82,9 +79,9 @@ python scripts/snapshot_results.py --verify results/<date>
 a directory that does not exist.
 
 The frozen copy is the public shape, not the live one. `metrics/cycles.jsonl` is copied without
-`confidence` and `confluence_factors` — the model's own scores, which the bot keeps for its private
-audits — and every other field is copied verbatim. The live `data/markets/<market_id>/trading/` journal
-keeps both; the global LLM cost account stays in `data/trading/api_costs.json` and is copied into each
+`confidence`, `confluence_factors`, `ev_diagnostics`, `cache_read_tokens` and `cache_write_tokens`,
+and every other field is copied verbatim. The live `data/markets/<market_id>/trading/` journal keeps
+them; the global LLM cost account stays in `data/trading/api_costs.json` and is copied into each
 snapshot once, never summed per market.
 
 A snapshot of a market directory records that market (`market_id`, `pair`, `timeframe`) under
@@ -93,19 +90,19 @@ A snapshot of a market directory records that market (`market_id`, `pair`, `time
 never from a default. For a market ledger the inference cost is the sum of that market's measured
 cycles (`inference_scope: market`, `inference_coverage` = share of cycles with a cost), and
 `net_after_inference_usd` is `null` until every cycle carries a cost; the global account is never
-subtracted from one market. The public numbers, `replay_bench.py` and `publish_public_numbers.py`
-describe BTC/USDC 4h only and refuse any other market before they fetch or write anything.
+subtracted from one market. `replay_bench.py` and `publish_public_numbers.py` describe BTC/USDC 4h
+only and refuse any other market before they fetch or write anything.
 
 `--site-root` fails when the site still carries the previous `claims.json`, when
-its ledger JSON disagrees with `claims.json`, or when a page quotes a stale test count or
-commit count. It is a local gate: the site is a separate repository, so it cannot run in this
+its ledger JSON disagrees with `claims.json`, when `public/project.json` quotes a stale test or
+commit count, or when a page quotes a stale test count. It is a local gate: the site is a separate repository, so it cannot run in this
 repository's CI.
 
 ## What is gated where
 
 | gate | covers | runs in |
 |---|---|---|
-| `scripts/check_claims.py --pytest` | README, docs and CONTRIBUTING against `claims.json`; test count against a real collection | CI, every push |
+| `scripts/check_claims.py --pytest` | `README.md`, `docs/FEATURES.md`, `docs/SETUP.md`, `docs/CONFIGURATION.md`, `CONTRIBUTING.md` against `claims.json`; test count against a real collection | CI, every push |
 | `scripts/check_claims.py --site-root <site>` | the site's copy of `claims.json`, its ledger JSON, test and commit counts in pages | local, before `wrangler pages deploy` |
 | site check-claims.mjs | every site page against the `public/claims.json` it ships | site build |
 | `scripts/snapshot_results.py --verify results/<date>` | the frozen ledger itself against its manifest | when a snapshot is quoted |
@@ -140,4 +137,6 @@ How to run it, read the table, refresh a snapshot and repair a failed check:
 ## What this does not cover
 
 The buy-and-hold figure needs one public Binance klines request. When the network is unavailable the
-snapshot still reproduces the ledger, and `benchmark_error` says why the benchmark column is missing.
+snapshot still reproduces the ledger and `ledger_facts` records `benchmark_pct: null` with
+`benchmark_error`; `publish_public_numbers.py` then fails formatting the benchmark percentage, while
+`claims_report.py` on the same window carries the previous `benchmark_pct`.

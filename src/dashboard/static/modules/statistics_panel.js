@@ -133,15 +133,24 @@ function renderTrades(trades) {
     if (empty) empty.hidden = true;
     body.innerHTML = shown.map((trade) => {
         const pnl = Number(trade.pnl_quote) || 0;
+        const pnlPct = finite(trade.pnl_pct) ? `${formatPct(trade.pnl_pct)} on this trade` : '';
         const side = String(trade.direction || '').toUpperCase();
         const sideClass = side === 'LONG' ? 'is-long' : side === 'SHORT' ? 'is-short' : 'is-flat';
         const provider = trade.provider ? ` · ${trade.provider}` : '';
+        const hasSize = finite(trade.quote_amount) && Number(trade.quote_amount) > 0;
+        const sizeValue = hasSize ? usd.format(Number(trade.quote_amount)) : '—';
+        const capitalPct = finite(trade.capital_pct) && Number(trade.capital_pct) > 0
+            ? `${Number(trade.capital_pct).toFixed(1)}% capital` : '—';
+        const quantity = finite(trade.quantity) && Number(trade.quantity) > 0
+            ? `${Number(trade.quantity)} ${String(trade.pair || '').split('/')[0] || ''}`.trim() : '';
+        const sizeTitle = quantity ? ` title="${escapeHtml(quantity)}"` : '';
         return `<tr>
             <td class="stats-trade-time" data-label="Closed"><span class="stats-cell-value">${escapeHtml(formatTime(trade.time))}</span></td>
             <td data-label="Market"><span class="stats-cell-value"><span class="stats-pair-name">${escapeHtml(trade.pair || '—')}</span><span class="stats-sub">${escapeHtml(`${trade.timeframe || '—'}${provider}`)}</span></span></td>
             <td data-label="Side"><span class="stats-cell-value"><span class="stats-side ${sideClass}">${escapeHtml(side || '—')}</span></span></td>
+            <td class="num" data-label="Size"${sizeTitle}><span class="stats-cell-value"><span>${escapeHtml(sizeValue)}</span><span class="stats-sub">${escapeHtml(capitalPct)}</span></span></td>
             <td class="num" data-label="Entry → exit"><span class="stats-cell-value">${escapeHtml(`${formatPrice(trade.entry_price)} → ${formatPrice(trade.exit_price)}`)}</span></td>
-            <td class="num" data-label="Realized P&amp;L"><span class="stats-cell-value"><span class="stats-pnl-value ${tone(pnl)}">${escapeHtml(formatSignedMoney(pnl))}</span><span class="stats-sub">${escapeHtml(formatPct(trade.pnl_pct))}</span></span></td>
+            <td class="num" data-label="Realized P&amp;L"><span class="stats-cell-value"><span class="stats-pnl-value ${tone(pnl)}">${escapeHtml(formatSignedMoney(pnl))}</span><span class="stats-sub">${escapeHtml(pnlPct)}</span></span></td>
         </tr>`;
     }).join('');
 }

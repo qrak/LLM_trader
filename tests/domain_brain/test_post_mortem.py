@@ -78,8 +78,10 @@ def closed_position(**overrides) -> MagicMock:
         "volatility_level": "MEDIUM",
         "rr_ratio_at_entry": 1.9,
         "max_drawdown_pct": -2.8,
-        "max_profit_pct": 1.5,
-        "paper": False,
+            "max_profit_pct": 1.5,
+            "atr_percentage_at_entry": 1.8,
+            "conditions_at_entry": type("Conditions", (), {"choppiness": 55.0})(),
+            "paper": False,
         "entry_time": ENTRY_TIME,
     }
     values.update(overrides)
@@ -557,3 +559,10 @@ async def test_an_unsafe_post_mortem_is_not_persisted_or_returned():
     assert result is None
     repository.insert_post_mortem.assert_not_called()
     assert any("Post-mortem: failed to parse LLM response" in call.args[0] for call in service.logger.warning.call_args_list)
+
+
+def test_postmortem_price_text_keeps_low_price_precision():
+
+    assert PostMortemService._price_text(0.04797) == "0.04797"
+    assert PostMortemService._price_text(0.0476) == "0.0476"
+    assert PostMortemService._price_text(None) == "not recorded"

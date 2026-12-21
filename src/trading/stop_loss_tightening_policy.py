@@ -4,6 +4,8 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
+from src.utils.format_utils import FormatUtils
+
 from .data_models import Position
 
 MIN_STOP_BUFFER_ATR = 0.5
@@ -189,9 +191,9 @@ class StopLossTighteningPolicy:
                     allowed=False,
                     source=source,
                     reason=(
-                        f"Proposed stop {proposed_sl:,.2f} sits "
-                        f"{abs(proposed_sl - position.entry_price):,.2f} from the entry "
-                        f"{position.entry_price:,.2f}, inside the {buffer:,.2f} noise buffer. "
+                        f"Proposed stop {FormatUtils.fmt_price(proposed_sl)} sits "
+                        f"{FormatUtils.fmt_price(abs(proposed_sl - position.entry_price))} from the entry "
+                        f"{FormatUtils.fmt_price(position.entry_price)}, inside the {FormatUtils.fmt_price(buffer)} noise buffer. "
                         f"Tightening rejected."
                     ),
                 )

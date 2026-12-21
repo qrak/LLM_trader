@@ -48,6 +48,13 @@ class GracefulShutdownManager:
         self._reload_requested = True
         return True
 
+    def request_shutdown(self) -> bool:
+
+        if self._shutting_down or self._shutdown_task is not None:
+            return False
+        self._request_shutdown()
+        return True
+
     def setup_signal_handlers(self):
         if sys.platform == "win32":
             return

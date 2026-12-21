@@ -72,6 +72,7 @@ class RagEngine:
 
         self._last_update_attempt: datetime | None = None
         self._minimum_retry_interval = timedelta(minutes=5)
+        self._force_refresh_cooldown = timedelta(minutes=5)
 
         self._is_closed = False
 
@@ -125,6 +126,12 @@ class RagEngine:
                 return await self._refresh_market_knowledge()
 
             time_since_update = datetime.now(timezone.utc) - self.last_update
+            if force_update and time_since_update < self._force_refresh_cooldown:
+                self.logger.debug(
+                    "Skipping forced market knowledge refresh: another market refreshed %.1fs ago",
+                    time_since_update.total_seconds(),
+                )
+                return False
             if force_update or time_since_update > self.update_interval:
                 reason = "forced update" if force_update else f"{time_since_update.total_seconds()/60:.1f} minutes since last update"
                 self.logger.debug("Refreshing market knowledge: %s", reason)
@@ -472,4 +479,3 @@ class RagEngine:
         except Exception:
             self.logger.exception("Error ensuring categories updated")
             return False
-

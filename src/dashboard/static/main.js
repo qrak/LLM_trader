@@ -1,18 +1,18 @@
-import { initPriceChart } from './modules/price_chart.js?v=4.2';
+import { initPriceChart } from './modules/price_chart.js?v=4.3';
 import { initDecisionPanel } from './modules/decision_panel.js?v=4.0';
 import { initRulesPanel } from './modules/rules_panel.js?v=2.0';
 import { initLogViewer } from './modules/log_viewer.js?v=6.0';
-import { initVectorPanel } from './modules/vector_panel.js?v=7.1';
+import { initVectorPanel } from './modules/vector_panel.js?v=7.2';
 import { initFullscreen } from './modules/fullscreen.js?v=5.5';
-import { initPositionPanel } from './modules/position_panel.js?v=5.2';
-import { initLifecyclePanel, updateLifecyclePanel } from './modules/lifecycle_panel.js?v=2.2';
-import { initUI } from './modules/ui.js?v=6.0';
-import { initStatisticsPanel } from './modules/statistics_panel.js?v=7.1';
+import { initPositionPanel } from './modules/position_panel.js?v=5.3';
+import { initLifecyclePanel, updateLifecyclePanel } from './modules/lifecycle_panel.js?v=2.3';
+import { initUI } from './modules/ui.js?v=6.1';
+import { initStatisticsPanel } from './modules/statistics_panel.js?v=7.3';
 import { initNewsPanel } from './modules/news_panel.js?v=6.0';
-import { initLessonsPanel } from './modules/lessons_panel.js?v=2.2';
-import { initConsolePanel } from './modules/console_panel.js?v=1.8';
-import { initPortfolioPanel } from './modules/portfolio_panel.js?v=1.2';
-import { initDashboardStream, startCountdownLoop } from './modules/dashboard_stream.js?v=1.1';
+import { initLessonsPanel } from './modules/lessons_panel.js?v=2.3';
+import { initConsolePanel } from './modules/console_panel.js?v=1.9';
+import { initPortfolioPanel } from './modules/portfolio_panel.js?v=1.3';
+import { initDashboardStream, startCountdownLoop } from './modules/dashboard_stream.js?v=1.2';
 
 const LIFECYCLE_LABELS = {
     idle: 'Brain idle',

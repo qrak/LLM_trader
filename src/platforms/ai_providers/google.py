@@ -100,7 +100,7 @@ class GoogleAIClient(BaseAIClient):
             thoughts = getattr(metadata, "thoughts_token_count", 0) or 0
 
             output_tokens = completion + thoughts
-            cache_read_tokens, _ = self._cache_tokens(metadata)
+            cache_read_tokens, _, cache_reported = self._cache_tokens(metadata)
 
             total = getattr(metadata, "total_token_count", 0) or 0
             return UsageModel(
@@ -109,6 +109,7 @@ class GoogleAIClient(BaseAIClient):
                 total_tokens=total or prompt + output_tokens,
                 thoughts_token_count=thoughts,
                 cache_read_tokens=cache_read_tokens,
+                cache_reported=cache_reported,
             )
         except AttributeError:
             pass
@@ -205,4 +206,3 @@ class GoogleAIClient(BaseAIClient):
         sanitized_error = self._sanitize_error_message(str(exception))
         self.logger.error("Unexpected Google AI error: %s", sanitized_error)
         return None
-

@@ -953,7 +953,74 @@ class Config:
     @property
     def MIN_RR_ENTRY(self) -> float:
 
-        return float(self.get_config("risk_management", "min_rr_entry", 0.0))
+        return float(self.get_config("risk_management", "min_rr_entry", 1.0))
+
+    def _risk_fraction(self, key: str, default: float) -> float:
+        return self._parse_fraction(
+            self.get_config("risk_management", key, default), key,
+        )
+
+    def _risk_non_negative_int(self, key: str, default: int) -> int:
+        raw = self.get_config("risk_management", key, default)
+        if isinstance(raw, bool):
+            raise ValueError(f"[risk_management] {key} must be a non-negative integer")  # noqa: TRY004
+        try:
+            value = int(raw.strip() if isinstance(raw, str) else raw)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(
+                f"[risk_management] {key} must be a non-negative integer"
+            ) from exc
+        if value < 0:
+            raise ValueError(f"[risk_management] {key} must be a non-negative integer")
+        return value
+
+    @property
+    def MAX_DAILY_LOSS_PCT(self) -> float:
+        return self._risk_fraction("max_daily_loss_pct", 0.02)
+
+    @property
+    def MAX_PORTFOLIO_EXPOSURE_PCT(self) -> float:
+        return self._risk_fraction("max_portfolio_exposure_pct", 0.25)
+
+    @property
+    def MAX_OPEN_POSITIONS(self) -> int:
+        return self._risk_non_negative_int("max_open_positions", 3)
+
+    @property
+    def MAX_SAME_DIRECTION_POSITIONS(self) -> int:
+        return self._risk_non_negative_int("max_same_direction_positions", 2)
+
+    @property
+    def LOSS_STREAK_LIMIT(self) -> int:
+        return self._risk_non_negative_int("loss_streak_limit", 3)
+
+    @property
+    def LOSS_STREAK_COOLDOWN_HOURS(self) -> float:
+        raw = self.get_config("risk_management", "loss_streak_cooldown_hours", 4)
+        if isinstance(raw, bool):
+            raise ValueError(  # noqa: TRY004
+                "[risk_management] loss_streak_cooldown_hours must be a non-negative number"
+            )
+        try:
+            value = float(raw.strip() if isinstance(raw, str) else raw)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(
+                "[risk_management] loss_streak_cooldown_hours must be a non-negative number"
+            ) from exc
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(
+                "[risk_management] loss_streak_cooldown_hours must be a non-negative number"
+            )
+        return value
+
+    @property
+    def LEARNED_RULE_ENFORCEMENT(self) -> str:
+        value = str(self.get_config("risk_management", "learned_rule_enforcement", "shadow")).strip().lower()
+        if value not in ("off", "shadow", "active"):
+            raise ValueError(
+                "[risk_management] learned_rule_enforcement must be off, shadow or active"
+            )
+        return value
 
     @property
     def POSITION_SIZE_FALLBACK_LOW(self) -> float:

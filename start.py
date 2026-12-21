@@ -157,6 +157,8 @@ ALREADY_RUNNING_EXIT_CODE = 3
 EXIT_THREAD_GRACE_SECONDS = 8.0
 SHUTDOWN_COMPLETION_SECONDS = 20.0
 MARKET_SUPERVISION_SECONDS = 1.0
+MARKET_STOP_GRACE_SECONDS = 10.0
+MARKET_STOP_DRAIN_SECONDS = 12.0
 
 
 class CompositionRoot(ProvisioningMixin):
@@ -170,6 +172,8 @@ class CompositionRoot(ProvisioningMixin):
         self.loop = None
         self.shutdown_manager: GracefulShutdownManager | None = None
         self.provider_sessions: dict[tuple[str, str, str], str] = {}
+        self._market_tasks: dict[asyncio.Task, CryptoTradingBot] = {}
+        self._markets_stopped: asyncio.Event | None = None
 
     # pylint: disable=too-many-statements
     async def build_dependencies(self) -> dict:
@@ -333,6 +337,9 @@ class CompositionRoot(ProvisioningMixin):
         self._wire_settings_desk(dashboard_server, process["registry"], bots)
 
         try:
+            self._markets_stopped = asyncio.Event()
+            if self.shutdown_manager:
+                self.shutdown_manager.register_shutdown_callback(self._wait_for_markets_to_stop)
             for bot in bots:
                 await bot.initialize()
             primary = bots[0]
@@ -509,7 +516,10 @@ class CompositionRoot(ProvisioningMixin):
         pending = {
             asyncio.create_task(self._run_market(bot)): bot for bot in bots
         }
+        self._market_tasks = dict(pending)
         failure: BaseException | None = None
+        stop_requested_at: float | None = None
+        busy_tasks_cancelled = False
         try:
             while pending:
                 done, _ = await asyncio.wait(
@@ -528,16 +538,53 @@ class CompositionRoot(ProvisioningMixin):
                             "Market %s stopped with an error: %s", bot.config.MARKET.label(), error, exc_info=error
                         )
                     failure = failure or error
-                if self.shutdown_manager is not None and self.shutdown_manager.reload_requested:
-                    for bot in pending.values():
-                        bot.running = False
+                if self.shutdown_manager is not None:
+                    stopping = (
+                        self.shutdown_manager.reload_requested
+                        or self.shutdown_manager.is_shutting_down
+                    )
+                    if stopping:
+                        for bot in pending.values():
+                            bot.running = False
+                        if stop_requested_at is None:
+                            stop_requested_at = time.monotonic()
+                        elif (
+                            not busy_tasks_cancelled
+                            and time.monotonic() - stop_requested_at >= MARKET_STOP_GRACE_SECONDS
+                        ):
+                            self.logger.warning(
+                                "Markets did not stop within %.0f s; cancelling %d task(s)",
+                                MARKET_STOP_GRACE_SECONDS,
+                                len(pending),
+                            )
+                            for task in pending:
+                                task.cancel()
+                            busy_tasks_cancelled = True
         finally:
             for task in pending:
                 task.cancel()
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
+            self._market_tasks = {}
+            if self._markets_stopped is not None:
+                self._markets_stopped.set()
         if failure is not None and not (self.shutdown_manager and self.shutdown_manager.reload_requested):
             raise failure
+
+    async def _wait_for_markets_to_stop(self) -> None:
+
+        event = self._markets_stopped
+        if event is None or not self._market_tasks:
+            return
+        self.logger.info(
+            "Waiting for %d market(s) to finish the current step...", len(self._market_tasks)
+        )
+        try:
+            await asyncio.wait_for(event.wait(), timeout=MARKET_STOP_DRAIN_SECONDS)
+        except asyncio.TimeoutError:
+            self.logger.warning(
+                "Markets still running %.0f s after the stop request", MARKET_STOP_DRAIN_SECONDS
+            )
 
     @staticmethod
     async def _run_market(bot: CryptoTradingBot) -> None:

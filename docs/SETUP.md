@@ -116,12 +116,12 @@ analysis appears.
 | `scripts/results_report.py` | Full ledger + inference cost + buy-and-hold benchmark (source of the README Results section) |
 
 Each launcher calls `python -m installer --sync-runtime` (or `--skip-deps` for its skip-install flag). The shared
-code in `installer/runtime.py` checks `requirements.txt` only; a mismatch or failed check rebuilds with pip using
+code in `installer/runtime.py` checks `requirements.txt` and `constraints.txt`; a mismatch or failed check rebuilds with pip using
 `constraints.txt`. The proot profile skips Chromium; a failed Chromium install warns and does not stop the bot.
 
 ## ARM (aarch64) Linux
 
-No code path reads the CPU architecture: platform branches are `sys.platform` in `keyboard_handler.py` and
+No runtime code path reads the CPU architecture (the installer detects it once for support): platform branches are `sys.platform` in `keyboard_handler.py` and
 `graceful_shutdown_manager.py`, plus the event-loop policy in `start.py`. Every native dependency in
 `requirements.txt` publishes a `cp313` manylinux aarch64 wheel (numba and llvmlite, numpy, pandas, chromadb,
 tiktoken, aiohttp, pydantic-core, Pillow, grpcio, protobuf, greenlet, playwright), and Playwright ships its aarch64
@@ -138,14 +138,13 @@ supported.
   checkout, or `PYTHONDONTWRITEBYTECODE=1`, makes every start pay that compile again.
 - **Old brain stores remain readable.** Existing ChromaDB collections created with old 384/768/1024-dimensional
   vectors stay as document records; the bot never queries their vectors and writes new records with a placeholder
-  vector matching the collection's stored dimension. Keep a backup of `data/trading/brain_*` before upgrades.
-- **Phone-class memory:** trade-memory ranking needs no model in RAM; see the repository's memory measurements.
+  vector matching the collection's stored dimension. Keep a backup of `data/markets/<market_id>/trading/brain_*` (legacy: `data/trading/brain_*`) before upgrades.
+- **Phone-class memory:** trade-memory ranking needs no model in RAM; no embedding model is loaded.
 - **8 GB is the comfortable size.** On a 4 GB board add a swap file before the first start: the minimum in the table
   above covers the process, not the first Chromium render.
 - **24/7**: copy `scripts/systemd/llm-trader.service` into `/etc/systemd/system/`, set its `WorkingDirectory`,
   `ExecStart` and `User`, then `systemctl enable --now llm-trader`. It runs the launcher, so the desk's **Restart
   bot** button and the exit-42 reload keep working.
 
-Measured on an 8-core Snapdragon 888 phone (Android 14, Termux + proot Debian 13, Python 3.13.18 from `uv`): the
-full suite runs as a non-root user (`proot-distro login -u <user>`), because three tests assert that a read-only
-file rejects a write and root ignores file permissions.
+Run the full suite as a non-root user (`proot-distro login -u <user>` inside proot/Termux): three tests assert that a
+read-only file rejects a write, root ignores file permissions, and the installer wizard tests refuse a root user.

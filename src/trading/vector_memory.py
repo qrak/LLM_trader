@@ -7,6 +7,7 @@ from typing import Any
 
 from src.logger.logger import Logger
 from src.utils.data_utils import serialize_for_json
+from src.utils.format_utils import FormatUtils
 from src.utils.indicator_classifier import build_exit_execution_context
 
 from .vector_memory_analytics import VectorMemoryAnalyticsMixin
@@ -347,6 +348,47 @@ class VectorMemoryService(
             self.logger.error("Failed to store blocked trade: %s", e)
             return False
 
+    def store_guard_rejection(
+        self,
+        guard_type: str,
+        direction: str,
+        confidence: str,
+        reason: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> bool:
+        snippet = reason[:MAX_BLOCKED_SNIPPET_CHARS] if reason else ""
+        if not self._ensure_initialized():
+            return False
+        try:
+            collection = self._blocked_collection
+            if collection is None:
+                return False
+            document = f"BLOCKED {direction} trade by {guard_type}: {snippet}"
+            block_metadata: dict[str, Any] = {
+                "guard_type": guard_type,
+                "direction": direction,
+                "confidence": confidence,
+                "reason": snippet,
+                "reasoning_snippet": snippet,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "event_type": "system_rejection",
+                "feedback_kind": "guard_rejection",
+            }
+            if metadata:
+                block_metadata.update(metadata)
+            block_metadata = self._sanitize_metadata(block_metadata)
+            collection.upsert(
+                ids=[f"blocked_{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}"],
+                embeddings=[self._placeholder_embedding(collection)],
+                documents=[document],
+                metadatas=[block_metadata],
+            )
+            self.logger.info("Stored blocked guard event: %s | direction=%s", guard_type, direction)
+            return True
+        except Exception as e:  # noqa: BLE001
+            self.logger.error("Failed to store blocked guard event: %s", e)
+            return False
+
     def get_recent_blocked_trades(
         self,
         n: int = 10,
@@ -447,6 +489,13 @@ class VectorMemoryService(
                 "sl_distance_min": "SL Too Tight (min 1%)",
                 "update_frequency": "Update Frequency Guard",
                 "sl_tightening": "Premature SL Tightening Guard",
+                "configured_symbol": "Configured Symbol Guard",
+                "max_position_size": "Max Position Size Guard",
+                "portfolio_daily_loss": "Portfolio Daily Loss Limit",
+                "portfolio_loss_streak": "Portfolio Loss-Streak Cooldown",
+                "portfolio_open_positions": "Portfolio Open-Position Limit",
+                "portfolio_same_direction": "Portfolio Same-Direction Limit",
+                "portfolio_exposure": "Portfolio Exposure Limit",
             }.get(guard, guard.replace("_", " ").title())
 
             lines.append(f"### {guard_label} ({len(events)} recent):")
@@ -463,13 +512,17 @@ class VectorMemoryService(
                     progress = ev.get("price_progress")
                     minimum = ev.get("effective_min_progress")
                     if isinstance(price, (int, float)) and math.isfinite(price):
-                        lines.append(f"     - Price at the check: {price:,.2f}")
+                        lines.append(f"     - Price at the check: {FormatUtils.fmt_price(price)}")
                     if isinstance(progress, (int, float)) and math.isfinite(progress):
                         lines.append(f"     - Progress toward TP: {progress:.2%}")
                     if isinstance(minimum, (int, float)) and math.isfinite(minimum):
                         lines.append(f"     - Minimum for a normal tightening: {minimum:.0%}")
                     if reasoning:
                         lines.append(f"     - Policy reason: {reasoning}")
+                    continue
+                if ev.get("feedback_kind") == "guard_rejection":
+                    if reasoning:
+                        lines.append(f"     - System block: {reasoning}")
                     continue
                 suggested_rr = ev.get("suggested_rr", 0)
                 required_rr = ev.get("required_rr", 0)

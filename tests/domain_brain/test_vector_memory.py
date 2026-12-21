@@ -487,6 +487,40 @@ def test_store_blocked_trade_keeps_finite_fields_when_rr_is_nan():
     assert stored["event_type"] == "system_rejection"
 
 
+def test_store_guard_rejection_records_reason_and_feedback_kind():
+    service = make_service()
+    stored = service.store_guard_rejection(
+        guard_type="configured_symbol", direction="LONG", confidence="HIGH",
+        reason="symbol blocked", metadata={"symbol": "BTC/USDC"},
+    )
+    assert stored is True
+    metadata = service._blocked_collection.upsert.call_args.kwargs["metadatas"][0]
+    assert metadata["guard_type"] == "configured_symbol"
+    assert metadata["feedback_kind"] == "guard_rejection"
+    assert metadata["reason"] == "symbol blocked"
+    assert metadata["symbol"] == "BTC/USDC"
+
+
+def test_guard_rejection_feedback_renders_system_block():
+    service = make_service()
+    event = {
+        "id": "blocked-1",
+        "guard_type": "configured_symbol",
+        "direction": "LONG",
+        "confidence": "HIGH",
+        "reason": "symbol blocked",
+        "reasoning_snippet": "symbol blocked",
+        "feedback_kind": "guard_rejection",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    service._blocked_collection.count.return_value = 1
+    service._blocked_collection.get.return_value = {
+        "ids": ["blocked-1"], "metadatas": [event], "documents": ["BLOCKED LONG trade by configured_symbol"],
+    }
+    feedback = service.get_blocked_trade_feedback()
+    assert "System block: symbol blocked" in feedback
+
+
 def test_service_setup_outage_disables_every_store_and_read():
 
     client = MagicMock()

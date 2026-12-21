@@ -12,7 +12,7 @@ live dashboard https://semanticsignal.qrak.org
 
 ## 1. System
 
-Asyncio trading bot: market data, RAG news and the numeric indicator stack become BUY / SELL / HOLD decisions, one independent analysis per configured market row (pair + timeframe + exchange + LLM provider) in one process. Paper capital is shared by all pairs on the same exchange and market type (spot/futures; plus sandbox flag), while trade history, position and brain stay per market. Filled orders are executed by a separate service; this repository keeps the decision loop and books what the venue actually did. The chart image is rendered for the dashboard and Discord and never reaches the model.
+Asyncio trading bot: market data, RAG news and the numeric indicator stack become BUY / SELL / HOLD decisions, one independent analysis per configured market row (pair + timeframe + exchange + LLM provider) in one process. Paper capital is shared by all pairs on the same exchange and market type (spot/futures; plus sandbox flag), while trade history, position and brain stay per market. Filled orders are executed by a separate service; this repository keeps the decision loop and books what the venue actually did. The chart image is rendered for Discord (the dashboard draws its own interactive charts) and never reaches the model.
 
 ```
 DataFetcher → AnalysisEngine → ProviderOrchestrator → UnifiedParser
@@ -38,17 +38,17 @@ DataFetcher → AnalysisEngine → ProviderOrchestrator → UnifiedParser
 
 ### 3.1 Startup
 
-`start.py` → `SingleInstanceLock` → event loop + `GracefulShutdownManager` → 9 provisioning stages in `src/composition/provisioners.py`:
+`start.py` → `SingleInstanceLock` → event loop + `GracefulShutdownManager` → 9 startup stages driven by `start.py` (`_provision_*` methods in `src/composition/provisioners.py`):
 
 1 `_provision_infrastructure` ExchangeManager, aiohttp session, KeyboardHandler
 2 `_provision_utilities` FormatUtils, UnifiedParser, TokenCounter, PromptBudgetPolicy, TimeframeValidator, CategoryCollisionResolver
 3 `_provision_platforms` CCXT market API, CoinGecko, Alternative.me, DeFiLlama, RSS client + body enricher
 4 `_provision_rag_layer` RagEngine, NewsManager, LocalTaxonomyProvider, TickerManager
-5 `_provision_model_layer` provider clients, ProviderOrchestrator, ModelManager
-6 `_provision_analyzer_layer` AnalysisEngine, MarketDataCollector, TechnicalCalculator, PatternAnalyzer
-7 `_provision_trading_layer` TradingStrategy, ExitMonitor, VectorMemoryService, TradingStatisticsService, TradingBrainService
-8 `_provision_notifiers` Discord notifier with file handler, else console notifier
-9 `_provision_dashboard_layer` DashboardServer, DashboardState, force-analysis event
+5 `_resolve_markets` + shared `CostStorage` — MarketRegistry and resolved market rows
+6 `_provision_notifiers` Discord notifier with file handler, else console notifier
+7 `_provision_market` per resolved market — `_provision_model_layer`, `_provision_analyzer_layer`, `_provision_trading_layer`, then `SocialSentimentAnalyst` + `ExecutorHandler`
+8 `_provision_dashboard_layer` DashboardServer, DashboardState, force-analysis event per market
+9 Ready — startup summary
 
 Invariant: every service is constructed in the composition layer and injected through `__init__`. Never construct a collaborator inside another service; never resolve a circular import with an in-function import — fix the wiring in the composition root.
 
@@ -56,13 +56,13 @@ Invariant: every service is constructed in the composition layer and injected th
 
 1. `AnalysisEngine.analyze_market()`: market data (OHLCV, order book, trade flow) → technicals + long-term + weekly macro → pattern engine → RAG context → brain context → one provider call → chart render in parallel, never on the critical path.
 2. The model must name a specific invalidation trigger or HOLD.
-3. `TradingStrategy.process_analysis()`: extract and validate the signal → `GuardPipeline` → `RiskManager` assessment → R:R gate (`max(min_rr_entry, brain floor)`, both 0.0 by default) → `OrderLifecycle` INTENT → READY_FOR_REVIEW or REJECTED.
+3. `TradingStrategy._open_new_position()`: extract and validate the signal → create `OrderIntent` → `_reject_intent()` runs `GuardPipeline` (pass: READY_FOR_REVIEW; block: REJECTED, warning, HOLD, records a blocked event) → `RiskManager` assessment → `PortfolioRiskPolicy` (shared-account daily loss, exposure, open-position and loss-streak limits; a block discards the frictions and records a blocked event) → frictions stored as blocked trades → R:R gate `_check_entry_thresholds()` (`max(min_rr_entry, brain floor)`, config default 1.0, brain default 0.0; may REJECTED/HOLD).
 4. `CycleCheckpointStore` keeps one terminal cycle state per analysis; `analyzing` is memory-only (`docs/STATE_MACHINES.md`).
 5. `executor_api` forward when `[executor_api] enabled = true`; with `enabled = false` the bot is in paper mode and books its own simulated exits.
 6. `PersistenceManager`: SQLite-only append to `trade_history.db`, no JSON fallback.
 7. Frictions drain into `store_blocked_trade` for brain learning.
-8. `ExitMonitor` soft at candle close, hard at `reference_exit_check_seconds`; `PositionStatusMonitor` reschedules dynamically.
-9. `BrainAgent.update_from_closed_trade()`: vector memory → reflection when the interval is reached (best-practice → anti-pattern → AI-mistake, sequentially).
+8. `ExitMonitor` soft at candle close, hard at the configured `stop_loss_check_interval`/`take_profit_check_interval` (template default `15m`); `PositionStatusMonitor.check_reference_exits()` runs on `reference_exit_check_seconds` against the real market and reschedules dynamically.
+9. `TradingBrainService.update_from_closed_trade()`: vector memory → reflection when the interval is reached (best-practice → anti-pattern → AI-mistake, sequentially).
 
 Per cycle, the market's own `ModelManager.usage_snapshot()` is read before and after the LLM work and the delta is appended to the market's `trading/metrics/cycles.jsonl`; the shared `CostStorage` (`data/trading/api_costs.json`) books every call once for all markets (`inference_cost_usd`, `prompt_tokens`, `completion_tokens`, `cache_read_tokens`, `cache_write_tokens`). The last 20 measured costs feed the offline EV diagnostic; the prompt shows only the fee. Cache counters are measurement and change no decision.
 
@@ -80,7 +80,7 @@ Closed trade → `BrainExperienceRecorder` → ChromaDB. Matched semantic rules 
 - Active semantic rules are durable learned policy: never deleted by age, only deactivated by evidence. Inactive old rules may be pruned as storage maintenance.
 - Rule ranking is soft: evidence quality (56%), timeframe-aware freshness (33%), minus a contradiction penalty (11%).
 - A rule declares the direction, regime and ADX bucket it was learned under and the prompt prints that scope in front of the text. A rule whose declared regime or ADX bucket does not match the current snapshot is withheld from the prompt, not prefixed and not deleted from the store; matching rules, rules with no declared scope and cases where the current ADX is missing stay eligible. Direction is not compared because the next decision's side is unknown.
-- A best-practice rule needs statistical and economic evidence. The Holm–Bonferroni family is every closed-trade pattern group (`direction|regime|ADX bucket|exit profile`) with at least 3 closed trades, selected without looking at its win rate or P&L; after the correction the rule must also have at least 3 wins, at least 60% win rate, positive `expectancy_pct` (above 0 after rounding to 0.01%) and a one-sided exact Fisher test of the group's wins/losses against the other closed trades (`TradePatternAnalyzer.fisher_exact_greater`) passing the Holm-adjusted α = 0.05. Storing also needs ≥5 total wins, ≥10 closed trades and a baseline rate strictly inside (0, 1). Metadata carries `evidence_method` (`fisher_exact_one_sided`), `evidence_baseline_win_rate` (win rate on the other trades), `evidence_p_value`, `evidence_alpha` (the applied threshold, or `0.0` when withheld), `evidence_tested_at` and `expectancy_pct`; the text cites the comparison group, `n` and expectancy. `rule_evidence_supported` requires the Fisher method, p ≤ alpha and positive expectancy, so rules carrying the old binomial evidence are withheld until re-tested. Every reflection re-evaluates active best-practice rules whose group exists: a failing rule is re-stored under the same ID with updated text and counters, `evidence_alpha = 0.0`, and returns to the prompt only after passing again. Loss, corrective and AI-mistake rules are not subject to this evidence gate. The 5% bound is per reflection family, not across the bot's lifetime.
+- A best-practice rule needs statistical and economic evidence. The Holm–Bonferroni family is every closed-trade pattern group (`direction|regime|ADX bucket|exit profile`) with at least 3 closed trades, selected without looking at its win rate or P&L; after the correction the rule must also have at least 3 wins, at least 60% win rate, positive `expectancy_pct` (above 0 after rounding to 0.01%) and a one-sided exact Fisher test of the group's wins/losses against the other closed trades (`TradePatternAnalyzer.fisher_exact_greater`) passing the Holm-adjusted α = 0.05. Storing also needs ≥5 total wins, ≥10 closed trades and a baseline rate strictly inside (0, 1). Metadata carries `evidence_method` (`fisher_exact_one_sided`), `evidence_baseline_win_rate` (win rate on the other trades), `evidence_p_value`, `evidence_alpha` (the applied threshold, or `0.0` when withheld), `evidence_tested_at` and `expectancy_pct`; the text cites the comparison group, `n` and expectancy. `rule_evidence_supported` requires the Fisher method, p ≤ alpha and positive expectancy, so rules storing binomial evidence are withheld until re-tested. Every reflection re-evaluates active best-practice rules whose group exists: a failing rule is re-stored under the same ID with updated text and counters, `evidence_alpha = 0.0`, and returns to the prompt only after passing again. Loss, corrective and AI-mistake rules are not subject to this evidence gate. The 5% bound is per reflection family, not across the bot's lifetime.
 - Re-synthesising a rule under the same id keeps its counters, first-seen timestamp and retirement state; a retired id returns only through `python scripts/brain_rules.py reactivate --id <rule>`.
 - Surprise ratio `|realized − expected| / max(|expected|, 0.01)` is computed at close; a rule's text carries its average, and a best-practice rule above 1.5 carries `⚠️ high surprise` so the model discounts lucky outcomes.
 - Every prompt build logs one `Brain recall:` line in the fixed order `trades`, `rules_active`, `rules_served`, `rules_scope_matched`, `rules_evidence_withheld`, `rules_scope_suppressed`, `blocked`, `journal`, `brain_tokens`, so injected context is auditable without re-reading the prompt. `rules_active` is the active count in the store; `rules_served` counts the rule lines still present in the final brain context after the 3-rule limit and the brain token budget, while the two withheld counters name candidates removed by the evidence and scope gates. If the request-level `prepare_messages` later drops the optional rules section, it clears the recorded served IDs and logs `Brain rule recall corrected after request budget`. The dashboard adds `evidence_supported`, `prompt_eligible` (evidence and scope pass) and `prompt_exclusion` (`evidence`, `scope`, `limit`, `budget`, `not_served` or null); `prompt_included` is true only for IDs recorded as served in the last prompt. Its scope check uses the recorded snapshot's trend and ADX with the same missing-ADX rule as the prompt builder.
@@ -93,7 +93,7 @@ Closed trade → `BrainExperienceRecorder` → ChromaDB. Matched semantic rules 
 - `PersistenceManager.save_trade_decision()` fails loudly when SQLite fails. Never add a JSON fallback.
 - Dashboard, brain entry lookup and query scripts reach history only through injected persistence or SQLite APIs.
 - **Zero backward compatibility, zero startup clutter.** `src/` and `start.py` stay canonical. Never run a data or schema migration, rehydration or legacy fallback during startup or service init. An explicit, testable migration runs from a separately invoked `scripts/` command; reading or normalising in memory without writing back is not a migration. Never add `sys.path.insert` or a startup rehydration loop to `start.py`.
-- **Classes only in `src/utils/`**: every utility concern is a class (`TokenCounter`, `PromptBudgetPolicy`, `PeakRates`). No standalone utility functions.
+- **Classes first in `src/utils/`**: utility services are classes (`TokenCounter`, `PromptBudgetPolicy`, `PeakRates`). Existing module-level helpers (`data_utils`, `time_utils`, `indicator_classifier`, `pattern_recency`, `format_utils`, `profiler`) and decorator factories (`decorators.py`) remain; do not add new standalone helpers outside those exceptions (§10.4).
 
 ## 5. Configuration
 
@@ -108,14 +108,11 @@ Operator values live in the gitignored `config/trading.ini`, `config/models.ini`
 - **New section:** add it to exactly one `config/<file>.ini.example` and to the §5 file table in `docs/CONFIGURATION.md` (the contract gate fails on a duplicate or an unlisted template).
 - **Evidence:** startup logs `Effective configuration: ...` once. Quote that line to prove the ini reached the process; never assume it.
 
-Deployment on 2026-12-07, orientation only — re-read `config/*.ini` through `Config` before repeating any of it:
-pair BTC/USDC · frame 4h · 999 candles (125 for the chart) · `[demo_trading] demo_quote_capital` $10,000 · `transaction_fee_percent` 0.00075 · `max_position_size` 0.10 · `min_rr_entry` 0.0 · `[risk_management] reference_exit_check_seconds` 10 · `sl_breakeven_progress` 0.30 · `[exchanges] sandbox = false` · `[executor_api] enabled = false` (paper mode) · `provider = opencode` with `commandcode` configured beside it (the tracked example defaults to `provider = googleai`) · `[decisions_gate] mode = off` · timezone Europe/Warsaw (display only, trading stays UTC) · dashboard `0.0.0.0:8000` · news every 4 h, 5 articles.
-
 ## 6. Layout
 
 ```
 start.py                      entry point, CompositionRoot, SingleInstanceLock
-src/app.py                    ApplicationServices wiring
+src/app.py                    BotServices and CryptoTradingBot wiring
 src/composition/              provisioners.py, startup_support.py
 src/trading/                  brain, strategy, exit monitor, vector memory, executor reconciliation,
                               regime risk profile, statistics, guards/
@@ -127,9 +124,9 @@ src/indicators/               65 Numba indicator functions
 src/platforms/                provider clients, exchange APIs
 src/parsing/                  UnifiedParser
 src/mcp_tools/                read-only MCP server (trade history, brain recall)
-src/utils/                    profiler, token counter, decorators, time_utils (classes only)
+src/utils/                    profiler, token counter, decorators, time_utils
 scripts/                      check_*.py gates, publish/report CLIs, launchers
-docs/                         FEATURES, STATE_MACHINES, SETUP, CONFIGURATION, SETTINGS_PANEL, changelog archives
+docs/                         FEATURES, STATE_MACHINES, SETUP, CONFIGURATION, SETTINGS_PANEL, PUBLIC-NUMBERS, MCP, PROVIDER_CACHE, changelog archives
 tests/                        domain_{trading,brain,rag_indicators,infra}
 data/, logs/Bot/YYYY_MM_DD/   runtime state (not committed) and logs
 ```
@@ -154,12 +151,12 @@ Terminal, all agents:
 - Incomplete or malformed output is not a pass: rerun the exact command once with a generous timeout, or trust the user's visible terminal.
 - For pytest, trust only raw output from a direct pytest command.
 
-Commands for setup, start, test, lint and type-check live in `README.md`; this file documents architecture and policy.
+Setup, start and test commands live in `README.md`; lint and type-check commands live in §12 and `CONTRIBUTING.md`; this file documents architecture and policy.
 
 Safety:
 
 - Execution mode is a config fact: with `[executor_api] enabled = true` intents are forwarded to the executor on the venue; with `enabled = false` the bot is in paper mode and books its own simulated exits. Check the value before describing the mode.
-- Hard SL/TP exits run at 15-minute intervals, soft exits at candle close.
+- Hard SL/TP exits run at the configured `stop_loss_check_interval`/`take_profit_check_interval` (template default `15m`), soft exits at candle close.
 - Max position 10% of the shared paper account; one account per exchange + market type (spot/futures) + sandbox, each starting with $10,000 simulated capital at a 0.075% fee model.
 - Fail closed when governance or risk validation cannot decide safely.
 
@@ -183,6 +180,9 @@ A fact belongs in exactly one document and is linked from the rest, never copied
 | `docs/SETUP.md` | Requirements, platform scripts, secrets, deployment |
 | `docs/CONFIGURATION.md` | Every config key, prompt budget, billing windows, executor handoff |
 | `docs/SETTINGS_PANEL.md` | Settings desk: access, tabs, validation, restart |
+| `docs/PUBLIC-NUMBERS.md` | Ledger snapshot → `claims.json` → site publication chain and gate |
+| `docs/MCP.md` | Read-only MCP server for trade history and brain recall |
+| `docs/PROVIDER_CACHE.md` | Provider prompt-cache fields, lifetimes and measurements |
 | `docs/README.md` | Documentation index |
 | `CHANGELOG.md` | Dated changes with the run that verified them |
 
@@ -204,7 +204,7 @@ No comments, no docstrings, no bare string standing in for one. A `#` comment in
 
 - Dependency injection only: `logger`, `config` and collaborators arrive through `__init__`; the single composition root is `start.py`.
 - `self.logger`, never `self._logger` — `@retry_async` reads `instance.logger`.
-- No standalone functions in `src/app.py`, no loose helper modules: a concern is a class wired once from `start.py`; utilities live in `src/utils/` as classes.
+- No standalone functions in `src/app.py`, no loose helper modules: a concern is a class wired once from `start.py`; utilities live in `src/utils/` (classes first; existing helpers in §4).
 - Top-level imports only; an in-function import that dodges a circular import means the wiring is wrong (`Pylint C0415`).
 - No `sys.path` manipulation, no startup rehydration loops (§4.2).
 
@@ -233,7 +233,7 @@ No comments, no docstrings, no bare string standing in for one. A `#` comment in
 - No hand-rolled retry loops: `@retry_async` for network and exchange calls, `@retry_api_call` for provider calls.
 - A readiness wait is not a retry loop: `CryptoTradingBot._await_exchange_connectivity` waits in `run()` for a tradable market, sleeps through `_interruptible_sleep`, and keeps per-call retries in the decorators.
 - Every retried AI call names its reason: a provider error carries its code, a rejected JSON reply carries its own diagnosis (`empty reply`, `prose without a JSON object`, `object without a payload key`, `truncated at the output cap`, `reply stopped by the content filter`, `malformed JSON (...)`) and logs the rejected text so the event replays from `Bot.log`. `finish_reason` separates a cap-truncated reply from a model-authored broken JSON; a reply that only arrives after a retry leaves one INFO line.
-- `time.sleep` has no place in async code; the only sleeper is `_interruptible_sleep`.
+- In trading loops the only sleeper is `_interruptible_sleep`; never blocking `time.sleep` in async code.
 
 ### 10.7 Performance
 
@@ -255,7 +255,7 @@ No comments, no docstrings, no bare string standing in for one. A `#` comment in
 
 ## 11. Security
 
-- Secrets come from OS environment variables (recommended) or the gitignored `keys.env`: never in `.py`, never in a log. Follow `_redact_private_key()`; never log credentials, private keys or full secret payloads. The public console is a boundary: `LogRedactor` masks every line before it reaches the live stream, the replay ring, `ConsoleBuffer` or a day page; gate `tests/domain_infra/test_console_secrets.py`.
+- Secrets come from OS environment variables (recommended) or the gitignored `keys.env`: never in `.py`, never in a log. Never log credentials, private keys or full secret payloads; provider clients redact error text through `_sanitize_error_message()` (`src/platforms/ai_providers/base.py`). The public console is a boundary: `LogRedactor` masks every line before it reaches the live stream, the replay ring, `ConsoleBuffer` or a day page; gate `tests/domain_infra/test_console_secrets.py`.
 - Any `eval` / `exec` / `subprocess(shell=True)` / `os.system` / `pickle.loads` / `yaml.load` in `src/` is CRITICAL until proven otherwise.
 - Validate input with FastAPI/Pydantic models (`Field`, `Path`, `Query`), not hand-parsed dicts; never leak sensitive data in an error.
 - Use the established patterns: DOMPurify for every dynamic HTML string.
@@ -270,7 +270,7 @@ No comments, no docstrings, no bare string standing in for one. A `#` comment in
 2. One change, one purpose. Always: fix without refactoring, behaviour identical beyond the stated fix. A refactor or retirement is the opposite exception — it removes the superseded implementation in the same change and its production diff is net-negative (§10.8).
 3. Fast gate first: `py_compile` the touched files, `ruff check src scripts start.py`, `python -c "import start"`, `python scripts/check_loose_helpers.py`, `check_config_contract.py`, `check_hardcoded_timeframes.py`, `check_dead_symbols.py`, `check_comment_policy.py`, `check_line_length.py`, then the targeted `pytest tests/<file> -x -q -n0` (the suite default is half the logical cores, capped by free RAM in `tests/conftest.py`).
 4. Full gate before claiming done: `pytest tests/ -q` with 0 failures and 0 skips, `pyright src start.py` with no new errors. A refactor or retirement also runs `python scripts/check_net_diff.py --base origin/master --head HEAD --require-negative` and quotes the net.
-5. Test isolation: a double never defaults to a live state file, a live journal path (`data/trading/*.jsonl`) or a live brain database; point it at a temp directory.
+5. Test isolation: a double never defaults to a live state file, a live journal path (`data/markets/<market_id>/trading/*.jsonl`, legacy `data/trading/*.jsonl`) or a live brain database; point it at a temp directory.
 6. A bug fix ships with a regression test in the existing file for that module, not a new one.
 7. Read the diff after every edit: a patch that matched the wrong anchor relocates or truncates code silently.
 8. Never commit or push without explicit consent. Run the suite first; commit only with 0 failures.
@@ -293,7 +293,7 @@ Every mechanically provable rule names its gate, so an omission fails a command 
 | Decision wire format unchanged | `pytest tests/domain_brain/test_decision_contract.py` |
 | Paths quoted in AGENTS or reader docs exist | `python scripts/check_agents_md.py` |
 | Public copy carries no first person or biography | `pytest tests/domain_infra/test_public_copy.py` |
-| The prompt supplies measured level distances and separates estimated P(win) from history | `pytest tests/domain_rag_indicators/test_formatters.py -k 'history_only_for_temporal or asks_for_p_win'` |
+| The prompt supplies measured level distances and payoff scenarios with reference probabilities | `pytest tests/domain_rag_indicators/test_formatters.py -k 'reference_payoff or windows_name_the_candle_count or higher_timeframe_lines_carry_zones'` and `pytest tests/domain_brain/test_prompt_template.py -k model_visible_prompt_carries_no_ev_calculation_instruction` |
 | The response template separates sourced levels and projections | `pytest tests/domain_brain/test_prompt_template.py -k tables_and_hold_semantics` |
 | The pattern-quality factor the brain learns is the computed one | `pytest tests/domain_rag_indicators/test_indicators_and_patterns.py -k factor_the_brain_learns` |
 | A warning rule is validated by a loss and re-store keeps its evidence | `pytest tests/domain_brain/test_vector_memory.py -k "corrective or restoring_a_rule"` |
@@ -332,6 +332,12 @@ Every mechanically provable rule names its gate, so an omission fails a command 
 | Several markets share one intent journal | `pytest tests/domain_infra/test_market_table.py -k intent_journal` |
 | A report labels or nets one market with another's data | `pytest tests/domain_infra/test_ledger_facts.py tests/domain_infra/test_snapshot_results.py tests/domain_infra/test_publish_public_numbers.py -k "market or another"` |
 | A market sizes from its own paper capital or drops a peer's P&L | `pytest tests/domain_infra/test_multi_market_composition.py tests/domain_trading/test_shared_capital_account.py -k "shared or account or separate_state"` |
+| A new entry escapes the portfolio risk limits or a guard rejection is missing from blocked feedback | `pytest tests/domain_trading/test_portfolio_risk.py` and `pytest tests/domain_brain/test_vector_memory.py -k guard_rejection` |
+| A learned rule ignores shadow mode, scope or evidence type | `pytest tests/domain_trading/test_learned_rule_filter.py` |
+| A lesson outside the TTL, from a duplicate verdict or with stale conditions reaches the prompt | `pytest tests/domain_brain/test_post_mortem_conditions.py` |
+| The decision summary shows a withheld rule as the top rule | `pytest tests/domain_infra/test_dashboard_brain.py -k decision_summary_top_rule` |
+| Existing post-mortem databases are altered without the explicit migration script | `pytest tests/domain_infra/test_post_mortem_migration.py` |
+| The raw OHLCV tables exceed their prompt caps | `pytest tests/domain_rag_indicators/test_ohlcv_formatter.py -k "60 or 26"` |
 
 A "the agent forgot X" bug adds a row here and the gate that would have caught it, in the same change.
 

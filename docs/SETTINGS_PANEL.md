@@ -17,7 +17,9 @@ The desk is **loopback- or WireGuard-only**. The page and the documentation are 
 read of `config/*.ini`/`keys.env` and every write requires one of:
 
 - `http://localhost:8000/admin/` on the machine running the bot, or
-- `http://10.0.0.1:8000/admin/` from a WireGuard peer (the VPN peer network is `10.0.0.0/24`), or
+- `http://10.0.0.1:8000/admin/` from a WireGuard peer (the VPN peer network is `10.0.0.0/24`) when
+  `[dashboard] host` binds a non-loopback interface (the shipped template uses `127.0.0.1`; use
+  `0.0.0.0` or the WireGuard address to make the desk reachable), or
 - `http://<machine-name>:8000/admin/` from either of the above,
 
 and each of:
@@ -115,10 +117,11 @@ The API contract:
   vs timeframe, or `executor_api.enabled = true` with more than one market) return `422` with
   nothing written. A stale `etag` returns `409`. Success returns the new `etag`, normalized
   `markets` rows and `restart_required: true`.
-- Before a markets save the router calls its `market_guard(specs)` attribute (read at call time)
-  with the candidate `MarketSpec` tuple; a returned reason gives `409` and no write. `POST
-  /api/settings/reload` also calls `market_guard` first, with the markets read from disk through
-  `Config(config_paths=...)`; a refusal returns `409` and the reload is not requested.
+- Before any config write the settings editor validates the whole candidate `Config` and then calls
+  the router's `market_guard(candidate: Config)` attribute (read at call time) on every
+  `POST /api/settings/config` save (plain settings and markets alike); a returned reason gives `409`
+  and no write. `POST /api/settings/reload` also calls `market_guard` first with the config read from
+  disk through `Config(config_paths=...)`; a refusal returns `409` and the reload is not requested.
 
 The write is atomic per file and keeps each file's comments, order, indentation, inline comments and line
 endings. Each load returns one `etag` for the whole set; a save with a stale etag returns `409` instead of overwriting a
@@ -174,14 +177,14 @@ A second request while the first restart is running also gets `409`.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `403 Settings are available only from this machine or its WireGuard network.` | The page was opened from the LAN IP, through the tunnel, or by a proxy that forwards the visitor | Open `http://localhost:8000/admin/` on the machine, or `http://10.0.0.1:8000/admin/` with WireGuard connected |
+| `403 Settings are available only from this machine or its WireGuard network.` | The page was opened from the LAN IP, through the tunnel, or by a proxy that forwards the visitor | Open `http://localhost:8000/admin/` on the machine, or `http://10.0.0.1:8000/admin/` with WireGuard connected and `[dashboard] host` bound beyond loopback |
 | `409 This launch cannot restart in place` | The bot was started by hand, without a launcher | Start it via `scripts/start_script_main.ps1`, then use the button |
 | `409 A shutdown is already in progress` | The restart was already requested, or the bot is stopping | Wait for the process to come back; the page reloads itself |
 | `409 The configuration changed on disk` | A config file was edited by hand or in another tab after the page loaded | Reload the page; the unsaved form values are discarded on reload |
 | `400 Expected one of: ...` or a loader message | A value the loader refuses | Use the field name or loader message to correct the value; the live files were not written |
 | `422` with `row` and `field` on Rynki | A market row the table validator refuses (empty or malformed pair, unknown exchange/provider, duplicate row) | Correct the highlighted row/field; the live files were not written |
 | `422` loader message on Rynki | Candidate set fails loader checks (for example SL/TP check interval longer than the row timeframe, or executor enabled with more than one market) | Fix the timeframe/interval or executor setting; the live files were not written |
-| `409` with a position/open-intention reason on Rynki or Restart | A position or unsettled intention belongs to a market being removed or changed | Close/reconcile it first; `Reload` refreshes the desk without writing |
+| `409` with a position/open-intention reason on Settings, Rynki or Restart | A position or unsettled intention belongs to a market being removed or changed | Close/reconcile it first; `Reload` refreshes the desk without writing |
 | `Configuration file not found: …` | The bot was started without copying the templates | `for f in config/*.ini.example; do cp "$f" "${f%.example}"; done`, then restart |
 | Keys tab says `keys.env does not exist` | Only the OS environment is configured | Use `Create keys.env from the template`, or keep using environment variables |
 | A key still has the old value after restart | The OS environment defines it and wins | Remove the environment variable (or change it), then restart |
@@ -196,5 +199,4 @@ A second request while the first restart is running also gets `409`.
   panel if it is in `keys.env.example`, or edited if it already exists in `keys.env`.
 - No editing of documentation from the browser; `docs/` stays in git.
 - No syntax highlighting or Mermaid rendering; both degrade to readable code blocks.
-- No live logs, approvals, force analysis, feed toggle or human input — those retired with the old
-  admin console.
+- No live logs, approvals, force analysis, feed toggle or human input.

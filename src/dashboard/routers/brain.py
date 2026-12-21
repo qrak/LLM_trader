@@ -452,21 +452,29 @@ class BrainRouter:
     ) -> dict[str, Any]:
 
         if not self.vector_memory:
-            return {"blocked_count": 0, "blocked_trades": []}
+            return {"blocked_count": 0, "recent_count": 0, "window_hours": 168, "blocked_trades": []}
 
         try:
-            blocked = self.vector_memory.get_recent_blocked_trades(
-                n=limit,
+            recent = self.vector_memory.get_recent_blocked_trades(
+                n=10000,
                 guard_type=guard_type,
                 max_age_hours=168,
             )
             return {
                 "blocked_count": self.vector_memory.get_blocked_trade_count(),
-                "blocked_trades": blocked,
+                "recent_count": len(recent),
+                "window_hours": 168,
+                "blocked_trades": recent[:limit],
             }
         except Exception:
             self.logger.error("Failed to retrieve blocked trades for dashboard", exc_info=True)  # noqa: G201
-            return {"blocked_count": 0, "blocked_trades": [], "error": "Internal error"}
+            return {
+                "blocked_count": 0,
+                "recent_count": 0,
+                "window_hours": 168,
+                "blocked_trades": [],
+                "error": "Internal error",
+            }
 
     async def get_post_mortems(self, q: str | None = None, limit: int = 20) -> dict[str, Any]:
 
@@ -658,7 +666,8 @@ class BrainRouter:
         try:
             rules = await self.get_active_rules()
             top_rules: list[dict[str, Any]] = []
-            for i, rule in enumerate(rules[:rule_limit]):
+            served_rules = [rule for rule in rules if rule.get("prompt_included") is True]
+            for i, rule in enumerate(served_rules[:rule_limit]):
                 top_rules.append(
                     {
                         "id": rule.get("rule_id") or f"rule_{i}",

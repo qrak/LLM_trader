@@ -9,14 +9,14 @@
     "stars": 143,
     "forks": 49,
     "open_issues": 0,
-    "commits": 706,
+    "commits": 703,
     "releases": 14,
     "measured_at": "2026-12-18",
-    "source": "gh"
+    "source": "carried from previous claims.json"
   },
   "tests": {
-    "collected": 3782,
-    "runnable": 3782,
+    "collected": 3816,
+    "runnable": 3816,
     "deselected": 0,
     "suite_seconds": 37,
     "command_full": "python -m pytest tests -q",
@@ -790,6 +790,14 @@
     {
       "field": "runnable_tests",
       "value": 3637
+    },
+    {
+      "field": "collected_tests",
+      "value": 3782
+    },
+    {
+      "field": "runnable_tests",
+      "value": 3782
     }
   ],
   "sources": {

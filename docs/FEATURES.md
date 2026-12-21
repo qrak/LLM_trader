@@ -13,7 +13,7 @@ each decision the bot retrieves — and injects into the prompt — a bounded sl
 - the **3 nearest past trades**,
 - win rate and average P&L over every comparable trade above the **50% condition match** (up to 200 candidates),
 - the **3 highest-ranked learned rules** (ranked by a blend, see below),
-- up to **5 recent post-mortem lessons**,
+- up to **5 condition-ranked post-mortem lessons** (90-day TTL, deduplicated by verdict),
 - the confidence-calibration and direction-bias summaries, the active risk profile, the
   per-regime performance block and up to **5 recent blocked-entry rejections** with their
   thesis text.
@@ -41,10 +41,9 @@ recent lessons; if protected material still cannot fit, no request is sent.
 `src/analyzer/formatters/ohlcv_formatter.py`
 
 The prompt builder can include analysis, daily and weekly OHLCV as a plain CSV block
-(`time,open,high,low,close,volume`, oldest first, UTC). The analysis and daily tables are capped at
-**183 closed candles** — 30.5 days at 4h and 183 days at 1d, enough to cross-check the `30d` and
-`180d` rows of `### Windows` at those frames. The weekly table is capped at **104 closed candles
-(two years)**. The separate daily table is included only for a sub-daily analysis frame.
+(`time,open,high,low,close,volume`, oldest first, UTC). The analysis table is capped at
+**60 closed candles**, the daily table at **30**, and the weekly table at **26**. The separate daily
+table is included only for a sub-daily analysis frame.
 Indicators still run on the full 999/365/300 candles; only the table is capped.
 
 Why it is there: the tables give the model the last close, window high and low, position inside a
@@ -280,9 +279,9 @@ trades. The **Position** card shows entry/current price, net unrealized P&L, SL/
 the bot's SL/TP gauge, venue backstop, entry R:R and the execution-proof line; unverified evidence is
 never filled in.
 
-**Account performance** plots the shared account's realized equity and underwater drawdown as
-`BaselineSeries` charts with 7D/30D/90D/All windows, then the account metric table (Sharpe, Sortino,
-average/best/worst trade, model spend) and the ten latest closed trades. The server attaches
+**Account performance** shows the account metric table (Sharpe, Sortino,
+average/best/worst trade, model spend) and the ten latest closed trades, then plots the shared
+account's realized equity and underwater drawdown below as `BaselineSeries` charts with 7D/30D/90D/All windows. The server attaches
 `return_pct` to each equity point and computes the drawdown series; the browser only draws and
 formats them. Dates on the x axis use UTC; each legend follows the crosshair. On phones the KPI strip
 becomes 2×3 (two columns), the price chart drops to 380 px and the tables become labelled cards
@@ -337,9 +336,11 @@ session or hot reload: every save is `restart`-scoped. Full contract:
 
 `src/trading/guards/`, `src/managers/risk_manager.py`, `src/trading/rr_policy.py`
 
-Pre-execution guard pipeline (configured symbol, position-size cap), an entry R/R floor resolved
-by `rr_policy.py` (the stricter of `min_rr_entry` and the brain's learned threshold) and dynamic
-SL/TP scaling. `min_rr_entry = 0.0` starts without a fixed R/R floor; the brain can raise it
+Pre-execution guard pipeline (configured symbol, position-size cap), shared-account portfolio
+limits (daily loss, loss-streak cooldown, open positions, same-direction count and exposure), a
+deterministic filter for learned `anti_pattern` rules and for `ai_mistake` rules matched by entry confidence plus a non-trending premise (`off`, `shadow`, `active`), an
+entry R/R floor resolved by `rr_policy.py` (the stricter of `min_rr_entry` and the brain's learned
+threshold) and dynamic SL/TP scaling. `min_rr_entry` defaults to `1.0`; the brain can raise it
 after enough losing low-R/R trades. Soft exits at candle close, hard exits polled at a
 configurable interval against the live ticker.
 
@@ -376,7 +377,7 @@ One provider per market row serves every request: `[ai_providers] provider` is t
 `pair_providers` may name another per row from Google Gemini, DeepSeek, OpenRouter, OpenCode Go,
 Command Code, Meta Model API, or `custom`. Every provider except Google runs on one
 `OpenAICompatibleClient` (`OpenRouterClient` adds `extra_body.reasoning` and the generation-cost lookup;
-`DeepSeekClient` overrides `_chat`/`_log_usage` and sets `retry_on_empty`); `custom` uses it too, or `AnthropicCompatibleClient` with `custom_protocol = anthropic`, so a
+`DeepSeekClient` overrides `_chat`/`_log_usage` and opts into `retry_on_empty`; OpenCode Go also opts into the same `retry_on_empty` rejection-and-retry path); `custom` uses it too, or `AnthropicCompatibleClient` with `custom_protocol = anthropic`, so a
 new OpenAI-style provider is a base URL plus a model in the config. OpenCode Go and Command Code are
 flat subscriptions whose per-model monthly allowances are tracked as notional cost. Meta Model API
 is pay-as-you-go with a flat rate table and no JSON mode, so it shares the narrative-plus-fenced-JSON
@@ -425,7 +426,7 @@ whole manual.
 | `src/analyzer/analysis_engine.py` | Market analysis orchestration — indicators, RAG, LLM call, dashboard chart |
 | `src/managers/provider_orchestrator.py` | Single-provider routing, prompt budget and response validation |
 | `src/managers/risk_manager.py` | Dynamic SL/TP, position sizing, friction tracking |
-| `src/managers/post_mortem_repository.py` | Stores model-written post-mortems; the brain includes up to five recent ones |
+| `src/managers/post_mortem_repository.py` | Stores model-written post-mortems with entry conditions; the brain includes up to five condition-ranked ones (90-day TTL); existing databases need `scripts/migrate_post_mortem_conditions.py` |
 | `src/trading/trading_strategy.py` | Position lifecycle, guard enforcement, exit monitoring |
 | `src/analyzer/prompts/template_manager.py` | System prompt construction with a falsification-based invalidation step |
 | `src/analyzer/trend_validator.py` | Cross-checks model-reported trend strength against the computed ADX |

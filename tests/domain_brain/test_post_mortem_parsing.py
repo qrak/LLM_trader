@@ -60,6 +60,8 @@ def closed_position(**overrides) -> MagicMock:
         "rr_ratio_at_entry": 2.0,
         "max_drawdown_pct": -0.2,
         "max_profit_pct": 4.1,
+        "atr_percentage_at_entry": 1.8,
+        "conditions_at_entry": type("Conditions", (), {"choppiness": 55.0})(),
         "entry_time": ENTRY_TIME,
     }
     values.update(overrides)

@@ -1,6 +1,6 @@
 
 import { escapeHtml } from './html_utils.js?v=1.0';
-import { getSelection } from './dashboard_stream.js?v=1.1';
+import { getSelection } from './dashboard_stream.js?v=1.2';
 
 let ws = null;
 let reconnectTimer = null;

@@ -1,5 +1,5 @@
 import { escapeHtml } from './html_utils.js?v=1.0';
-import { getSelection, selectDashboard } from './dashboard_stream.js?v=1.1';
+import { getSelection, selectDashboard } from './dashboard_stream.js?v=1.2';
 
 const usd = new Intl.NumberFormat(navigator.language, {
     style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2,
@@ -78,7 +78,7 @@ function renderKpis(totals, portfolioData) {
     ].filter(Boolean).join(' · ');
     const unrealizedValue = open ? signedMoney(totals.unrealized_pnl_quote) : '—';
     const equitySub = finite(totals.equity_quote)
-        ? `${signedPct(totals.total_return_pct)} since start · realized ${money(totals.current_capital)}`
+        ? `${signedPct(totals.total_return_pct)} since account start · realized ${money(totals.current_capital)}`
         : (unpriced ? `price unavailable for ${unpriced}` : 'no data');
     const win = closed >= 5 && finite(totals.win_rate)
         ? `${Number(totals.win_rate).toFixed(1)}%`
@@ -95,8 +95,8 @@ function renderKpis(totals, portfolioData) {
         kpi('Equity', money(totals.equity_quote), equitySub, '',
             'Realized capital plus unrealized P&L of open positions.'),
         kpi('Realized P&L', closed ? signedMoney(totals.realized_pnl_quote) : '—',
-            closed ? `${signedPct(totals.realized_pnl_pct)} since start · ${closed} closed` : 'no closed trades',
-            tone(totals.realized_pnl_quote), 'Closed trades only, after simulated fees.'),
+            closed ? `${signedPct(totals.realized_pnl_pct)} of starting capital · ${closed} closed` : 'no closed trades',
+            tone(totals.realized_pnl_quote), 'Closed trades only, after simulated fees. Percent is share of starting account capital.'),
         kpi('Open allocation', money(totals.allocated_quote), `${open} open · ${money(totals.available_quote)} free`,
             '', 'Entry notional reserved by open positions. Free capital uses realized capital.'),
         kpi('Win rate', win, winSub, '', 'Share of closed trades that ended positive.'),
@@ -125,8 +125,10 @@ function unrealizedCell(row) {
 function realizedCell(row) {
     const trades = Number(row.trades) || 0;
     if (!trades) return '<span class="market-empty">—</span>';
-    const win = trades >= 5 && finite(row.win_rate) ? ` · ${Number(row.win_rate).toFixed(0)}% win` : '';
-    return `<span class="stats-pnl-value ${tone(row.realized_pnl_quote)}">${escapeHtml(signedMoney(row.realized_pnl_quote))}</span>
+    const win = trades >= 5 && finite(row.win_rate) ? ` · ${Number(row.win_rate).toFixed(0)}% win rate` : '';
+    const pct = finite(row.realized_pnl_pct)
+        ? `<span class="stats-pnl-pct">${escapeHtml(signedPct(row.realized_pnl_pct))}</span>` : '';
+    return `<span class="stats-pnl-value ${tone(row.realized_pnl_quote)}">${escapeHtml(signedMoney(row.realized_pnl_quote))}${pct}</span>
         <span class="stats-sub">${escapeHtml(`${trades} closed${win}`)}</span>`;
 }
 

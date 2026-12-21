@@ -1,6 +1,6 @@
 
 import { escapeHtml } from './html_utils.js?v=1.0';
-import { getPortfolioRow } from './dashboard_stream.js?v=1.1';
+import { getPortfolioRow } from './dashboard_stream.js?v=1.2';
 let lastPosition = null;
 let lastRow = null;
 

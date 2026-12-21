@@ -41,18 +41,31 @@ def truncate_ohlcv_section(text: str) -> str:
 
 
 class OhlcvTableFormatter:
-    CANDLES = 183
-    WEEKLY_CANDLES = 104
+    CANDLES = 60
+    DAILY_CANDLES = 30
+    WEEKLY_CANDLES = 26
 
     def __init__(self, format_utils: "FormatUtils") -> None:
 
         self.format_utils = format_utils
 
+    @classmethod
+    def limit_for_timeframe(cls, timeframe: str) -> int:
+        if timeframe in WEEKLY_TIMEFRAMES:
+            return cls.WEEKLY_CANDLES
+        try:
+            minutes = TimeframeValidator.to_minutes(timeframe)
+        except (TypeError, ValueError):
+            return cls.CANDLES
+        if minutes == 1440:
+            return cls.DAILY_CANDLES
+        return cls.CANDLES
+
     def format_table(self, ohlcv: np.ndarray | None, timeframe: str) -> str:
 
         if ohlcv is None or len(ohlcv) == 0:
             return ""
-        limit = self.WEEKLY_CANDLES if timeframe in WEEKLY_TIMEFRAMES else self.CANDLES
+        limit = self.limit_for_timeframe(timeframe)
         window = ohlcv[-limit:] if len(ohlcv) > limit else ohlcv
         finite = window[np.isfinite(window[:, 1:6]).all(axis=1)]
         if len(finite) == 0:

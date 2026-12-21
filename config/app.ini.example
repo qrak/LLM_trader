@@ -16,14 +16,14 @@ port = 8000
 # internet is allowed to talk to your dashboard.
 enable_cors = false
 cors_origins = *
-# custom/my-model = 131072
-# opencode/gemini-4-argon = 1048576
 
 # === Paths ===
 [directories]
 # Relative to the process working directory (the repo root only when the bot is started from
 # there). Every runtime file follows data_dir: ledgers, statistics, the brain, the news database,
-# the RAG taxonomy, the market-data cache, the tracked Discord messages and the executor journals.
+# the RAG taxonomy, the market-data cache and the tracked Discord messages. The two executor
+# journals (`[executor_api] verdict_path` / `exit_path`) are the exception: their defaults stay under
+# `data/trading/` unless configured, because they are a cross-service contract with the executor.
 log_dir = logs
 data_dir = data
 

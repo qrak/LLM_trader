@@ -17,6 +17,7 @@ class UsageModel(BaseModel):
     thoughts_token_count: int = 0
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
+    cache_reported: bool = False
     reported_cost: float | None = None
 
 

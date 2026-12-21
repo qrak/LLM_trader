@@ -1,5 +1,5 @@
 import { escapeHtml } from './html_utils.js?v=1.0';
-import { selectDashboard } from './dashboard_stream.js?v=1.1';
+import { selectDashboard } from './dashboard_stream.js?v=1.2';
 
 const EMPTY_TEXT = 'No market data yet — waiting for the exchange.';
 const RIGHT_OFFSET = 3;

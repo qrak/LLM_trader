@@ -70,6 +70,7 @@ def test_context_uses_recent_unique_messages_without_a_keyword_verdict(analyst):
     assert "negation" in context.text
     assert "wallet security" in context.text
     assert "one continuous fragment copied exactly as sent" in context.text
+    assert "at most 240 characters" in context.text
     assert "states no price claim" in context.text
     assert "future price direction or price level for the traded asset" in context.text
     assert "insults, profanity, regret about a past purchase or missed sale" in context.text
@@ -187,6 +188,10 @@ def test_social_quote_must_belong_to_its_cited_message(analyst):
     assert analyst.validate_assessment(value, messages) is None
     value["evidence"][0]["id"] = 2
     assert analyst.validate_assessment(value, messages) == value
+    assert analyst.last_rejection_reason is None
+    value["evidence"][0]["quote"] = "x" * 241
+    assert analyst.validate_assessment(value, messages) is None
+    assert analyst.last_rejection_reason == "quote_too_long"
 
 
 @pytest.mark.parametrize("outlook", ["BULLISH", "BEARISH", "MIXED", "INSUFFICIENT_EVIDENCE"])

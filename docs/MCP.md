@@ -15,11 +15,12 @@ The win rate lives in [`results/`](../results) and `claims.json`, where it is co
 trades only.
 
 `similar_context` ranks the stored closed trades with the same `condition_match_score` the prompt uses,
-without any embedding model: it reads `data/trading/brain_*/chroma.sqlite3` read-only and
+without any embedding model: it reads the market's `data/markets/<market_id>/trading/brain_<pair>_<timeframe>/chroma.sqlite3`
+(legacy single-market `data/trading/brain_*/chroma.sqlite3`) read-only and
 scores every stored trade's condition fields against the document you pass. Numeric conditions match
 within tolerance (ADX ±5 points, RSI ±7, choppiness ±10, MFI ±10, trend strength ±10, CMF ±0.10) and
-categorical ones — including sentiment and order book — require the same label, so up to fifteen
-conditions are compared.
+categorical ones — including sentiment and order book — require the same label, so this tool compares
+up to fourteen conditions (fifteen when the document includes ATR%).
 It scores every stored closed trade without the prompt's recency window, so it can surface an older
 trade the prompt would not have considered. The document format is the one the prompt uses, so the score is
 comparable with the `[CONDITION MATCH %]` labels in the bot's own recall block:
@@ -37,12 +38,13 @@ The server is optional: the bot does not import it and does not need it at runti
 
 ```bash
 pip install -r requirements-mcp.txt          # mcp>=1.9,<2 — 2.x moves FastMCP out of mcp.server
-python -m src.mcp_tools.history_server --db data/trading/trade_history.db
+python -m src.mcp_tools.history_server --db data/markets/<market_id>/trading/trade_history.db
 ```
 
-`--db` is required and must point at the bot's ledger — `data/trading/trade_history.db` with the
-default `[directories] data_dir`, otherwise `<data_dir>/trading/trade_history.db`. Nothing else is
-configurable, and there is no network listener — the transport is stdio, started by the client.
+`--db` is required and must point at the bot's ledger — `data/markets/<market_id>/trading/trade_history.db`,
+or `<data_dir>/markets/<market_id>/trading/trade_history.db` with a custom `[directories] data_dir`
+(legacy single-market `data/trading/trade_history.db`). Nothing else is configurable, and there is no
+network listener — the transport is stdio, started by the client.
 
 ## Client configuration
 
@@ -51,7 +53,7 @@ configurable, and there is no network listener — the transport is stdio, start
   "mcpServers": {
     "llm-trader-history": {
       "command": "python",
-      "args": ["-m", "src.mcp_tools.history_server", "--db", "data/trading/trade_history.db"],
+      "args": ["-m", "src.mcp_tools.history_server", "--db", "data/markets/<market_id>/trading/trade_history.db"],
       "cwd": "/absolute/path/to/LLM_trader"
     }
   }

@@ -28,6 +28,7 @@ from src.analyzer.formatters import (
     OhlcvTableFormatter,
     PriceLevelLadderFormatter,
 )
+from src.analyzer.nearest_level_validator import NearestLevelValidator
 from src.analyzer.pattern_engine import ChartGenerator
 from src.analyzer.pattern_engine.indicator_patterns import IndicatorPatternEngine
 from src.analyzer.pattern_quality_scorer import PatternQualityScorer
@@ -101,6 +102,8 @@ from src.trading import (
 from src.trading.guards.configured_symbol import ConfiguredSymbolGuard
 from src.trading.guards.max_position_size import MaxPositionSizeGuard
 from src.trading.guards.pipeline import GuardPipeline
+from src.trading.learned_rules import LearnedRuleFilter
+from src.trading.portfolio_risk import PortfolioRiskPolicy
 from src.trading.position_status_monitor import (
     DEFAULT_RECONCILE_INTERVAL_SECONDS,
     VERIFICATION_FRESHNESS_FACTOR,
@@ -492,7 +495,7 @@ class ProvisioningMixin:
             session = self._session_header("x-opencode-session", config.OPENCODE_BASE_URL, config.OPENCODE_MODEL)
             return ProviderClients(opencode=OpenAICompatibleClient(
                 config.OPENCODE_API_KEY, config.OPENCODE_BASE_URL, self.logger,
-                default_headers=headers | session, retry_timeframe=timeframe,
+                default_headers=headers | session, retry_timeframe=timeframe, retry_on_empty=True,
             ))
         if provider == "commandcode" and config.COMMANDCODE_API_KEY:
             session = self._session_header(
@@ -600,7 +603,7 @@ class ProvisioningMixin:
                 PatternQualityScorer(),
                 RiskRewardValidator(),
                 decision_gate=self._build_decision_gate(config),
-                level_ladder_formatter=ladder_formatter,
+                nearest_level_validator=NearestLevelValidator(ladder_formatter),
             ),
             ChartGenerator(
                 self.logger,
@@ -761,6 +764,8 @@ class ProvisioningMixin:
             guard_pipeline=guard_pipeline,
             post_mortem_service=post_mortem_service,
             account=account,
+            portfolio_risk_policy=PortfolioRiskPolicy(),
+            learned_rule_filter=LearnedRuleFilter(),
         )
 
         return {

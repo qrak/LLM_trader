@@ -93,6 +93,7 @@ class SettingsEditor:
         "risk_management": {
             "stop_loss_type": tuple(sorted(VALID_EXIT_TYPES)),
             "take_profit_type": tuple(sorted(VALID_EXIT_TYPES)),
+            "learned_rule_enforcement": ("off", "shadow", "active"),
         },
         "model_config": {
             "model_verbosity": tuple(sorted(VALID_MODEL_VERBOSITIES)),
@@ -128,6 +129,12 @@ class SettingsEditor:
         ("demo_trading", "transaction_fee_percent"),
         ("risk_management", "max_position_size"),
         ("risk_management", "min_rr_entry"),
+        ("risk_management", "max_daily_loss_pct"),
+        ("risk_management", "max_portfolio_exposure_pct"),
+        ("risk_management", "max_open_positions"),
+        ("risk_management", "max_same_direction_positions"),
+        ("risk_management", "loss_streak_limit"),
+        ("risk_management", "loss_streak_cooldown_hours"),
         ("risk_management", "position_size_fallback_low"),
         ("risk_management", "position_size_fallback_medium"),
         ("risk_management", "position_size_fallback_high"),

@@ -28,8 +28,8 @@ environment ~300 MB smaller at rest; the imported modules are compiled on first 
 
 `requirements.txt` states a bound for every entry, never a bare floor: `==` for the SDKs and
 clients whose next release changes behaviour, `~=` for libraries whose API is stable across a
-minor line. A floor lets a fresh install resolve a newer major than the venv runs, which is how
-CI once installed a dependency a minor ahead of the bot.
+minor line. A floor lets a fresh install resolve a newer major than the venv runs;
+bounds keep CI and local installs on the same line.
 
 - Bumping an existing pin: change the line, run `pip install -r requirements.txt -c
   constraints.txt`, then the full suite plus `ruff` and `pyright`. Keep the version the venv
@@ -60,7 +60,7 @@ A refactor replaces code; it does not park a new implementation beside the old o
 - No deprecation warnings, `_v2`/`legacy_*` aliases or compatibility shims for our own code. External payload migrations and cache cleanup are the only documented exceptions.
 - `python scripts/check_dead_symbols.py` runs on every push and fails on a dead, test-only or deprecation-shim definition. Refactor pull requests also run the net-diff budget; add the `refactor` label so CI enforces it.
 
-The optional local hook runs the orphan, comment and code-width gates and `ruff check src scripts start.py` before a commit, through the repository virtual environment when `.venv` exists (`ruff` is a development dependency):
+The optional local hook runs the orphan, comment, code-width and benchmark gates and `ruff check src scripts start.py` before a commit, through the repository virtual environment when `.venv` exists (`ruff` is a development dependency):
 
 ```powershell
 git config core.hooksPath .githooks
@@ -100,10 +100,10 @@ If your change touches prompts, parsing, trading logic, dashboard routes, or new
 
 ## Branches, Versions and Releases
 
-`master` is the only long-lived branch: it is what the bot runs, and it must stay green. Work happens
-on short-lived topic branches, merged through a pull request. There is no `develop` and no `nightly`
-branch — with a single deployer and `git pull` as the deploy, a second long-lived branch would only
-duplicate every merge.
+`master` is the release branch: it is what the bot runs, and it must stay green. `develop` is the
+integration branch ahead of it. Work happens on short-lived topic branches, merged through a pull
+request. There is no `nightly` branch. The test, CodeQL, release and dependency-review workflows
+trigger on `master` only; the installer workflow covers both `master` and `develop`.
 
 Releases are automatic. After a green `tests` run on `master`, `.github/workflows/release.yml` creates
 an annotated date tag (`build-YYYY.MM.DD-HHMM`, UTC) and publishes the "Latest build" release whose
@@ -128,7 +128,7 @@ context that never reports keeps the branch permanently unmergeable.
 - Link related issues.
 - Include test evidence (commands and results summary).
 - Change a loader key? Ship the owning `config/<file>.ini.example`, `docs/CONFIGURATION.md` and the contract test in the same PR; `python scripts/check_config_contract.py` must pass.
-- Eight repository gates run in CI on every push and must pass locally too:
+- Nine repository gates run in CI for pushes and pull requests to `master` and must pass locally too:
   `python scripts/check_agents_md.py` (every path quoted in the AGENTS.md files and in the
   reader-facing docs exists), `python scripts/check_config_contract.py`,
   `python scripts/check_hardcoded_timeframes.py`, `python scripts/check_loose_helpers.py`,
@@ -136,7 +136,8 @@ context that never reports keeps the branch permanently unmergeable.
   `python scripts/check_line_length.py` (no line carries more than 120 characters of code
   outside string content), `python scripts/check_claims.py --pytest` (no public text quotes a
   number that disagrees with `claims.json`; after changing tests or the ledger run
-  `python scripts/claims_report.py`). `ruff check src scripts start.py` enforces the unused
+  `python scripts/claims_report.py`), `python scripts/replay_bench.py --check` (the committed
+  benchmark matches a rerun). `ruff check src scripts start.py` enforces the unused
   argument rules on top of its default set.
 - A refactor or retirement pull request carries the `refactor` label, deletes every superseded
   symbol with its tests and doubles, and reports `Net diff (code): +N / -M = -K lines` from

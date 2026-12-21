@@ -34,14 +34,14 @@ def formatter() -> OhlcvTableFormatter:
     return OhlcvTableFormatter(FormatUtils())
 
 
-def test_table_keeps_the_last_183_rows_oldest_first(formatter):
+def test_table_keeps_the_last_60_rows_oldest_first(formatter):
 
     lines = formatter.format_table(candles(200), "4h").splitlines()
 
-    assert lines[0] == "### 4h OHLCV (last 183 closed candles, UTC, oldest first)"
+    assert lines[0] == "### 4h OHLCV (last 60 closed candles, UTC, oldest first)"
     assert lines[1] == "time,open,high,low,close,volume"
-    assert len(lines) == 185
-    assert lines[2].startswith("2026-11-03 20:00,")
+    assert len(lines) == 62
+    assert lines[2].startswith("2026-11-24 08:00,")
     assert lines[-1].startswith("2026-12-04 04:00,")
 
 
@@ -53,13 +53,13 @@ def test_a_short_series_reports_its_own_length(formatter):
     assert len(lines) == 7
 
 
-def test_weekly_rows_carry_a_date_only_and_stop_at_two_years(formatter):
+def test_weekly_rows_carry_a_date_only_and_stop_at_26_weeks(formatter):
 
     lines = formatter.format_table(candles(200, step_hours=168), "1w").splitlines()
 
-    assert lines[0] == "### 1w OHLCV (last 104 closed candles, UTC, oldest first)"
-    assert len(lines) == 2 + 104
-    assert lines[2].startswith(f"{(START + timedelta(weeks=96)):%Y-%m-%d},")
+    assert lines[0] == "### 1w OHLCV (last 26 closed candles, UTC, oldest first)"
+    assert len(lines) == 2 + 26
+    assert lines[2].startswith(f"{(START + timedelta(weeks=174)):%Y-%m-%d},")
     assert lines[-1].startswith(f"{(START + timedelta(weeks=199)):%Y-%m-%d},")
 
 

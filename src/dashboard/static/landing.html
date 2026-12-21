@@ -367,7 +367,7 @@
                 <span class="cyan"># 4. LLM Analysis (text only)</span><br>
                 <span class="green">✔</span> Numeric indicator stack + price action + Bull vs. Bear reasoning prompt + explicit invalidation step<br><br>
                 <span class="cyan"># 5. Risk Governance &amp; Execution</span><br>
-                <span class="green">✔</span> Signal: BUY | Position: 1-3% (confidence-scaled) | SL: 2x ATR (profile-scaled) | TP: structure-based, R/R floor learned from expectancy (min_rr_entry = 0.0)<br><br>
+                <span class="green">✔</span> Signal: BUY | Position: 1-3% (confidence-scaled) | SL: 2x ATR (profile-scaled) | TP: structure-based, R/R floor defaults to 1.0 and the brain can raise it (min_rr_entry = 1.0)<br><br>
                 <span class="cyan"># 6. Reflection &amp; Memory (ChromaDB)</span><br>
                 <span class="green">✔</span> Outcome stored as a trade experience; rule base and evidence scores updated<br><br>
                 <span class="dim">[17:00:14] [INFO] [TradingStrategy] Cycle complete. Decision logged to SQLite audit trail.</span>
@@ -388,7 +388,7 @@
             <div class="card">
                 <div class="icon">🛡️</div>
                 <h3>Decide Safely</h3>
-                <p>Every signal runs a guard chain: symbol whitelist and position cap. Stop-loss scales with ATR volatility; the take-profit targets structure, and the R/R floor is learned from expectancy rather than fixed (min_rr_entry = 0.0 today). The decision, reasoning, and risk parameters are all logged to the audit trail.</p>
+                <p>Every signal runs a guard chain: symbol whitelist and position cap. Stop-loss scales with ATR volatility; the take-profit targets structure, and the R/R floor defaults to 1.0, with the brain allowed to raise it but never lower it (min_rr_entry = 1.0). The decision, reasoning, and risk parameters are all logged to the audit trail.</p>
             </div>
             <div class="card">
                 <div class="icon">🧬</div>

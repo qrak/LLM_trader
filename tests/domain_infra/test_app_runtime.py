@@ -835,6 +835,7 @@ async def test_quit_key_runs_every_shutdown_callback(monkeypatch):
     bot.start_keyboard(force_analysis=True)
     keyboard_task = next(task for task in bot.tasks if task.get_name() == "Keyboard-Handler")
     await asyncio.wait({keyboard_task}, timeout=10)
+    assert await manager.wait_for_shutdown(5.0) is True
 
     bot.model_manager.close.assert_awaited_once()
     bot.http_session.close.assert_awaited_once()
@@ -1086,11 +1087,11 @@ def test_inference_usage_records_cost_delta_and_rolling_window() -> None:
     bot = harness.bot
     before = {
         "cost_usd": 1.0, "input_tokens": 100.0, "output_tokens": 50.0,
-        "cache_read_tokens": 400.0, "cache_write_tokens": 10.0,
+        "cache_read_tokens": 400.0, "cache_write_tokens": 10.0, "cache_reported_calls": 1.0,
     }
     after = {
         "cost_usd": 1.25, "input_tokens": 160.0, "output_tokens": 70.0,
-        "cache_read_tokens": 5_400.0, "cache_write_tokens": 60.0,
+        "cache_read_tokens": 5_400.0, "cache_write_tokens": 60.0, "cache_reported_calls": 2.0,
     }
     bot.model_manager.usage_snapshot = MagicMock(side_effect=[before, after])
 
@@ -1107,6 +1108,46 @@ def test_inference_usage_records_cost_delta_and_rolling_window() -> None:
     assert bot._last_inference_cost == 0.25
     assert list(bot._recent_inference_costs) == [0.25]
     assert bot._average_inference_cost() == 0.25
+
+
+def test_inference_usage_omits_cache_when_the_provider_did_not_report_it() -> None:
+
+    harness = trading_check_bot()
+    bot = harness.bot
+    before = {
+        "cost_usd": 1.0, "input_tokens": 100.0, "output_tokens": 50.0,
+        "cache_read_tokens": 400.0, "cache_write_tokens": 10.0, "cache_reported_calls": 2.0,
+    }
+    after = {
+        "cost_usd": 1.25, "input_tokens": 160.0, "output_tokens": 70.0,
+        "cache_read_tokens": 400.0, "cache_write_tokens": 10.0, "cache_reported_calls": 2.0,
+    }
+    bot.model_manager.usage_snapshot = MagicMock(side_effect=[before, after])
+
+    usage = bot._inference_usage(bot._cost_snapshot())
+
+    assert usage is not None
+    assert usage["inference_cost_usd"] == 0.25
+    assert "cache_read_tokens" not in usage and "cache_write_tokens" not in usage
+
+
+def test_inference_usage_keeps_an_explicit_zero_cache_report() -> None:
+
+    harness = trading_check_bot()
+    bot = harness.bot
+    before = {
+        "cost_usd": 1.0, "input_tokens": 100.0, "output_tokens": 50.0,
+        "cache_read_tokens": 400.0, "cache_write_tokens": 10.0, "cache_reported_calls": 2.0,
+    }
+    after = {
+        "cost_usd": 1.25, "input_tokens": 160.0, "output_tokens": 70.0,
+        "cache_read_tokens": 400.0, "cache_write_tokens": 10.0, "cache_reported_calls": 3.0,
+    }
+    bot.model_manager.usage_snapshot = MagicMock(side_effect=[before, after])
+
+    usage = bot._inference_usage(bot._cost_snapshot())
+
+    assert usage is not None and usage["cache_read_tokens"] == 0.0 and usage["cache_write_tokens"] == 0.0
 
 
 def test_inference_usage_clamps_a_counter_reset() -> None:

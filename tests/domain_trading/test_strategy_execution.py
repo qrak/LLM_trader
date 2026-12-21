@@ -1826,7 +1826,7 @@ class TestExecutorHandshake:
         widening_logs = [call.args[0] for call in logger.info.call_args_list if "Widening" in str(call.args[0])]
         if expected_updated:
             assert strategy.current_position.stop_loss == new_stop_loss
-            assert widening_logs == [f"AI Widening Stop Loss for {direction}: $%.2f -> $%.2f (Risk Increased)"]
+            assert widening_logs == [f"AI Widening Stop Loss for {direction}: $%s -> $%s (Risk Increased)"]
         else:
             assert strategy.current_position.stop_loss == stop_loss
             assert widening_logs == []
@@ -2397,3 +2397,39 @@ class TestBookedFillQuantity:
 
         assert booked == pytest.approx(0.01005)
         assert note == ""
+
+    def test_paper_close_detail_and_closed_history_keep_low_price_precision(self) -> None:
+        strategy, _, _ = _strategy(None)
+        strategy.register_position_intent = MagicMock()
+        position = make_position(
+            symbol="DOGE/USDT", entry_price=0.04825, stop_loss=0.0476, take_profit=0.0512,
+        )
+
+        strategy._confirm_paper_close(position, "take_profit", 0.04797)
+
+        detail = strategy.register_position_intent.call_args.kwargs["detail"]
+        assert "real-market price 0.04797" in detail
+        strategy.persistence = SimpleNamespace(
+            sqlite_history=SimpleNamespace(query=lambda **_: [{
+                "action": "CLOSE_LONG",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "price": 0.04797,
+            }])
+        )
+        history = strategy._get_last_closed_position_info()
+        assert history is not None and "at $0.04797" in history
+
+    def test_closed_history_reports_entry_and_skips_update_rows(self) -> None:
+        strategy, _, _ = _strategy(None)
+        now = datetime.now(timezone.utc).isoformat()
+        strategy.persistence = SimpleNamespace(
+            sqlite_history=SimpleNamespace(query=lambda **_: [
+                {"action": "CLOSE_SHORT", "timestamp": now, "price": 57.68},
+                {"action": "UPDATE", "timestamp": now, "price": 57.84},
+                {"action": "SELL", "timestamp": now, "price": 58.98},
+            ])
+        )
+        history = strategy._get_last_closed_position_info()
+        assert history is not None
+        assert history.startswith("SHORT, entry $58.98, closed ")
+        assert "at $57.68" in history

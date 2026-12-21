@@ -148,13 +148,10 @@ class TradePatternAnalyzer:
 
     def is_non_trending_regime(self, meta: dict[str, Any]) -> bool:
 
-        regime = str(meta.get("market_regime", "")).upper()
-        adx = self.as_float(meta.get("adx_at_entry"), 0.0)
-        choppiness = self.as_float(meta.get("choppiness_at_entry"), 0.0)
-        return (
-            regime in self.NON_TRENDING_REGIMES
-            or 0 < adx < self.MISTAKE_CHOP_ADX
-            or choppiness > self.MISTAKE_CHOPPINESS
+        return is_non_trending_regime_values(
+            meta.get("market_regime", ""),
+            meta.get("adx_at_entry"),
+            meta.get("choppiness_at_entry"),
         )
 
     def claims_continuation(self, meta: dict[str, Any]) -> bool:
@@ -439,6 +436,23 @@ def adx_bucket_for_value(adx: Any) -> str:
     if value < 20:
         return "LOW_ADX"
     return "MED_ADX"
+
+
+def is_non_trending_regime_values(regime: Any, adx: Any, choppiness: Any) -> bool:
+
+    try:
+        adx_value = float(adx)
+    except (TypeError, ValueError):
+        adx_value = 0.0
+    try:
+        choppiness_value = float(choppiness)
+    except (TypeError, ValueError):
+        choppiness_value = 0.0
+    return (
+        str(regime or "").upper() in TradePatternAnalyzer.NON_TRENDING_REGIMES
+        or 0 < adx_value < TradePatternAnalyzer.MISTAKE_CHOP_ADX
+        or choppiness_value > TradePatternAnalyzer.MISTAKE_CHOPPINESS
+    )
 
 
 def rule_scope_matches(meta: dict[str, Any], trend_direction: str, adx_bucket: str) -> bool | None:

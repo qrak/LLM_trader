@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
 
 class TemplateManager:
-    PROMPT_VERSION = "trading-analysis-prompt-v2.52"
+    PROMPT_VERSION = "trading-analysis-prompt-v2.55"
     RESPONSE_CONTRACT_VERSION = "trading-analysis-response-v1"
     PROMPT_VARIANT = "decision-gated"
     NARRATIVE_TARGET_TOKENS = {  # noqa: RUF012
@@ -319,7 +319,8 @@ class TemplateManager:
         size = analysis.get("position_size")
         level_parts = []
         if entry is not None:
-            level_parts.append(f"Entry: {entry}")
+            entry_label = "Entry" if signal in ("BUY", "SELL") else "Reference price"
+            level_parts.append(f"{entry_label}: {entry}")
         if sl is not None:
             level_parts.append(f"SL: {sl}")
         if tp is not None:
@@ -406,6 +407,7 @@ class TemplateManager:
         lines.extend([
             f"- Streak: {last_signal} x{len(run)}{more} in the last {len(chain)} cycles{span} (computed by the bot).",
             "- Levels from earlier cycles are historical; take current values only from this cycle's user data.",
+            "- Entry/SL/TP shown for non-entry signals are model references, not executed fills.",
             "",
             "### LAST CYCLE",
         ])
@@ -426,10 +428,12 @@ class TemplateManager:
     @staticmethod
     def _earlier_cycle_parts(analysis: dict[str, Any]) -> list[str]:
 
-        parts = [f"{analysis.get('signal')} {analysis.get('confidence')}"]
+        signal = analysis.get("signal")
+        parts = [f"{signal} {analysis.get('confidence')}"]
+        entry_label = "Entry" if signal in ("BUY", "SELL") else "ref"
         levels = [
             f"{label} {analysis[field]}"
-            for label, field in (("Entry", "entry_price"), ("SL", "stop_loss"), ("TP", "take_profit"))
+            for label, field in ((entry_label, "entry_price"), ("SL", "stop_loss"), ("TP", "take_profit"))
             if analysis.get(field) is not None
         ]
         if levels:
@@ -926,7 +930,7 @@ class TemplateManager:
                 "2) FOR THE TRADE: the strongest evidence supporting the decision\n"
                 "3) AGAINST THE TRADE: the strongest counter-evidence and why it does or does not win\n"
                 "4) POSITION: open position status (entry, P&L%, SL/TP progress) or 'flat'\n"
-                "5) ACTION & NEXT CHECK: same signal as analysis.signal, the reason, and the ONE level that would change it (for flat HOLD: one close-trigger, the nearer range boundary; the opposite edge in words only); with no open position describe the payoff in words (for example 'the stop sits wider than the remaining move'), never as a ratio - no '1:1', '0.68 reward-to-risk' or '2.4:1'"
+                "5) ACTION & NEXT CHECK: same signal as analysis.signal, the reason, and the ONE level that would change it (for flat HOLD: one close-trigger, the nearer range boundary, written 'at or below' for the lower edge or 'at or above' for the upper edge so equality confirms; the opposite edge in words only); with no open position describe the payoff in words (for example 'the stop sits wider than the remaining move'), never as a ratio - no '1:1', '0.68 reward-to-risk' or '2.4:1'"
             )
             _reasoning_example = self.REASONING_SLOTS
         else:

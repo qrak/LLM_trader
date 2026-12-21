@@ -258,7 +258,9 @@ class LoopingBot:
 def supervising_root(reload_requested: bool = False) -> CompositionRoot:
     root = object.__new__(CompositionRoot)
     root.logger = MagicMock()
-    root.shutdown_manager = SimpleNamespace(reload_requested=reload_requested)
+    root.shutdown_manager = SimpleNamespace(reload_requested=reload_requested, is_shutting_down=False)
+    root._market_tasks = {}
+    root._markets_stopped = None
     return root
 
 
@@ -300,6 +302,42 @@ async def test_an_accepted_reload_stops_every_market(earlier_failure):
 
     await asyncio.wait_for(task, timeout=5)
     assert not any(bot.running for bot in bots)
+
+
+async def test_shutdown_stops_every_market():
+    root = supervising_root()
+    bots = [LoopingBot("BTC/USDC 4h"), LoopingBot("ETH/USDC 1h")]
+    task = asyncio.create_task(root._run_markets(bots))
+    await asyncio.sleep(0.05)
+    root.shutdown_manager.is_shutting_down = True
+
+    await asyncio.wait_for(task, timeout=5)
+    assert not any(bot.running for bot in bots)
+
+
+async def test_shutdown_cancels_a_busy_market_after_the_stop_grace(monkeypatch):
+    monkeypatch.setattr("start.MARKET_STOP_GRACE_SECONDS", 0.05)
+    root = supervising_root()
+
+    class StubbornBot(LoopingBot):
+        cancelled = False
+
+        async def run(self, _symbol: str, _timeframe: str) -> None:
+            self.running = True
+            try:
+                await asyncio.sleep(3600)
+            except asyncio.CancelledError:
+                self.cancelled = True
+                raise
+
+    bot = StubbornBot("BTC/USDC 4h")
+    task = asyncio.create_task(root._run_markets([bot]))
+    await asyncio.sleep(0.05)
+    root.shutdown_manager.is_shutting_down = True
+
+    await asyncio.wait_for(task, timeout=5)
+    assert bot.cancelled
+    assert root.logger.warning.called
 
 
 @pytest.mark.parametrize(

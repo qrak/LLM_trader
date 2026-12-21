@@ -68,6 +68,7 @@ function setupSidebarNavigation() {
             }
         });
         item.addEventListener('click', (event) => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
             event.preventDefault();
             activateTab(TARGET_TO_TAB[targetId] || 'trading');
         });

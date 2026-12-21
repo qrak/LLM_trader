@@ -349,6 +349,13 @@ class CryptoTradingBot:
         completion_delta = max(0, round(completion_delta_raw))
         cache_read_delta = max(0, round(cache_read_delta_raw))
         cache_write_delta = max(0, round(cache_write_delta_raw))
+        before_cache_reports = before.get("cache_reported_calls")
+        after_cache_reports = after.get("cache_reported_calls")
+        cache_was_reported = (
+            True
+            if before_cache_reports is None or after_cache_reports is None
+            else after_cache_reports > before_cache_reports
+        )
         if (
             cost_delta == 0.0 and prompt_delta == 0 and completion_delta == 0
             and cache_read_delta == 0 and cache_write_delta == 0
@@ -361,13 +368,15 @@ class CryptoTradingBot:
             "Cycle inference cost: $%.6f (rolling avg $%.6f)",
             cost_delta, self._average_inference_cost(),
         )
-        return {
+        usage = {
             "inference_cost_usd": cost_delta,
             "prompt_tokens": float(prompt_delta),
             "completion_tokens": float(completion_delta),
-            "cache_read_tokens": float(cache_read_delta),
-            "cache_write_tokens": float(cache_write_delta),
         }
+        if cache_was_reported:
+            usage["cache_read_tokens"] = float(cache_read_delta)
+            usage["cache_write_tokens"] = float(cache_write_delta)
+        return usage
 
     def _average_inference_cost(self) -> float:
 
@@ -654,11 +663,18 @@ class CryptoTradingBot:
 
         analysis = result.get("analysis")
         if analysis is not None:
+            raw_social = analysis.get("social_sentiment")
             analysis["social_sentiment"] = (
                 self.sentiment_analyst.validate_assessment(
-                    analysis.get("social_sentiment"), self._social_evidence_messages
+                    raw_social, self._social_evidence_messages
                 ) if self.sentiment_analyst is not None else None
             )
+            if raw_social is not None and self.sentiment_analyst is not None:
+                reason = self.sentiment_analyst.last_rejection_reason
+                analysis["social_sentiment_check"] = {"accepted": reason is None, "reason": reason}
+            processor = getattr(self.market_analyzer, "result_processor", None)
+            if processor is not None:
+                processor.refresh_response_text(result)
         demo_capital = float(self.config.DEMO_QUOTE_CAPITAL)
         current_capital = self.statistics_service.get_current_capital(demo_capital)
         result["_portfolio_pnl_pct"] = ((current_capital - demo_capital) / demo_capital * 100) if demo_capital > 0 else 0.0
@@ -906,8 +922,9 @@ class CryptoTradingBot:
                 )
                 record["prompt_tokens"] = int(inference_usage["prompt_tokens"])
                 record["completion_tokens"] = int(inference_usage["completion_tokens"])
-                record["cache_read_tokens"] = int(inference_usage.get("cache_read_tokens", 0.0))
-                record["cache_write_tokens"] = int(inference_usage.get("cache_write_tokens", 0.0))
+                if "cache_read_tokens" in inference_usage:
+                    record["cache_read_tokens"] = int(inference_usage["cache_read_tokens"])
+                    record["cache_write_tokens"] = int(inference_usage.get("cache_write_tokens", 0.0))
             confidence = analysis.get("confidence")
             if isinstance(confidence, int) and not isinstance(confidence, bool) and 0 <= confidence <= 100:
                 record["confidence"] = confidence
@@ -1695,7 +1712,8 @@ class CryptoTradingBot:
 
         self.logger.info("Shutdown requested via keyboard command")
         if self.shutdown_manager:
-            await self.shutdown_manager.shutdown_gracefully()
+            if not self.shutdown_manager.request_shutdown():
+                self.logger.info("Shutdown already in progress")
         else:
             self.running = False
             for task in self.tasks:

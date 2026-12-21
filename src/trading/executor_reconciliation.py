@@ -14,6 +14,8 @@ from typing import Any
 
 import httpx
 
+from src.utils.format_utils import FormatUtils
+
 from .data_models import (
     FILL_DIVERGENCE_MARKER,
     FILL_VERIFICATION_DIVERGENT,
@@ -702,7 +704,7 @@ class ExitRecords:
         price = ExitRecords._positive_float(getattr(evidence, "price", None))
         measured = ""
         if reference is not None and price is not None:
-            measured = f" — the venue filled at {price:,.2f} while the real market traded at {reference:,.2f}"
+            measured = f" — the venue filled at {FormatUtils.fmt_price(price)} while the real market traded at {FormatUtils.fmt_price(reference)}"
         crossed = f" ({deviation:+.2f}%)" if isinstance(deviation, (int, float)) else ""
         return (
             f"the venue's fill price is not a price the real market made{measured}{crossed}: "
@@ -1992,7 +1994,7 @@ class ExecutorReconciliationMixin:
                 self._state_divergence = (
                     f"executor reports no open position for {position.symbol}, but has no exit "
                     f"record — booking is on hold, the local position STAYS "
-                    f"(entry {position.entry_price:,.2f})"
+                    f"(entry {FormatUtils.fmt_price(position.entry_price)})"
                 )
                 return False
 
@@ -2006,7 +2008,7 @@ class ExecutorReconciliationMixin:
                 self._state_divergence = (
                     f"executor reports no open position for {position.symbol}, but its exit record "
                     f"is unusable ({rejection}) — booking is on hold, the local position STAYS "
-                    f"(entry {position.entry_price:,.2f}). The exit price was NOT guessed."
+                    f"(entry {FormatUtils.fmt_price(position.entry_price)}). The exit price was NOT guessed."
                 )
                 return False
 
@@ -2054,9 +2056,9 @@ class ExecutorReconciliationMixin:
                     f" (booked, not counted, not learned)"
                 )
                 detail = (
-                    f"{FILL_DIVERGENCE_MARKER}: the venue filled at {verified.exit_price:,.2f}"
+                    f"{FILL_DIVERGENCE_MARKER}: the venue filled at {FormatUtils.fmt_price(verified.exit_price)}"
                     + (
-                        f" while the real market traded at {verified.reference_price:,.2f}"
+                        f" while the real market traded at {FormatUtils.fmt_price(verified.reference_price)}"
                         f" ({verified.deviation_pct:+.2f}%)"
                         if verified.reference_price is not None
                         and isinstance(verified.deviation_pct, (int, float))

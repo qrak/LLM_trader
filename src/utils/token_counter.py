@@ -112,6 +112,7 @@ class TokenCounter:
             completion_tokens = int(usage.get("completion_tokens", 0))
             cache_read_tokens = int(usage.get("cache_read_tokens", 0) or 0)
             cache_write_tokens = int(usage.get("cache_write_tokens", 0) or 0)
+            cache_reported = bool(usage.get("cache_reported", False))
             total_tokens = prompt_tokens + completion_tokens
             cost = usage.get("cost")
             self.session_tokens["prompt"] += prompt_tokens
@@ -122,7 +123,7 @@ class TokenCounter:
                 cost_text = f", {self.format_cost(cost)}{window}" if cost is not None else ""
                 cache_text = (
                     f", cache {cache_read_tokens:,} read / {cache_write_tokens:,} written"
-                    if cache_read_tokens or cache_write_tokens else ""
+                    if cache_read_tokens or cache_write_tokens or cache_reported else ""
                 )
                 logger.info(
                     "Model call: %s in + %s out = %s tokens%s%s",
@@ -276,4 +277,3 @@ class CostStorage:
     def total_cost(self) -> float:
 
         return self.snapshot()["cost_usd"]
-

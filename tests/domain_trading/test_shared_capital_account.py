@@ -43,6 +43,7 @@ def trade_rows(symbol, entry_action, entry_price, exit_price, quantity, entry_at
             "price": entry_price,
             "quantity": quantity,
             "quote_amount": entry_price * quantity,
+            "position_size": 0.05,
             "execution_quality": {"eligible": True, "paper": False},
         },
         {
@@ -108,6 +109,10 @@ def test_shared_account_sums_realized_pnl_and_open_allocation(tmp_path):
     assert pairs["ETH/USDC"]["open_position"]["quote_amount"] == pytest.approx(1500.0)
     assert [point["value"] for point in report["equity"]] == [10000.0, 10010.0, 10020.0]
     assert [trade["pair"] for trade in report["trades"]] == ["ETH/USDC", "BTC/USDC"]
+    latest = report["trades"][0]
+    assert latest["quote_amount"] == pytest.approx(200.0)
+    assert latest["capital_pct"] == pytest.approx(5.0)
+    assert latest["quantity"] == pytest.approx(1.0)
     assert account.get_context().startswith("PERFORMANCE STATISTICS:")
     assert "Total P&L: $+20.00 (+0.20%)" in account.get_context()
 

@@ -15,8 +15,9 @@ The snapshot is what the public numbers are generated from: `claims.json` is reg
 is why the README table, the results page and `claims.json` cannot disagree — see
 [docs/PUBLIC-NUMBERS.md](../docs/PUBLIC-NUMBERS.md).
 
-A snapshot is never edited and never deleted. A new one means a new directory and a new
-`claims.json`; `data/trading/` itself stays out of git.
+A snapshot is never edited and never deleted, except that `publish_public_numbers.py --force`
+removes and rewrites the same day's directory. A new snapshot means a new directory and a new
+`claims.json`; the live market data under `data/` stays out of git.
 
 ## What is inside
 
@@ -25,10 +26,11 @@ A snapshot is never edited and never deleted. A new one means a new directory an
 | `statistics.json` | the ledger totals the bot last wrote |
 | `api_costs.json` | per-provider inference cost and token counts |
 | `trade_history.db` | every recorded decision, plus the post-mortems |
-| `metrics/cycles.jsonl` | one line per analysis cycle: timestamp, signal, latency |
+| `metrics/cycles.jsonl` | one line per analysis cycle: `ts`, `signal`, `latency_ms`, plus outcome and cost fields |
 | `manifest.json` | capture time, source path, `sha256` and size of each file |
 
-The ChromaDB brain (`brain_<pair>_<timeframe>/`), the logs and the backups stay in `data/trading/`:
+The ChromaDB brain (`data/markets/<market_id>/trading/brain_<pair>_<timeframe>/`), the logs and
+the backups stay under the market's `data/markets/<market_id>/trading/` tree (legacy: `data/trading/`):
 they are the bot's working state, not the ledger the numbers come from.
 
 ## The benchmark directory
@@ -46,10 +48,9 @@ because a snapshot's `manifest.json` rejects any file it did not capture.
 ```bash
 python scripts/replay_bench.py --data-dir results/<date> --write   # regenerate all three and the README block
 python scripts/replay_bench.py --data-dir results/<date> --check   # fail when they differ from a rerun
-python scripts/replay_bench.py --freeze                            # download the candles once, record the sha256
+python scripts/replay_bench.py --freeze                            # download the candles once; --write stores their sha256
 ```
 
 The replay reads the snapshot and the candles and nothing else: no network, no API key, no LLM call.
 Its first arm re-exits at the ledger's own prices, so it reproduces the published statistics; every
 other arm is a mechanical rule on the same window.
-

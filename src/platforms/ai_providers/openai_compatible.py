@@ -17,11 +17,13 @@ class OpenAICompatibleClient(BaseAIClient):
         logger: Logger,
         default_headers: dict[str, str] | None = None,
         retry_timeframe: str | None = None,
+        retry_on_empty: bool = False,
     ) -> None:
         super().__init__(logger, retry_timeframe)
         self.api_key = api_key
         self.base_url = base_url
         self.default_headers = default_headers or {}
+        self.retry_on_empty = retry_on_empty
         self._known_unsupported_params.add("openrouter_reasoning_effort")
 
     def _build_client(self) -> AsyncOpenAI:

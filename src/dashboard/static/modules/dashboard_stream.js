@@ -1,4 +1,4 @@
-import { activateTab, tabForTarget } from './ui.js?v=6.0';
+import { activateTab, tabForTarget } from './ui.js?v=6.1';
 
 const TABS = ['trading', 'brain', 'model', 'console'];
 const FRAMES = ['1h', '4h', '1d'];
@@ -54,7 +54,22 @@ function setSelection(next, { push = false } = {}) {
     if (typeof next.market_id === 'string' && next.market_id) state.market_id = next.market_id;
     if (FRAMES.includes(next.frame)) state.frame = next.frame;
     writeUrl({ push });
+    syncNavLinks();
     if (state.market_id) document.documentElement.dataset.marketId = state.market_id;
+}
+
+function syncNavLinks() {
+    document.querySelectorAll('.sidebar-nav .tab-btn[data-target]').forEach((link) => {
+        const tab = tabForTarget(link.dataset.target);
+        if (!tab) return;
+        const params = new URLSearchParams(window.location.search);
+        params.set('tab', tab);
+        if (state.market_id) params.set('market', state.market_id);
+        else params.delete('market');
+        if (state.frame) params.set('frame', state.frame);
+        else params.delete('frame');
+        link.setAttribute('href', `?${params.toString()}`);
+    });
 }
 
 function socketUrl() {
@@ -344,6 +359,7 @@ export function initDashboardStream() {
     state.market_id = initial.market;
     state.frame = initial.frame;
     activateTab(state.tab, { emit: false });
+    syncNavLinks();
     bindEvents();
     connect();
 }

@@ -4,7 +4,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .stream import DashboardStream
 
 PRICE_CHART_CACHE_PREFIX = "price_chart:"
 
@@ -22,7 +25,7 @@ class DashboardState:
     brain_rebuild_sequence: int = 0
     lifecycle_provider: Callable[[], dict[str, Any]] | None = field(default=None, repr=False)
     venue_stop_provider: Callable[[dict[str, Any]], float | None] | None = field(default=None, repr=False)
-    stream: object | None = field(default=None, repr=False)
+    stream: "DashboardStream | None" = field(default=None, repr=False)
     market_id: str = ""
     _cache: dict[str, Any] = field(default_factory=dict)
     cache_timestamps: dict[str, float] = field(default_factory=dict)

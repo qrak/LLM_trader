@@ -10,7 +10,8 @@ The bot is a mirror, not the exchange. The evidence hierarchy is:
 2. The executor's verdict journal and exit journal.
 3. The executor `/position` payload only when `confirmation.state == "confirmed"`,
    `reconcile_status == "verified"`, `protection_status == "active"`, no unresolved or
-   duplicated protection, both order ids present, and the quantity matches at venue
+   duplicated protection, `sl_order_id` present and `tp_order_id` present unless
+   `virtual_take_profit` with `target_leg_verified`, and the quantity matches at venue
    precision. Exchange verification also requires the same symbol, side and entry price, `confirmation.confirmed == true`, `protection_verified` not explicitly false, and both unresolved/duplicated flags explicitly false.
 4. The local `current_position` mirror.
 5. The local position-intent ledger.
@@ -23,7 +24,7 @@ position was closed; a local SL/TP value is a mirror, not proof of exchange prot
 ### 1.1 Analysis cycle — `CycleState`
 
 Owner: `src/trading/lifecycle.py`, persisted by `src/trading/cycle_state.py` in
-`data/trading/cycle_state.json`. The file holds the **last finished cycle**. The currently
+`data/markets/<market_id>/trading/cycle_state.json`. The file holds the **last finished cycle**. The currently
 running cycle is an in-memory marker (`_analyzing_since`), so a crash never overwrites the
 last terminal state and never weakens duplicate suppression.
 
@@ -45,9 +46,9 @@ intent_sent -> confirmed | failed
 skipped, confirmed, failed -> {}
 ```
 
-Reason codes in `detail` (`SKIP_REASON_LABELS`): `analysis_error`, `stale_position`,
+Reason codes in `detail` (labels in `SKIP_REASON_LABELS`; `paper_close` and `paper_quote_unavailable` are emitted without a label): `analysis_error`, `stale_position`,
 `protection_changed`, `duplicate_intent`, `forward_failed`,
-`no_decision`, `no_analysis`, `executor_disabled`, `hold`, `no_verdict`, `forwarded`, `confirmed`, `unknown`, `refused`, `local_only`.
+`no_decision`, `no_analysis`, `executor_disabled`, `hold`, `no_verdict`, `forwarded`, `confirmed`, `unknown`, `refused`, `local_only`, `paper_close`, `paper_quote_unavailable`.
 
 Duplicate suppression: an entry signal (`ENTRY_SIGNALS`: BUY, SELL, LONG, SHORT) whose
 decision hash matches either the last finished checkpoint in `intent_sent` **or an ENTRY
@@ -77,8 +78,8 @@ REJECTED -> {}
 ### 1.3 Position intent — `PositionIntent`
 
 Owner: `src/trading/executor_reconciliation.py`; persisted append-only in
-`data/trading/bot_position_intents.jsonl` (last line per key wins). States are the module
-constants moved to `src/trading/lifecycle.py`.
+`<market_data_dir>/trading/bot_position_intents.jsonl` (`data/markets/<market_id>/trading/bot_position_intents.jsonl`; `[executor_api] intent_journal_path` overrides only for a single-market run; last line per key wins). States are the module
+constants in `src/trading/lifecycle.py`.
 
 | State | Meaning |
 |---|---|
@@ -146,14 +147,15 @@ Position phase precedence:
 Supporting classifications that are **not** position states:
 
 - Fill/market verification (`FILL_VERIFICATION_VERIFIED`, `FILL_VERIFICATION_DIVERGENT`,
-  `FILL_VERIFICATION_UNAVAILABLE`) and learning eligibility
-  (`execution_quality_is_eligible`) decide whether a closed trade may become a lesson or
-  a statistic. Different machine; see `src/trading/data_models.py`.
+  `FILL_VERIFICATION_UNAVAILABLE`) and learning eligibility (`closed_trade_is_eligible`, which
+  combines entry/exit `execution_quality_is_eligible` with the divergence and phantom markers)
+  decide whether a closed trade may become a lesson or a statistic. Different machine; see
+  `src/trading/data_models.py`.
 - Semantic-rule freshness (`fresh`, `maturing`, `stale`, `legacy`) is derived from age and
   evidence in `src/trading/vector_memory_rules.py`; rules are never deleted by age.
 - Dashboard websocket (`connected`, `reconnecting`, `disconnected`) is UI-only.
 - Shutdown/reload is two process flags in `src/utils/graceful_shutdown_manager.py`
-  (`is_shutting_down()`, `reload_requested()`), not a trading state.
+  (`is_shutting_down`, `reload_requested` properties), not a trading state.
 
 ## 3. Machine-readable state
 
@@ -189,7 +191,7 @@ Supporting classifications that are **not** position states:
 - The position card renders `verification.age_seconds` as `checked 12s ago`; when the age is
   missing it falls back to the raw `checked_at` timestamp.
 
-The trading model sees one proof line in its position context. It includes the observation age when available; unlike the monitor, this prompt projection does not expire proof by age:
+With the executor enabled the trading model sees one proof line in its position context. It includes the observation age when available; unlike the monitor, this prompt projection does not expire proof by age (in paper mode the statement is omitted):
 
 ```text
 - Execution proof: Exchange-verified (checked 12s ago) — protection active
@@ -202,11 +204,11 @@ The trading model sees one proof line in its position context. It includes the o
 - Read `/api/status/state` before acting on a position; do not reconstruct state from logs.
 - A `refused` command did not run; do not treat its requested SL/TP as active.
 - An `unknown` intent is not a failure and not a success; local state stays unchanged.
-- A close is booked only from fill evidence (price, positive quantity, fee provenance).
+- With the executor enabled a close is booked only from fill evidence (price, positive quantity, fee provenance); in paper mode a simulated CLOSE is booked from a fresh market price with the paper fee.
 - A rolled-back phantom books a compensating `CLOSE` at the entry price. Its reasoning
   starts with `PHANTOM ROLLBACK` (`PHANTOM_CLOSE_MARKER`), and that row is bookkeeping:
   statistics and learning skip the pair, so it never becomes a 0.00% "trade".
-- A local exit condition (ticker hit) is an intent, not an exit price; it books nothing.
+- A local exit condition (ticker hit) is an intent, not an exit price, when the executor is enabled; it books nothing until fill evidence arrives. In paper mode it books a simulated CLOSE at the real market price with the paper fee.
 - `divergence` means the local book and the venue disagree; never sell assets to make a
   local CLOSE true.
 - The exchange's protective leg is a catastrophe backstop; the stop that runs is the bot's

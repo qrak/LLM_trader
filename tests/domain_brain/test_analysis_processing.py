@@ -546,6 +546,24 @@ async def test_reply_without_a_json_block_falls_back_without_a_second_request():
     model_manager.send_prompt.assert_awaited_once()
 
 
+def test_fenced_json_with_raw_newline_is_parsed_instead_of_its_last_nested_object():
+    reply = (
+        "1) WHAT IS HAPPENING: flat.\n\n"
+        "```json\n"
+        "{\n"
+        '  "ev_scenarios": [{"side": "LONG"}],\n'
+        '  "analysis": {"signal": "HOLD", "confidence": 60, "reasoning": "first line\nsecond line"},\n'
+        '  "social_sentiment": {"outlook": "BULLISH", "evidence": []}\n'
+        "}\n"
+        "```"
+    )
+
+    parsed = UnifiedParser(logger=MagicMock()).parse_ai_response(reply)
+
+    assert parsed["analysis"]["signal"] == "HOLD"
+    assert parsed["analysis"]["confidence"] == 60
+
+
 def test_invocation_result_error_surface():
     result = InvocationResult(
         success=False,

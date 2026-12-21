@@ -53,6 +53,7 @@ class SocialSentimentAnalyst:
         self._token_counter = token_counter
         self._symbol = self.symbol_for_pair(pair)
         self._last_error: str | None = None
+        self.last_rejection_reason: str | None = None
 
     @classmethod
     def symbol_for_pair(cls, pair: str) -> str:
@@ -191,15 +192,15 @@ class SocialSentimentAnalyst:
             ),
             (
                 'Return analysis.social_sentiment={"outlook":"BULLISH|BEARISH|MIXED|INSUFFICIENT_EVIDENCE","evide'
-                'nce":[{"id":1,"quote":"short verbatim excerpt"}]}. Cite each price claim only through a matching '
-                'excerpt; include negation and qualify it as in the source. The excerpt must be one continuous '
-                'fragment copied exactly as sent, keeping emoji and punctuation; text joined from two parts does '
-                'not match. It must assert a future price direction or price level for the traded asset. Another '
-                'coin, a wallet, an ETF, or general market mood is not evidence; nor are manipulation or '
-                'liquidity complaints (mechanics is not a price expectation), insults, profanity, regret about a '
-                'past purchase or missed sale, or a joke, meme or exclamation that sounds directional but states '
-                'no price claim; nor is a wish or personal target ("not satisfied until X"), a question, '
-                'or a ratio to another coin. '
+                'nce":[{"id":1,"quote":"short verbatim excerpt"}]}. Cite each price claim through a matching '
+                'excerpt; keep negation/qualifiers. The excerpt must be one continuous fragment copied exactly '
+                'as sent (emoji/punctuation kept), at most 240 characters; shortest stating the claim, never '
+                'join two parts. It must assert a future price direction or price level '
+                'for the traded asset. Another coin, a wallet, an ETF, or general market mood is not evidence; nor '
+                'are manipulation/liquidity complaints (mechanics is not price expectation), insults, profanity, '
+                'regret about a past purchase or missed sale, or a joke, meme or exclamation that sounds '
+                'directional but states no price claim; nor is a wish or personal target ("not satisfied until '
+                'X"), a question, or a ratio to another coin. '
                 'BULLISH/BEARISH/MIXED need evidence; otherwise use INSUFFICIENT_EVIDENCE with [].'
             ),
             "Messages from the last 48h; dates UTC:",
@@ -239,15 +240,23 @@ class SocialSentimentAnalyst:
 
     def validate_assessment(self, value: Any, messages: tuple[str, ...]) -> dict[str, Any] | None:
 
+        self.last_rejection_reason = None
         if not messages:
+            self.last_rejection_reason = "no_messages"
             return None
         try:
             assessment = SocialAssessmentModel.model_validate(value)
         except ValidationError as error:
+            self.last_rejection_reason = (
+                "quote_too_long"
+                if any("quote" in item.get("loc", ()) and item.get("type") == "string_too_long" for item in error.errors())
+                else "invalid_shape"
+            )
             self.logger.warning("Discarding invalid social assessment: %s", error.errors(include_input=False))
             return None
         for citation in assessment.evidence:
             if citation.id > len(messages) or citation.quote not in messages[citation.id - 1]:
+                self.last_rejection_reason = "quote_mismatch"
                 self.logger.warning("Discarding social assessment: quote does not match supplied message #%d", citation.id)
                 return None
         return assessment.model_dump()

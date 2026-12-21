@@ -894,6 +894,14 @@ class TestApiRetryBackoff:
                 "prose without a JSON object",
             ),
             (
+                {"choices": [{"message": {"content": "1) MARKET STRUCTURE: no json"}, "finish_reason": "length"}]},
+                "truncated at the output cap (finish_reason=length)",
+            ),
+            (
+                {"choices": [{"message": {"content": "1) MARKET STRUCTURE: no json"}, "finish_reason": "stop"}]},
+                "prose without a JSON object (finish_reason=stop)",
+            ),
+            (
                 {"choices": [{"message": {"content": '{"type": "json_object"}'}}]},
                 "object without a payload key",
             ),
@@ -1622,7 +1630,9 @@ async def test_the_full_response_dump_is_tagged_skip_live_stream():
 def _reply(provider: str, model: str, prompt_tokens: int, reported: float | None = None) -> SimpleNamespace:
     usage = UsageModel(prompt_tokens=prompt_tokens, completion_tokens=0, reported_cost=reported)
     message = SimpleNamespace(content="{}")
-    response = SimpleNamespace(error=None, choices=[SimpleNamespace(message=message)], usage=usage, id=None)
+    response = SimpleNamespace(
+        error=None, choices=[SimpleNamespace(message=message, finish_reason="stop")], usage=usage, id=None
+    )
     return SimpleNamespace(response=response, success=True, provider=provider, model=model)
 
 

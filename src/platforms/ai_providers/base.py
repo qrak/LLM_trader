@@ -226,13 +226,14 @@ class BaseAIClient(ABC):
                     total = usage_obj.total_tokens or 0
                 except AttributeError:
                     total = 0
-                cache_read_tokens, cache_write_tokens = self._cache_tokens(usage_obj)
+                cache_read_tokens, cache_write_tokens, cache_reported = self._cache_tokens(usage_obj)
                 usage_model = UsageModel(
                     prompt_tokens=prompt,
                     completion_tokens=completion,
                     total_tokens=total,
                     cache_read_tokens=cache_read_tokens,
                     cache_write_tokens=cache_write_tokens,
+                    cache_reported=cache_reported,
                     reported_cost=self._reported_cost(usage_obj),
                 )
 
@@ -273,9 +274,15 @@ class BaseAIClient(ABC):
         return None
 
     @staticmethod
-    def _cache_tokens(usage_obj: Any) -> tuple[int, int]:
+    def _cache_tokens(usage_obj: Any) -> tuple[int, int, bool]:
 
         go_tokens = BaseAIClient._usage_field(BaseAIClient._usage_field(usage_obj, "opencode"), "tokens")
+        go_write_5m = BaseAIClient._usage_field(go_tokens, "cache_write_5m")
+        go_write_1h = BaseAIClient._usage_field(go_tokens, "cache_write_1h")
+        go_write = (
+            BaseAIClient._token_count(go_write_5m) + BaseAIClient._token_count(go_write_1h)
+            if go_write_5m is not None or go_write_1h is not None else None
+        )
         details = BaseAIClient._usage_field(usage_obj, "prompt_tokens_details")
         candidates = (
             (
@@ -284,8 +291,7 @@ class BaseAIClient(ABC):
             ),
             (
                 BaseAIClient._usage_field(go_tokens, "cache_read"),
-                BaseAIClient._token_count(BaseAIClient._usage_field(go_tokens, "cache_write_5m"))
-                + BaseAIClient._token_count(BaseAIClient._usage_field(go_tokens, "cache_write_1h")),
+                go_write,
             ),
             (BaseAIClient._usage_field(usage_obj, "prompt_cache_hit_tokens"), None),
             (
@@ -294,12 +300,15 @@ class BaseAIClient(ABC):
             ),
             (BaseAIClient._usage_field(usage_obj, "cached_content_token_count"), None),
         )
+        reported = False
         for read, write in candidates:
+            if read is not None or write is not None:
+                reported = True
             read_tokens = BaseAIClient._token_count(read)
             write_tokens = BaseAIClient._token_count(write)
             if read_tokens or write_tokens:
-                return read_tokens, write_tokens
-        return 0, 0
+                return read_tokens, write_tokens, True
+        return 0, 0, reported
 
     @staticmethod
     def _token_count(value: Any) -> int:

@@ -29,7 +29,7 @@ enabled = false
 # first cycle after a start can wait for it up to 180 s. A sample whose newest message
 # is older than 2 h is suppressed and the model is told to return null, so an outage
 # never presents an old sample as current.
-# Up to 15 distinct messages from the last 48h fit in a 600-token
+# Up to 15 distinct messages from the last 48h fit in a 625-token
 # context budget. The trading LLM assesses outlook with cited messages in its
 # existing response. No keyword sentiment score, extra LLM request or vector index.
 # (these limits are hardcoded in the analyst, not config keys)

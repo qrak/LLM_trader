@@ -152,7 +152,7 @@ class UnifiedParser:
 
         if not text:
             return None
-        for candidate in (text, cls.repair_raw_control_characters(text)):
+        for candidate in (cls.repair_raw_control_characters(text), text):
             stripped = candidate.strip()
             if not stripped:
                 continue

@@ -8,7 +8,7 @@ No TA-Lib, no pandas-ta: 65 `@njit(cache=True)` functions across 10 modules, pur
 |---|---|---|
 | `momentum_indicators.py` | `momentum/` | 12 — RSI, MACD, Stochastic, ROC, Williams %R, TSI, RMI, PPO, Coppock, UO, KST |
 | `trend_indicators.py` | `trend/` | 8 — ADX(+DI/-DI), Supertrend, Ichimoku, PSAR, Vortex, TRIX, PFE, TD Setup (setup phase only, no countdown) |
-| `trend_calculation_utils.py` | `trend/` | 8 — true range, ATR helper, directional movement, rolling TR sum |
+| `trend_calculation_utils.py` | `trend/` | 8 — directional movement/smoothing, Donchian O(1), Ichimoku lines/spans, band adjustments, vortex components |
 | `sar_utils.py` | `trend/` | 5 — acceleration factor, SAR stepping |
 | `volume_indicators.py` | `volume/` | 10 — MFI, OBV, Net Flow Ratio, PVT, CMF, A/D, Force Index, VWAP, TWAP, CCI |
 | `volatility_indicators.py` | `volatility/` | 6 — ATR, Bollinger, Chandelier, Keltner, Donchian, Choppiness |
@@ -33,7 +33,7 @@ Uniform: output pre-filled NaN; `len(data) < length` → all NaN; division guard
 
 First valid bar: rolling windows `length - 1`; Wilder-seeded RSI `length`; RMI `length + momentum - 1`; MACD line `slow - 1`, signal/histogram `slow`; TRIX `length + drift`; Hurst `max_lag + 2`. Supertrend direction is 0 (neutral) before ATR's first valid bar (`length - 1`) and is seeded there from close vs (high + low) / 2; Chandelier exits also start at `length - 1`. Parabolic SAR starts bullish only when bar 1 makes a higher high and a higher low than bar 0, otherwise bearish. `ema_numba` seeds from the first input value (not an SMA); MACD seeds fast/slow EMAs from the mean of the first windows; TSI and PFE have their own SMA/first-value seeds. MACD/TRIX warm-up differs from TA-Lib; mature values match.
 
-## Pitfalls already fixed — do not regress
+## Pitfalls — do not regress
 
 - CCI: single-pass sliding sum. `np.roll` per iteration gave O(N×L) plus drift.
 - Stochastic: assign NaN before the first valid period, or the first %K is 0.0.

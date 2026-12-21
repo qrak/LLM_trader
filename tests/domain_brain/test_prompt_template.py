@@ -41,7 +41,8 @@ NARRATIVE_ANCHORS = {
     "medium": (
         "5) ACTION & NEXT CHECK: same signal as analysis.signal, the reason, and the "
         "ONE level that would change it (for flat HOLD: one close-trigger, the nearer range "
-        "boundary; the opposite edge in words only)"
+        "boundary, written 'at or below' for the lower edge or 'at or above' for the upper "
+        "edge so equality confirms; the opposite edge in words only)"
     ),
     "high": (
         "13) EXECUTION NOTE: specific entry conditions, SL/TP placement logic or "
@@ -256,7 +257,7 @@ def test_prompt_metadata_is_backend_only():
 
     manager = make_manager()
     assert manager.build_prompt_metadata() == {
-        "prompt_version": "trading-analysis-prompt-v2.52",
+        "prompt_version": "trading-analysis-prompt-v2.55",
         "response_contract_version": "trading-analysis-response-v1",
         "prompt_variant": "decision-gated",
         "model_verbosity": "high",
@@ -265,6 +266,14 @@ def test_prompt_metadata_is_backend_only():
         manager.build_system_prompt(),
         ["Prompt Metadata", "trading-analysis-prompt-v1.6", "trading-analysis-response-v1"],
     )
+
+
+def test_close_trigger_is_inclusive_at_the_boundary():
+
+    prompt = make_manager().build_system_prompt()
+
+    assert 'write it inclusively as "at or below" for a lower boundary and "at or above" for an upper boundary' in prompt
+    assert "a closed candle exactly at the level confirms the trigger" in prompt
 
 
 def test_system_prompt_renders_mandated_sections():
@@ -825,6 +834,9 @@ def test_one_take_profit_rule_owns_boundary_fades_and_nearest_levels():
         ("A mean-reversion entry at a range boundary (RANGING, or TRANSITIONAL (b)/(c) at a boundary) targets "
          "the opposite boundary of that range."),
         "Any other entry: TP at resistance/Fib levels (LONG) or support/Fib levels (SHORT)",
+        "Nearest means the first qualifying ladder row on the target side, including retested support/resistance and pivot rows",
+        "never skip a nearer row (for example a retested support inside 1% of entry) to target the range floor/high, a Donchian boundary, or a deeper Fib level",
+        "If the nearest row fails the R/R floor, reject that side; never skip it to repair the ratio.",
         "TP per the boundary-fade rule in Decision Rules",
     ])
     assert_absent(prompt, ["TP at the opposite boundary"])
@@ -1134,6 +1146,7 @@ def test_response_template_tables_and_hold_semantics():
         NARRATIVE_MATRIX["high"]["header"],
         "Narrative (plain-text only):",
         "There is no payoff gate to clear",
+        "measure the nearer level as the TP rule requires and name the further one only as a waypoint",
         "quote ages exactly as the supplied lines state them",
         '("closed N hours ago", "closed N days ago", the UTC timestamp); never round an age up, '
         'and never shorten a supplied age to a vaguer one.',
@@ -1561,6 +1574,30 @@ def test_earlier_cycles_absent_without_history_or_parseable_entries():
     for earlier in (None, [], [{"timestamp": None, "response": "no json"}]):
         prompt = manager.build_history_section(previous_response=latest, earlier_responses=earlier)
         assert_absent(prompt, ["### EARLIER CYCLES", "### LAST CYCLE", "Streak:"])
+
+
+def test_earlier_update_levels_are_references_not_entry():
+
+    earlier = [
+        _earlier(24, "SELL", 62, entry_price=58.98, stop_loss=59.66, take_profit=57.8),
+        _earlier(20, "UPDATE", 68, entry_price=57.84, stop_loss=58.6, take_profit=57.8),
+    ]
+    latest = "```json\n" + json.dumps({"analysis": {"signal": "HOLD", "confidence": 70}}) + "\n```"
+    prompt = make_manager().build_history_section(timeframe="1h", previous_response=latest, earlier_responses=earlier)
+    assert "SELL 62 | Entry 58.98 SL 59.66 TP 57.8" in prompt
+    assert "UPDATE 68 | ref 57.84 SL 58.6 TP 57.8" in prompt
+    assert "Entry 57.84" not in prompt
+    assert "Entry/SL/TP shown for non-entry signals are model references, not executed fills." in prompt
+
+
+def test_previous_update_snapshot_labels_reference_price():
+
+    previous = "```json\n" + json.dumps({"analysis": {
+        "signal": "UPDATE", "confidence": 68, "entry_price": 57.84, "stop_loss": 58.6, "take_profit": 57.8,
+    }}) + "\n```"
+    prompt = make_manager().build_history_section(timeframe="1h", previous_response=previous)
+    assert "- Reference price: 57.84 | SL: 58.6 | TP: 57.8" in prompt
+    assert "Entry: 57.84" not in prompt
 
 
 @pytest.mark.parametrize(("symbol", "config_overrides", "kwargs", "expected", "forbidden"), [

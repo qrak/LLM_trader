@@ -195,7 +195,8 @@ class DashboardStream:
         if not isinstance(request_id, (str, int, float)) and request_id is not None:
             request_id = None
         kind = payload.get("panel") or payload.get("kind")
-        params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
+        raw_params = payload.get("params")
+        params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
         try:
             data = await self._build_query(client.market_id, kind, params)
             await self._send(client, "query_result", {

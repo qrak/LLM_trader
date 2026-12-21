@@ -4,9 +4,13 @@ import asyncio
 import dataclasses
 from collections.abc import Callable
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from src.utils.format_utils import FormatUtils
 from src.utils.indicator_classifier import build_exit_execution_context_from_config
+
+if TYPE_CHECKING:
+    from src.config.loader import Config
 
 from .data_models import (
     MarketConditions,
@@ -20,6 +24,7 @@ from .executor_reconciliation import (
     position_identity,
 )
 from .exit_monitor import ExitMonitor
+from .guards import GuardResult
 from .lifecycle import (
     INTENT_ACTION_CLOSE,
     INTENT_ACTION_ENTRY,
@@ -34,13 +39,15 @@ from .rr_policy import format_rr_floor, resolve_entry_rr_floor
 
 class PositionManagementMixin:
     logger: Any
-    config: Any
+    config: "Config"
     persistence: Any
     statistics_service: Any
     account: Any
     risk_manager: Any
     brain_service: Any
     guard_pipeline: Any
+    portfolio_risk_policy: Any
+    learned_rule_filter: Any
     current_position: Position | None
     _executor_has_position: Any
     _executor_query_available: Callable[[], bool]
@@ -269,7 +276,32 @@ class PositionManagementMixin:
 
         return None
 
-    def _reject_intent(
+    async def _store_guard_rejection(
+        self,
+        guard_result: Any,
+        intent: OrderIntent,
+        confidence: str,
+        current_price: float,
+        order_id: str,
+    ) -> None:
+        try:
+            await asyncio.to_thread(
+                self.brain_service.vector_memory.store_guard_rejection,
+                guard_type=guard_result.guard_name,
+                direction=intent.direction,
+                confidence=confidence,
+                reason=guard_result.reason,
+                metadata={
+                    **guard_result.metadata,
+                    "symbol": intent.symbol,
+                    "order_id": order_id,
+                    "current_price": current_price,
+                },
+            )
+        except Exception:
+            self.logger.warning("Failed to store guard rejection", exc_info=True)
+
+    async def _reject_intent(
         self, intent: OrderIntent, confidence: str, current_price: float, order_id: str
     ) -> TradeDecision | None:
 
@@ -285,6 +317,8 @@ class PositionManagementMixin:
         failure_reasons = "; ".join(f"{result.guard_name}: {result.reason}" for result in failed)
         intent.transition_to(OrderLifecycle.REJECTED, reason=failure_reasons)
         self.logger.warning("Order REJECTED by guard pipeline: %s", failure_reasons)
+        for result in failed:
+            await self._store_guard_rejection(result, intent, confidence, current_price, order_id)
         return TradeDecision(
             timestamp=datetime.now(timezone.utc), symbol=intent.symbol,
             action="HOLD", confidence=confidence, price=current_price, fee=0.0,
@@ -385,6 +419,34 @@ class PositionManagementMixin:
         decision_hash: str | None = None,
     ) -> TradeDecision:
 
+        if self.account is None:
+            return await self._open_new_position_impl(
+                signal, confidence, stop_loss, take_profit, position_size,
+                current_price, symbol, reasoning, market_conditions,
+                confluence_factors, decision_hash=decision_hash,
+            )
+        async with self.account.entry_lock:
+            return await self._open_new_position_impl(
+                signal, confidence, stop_loss, take_profit, position_size,
+                current_price, symbol, reasoning, market_conditions,
+                confluence_factors, decision_hash=decision_hash,
+            )
+
+    async def _open_new_position_impl(
+        self,
+        signal: str,
+        confidence: str,
+        stop_loss: float | None,
+        take_profit: float | None,
+        position_size: float | None,
+        current_price: float,
+        symbol: str,
+        reasoning: str,
+        market_conditions: MarketConditions,
+        confluence_factors: tuple = (),
+        decision_hash: str | None = None,
+    ) -> TradeDecision:
+
         direction = entry_direction(signal)
         order_id = f"order-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}"
         intent = OrderIntent(
@@ -396,7 +458,7 @@ class PositionManagementMixin:
         )
         self.logger.info("Order intent created: %s %s @ $%.2f (order_id=%s)", signal, symbol, current_price, order_id)
 
-        rejected = self._reject_intent(intent, confidence, current_price, order_id)
+        rejected = await self._reject_intent(intent, confidence, current_price, order_id)
         if rejected is not None:
             return rejected
 
@@ -413,6 +475,71 @@ class PositionManagementMixin:
             choppiness=market_conditions.choppiness,
         )
         min_rr_for_entry = self._resolve_min_rr_for_entry()
+        if self.portfolio_risk_policy is not None:
+            portfolio_result = self.portfolio_risk_policy.check(
+                intent, risk, self.account, self.config,
+            )
+            if not portfolio_result.passed:
+                self.risk_manager.get_and_clear_frictions()
+                await self._store_guard_rejection(
+                    portfolio_result, intent, confidence, current_price, order_id,
+                )
+                self.logger.warning(
+                    "Order REJECTED by portfolio policy: %s: %s",
+                    portfolio_result.guard_name,
+                    portfolio_result.reason,
+                )
+                intent.transition_to(OrderLifecycle.REJECTED, reason=portfolio_result.reason)
+                return TradeDecision(
+                    timestamp=datetime.now(timezone.utc),
+                    symbol=symbol,
+                    action="HOLD",
+                    confidence=confidence,
+                    price=current_price,
+                    fee=0.0,
+                    reasoning=(
+                        f"Entry blocked by {portfolio_result.guard_name}: "
+                        f"{portfolio_result.reason}"
+                    ),
+                )
+        if self.learned_rule_filter is not None and self.config is not None:
+            enforcement = str(self.config.LEARNED_RULE_ENFORCEMENT).lower()
+            if enforcement in ("shadow", "active"):
+                try:
+                    active_rules = self.brain_service.vector_memory.get_active_rules(n_results=None)
+                    matched_rule = self.learned_rule_filter.find_match(
+                        active_rules, market_conditions, direction, confidence,
+                    )
+                except Exception:
+                    self.logger.warning("Learned rule filter could not read active rules", exc_info=True)
+                    matched_rule = None
+                if matched_rule is not None:
+                    meta = matched_rule.get("metadata") or {}
+                    rule_id = matched_rule.get("rule_id")
+                    rule_text = str(matched_rule.get("text") or meta.get("recommended_adjustment") or "")
+                    reason = f"Learned rule {rule_id}: {rule_text[:300]}"
+                    if enforcement == "shadow":
+                        self.logger.warning("Learned rule shadow: would block %s: %s", direction, reason)
+                    else:
+                        self.risk_manager.get_and_clear_frictions()
+                        rejection = GuardResult(
+                            guard_name="learned_rule", passed=False, reason=reason,
+                            metadata={"rule_id": rule_id, "rule_type": meta.get("rule_type")},
+                        )
+                        await self._store_guard_rejection(
+                            rejection, intent, confidence, current_price, order_id,
+                        )
+                        self.logger.warning("Order REJECTED by learned rule: %s", reason)
+                        intent.transition_to(OrderLifecycle.REJECTED, reason=reason)
+                        return TradeDecision(
+                            timestamp=datetime.now(timezone.utc),
+                            symbol=symbol,
+                            action="HOLD",
+                            confidence=confidence,
+                            price=current_price,
+                            fee=0.0,
+                            reasoning=f"Entry blocked by learned rule: {reason}",
+                        )
         await self._store_risk_frictions(risk, direction, confidence, current_price, min_rr_for_entry)
 
         blocked = await self._check_entry_thresholds(
@@ -539,8 +666,8 @@ class PositionManagementMixin:
         await self.persistence.async_save_position(self.current_position)
         self.logger.info(
             "Opened %s position @ $%s (SL: $%s, TP: $%s, Qty: %.6f, %s)",
-            direction, f"{current_price:,.2f}", f"{risk.stop_loss:,.2f}",
-            f"{risk.take_profit:,.2f}", quantity, self._commission_text(entry_fee),
+            direction, FormatUtils.fmt_price(current_price), FormatUtils.fmt_price(risk.stop_loss),
+            FormatUtils.fmt_price(risk.take_profit), quantity, self._commission_text(entry_fee),
         )
         intent.transition_to(
             OrderLifecycle.READY_FOR_REVIEW,
@@ -784,8 +911,8 @@ class PositionManagementMixin:
             stop_loss >= current_price if direction == "LONG" else stop_loss <= current_price
         ):
             self.logger.warning(
-                "REJECTED SL on the wrong side of the %s live price: requested $%.2f (price $%.2f)",
-                direction, stop_loss, current_price,
+                "REJECTED SL on the wrong side of the %s live price: requested $%s (price $%s)",
+                direction, FormatUtils.fmt_price(stop_loss), FormatUtils.fmt_price(current_price),
             )
             self._record_refused_command(
                 INTENT_ACTION_UPDATE,
@@ -942,26 +1069,26 @@ class PositionManagementMixin:
                 else:
                     if direction == "LONG" and stop_loss < old_sl:
                         self.logger.info(
-                            "AI Widening Stop Loss for LONG: $%.2f -> $%.2f "
+                            "AI Widening Stop Loss for LONG: $%s -> $%s "
                             "(Risk Increased)",
-                            old_sl, stop_loss,
+                            FormatUtils.fmt_price(old_sl), FormatUtils.fmt_price(stop_loss),
                         )
                     elif direction == "SHORT" and stop_loss > old_sl:
                         self.logger.info(
-                            "AI Widening Stop Loss for SHORT: $%.2f -> $%.2f "
+                            "AI Widening Stop Loss for SHORT: $%s -> $%s "
                             "(Risk Increased)",
-                            old_sl, stop_loss,
+                            FormatUtils.fmt_price(old_sl), FormatUtils.fmt_price(stop_loss),
                         )
                     else:
                         self.logger.info(
-                            "Updated Stop Loss: $%s", f"{stop_loss:,.2f}",
+                            "Updated Stop Loss: $%s", FormatUtils.fmt_price(stop_loss),
                         )
                     new_sl = stop_loss
                     updated = True
 
         if take_profit and take_profit != self.current_position.take_profit:
             new_tp = take_profit
-            self.logger.info("Updated Take Profit: $%s", f"{take_profit:,.2f}")
+            self.logger.info("Updated Take Profit: $%s", FormatUtils.fmt_price(take_profit))
             updated = True
 
         if updated:

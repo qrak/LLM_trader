@@ -70,7 +70,7 @@ Each booked trade is re-entered at a uniformly random 4h candle in the window wi
 
 - 25 counted trades over 78 days is a thin sample: this is a comparison, not evidence of an edge.
 - A bar that spans both the stop and the target is scored as a stop loss, so the simulated arms are not flattered by intrabar ordering.
-- Simulation starts at the first candle that opens after the booked entry timestamp and ends at the candle containing the booked exit, so every arm sees the same holding window.
+- Exit-policy arms start at the first candle that opens after the booked entry timestamp and end at the candle containing the booked exit. The Donchian control and buy-and-hold use the snapshot window's day span (midnight of the first date to midnight after the last date).
 - The Donchian control leaves on 4h closes only, without an intrabar stop.
 - Net of fees subtracts the configured fee and slippage on both sides of every trade.
 - The booked exits of trades [1, 27, 55, 80] sit outside their own 4h candle: the ledger recorded a protective-order fill at a price these candles never traded. Every arm above replays the same candles, so those trades are the one place where the booked result and the candle data disagree.

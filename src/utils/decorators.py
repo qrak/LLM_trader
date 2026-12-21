@@ -237,12 +237,13 @@ class _ApiRetryContext:
             return f"reply interrupted by the provider (finish_reason={finish_reason})"
         payload, parse_error = self._first_json_object(content)
         if payload is None:
-            if parse_error is None:
-                return "prose without a JSON object"
             if finish_reason in _TRUNCATED_FINISH_REASONS:
                 return f"truncated at the output cap (finish_reason={finish_reason})"
             if finish_reason in _FILTERED_FINISH_REASONS:
                 return f"reply stopped by the content filter (finish_reason={finish_reason})"
+            if parse_error is None:
+                suffix = f" (finish_reason={finish_reason})" if finish_reason else ""
+                return f"prose without a JSON object{suffix}"
             return f"malformed JSON ({parse_error}, finish_reason={finish_reason or 'none'})"
         if not self._carries_no_payload(payload):
             return None

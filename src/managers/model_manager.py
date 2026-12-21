@@ -12,7 +12,10 @@ if TYPE_CHECKING:
 
 
 class ModelManager:
-    USAGE_KEYS: tuple[str, ...] = ("cost_usd", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+    USAGE_KEYS: tuple[str, ...] = (
+        "cost_usd", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens",
+        "cache_reported_calls",
+    )
 
     def __init__(
         self,
@@ -119,6 +122,7 @@ class ModelManager:
             return self.unified_parser.format_error_response("No content in response")
         content = response.choices[0].message.content
         self.logger.info("Full response content: %s", content, extra={"skip_live_stream": True})
+        self.logger.debug("Response finish_reason: %s", response.choices[0].finish_reason)
         await self._track_cost(result, response, content)
         return content
 
@@ -129,6 +133,7 @@ class ModelManager:
         completion_tokens = usage.completion_tokens if usage else 0
         cache_read_tokens = usage.cache_read_tokens if usage else 0
         cache_write_tokens = usage.cache_write_tokens if usage else 0
+        cache_reported = bool(usage and getattr(usage, "cache_reported", False))
         cost: float | None = None
         from_provider = False
         if result.provider == "openrouter" and self._clients.openrouter:
@@ -167,6 +172,7 @@ class ModelManager:
                 "completion_tokens": completion_tokens,
                 "cache_read_tokens": cache_read_tokens,
                 "cache_write_tokens": cache_write_tokens,
+                "cache_reported": cache_reported,
                 "cost": cost,
             },
             logger=self.logger,
@@ -180,6 +186,6 @@ class ModelManager:
         for key, value in (
             ("cost_usd", cost), ("input_tokens", prompt_tokens), ("output_tokens", completion_tokens),
             ("cache_read_tokens", cache_read_tokens), ("cache_write_tokens", cache_write_tokens),
+            ("cache_reported_calls", 1.0 if cache_reported else 0.0),
         ):
             self._usage[key] += float(value or 0)
-

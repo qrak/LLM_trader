@@ -1172,10 +1172,32 @@ async def test_get_blocked_trades_returns_friction_report_and_query_bounds(tmp_p
 
     result = await router.get_blocked_trades(limit=10, guard_type="rr_minimum")
 
-    assert result == {"blocked_count": 3, "blocked_trades": blocked_trades}
+    assert result == {
+        "blocked_count": 3,
+        "recent_count": 1,
+        "window_hours": 168,
+        "blocked_trades": blocked_trades,
+    }
     vector_memory.get_recent_blocked_trades.assert_called_once_with(
-        n=10, guard_type="rr_minimum", max_age_hours=168
+        n=10000, guard_type="rr_minimum", max_age_hours=168
     )
+
+
+async def test_decision_summary_top_rule_uses_only_rules_served_in_the_prompt(tmp_path):
+    router = brain_router(hard_exit_config(tmp_path), vector_memory=MagicMock())
+    router._build_vector_details_result = MagicMock(return_value={
+        "experiences": [], "current_context": None, "experience_count": 0,
+        "rule_count": 2, "confidence_stats": {},
+    })
+    router.get_active_rules = AsyncMock(return_value=[
+        {"rule_id": "withheld", "text": "not in prompt", "prompt_included": False},
+        {"rule_id": "served", "text": "in prompt", "prompt_included": True, "final_score": 80},
+    ])
+    router.get_blocked_trades = AsyncMock(return_value={
+        "blocked_count": 0, "recent_count": 0, "window_hours": 168, "blocked_trades": [],
+    })
+    memory = await router._memory_summary(5, 5, 3)
+    assert [rule["id"] for rule in memory["top_rules"]] == ["served"]
 
 
 async def test_get_blocked_trades_without_memory_or_on_outage(tmp_path):
@@ -1183,6 +1205,8 @@ async def test_get_blocked_trades_without_memory_or_on_outage(tmp_path):
 
     assert await brain_router(config).get_blocked_trades() == {
         "blocked_count": 0,
+        "recent_count": 0,
+        "window_hours": 168,
         "blocked_trades": [],
     }
 
@@ -1191,6 +1215,8 @@ async def test_get_blocked_trades_without_memory_or_on_outage(tmp_path):
 
     assert await brain_router(config, vector_memory=broken_memory).get_blocked_trades() == {
         "blocked_count": 0,
+        "recent_count": 0,
+        "window_hours": 168,
         "blocked_trades": [],
         "error": "Internal error",
     }
@@ -2182,7 +2208,7 @@ def test_dashboard_scripts_reference_the_new_bindings():
     assert "rule.prompt_exclusion === 'scope'" in rules_js
     assert "rule.prompt_exclusion === 'limit'" in rules_js
     assert "rule.prompt_exclusion === 'budget'" in rules_js
-    assert 'main.js?v=10.6' in html
+    assert 'main.js?v=10.7' in html
     assert 'markets.css?v=2.3' in html
     assert "WebSocket(" in stream_js
     assert "fetch(" not in stream_js

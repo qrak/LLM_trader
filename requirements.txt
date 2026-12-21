@@ -58,4 +58,4 @@ httpx~=0.28.1
 curl_cffi==0.16.3
 packaging~=26.3
 defusedxml~=0.7.1
-tzdata>=2025.1
+tzdata~=2026.6
