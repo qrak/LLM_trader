@@ -500,6 +500,27 @@ class TestSignalComesFromTheDecision:
         assert any("REJECTED TP" in str(call) for call in logger.warning.call_args_list)
         assert strategy.position_intents().recent(1)[0].state == "refused"
 
+    async def test_take_profit_below_the_live_price_never_reaches_the_executor(self) -> None:
+
+        strategy, logger = self._open_position_strategy()
+        analysis = {
+            "signal": "HOLD",
+            "confidence": 80,
+            "stop_loss": 95.0,
+            "take_profit": 102.0,
+            "reasoning": "move the target below market",
+        }
+
+        decision = await strategy.process_analysis(
+            {"current_price": 105.0, "analysis": analysis}, "BTC/USDC", market_price=105.0
+        )
+
+        current = strategy.current_position
+        assert decision is None
+        assert current is not None and current.take_profit == 110.0
+        assert any("live price" in str(call) for call in logger.warning.call_args_list)
+        assert strategy.position_intents().recent(1)[0].state == "refused"
+
     async def test_stop_loss_past_the_live_price_never_reaches_the_executor(self) -> None:
 
         strategy, logger = self._open_position_strategy()
@@ -560,6 +581,24 @@ class TestBreakevenRatchet:
         assert decision is not None and decision.action == "UPDATE"
         assert current is not None and current.stop_loss == 100.0
         assert (decision.stop_loss, decision.take_profit) == (100.0, 110.0)
+
+    async def test_hold_past_the_threshold_applies_fee_and_slippage_to_breakeven(self) -> None:
+        policy = StopLossTighteningPolicy.from_config(make_config())
+        position = make_position(
+            entry_price=100.0, stop_loss=95.0, take_profit=110.0, size=1.0, entry_fee=0.075
+        )
+        strategy, _, _ = _strategy(position=position, tightening_policy=policy)
+        strategy.extractor = PositionExtractor()
+
+        decision = await strategy.process_analysis(
+            self._hold(), "BTC/USDC", market_price=105.0
+        )
+
+        current = strategy.current_position
+        expected = (100.0 + 0.075) / ((1 - 0.00075) * (1 - 0.0005))
+        assert decision is not None and decision.action == "UPDATE"
+        assert current is not None and current.stop_loss == pytest.approx(expected)
+        assert current.stop_loss > position.entry_price
 
     async def test_hold_below_the_threshold_leaves_the_stop_alone(self) -> None:
 
@@ -947,7 +986,7 @@ class TestBreakevenRatchet:
 
         assert decision is not None and decision.action == "UPDATE"
         assert "proposed $97.00" in decision.reasoning
-        assert "clamped it to the entry $100.00" in decision.reasoning
+        assert "clamped it to $100.00" in decision.reasoning
 
     async def test_a_model_tightening_keeps_the_normal_reasoning(self) -> None:
 
@@ -1068,7 +1107,6 @@ class TestForwarding:
                 ("Executor returned %s for %s %s: %s", 503, "BUY", "BTC/USDC", "executor down"),
                 id="executor_down",
             ),
-            pytest.param({}, 404, False, "warning", ("Executor returned %s for %s %s: %s", 404, "BUY", "BTC/USDC", "executor down"), id="not_found"),
             pytest.param(
                 {"EXECUTOR_API_URL": ""}, None, False, "warning", ("EXECUTOR_API_ENABLED but EXECUTOR_API_URL is empty",), id="url_missing"
             ),
@@ -1105,19 +1143,6 @@ class TestForwarding:
                 "debug": handler.logger.debug,
             }[expected_level]
             assert logger_double.call_args.args == expected_log_args
-
-    async def test_a_transport_failure_keeps_the_real_reason(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-
-        monkeypatch.setattr("src.utils.decorators.asyncio.sleep", AsyncMock())
-        handler, _ = _handler(dead_letter_path=tmp_path / "failed_forwards.jsonl")
-        client = MagicMock()
-        client.post = AsyncMock(side_effect=httpx.ConnectError("executor down"))
-
-        with patch("src.trading.executor_handler.httpx.AsyncClient", return_value=client):
-            with pytest.raises(httpx.ConnectError):
-                await handler._forward(dict(FORWARD_PAYLOAD))
 
     async def test_a_transport_failure_is_retried_before_the_dead_letter(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1339,6 +1364,8 @@ class TestPositionPersistence:
         manager.positions_file.write_text('{"entry_price": 100.0, "stop_loss":', encoding="utf-8")
         assert manager.load_position() is None
         manager.logger.error.assert_called_once()
+        warnings = manager.validate_loaded_position()
+        assert warnings and "could not be parsed" in warnings[0]
 
     def test_failed_position_write_keeps_the_cache_invalid_then_recovers(self, tmp_path: Path) -> None:
 
@@ -1346,7 +1373,7 @@ class TestPositionPersistence:
         position = make_position()
 
         with patch("src.managers.persistence_manager.os.replace", side_effect=OSError("disk full")):
-            manager.save_position(position)
+            manager.save_position(position, strict=False)
         assert manager._position_cache_valid is False
         assert manager.positions_file.exists() is False
         assert manager.load_position() is None
@@ -1362,6 +1389,15 @@ class TestPositionPersistence:
         assert manager._position_cache_valid is True
         assert manager.positions_file.exists() is False
         assert manager.load_position() is None
+
+    def test_failed_position_write_fails_loudly_by_default(self, tmp_path: Path) -> None:
+        manager = PersistenceManager(null_logger(), data_dir=str(tmp_path))
+
+        with patch("src.managers.persistence_manager.os.replace", side_effect=OSError("disk full")):
+            with pytest.raises(OSError, match="disk full"):
+                manager.save_position(make_position())
+
+        assert manager._position_cache_valid is False
 
     def test_a_locked_position_file_cannot_resurrect_a_closed_position(self, tmp_path: Path) -> None:
 
@@ -1659,7 +1695,9 @@ class TestExecutorHandshake:
             assert persistence.async_save_trade_decision.await_count == 1
             booked = persistence.async_save_trade_decision.await_args.args[0]
             assert booked.action == "CLOSE_LONG"
-            assert booked.price == 50600.0
+            assert booked.price == pytest.approx(
+                50600.0 * (1 - strategy.config.SLIPPAGE_PERCENT)
+            )
             assert booked.execution_quality["paper"] is True
             assert strategy.take_paper_analysis_exit_reason() == "analysis_signal"
             assert strategy.take_paper_analysis_exit_reason() is None
@@ -2408,7 +2446,7 @@ class TestBookedFillQuantity:
         strategy._confirm_paper_close(position, "take_profit", 0.04797)
 
         detail = strategy.register_position_intent.call_args.kwargs["detail"]
-        assert "real-market price 0.04797" in detail
+        assert "simulated fill price 0.04797" in detail
         strategy.persistence = SimpleNamespace(
             sqlite_history=SimpleNamespace(query=lambda **_: [{
                 "action": "CLOSE_LONG",

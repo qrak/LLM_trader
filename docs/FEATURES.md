@@ -347,7 +347,8 @@ configurable interval against the live ticker.
 When the executor is live, the stop that actually runs is the bot's own check against the **real
 market** (`reference_exit_check_seconds`, default 10 s); the exchange leg is a catastrophe
 backstop at 2.5× the stop distance. Once price covers `sl_breakeven_progress` (default 0.5) of the
-entry-to-TP distance the bot moves the stop to the entry itself and never widens it back, whichever
+entry-to-TP distance the bot moves the stop to breakeven (the entry adjusted for entry/exit fees and
+the configured slippage assumption) and never widens it back, whichever
 decision the model sends. The floor is evaluated only during a successful analysis cycle, against the
 ticker price fetched immediately before the decision, so an analysis that failed or a price that could
 not be refreshed leaves the active stop alone. A worse proposal is clamped to the floor, and a stop

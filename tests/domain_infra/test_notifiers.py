@@ -475,7 +475,10 @@ def test_a_non_object_trend_or_key_levels_does_not_drop_the_analysis_card(key_le
 def test_no_retry_decorator_wraps_a_body_that_swallows_every_exception():
     offenders = []
     for path in Path("src").rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        text = path.read_text(encoding="utf-8")
+        if "retry_" not in text:
+            continue
+        for node in ast.walk(ast.parse(text)):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             if not any(ast.unparse(d).startswith("retry_") for d in node.decorator_list):

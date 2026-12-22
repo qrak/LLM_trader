@@ -82,7 +82,9 @@ def test_the_console_dumps_never_load(tmp_path):
         "2026_12_06",
         [
             f"[{STAMP}] [INFO] provider_orchestrator.py.x - Full prompt content: market data",
+            f"[{STAMP}] [INFO] provider_orchestrator.py.x - [BTC/USDT 1h] Full prompt content: market data",
             f"[{STAMP}] [INFO] model_manager.py.y - Full response content: answer",
+            f"[{STAMP}] [INFO] model_manager.py.y - [BTC/USDT 1h] Full response content: answer",
             f"[{STAMP}] [DEBUG] rag_engine.py.z - RAG ranking stage=rendered",
             f"[{STAMP}] [INFO] app.py.run - kept",
         ],

@@ -6,7 +6,7 @@ import json
 import sqlite3
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -126,10 +126,10 @@ class Candles:
         return min(max(index, 0), len(self) - 1)
 
     def close_time(self, index: int) -> datetime:
-        return datetime.fromtimestamp((self.opens_ms[index] + SPAN_MS) / 1000, tz=timezone.utc)
+        return datetime.fromtimestamp((self.opens_ms[index] + SPAN_MS) / 1000, tz=UTC)
 
     def open_time(self, index: int) -> datetime:
-        return datetime.fromtimestamp(self.opens_ms[index] / 1000, tz=timezone.utc)
+        return datetime.fromtimestamp(self.opens_ms[index] / 1000, tz=UTC)
 
     def covers(self, start: int, stop: int) -> bool:
         return start < len(self) and stop < len(self) and start <= stop
@@ -157,7 +157,7 @@ class CandleStore:
         return Candles.parse(json.loads(self.path.read_text(encoding="utf-8")))
 
     def freeze(self, symbol: str, start: datetime, end: datetime) -> dict[str, Any]:
-        now_ms = datetime.now(tz=timezone.utc).timestamp() * 1000
+        now_ms = datetime.now(tz=UTC).timestamp() * 1000
         end_ms = end.timestamp() * 1000
         bars = [bar for bar in klines(symbol, start, end) if float(bar[6]) <= now_ms and float(bar[0]) < end_ms]
         rows = [[float(bar[0]), float(bar[1]), float(bar[2]), float(bar[3]), float(bar[4]), float(bar[5])]

@@ -1,21 +1,28 @@
 from __future__ import annotations
 
 import json
-import subprocess
+import io
 import sys
+from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
+
+from scripts import check_claims
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "check_claims.py"
 
 
-def _run(root: Path, *extra: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(root), *extra],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+def _run(root: Path, *extra: str) -> SimpleNamespace:
+    output = io.StringIO()
+    original_argv = sys.argv
+    sys.argv = [str(SCRIPT), "--root", str(root), *extra]
+    try:
+        with redirect_stdout(output):
+            code = check_claims.main()
+    finally:
+        sys.argv = original_argv
+    return SimpleNamespace(returncode=code, stdout=output.getvalue(), stderr="")
 
 
 def _write_claims(root: Path, collected: int = 100, closed_trades: int = 14) -> None:

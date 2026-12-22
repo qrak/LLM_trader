@@ -1,5 +1,5 @@
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from src.logger.logger import Logger
@@ -14,7 +14,7 @@ class MarketOverviewBuilder:
                                  top_coins: list | None = None) -> dict[str, Any]:
 
         overview: dict[str, Any] = {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "summary": "CRYPTO MARKET OVERVIEW"
         }
 
@@ -102,9 +102,9 @@ class MarketOverviewBuilder:
                 try:
                     overview["published_on"] = datetime.fromisoformat(str(source_ts)).timestamp()
                 except (ValueError, TypeError, OverflowError):
-                    overview["published_on"] = datetime.now(timezone.utc).timestamp()
+                    overview["published_on"] = datetime.now(UTC).timestamp()
             else:
-                overview["published_on"] = datetime.now(timezone.utc).timestamp()
+                overview["published_on"] = datetime.now(UTC).timestamp()
             overview["data_sources"] = []
 
             if "global_data" in overview:

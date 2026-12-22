@@ -51,7 +51,7 @@ def parse_stamp(stamp: str | None) -> datetime | None:
     if not stamp:
         return None
     try:
-        return datetime.fromisoformat(str(stamp).strip().replace("Z", "+00:00")).replace(tzinfo=None)
+        return datetime.fromisoformat(str(stamp).strip()).replace(tzinfo=None)
     except ValueError:
         return None
 

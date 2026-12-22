@@ -1,5 +1,5 @@
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from src.logger.logger import Logger
@@ -242,7 +242,7 @@ class PromptBuilder:
         )
 
     def build_trading_context(self, context: AnalysisContext) -> str:
-        current_time = datetime.now(timezone.utc)
+        current_time = datetime.now(UTC)
         candle_status = ""
         timeframe_minutes = self.timeframe_validator.to_minutes(self.timeframe)
 

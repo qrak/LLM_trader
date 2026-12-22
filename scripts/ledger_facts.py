@@ -6,7 +6,7 @@ import statistics
 import sys
 import time
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -193,8 +193,8 @@ def ledger_facts(
     first, last = load_period(data_dir)
     if first is None or last is None:
         return {"available": False, "data_dir": str(data_dir)}
-    start = datetime.fromisoformat(first).replace(tzinfo=timezone.utc)
-    end = datetime.fromisoformat(last).replace(tzinfo=timezone.utc)
+    start = datetime.fromisoformat(first).replace(tzinfo=UTC)
+    end = datetime.fromisoformat(last).replace(tzinfo=UTC)
     bench = benchmark(symbol, start, end) if with_benchmark else {}
     excluded = count_excluded(data_dir)
     counted = int(stats.get("winning_trades", 0)) + int(stats.get("losing_trades", 0))
@@ -234,5 +234,5 @@ def ledger_facts(
         "benchmark_end": bench.get("end"),
         "benchmark_bars": bench.get("bars"),
         "benchmark_error": bench.get("error"),
-        "snapshot_at": snapshot_at or datetime.now(timezone.utc).date().isoformat(),
+        "snapshot_at": snapshot_at or datetime.now(UTC).date().isoformat(),
     }

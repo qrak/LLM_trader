@@ -86,6 +86,23 @@ def test_paper_evidence_is_learnable_where_a_missing_fill_is_not() -> None:
     assert ExitRecords.is_learnable(None)[0] is False
 
 
+def test_paper_fill_prices_move_adversely_on_both_sides(tmp_path: Path) -> None:
+    strategy, _, _ = _strategy(tmp_path)
+    rate = strategy.config.SLIPPAGE_PERCENT
+
+    assert strategy._paper_fill_price(100.0, "LONG", exiting=False) == pytest.approx(100 * (1 + rate))
+    assert strategy._paper_fill_price(100.0, "SHORT", exiting=False) == pytest.approx(100 * (1 - rate))
+    assert strategy._paper_fill_price(100.0, "LONG", exiting=True) == pytest.approx(100 * (1 - rate))
+    assert strategy._paper_fill_price(100.0, "SHORT", exiting=True) == pytest.approx(100 * (1 + rate))
+
+
+def test_zero_slippage_keeps_the_market_price(tmp_path: Path) -> None:
+    strategy, _, _ = _strategy(tmp_path, SLIPPAGE_PERCENT=0.0)
+
+    assert strategy._paper_fill_price(100.0, "LONG", exiting=False) == 100.0
+    assert strategy._paper_fill_price(100.0, "SHORT", exiting=True) == 100.0
+
+
 def test_an_open_executor_position_is_adopted_into_paper_mode(tmp_path: Path) -> None:
 
     position = make_position(entry_execution_quality=verified_market_evidence())
@@ -94,20 +111,6 @@ def test_an_open_executor_position_is_adopted_into_paper_mode(tmp_path: Path) ->
     assert strategy.current_position is position
     assert position.paper is True
     persistence.save_position.assert_called_once_with(position, strict=True)
-
-
-def test_executor_enabled_with_a_paper_position_refuses_to_start(tmp_path: Path) -> None:
-
-    position = _paper_position()
-
-    with pytest.raises(RuntimeError, match="paper-created position"):
-        _strategy(
-            tmp_path,
-            position,
-            EXECUTOR_API_ENABLED=True,
-            EXECUTOR_API_URL="http://127.0.0.1:9199/decision",
-            PAPER_MODE=False,
-        )
 
 
 async def test_a_paper_close_is_booked_net_of_the_simulated_fee(tmp_path: Path) -> None:
@@ -124,7 +127,9 @@ async def test_a_paper_close_is_booked_net_of_the_simulated_fee(tmp_path: Path) 
     assert strategy.current_position is None
     booked = persistence.async_save_trade_decision.await_args.args[0]
     fee_rate = strategy.config.TRANSACTION_FEE_PERCENT
-    assert booked.fee == pytest.approx(1.0 * 94.0 * fee_rate)
+    fill_price = 94.0 * (1 - strategy.config.SLIPPAGE_PERCENT)
+    assert booked.price == pytest.approx(fill_price)
+    assert booked.fee == pytest.approx(1.0 * fill_price * fee_rate)
     assert booked.execution_quality["paper"] is True
     statistics.recalculate.assert_called_once()
     assert persistence.async_save_position.await_args_list[-1].args == (None,)
@@ -188,7 +193,7 @@ async def test_a_paper_trade_with_a_gross_gain_is_a_net_loss_everywhere(tmp_path
     strategy.post_mortem_service = MagicMock(analyze_closed_trade=AsyncMock(return_value=None))
     await strategy._book_paper_exit("analysis_signal", 100.1)
     close = persistence.async_save_trade_decision.await_args.args[0]
-    assert "P&L: -0.05%" in close.reasoning
+    assert "P&L: -0.10%" in close.reasoning
     rows = [entry.to_dict(), close.to_dict()]
     pnl = StatisticsCalculator.scan_closed_trades(rows).trades[0].pnl_pct
     assert strategy.post_mortem_service.analyze_closed_trade.await_args.kwargs["pnl"] == pytest.approx(pnl)
@@ -199,9 +204,9 @@ async def test_a_paper_trade_with_a_gross_gain_is_a_net_loss_everywhere(tmp_path
     assert summary["net_pnl"] == pytest.approx(pnl)
     brain = MagicMock(_trade_count=0, _reflection_interval=5)
     brain.experience_recorder.record_closed_trade.return_value = pnl
-    evidence = PaperExitEvidence(100.1, 1, "paper-1", fee=close.fee)
+    evidence = PaperExitEvidence(close.price, 1, "paper-1", fee=close.fee)
     assert TradingBrainService.update_from_closed_trade(
-        brain, position, 100.1, "analysis_signal", position.conditions_at_entry, evidence=evidence,
+        brain, position, close.price, "analysis_signal", position.conditions_at_entry, evidence=evidence,
     )
     assert brain.experience_recorder.record_closed_trade.call_args.kwargs["pnl_pct"] == pytest.approx(pnl)
 

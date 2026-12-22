@@ -157,7 +157,7 @@ Safety:
 
 - Execution mode is a config fact: with `[executor_api] enabled = true` intents are forwarded to the executor on the venue; with `enabled = false` the bot is in paper mode and books its own simulated exits. Check the value before describing the mode.
 - Hard SL/TP exits run at the configured `stop_loss_check_interval`/`take_profit_check_interval` (template default `15m`), soft exits at candle close.
-- Max position 10% of the shared paper account; one account per exchange + market type (spot/futures) + sandbox, each starting with $10,000 simulated capital at a 0.075% fee model.
+- Max position 10% of the shared paper account; one account per exchange + market type (spot/futures) + sandbox, each starting with $10,000 simulated capital at a 0.075% fee and 0.05% per-side slippage model.
 - Fail closed when governance or risk validation cannot decide safely.
 
 ## 9. Documentation governance

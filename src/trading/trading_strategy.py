@@ -3,7 +3,7 @@
 import asyncio
 import math
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from src.logger.logger import Logger
@@ -254,7 +254,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                 and existing.state in (INTENT_PENDING, INTENT_UNKNOWN)
                 and existing.order_id
                 else None
-            ) or f"close-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}"
+            ) or f"close-{datetime.now(UTC).strftime('%Y%m%d%H%M%S%f')}"
             self.register_position_intent(
                 INTENT_ACTION_CLOSE,
                 symbol,
@@ -272,7 +272,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                 },
             )
             self._pending_local_close_decision = TradeDecision(
-                timestamp=datetime.now(timezone.utc),
+                timestamp=datetime.now(UTC),
                 symbol=symbol,
                 action="CLOSE",
                 confidence=position.confidence,
@@ -321,17 +321,21 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             if not self._usable_exit_price(current_price):
                 self.logger.warning("Paper close skipped: invalid market price %r", current_price)
                 return None
+            fill_price = self._paper_fill_price(current_price, position.direction, exiting=True)
+            if not self._usable_exit_price(fill_price):
+                self.logger.warning("Paper close skipped: invalid simulated fill price %r", fill_price)
+                return None
             try:
                 conditions = self._conditions.build_conditions_from_position(position)
             except Exception:  # noqa: BLE001
                 conditions = None
             if conditions is None:
                 conditions = position.conditions_at_entry
-            fee = abs(position.size) * current_price * getattr(
+            fee = abs(position.size) * fill_price * getattr(
                 self.config, "TRANSACTION_FEE_PERCENT", 0.0
             )
             evidence = PaperExitEvidence(
-                price=current_price,
+                price=fill_price,
                 quantity=position.size,
                 event_id=f"paper-{position_identity(position)}",
                 fee=fee,
@@ -339,7 +343,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             )
             await self.close_position(
                 reason,
-                current_price,
+                fill_price,
                 conditions,
                 exit_fee=fee,
                 fee_source="paper fee (simulated)",
@@ -354,7 +358,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             position.symbol,
             position_id=position_identity(position),
             state=INTENT_CONFIRMED,
-            detail=f"paper mode: the {reason} exit was booked at the real-market price {FormatUtils.fmt_price(price)}",
+            detail=f"paper mode: the {reason} exit was booked at the simulated fill price {FormatUtils.fmt_price(price)}",
             payload={"local_exit_reason": reason, "observed_price": price, "source": "paper_simulation"},
         )
 
@@ -503,7 +507,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
 
         pnl_text = f"P&L: {pnl:+.2f}%." if learnable else "Strategy P&L: excluded (unverified execution)."
         decision = TradeDecision(
-            timestamp=exit_time or datetime.now(timezone.utc),
+            timestamp=exit_time or datetime.now(UTC),
             symbol=closed_position.symbol,
             action=f"CLOSE_{closed_position.direction}",
             confidence=closed_position.confidence,
@@ -728,10 +732,10 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                     try:
                         close_time = datetime.fromisoformat(ts_str)
                         if close_time.tzinfo is None:
-                            close_time = close_time.replace(tzinfo=timezone.utc)
+                            close_time = close_time.replace(tzinfo=UTC)
                     except (ValueError, TypeError):
                         continue
-                    now = datetime.now(timezone.utc)
+                    now = datetime.now(UTC)
                     delta = now - close_time
                     time_ago = self._format_age(delta.total_seconds())
                     price = row.get("price")
@@ -847,10 +851,10 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             return "\n".join(lines)
 
         pos = self.current_position
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         entry_time = pos.entry_time
         if entry_time.tzinfo is None:
-            entry_time = entry_time.replace(tzinfo=timezone.utc)
+            entry_time = entry_time.replace(tzinfo=UTC)
         duration = now - entry_time
         hours = duration.total_seconds() / 3600
         available = capital - allocated
@@ -965,12 +969,13 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                 ),
             ])
             if breakeven_pct:
+                floor_price = self._tightening_policy.breakeven_price(pos)
                 floor_text = (
-                    f"eligible at this snapshot for ${FormatUtils.fmt_price(pos.entry_price)}; "
+                    f"eligible at this snapshot for ${FormatUtils.fmt_price(floor_price)}; "
                     "the bot rechecks both conditions using a fresh price before deciding"
                     if self._tightening_policy.breakeven_floor(pos, current_price) is not None
                     else f"requires both {breakeven_pct:g}% progress and the Noise buffer "
-                    f"between price and entry to move the stop to ${FormatUtils.fmt_price(pos.entry_price)}"
+                    f"between price and entry to move the stop to ${FormatUtils.fmt_price(floor_price)}"
                 )
                 lines.append(f"- Breakeven floor: {floor_text}")
             else:

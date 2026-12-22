@@ -75,6 +75,8 @@ def test_a_print_is_fresh_inside_the_window_and_after_a_future_skew():
 
 async def test_the_stream_reads_a_loopback_trade_print(monkeypatch):
 
+    monkeypatch.setattr("src.platforms.binance_trade_stream.RECONNECT_MIN_SECONDS", 0.01)
+
     connections: list[int] = []
 
     async def handler(request):

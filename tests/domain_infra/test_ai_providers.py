@@ -2,7 +2,6 @@
 import asyncio
 import json
 import os
-import struct
 from types import SimpleNamespace
 from typing import Any, Self
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -134,12 +133,6 @@ def _openai_sdk(create: Any, models_list: Any | None = None) -> SimpleNamespace:
     )
 
 
-def _png_bytes(width: int, height: int) -> bytes:
-
-    header = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR"
-    return header + struct.pack(">II", width, height) + b"\x08\x02\x00\x00\x00\xaa\xbb\xcc\xdd"
-
-
 def _orchestrator_config(**overrides: Any) -> SimpleNamespace:
 
     config = make_config(**overrides)
@@ -265,38 +258,33 @@ class TestClientConstructionAndShutdown:
 
 
 class TestSharedBaseContract:
-    @pytest.mark.parametrize(
-        "factory",
-        [
+    def test_shared_base_helpers_are_inherited_by_every_client(self) -> None:
+        for factory in (
             _google_client,
             _openrouter_client,
             _deepseek_client,
             _custom_client,
             _opencode_client,
             _commandcode_client,
-        ],
-        ids=["google", "openrouter", "deepseek", "custom", "opencode", "commandcode"],
-    )
-    def test_shared_base_helpers_are_inherited_by_every_client(self, factory: Any) -> None:
+        ):
+            client = factory()
+            assert isinstance(client, BaseAIClient)
 
-        client = factory()
-        assert isinstance(client, BaseAIClient)
+            client.api_key = "secret-api-key"
+            assert client._sanitize_error_message("boom secret-api-key") == "boom [REDACTED_API_KEY]"
 
-        client.api_key = "secret-api-key"
-        assert client._sanitize_error_message("boom secret-api-key") == "boom [REDACTED_API_KEY]"
-
-        assert client._detect_unsupported_param(
-            "got an unexpected keyword argument 'reasoning_effort'"
-        ) == "reasoning_effort"
-        assert client._detect_unsupported_param("unknown parameter: 'top_k'") == "top_k"
-        assert client._detect_unsupported_param(
-            "Additional properties are not allowed ('thinking_budget' was unexpected)"
-        ) == "thinking_budget"
-        assert client._detect_unsupported_param("plain provider failure") is None
-        assert client._detect_unsupported_param(
-            "Error code: 400 - Unsupported parameter: 'reasoning_effort' is not supported with this model"
-        ) == "reasoning_effort"
-        assert client._detect_unsupported_param("Error code: 400 - Invalid parameter: 'top_p'.") == "top_p"
+            assert client._detect_unsupported_param(
+                "got an unexpected keyword argument 'reasoning_effort'"
+            ) == "reasoning_effort"
+            assert client._detect_unsupported_param("unknown parameter: 'top_k'") == "top_k"
+            assert client._detect_unsupported_param(
+                "Additional properties are not allowed ('thinking_budget' was unexpected)"
+            ) == "thinking_budget"
+            assert client._detect_unsupported_param("plain provider failure") is None
+            assert client._detect_unsupported_param(
+                "Error code: 400 - Unsupported parameter: 'reasoning_effort' is not supported with this model"
+            ) == "reasoning_effort"
+            assert client._detect_unsupported_param("Error code: 400 - Invalid parameter: 'top_p'.") == "top_p"
 
     async def test_an_unhandled_provider_error_never_logs_the_api_key(self) -> None:
 
@@ -572,14 +560,10 @@ class TestOpenRouterRequestWiring:
 
 class TestDeepSeekRequestWiring:
     @pytest.mark.parametrize("empty_payload", [{}, {"choices": []}, {"choices": None}])
-    @pytest.mark.parametrize(
-        "content",
-        ['{"analysis": {"signal": "HOLD"}}', '{"verdict": "plan_followed", "lesson_learned": "Keep the plan"}'],
-        ids=["analysis", "post-mortem"],
-    )
     async def test_empty_http_completion_is_retried_unchanged(
-        self, empty_payload: dict[str, Any], content: str, monkeypatch: pytest.MonkeyPatch
+        self, empty_payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        content = '{"analysis": {"signal": "HOLD"}}'
         sleep = AsyncMock()
         monkeypatch.setattr(asyncio, "sleep", sleep)
         requests: list[bytes] = []

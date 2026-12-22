@@ -17,6 +17,7 @@ _TAGGED_RECORD = re.compile(
     r"^\[(?P<stamp>[^\]]+)\] \[(?P<level>[A-Z]+)\] (?P<where>\S+) - (?P<message>.*)$"
 )
 _PLAIN_RECORD = re.compile(r"^\[(?P<stamp>[^\]]+)\] - (?P<message>.*)$")
+_MARKET_TAG = re.compile(r"^\[[^\]]+\]\s+")
 
 
 class ConsoleArchive:
@@ -116,7 +117,7 @@ class ConsoleArchive:
         _, level, _, message = entry
         if level == "DEBUG":
             return False
-        return not message.startswith(ARCHIVE_SKIP_PREFIXES)
+        return not _MARKET_TAG.sub("", message, count=1).startswith(ARCHIVE_SKIP_PREFIXES)
 
     def _render(self, entry: tuple[str, str, str, str]) -> str:
         stamp, level, where, message = entry

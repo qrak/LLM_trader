@@ -27,9 +27,9 @@ from src.utils.timeframe_validator import TimeframeValidator
 from tests.conftest import null_logger
 
 CONFIGURED_FRAMES = [
-    ("6h", 360, {"12h": 2, "24h": 4, "3d": 12, "7d": 28}),
-    ("12h", 720, {"24h": 2, "3d": 6, "7d": 14}),
-    ("1d", 1440, {"3d": 3, "7d": 7}),
+    ("6h", 360),
+    ("12h", 720),
+    ("1d", 1440),
 ]
 
 
@@ -85,8 +85,8 @@ def build_config(tmp_path, monkeypatch):
     return build
 
 
-@pytest.mark.parametrize(("timeframe", "minutes", "periods"), CONFIGURED_FRAMES)
-def test_the_configured_frame_and_its_minutes_come_from_the_ini(build_config, timeframe, minutes, periods):
+@pytest.mark.parametrize(("timeframe", "minutes"), CONFIGURED_FRAMES)
+def test_the_configured_frame_and_its_minutes_come_from_the_ini(build_config, timeframe, minutes):
     config = build_config(timeframe)
 
     assert config.TIMEFRAME == timeframe

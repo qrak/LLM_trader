@@ -7,7 +7,7 @@ import sys
 import urllib.request
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -69,10 +69,10 @@ class CycleMetricsReader:
 
         if not isinstance(value, str) or not value.strip():
             raise ValueError("missing decision timestamp")
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(value)
         if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
-        return int(parsed.astimezone(timezone.utc).timestamp() * 1000)
+            parsed = parsed.replace(tzinfo=UTC)
+        return int(parsed.astimezone(UTC).timestamp() * 1000)
 
     @staticmethod
     def parse_scenarios(payload: Any) -> tuple[list[EvScenario], int]:
@@ -250,13 +250,13 @@ class CandleSeries:
         if as_of_ms is None:
             as_of_ms = max(
                 (int(bar[0]) + frame_ms for bar in self.bars),
-                default=int(datetime.now(timezone.utc).timestamp() * 1000),
+                default=int(datetime.now(UTC).timestamp() * 1000),
             )
         payload = {
             "symbol": symbol,
             "timeframe": timeframe,
             "source": source,
-            "as_of": datetime.fromtimestamp(as_of_ms / 1000, tz=timezone.utc).isoformat(),
+            "as_of": datetime.fromtimestamp(as_of_ms / 1000, tz=UTC).isoformat(),
             "bars": self.bars,
         }
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -330,7 +330,7 @@ class BinanceCandleFetcher:
             if next_cursor <= cursor:
                 break
             cursor = next_cursor
-        as_of_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        as_of_ms = int(datetime.now(UTC).timestamp() * 1000)
         normalized, _invalid = CandleSeries.normalize_bars(bars)
         in_range = [bar for bar in normalized if int(bar[0]) < end_ms]
         closed = [bar for bar in in_range if int(bar[0]) + frame_ms <= as_of_ms]
@@ -479,7 +479,7 @@ class EvOutcomeReport:
     def data(self) -> dict[str, Any]:
 
         as_of = (
-            datetime.fromtimestamp(self.series.as_of_ms / 1000, tz=timezone.utc).isoformat()
+            datetime.fromtimestamp(self.series.as_of_ms / 1000, tz=UTC).isoformat()
             if self.series.as_of_ms is not None
             else None
         )

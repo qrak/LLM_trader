@@ -3,22 +3,19 @@
 from __future__ import annotations
 
 import os
-import re
 import tempfile
-import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
-import numpy as np
 import psutil
 import pytest
 
 from src.utils.timeframe_validator import TimeframeValidator
 
-_WORKER_MEMORY_GB = 1.5
+_WORKER_MEMORY_GB = 1.2
 
 
 def pytest_xdist_auto_num_workers(config: pytest.Config) -> int:
@@ -123,6 +120,7 @@ PRODUCTION_DEFAULTS: dict[str, Any] = {
     "SL_TIGHTENING_CEILING": 0.40,
     "SL_TIGHTENING_MIN_SAMPLES": 10,
     "SL_BREAKEVEN_PROGRESS": 0.5,
+    "SLIPPAGE_PERCENT": 0.0005,
     "STOP_LOSS_TYPE": "soft",
     "TAKE_PROFIT_TYPE": "soft",
     "EXECUTOR_API_ENABLED": False,
@@ -264,26 +262,6 @@ def format_utils():
 
 
 @pytest.fixture
-def brain_double() -> MagicMock:
-    return mock_brain()
-
-
-@pytest.fixture
-def statistics_double() -> MagicMock:
-    return mock_statistics()
-
-
-@pytest.fixture
-def persistence_double() -> MagicMock:
-    return mock_persistence()
-
-
-@pytest.fixture
-def extractor_double() -> MagicMock:
-    return mock_extractor()
-
-
-@pytest.fixture
 def position():
     return make_position()
 
@@ -292,9 +270,3 @@ def position():
 def market_conditions():
     return make_market_conditions()
 
-
-@pytest.fixture
-def sqlite_history(tmp_path):
-    from src.managers.sqlite_trade_history import SQLiteTradeHistory
-
-    return SQLiteTradeHistory(logger=null_logger(), db_path=str(tmp_path / "trade_history.db"))

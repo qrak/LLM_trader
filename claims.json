@@ -15,8 +15,8 @@
     "source": "carried from previous claims.json"
   },
   "tests": {
-    "collected": 3816,
-    "runnable": 3816,
+    "collected": 3740,
+    "runnable": 3740,
     "deselected": 0,
     "suite_seconds": 37,
     "command_full": "python -m pytest tests -q",

@@ -21,31 +21,25 @@ class HardcodedTimeframeChecker:
         self.root = root
         self.src_dir = root / "src"
 
-    def _docstring_constants(self, tree: ast.Module) -> set[int]:
-        constants: set[int] = set()
-        holders: list[ast.AST] = [tree]
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
-                holders.append(node)
-        for holder in holders:
-            body = getattr(holder, "body", [])
-            if not body:
-                continue
-            first = body[0]
-            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
-                constants.add(id(first.value))
-        return constants
-
     def check(self) -> list[str]:
 
         violations: list[str] = []
         for path in sorted(self.src_dir.rglob("*.py")):
             relative = path.relative_to(self.root).as_posix()
-            tree = ast.parse(path.read_text(encoding="utf-8"))
             if relative in ALLOWLIST:
                 continue
-            docstrings = self._docstring_constants(tree)
+            text = path.read_text(encoding="utf-8")
+            if not any(timeframe in text for timeframe in TIMEFRAMES):
+                continue
+            tree = ast.parse(text)
+            docstrings: set[int] = set()
             for node in ast.walk(tree):
+                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if node.body:
+                        first = node.body[0]
+                        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+                            docstrings.add(id(first.value))
+                    continue
                 if not isinstance(node, ast.Constant):
                     continue
                 if not isinstance(node.value, str) or node.value not in TIMEFRAMES:

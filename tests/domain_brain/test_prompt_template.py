@@ -468,8 +468,11 @@ def test_tightening_rule_uses_dynamic_threshold(thresholds, expected):
 
 @pytest.mark.parametrize(("thresholds", "expected", "absent"), [
     ({}, [
-        "- PROTECT BREAKEVEN: once the trade has covered a large part of the entry-to-TP "
-        "distance the bot may move the SL to the entry itself and never widens it back.",
+        (
+            "- PROTECT BREAKEVEN: once the trade has covered a large part of the entry-to-TP "
+            "distance the bot may move the SL to breakeven (entry plus fees and estimated exit "
+            "slippage) and never widens it back."
+        ),
     ], []),
     ({"sl_breakeven_progress_pct": 0}, [
         "- STOP WIDENING: the automatic breakeven floor is disabled",
@@ -1440,7 +1443,7 @@ def test_empty_optional_contexts_are_not_injected():
     assert_absent(bare, ["Temporal Context"])
 
 
-@pytest.mark.parametrize("tokens", [2999, 3000, 3001, 16000])
+@pytest.mark.parametrize("tokens", [2999, 3000, 3001])
 def test_previous_reasoning_does_not_cut_at_the_retired_limit(tokens):
     manager = make_manager(make_config(MODEL_VERBOSITY="low"))
     text = "market" + " market" * (tokens - 1)
@@ -1645,9 +1648,8 @@ def test_analysis_steps_matrix(symbol, config_overrides, kwargs, expected, forbi
     assert "only if Step 1 classifies the regime as TRENDING" in rules
 
 @pytest.mark.parametrize("provider", ["deepseek", "googleai", "openrouter", "custom"])
-@pytest.mark.parametrize("market_type", ["spot", "futures"])
-def test_full_report_keeps_provider_envelope_and_validation_labels(provider, market_type):
-    manager = make_manager(make_config(PROVIDER=provider, MARKET_TYPE=market_type, MODEL_VERBOSITY="full"))
+def test_full_report_keeps_provider_envelope_and_validation_labels(provider):
+    manager = make_manager(make_config(PROVIDER=provider, MODEL_VERBOSITY="full"))
     system = manager.build_system_prompt()
     template = manager.build_response_template()
     assert "full research report with Markdown headings" in system

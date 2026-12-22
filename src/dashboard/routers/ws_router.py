@@ -3,20 +3,36 @@ import asyncio
 import json
 from collections import defaultdict
 from typing import Any
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, WebSocket
 
 from ..client_ip import resolve_client_ip
 
 
+def origin_allowed(websocket: WebSocket, config: Any) -> bool:
+
+    origin = websocket.headers.get("origin")
+    if not origin:
+        return True
+    parsed = urlparse(origin)
+    if websocket.headers.get("host") and parsed.netloc == websocket.headers.get("host"):
+        return True
+    if getattr(config, "DASHBOARD_ENABLE_CORS", False):
+        origins = getattr(config, "DASHBOARD_CORS_ORIGINS", []) or []
+        return "*" in origins or origin in origins
+    return False
+
+
 class ConnectionManager:
-    def __init__(self, max_connections: int = 1000, max_per_ip: int = 10):
+    def __init__(self, max_connections: int = 1000, max_per_ip: int = 10, config: Any = None):
         self.active_connections: set[WebSocket] = set()
         self.ip_counts: dict[str, int] = defaultdict(int)
         self.client_keys: dict[WebSocket, str] = {}
         self._send_locks: dict[WebSocket, asyncio.Lock] = {}
         self.max_connections = max_connections
         self.max_per_ip = max_per_ip
+        self._config = config
 
     @staticmethod
     def _client_key(websocket: WebSocket) -> str:
@@ -26,6 +42,9 @@ class ConnectionManager:
 
     async def connect(self, websocket: WebSocket) -> bool:
 
+        if self._config is not None and not origin_allowed(websocket, self._config):
+            await websocket.close(code=1008, reason="Invalid Origin")
+            return False
         if len(self.active_connections) >= self.max_connections:
             await websocket.close(code=1013, reason="Server busy")
             return False

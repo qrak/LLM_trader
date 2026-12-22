@@ -6,7 +6,7 @@ import json
 import shutil
 import sqlite3
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -47,7 +47,7 @@ class LedgerSnapshot:
         self._copy_database()
         names.append(DATABASE)
         manifest = {
-            "captured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "captured_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "source": str(self.source),
             "files": {name: self._entry(name) for name in names},
         }
@@ -144,7 +144,7 @@ def main(argv: list[str] | None = None) -> int:
         except LookupError as error:
             MarketPaths.report_lookup_error(error)
             return 2
-    target = args.target or Path("results") / datetime.now(timezone.utc).date().isoformat()
+    target = args.target or Path("results") / datetime.now(UTC).date().isoformat()
     manifest = LedgerSnapshot(source, target.resolve()).write()
     for name, entry in manifest["files"].items():
         print(f"{name}: {entry['bytes']} bytes, sha256 {entry['sha256'][:16]}")

@@ -163,43 +163,22 @@ def test_system_credentials_override_file_without_mutating_environment(tmp_path,
     assert config.get_env("ADMIN_USER_IDS") == [3, 4]
 
 
-def test_missing_selected_deepseek_key_still_fails(tmp_path, monkeypatch):
-    ini = tmp_path / "config.ini"
-    ini.write_text(
-        REQUIRED_GENERAL + "[ai_providers]\nprovider = deepseek\n[model_config]\nmax_tokens = 1024\n",
-        encoding="utf-8",
-    )
+def test_missing_selected_provider_key_still_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(loader, "CONFIG_DIR", tmp_path)
     monkeypatch.setattr(loader, "CONFIG_FILES", ("config.ini",))
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "absent.env")
-    with patch.dict(os.environ, {}, clear=True), pytest.raises(RuntimeError, match="DEEPSEEK_API_KEY"):
-        Config()
-
-
-def test_missing_selected_opencode_key_still_fails(tmp_path, monkeypatch):
-    ini = tmp_path / "config.ini"
-    ini.write_text(
-        REQUIRED_GENERAL + "[ai_providers]\nprovider = opencode\n[model_config]\nmax_tokens = 1024\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(loader, "CONFIG_DIR", tmp_path)
-    monkeypatch.setattr(loader, "CONFIG_FILES", ("config.ini",))
-    monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "absent.env")
-    with patch.dict(os.environ, {}, clear=True), pytest.raises(RuntimeError, match="OPENCODE_API_KEY"):
-        Config()
-
-
-def test_missing_selected_commandcode_key_still_fails(tmp_path, monkeypatch):
-    ini = tmp_path / "config.ini"
-    ini.write_text(
-        REQUIRED_GENERAL + "[ai_providers]\nprovider = commandcode\n[model_config]\nmax_tokens = 1024\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(loader, "CONFIG_DIR", tmp_path)
-    monkeypatch.setattr(loader, "CONFIG_FILES", ("config.ini",))
-    monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "absent.env")
-    with patch.dict(os.environ, {}, clear=True), pytest.raises(RuntimeError, match="COMMANDCODE_API_KEY"):
-        Config()
+    for provider, key in (
+        ("deepseek", "DEEPSEEK_API_KEY"),
+        ("opencode", "OPENCODE_API_KEY"),
+        ("commandcode", "COMMANDCODE_API_KEY"),
+    ):
+        ini = tmp_path / "config.ini"
+        ini.write_text(
+            REQUIRED_GENERAL + f"[ai_providers]\nprovider = {provider}\n[model_config]\nmax_tokens = 1024\n",
+            encoding="utf-8",
+        )
+        with patch.dict(os.environ, {}, clear=True), pytest.raises(RuntimeError, match=key):
+            Config()
 
 
 def test_opencode_model_config_uses_only_its_own_keys():
@@ -1002,6 +981,19 @@ def test_api_usage_is_recorded_without_local_retokenization(monkeypatch):
     assert stats["prompt"] == 1234 and stats["completion"] == 567 and stats["total"] == 1801
 
 
+@pytest.mark.parametrize("value,expected", [("24", 24.0), (0.5, 0.5)])
+def test_market_refresh_hours_accepts_a_positive_number(value, expected) -> None:
+    config = config_with({"exchanges": {"market_refresh_hours": value}})
+    assert config.MARKET_REFRESH_HOURS == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "abc", "nan", "inf", True])
+def test_market_refresh_hours_rejects_zero_or_invalid(value) -> None:
+    config = config_with({"exchanges": {"market_refresh_hours": value}})
+    with pytest.raises(ValueError):
+        _ = config.MARKET_REFRESH_HOURS
+
+
 class TestReferenceExitCheckCadence:
     def test_the_default_is_ten_seconds(self) -> None:
         assert config_with({}).REFERENCE_EXIT_CHECK_SECONDS == 10.0
@@ -1041,6 +1033,31 @@ class TestBreakevenProgress:
             config.SL_BREAKEVEN_PROGRESS
 
 
+class TestSlippage:
+    def test_the_default_is_five_basis_points_per_side(self) -> None:
+        assert config_with({}).SLIPPAGE_PERCENT == 0.0005
+
+    @pytest.mark.parametrize("value,expected", [("0", 0.0), ("0.0005", 0.0005), (0.001, 0.001)])
+    def test_bounded_values_are_accepted(self, value, expected) -> None:
+        config = config_with({"demo_trading": {"slippage_percent": value}})
+        assert config.SLIPPAGE_PERCENT == pytest.approx(expected)
+
+    @pytest.mark.parametrize("value", ["-0.1", "1.01", "", "abc", "nan", "inf", True])
+    def test_anything_else_is_a_configuration_error(self, value) -> None:
+        config = config_with({"demo_trading": {"slippage_percent": value}})
+        with pytest.raises(ValueError):
+            _ = config.SLIPPAGE_PERCENT
+
+    def test_the_real_ini_parser_keeps_the_slippage_fraction(self, tmp_path, monkeypatch) -> None:
+        ini = _write_risk_ini(
+            tmp_path, "[demo_trading]\nslippage_percent = 0.0005\n"
+        )
+        monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
+        with patch.dict(os.environ, {}, clear=True):
+            config = Config(config_paths=[ini])
+        assert config.SLIPPAGE_PERCENT == pytest.approx(0.0005)
+
+
 def _write_risk_ini(tmp_path, risk_section: str):
     ini = tmp_path / "candidate.ini"
     ini.write_text(
@@ -1074,6 +1091,44 @@ def test_an_invalid_breakeven_progress_stops_the_loader(tmp_path, monkeypatch, w
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
     with patch.dict(os.environ, {}, clear=True), pytest.raises(RuntimeError):
         Config(config_paths=[ini])
+
+
+@pytest.mark.parametrize(("written", "expected"), [("0", 0.0), ("1", 1.0)])
+def test_risk_fraction_limits_survive_the_real_ini_parser(tmp_path, monkeypatch, written, expected):
+    ini = _write_risk_ini(
+        tmp_path,
+        "[risk_management]\n"
+        f"max_daily_loss_pct = {written}\n"
+        f"max_portfolio_exposure_pct = {written}\n",
+    )
+    monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
+    with patch.dict(os.environ, {}, clear=True):
+        config = Config(config_paths=[ini])
+
+    assert config.MAX_DAILY_LOSS_PCT == pytest.approx(expected)
+    assert config.MAX_PORTFOLIO_EXPOSURE_PCT == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(("written", "expected"), [("0", 0), ("1", 1)])
+def test_risk_integer_limits_and_cooldown_survive_the_real_ini_parser(
+    tmp_path, monkeypatch, written, expected
+):
+    ini = _write_risk_ini(
+        tmp_path,
+        "[risk_management]\n"
+        f"max_open_positions = {written}\n"
+        f"max_same_direction_positions = {written}\n"
+        f"loss_streak_limit = {written}\n"
+        f"loss_streak_cooldown_hours = {written}\n",
+    )
+    monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
+    with patch.dict(os.environ, {}, clear=True):
+        config = Config(config_paths=[ini])
+
+    assert config.MAX_OPEN_POSITIONS == expected
+    assert config.MAX_SAME_DIRECTION_POSITIONS == expected
+    assert config.LOSS_STREAK_LIMIT == expected
+    assert config.LOSS_STREAK_COOLDOWN_HOURS == expected
 
 
 @pytest.mark.parametrize(
@@ -1112,6 +1167,7 @@ def test_config_reads_an_explicit_path_without_touching_the_default(tmp_path, mo
 
     assert config.CRYPTO_PAIR == "BTC/USDC"
     assert config.PROVIDER == "custom"
+    assert config.TIMEFRAME == "4h"
     assert config.get_config("model_config", "max_tokens") == 2048
 
 
@@ -1155,26 +1211,6 @@ def test_config_rejects_a_section_in_two_files(tmp_path, monkeypatch):
     with patch.dict(os.environ, {}, clear=True), pytest.raises(RuntimeError, match="first\\.ini.*second\\.ini"):
         Config(config_paths=[first, second])
 
-
-def test_config_finds_required_keys_in_a_later_file(tmp_path, monkeypatch):
-    first = tmp_path / "first.ini"
-    second = tmp_path / "second.ini"
-    first.write_text(
-        "[general]\ncrypto_pairs = BTC/USDC\ntimeframes = 4h\ncandle_limit = 999\n"
-        "ai_chart_candle_limit = 125\nmarket_type = spot\n",
-        encoding="utf-8",
-    )
-    second.write_text(
-        "[ai_providers]\nprovider = custom\ncustom_base_url = http://localhost:1234/v1\n"
-        "[model_config]\nmax_tokens = 2048\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
-    with patch.dict(os.environ, {}, clear=True):
-        config = Config(config_paths=[first, second])
-
-    assert config.TIMEFRAME == "4h"
-    assert config.PROVIDER == "custom"
 
 @pytest.mark.parametrize(("raw", "expected"), [
     ('{"CommandCode-Session-Id": "llm-trader-bot"}', {"CommandCode-Session-Id": "llm-trader-bot"}),

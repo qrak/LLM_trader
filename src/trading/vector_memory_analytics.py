@@ -1,7 +1,7 @@
 
 
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, ClassVar
 
 from .data_models import VectorSearchResult
@@ -702,7 +702,7 @@ class VectorMemoryAnalyticsMixin:
 
         if not raw_snapshot:
             return
-        pairs = self._sl_tightening_pairs(raw_snapshot, datetime.now(timezone.utc))
+        pairs = self._sl_tightening_pairs(raw_snapshot, datetime.now(UTC))
         for candidate in (0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40):
             eligible = [(pnl, won, weight) for pp, pnl, won, weight in pairs if pp >= candidate]
             if len(eligible) < min_sample_size:

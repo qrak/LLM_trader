@@ -41,20 +41,6 @@ def test_snapshot_writes_a_verifiable_copy(tmp_path: Path) -> None:
     assert LedgerSnapshot(source, target).verify() == []
 
 
-def test_snapshot_drops_the_private_cycle_fields(tmp_path: Path) -> None:
-    source = build_ledger(tmp_path)
-    (source / "metrics" / "cycles.jsonl").write_text(
-        '{"signal": "HOLD", "cache_read_tokens": 4000, "cache_write_tokens": 10, "confidence": 70}\n',
-        encoding="utf-8",
-    )
-    target = tmp_path / "snapshot"
-
-    LedgerSnapshot(source, target).write()
-
-    published = json.loads((target / "metrics" / "cycles.jsonl").read_text(encoding="utf-8").strip())
-    assert published == {"signal": "HOLD"}
-
-
 def test_snapshot_copies_the_database_rows(tmp_path: Path) -> None:
     source = build_ledger(tmp_path)
     target = tmp_path / "snapshot"
@@ -93,6 +79,8 @@ def test_snapshot_drops_the_private_cycle_scores(tmp_path: Path) -> None:
         json.dumps(
             {
                 "signal": "HOLD",
+                "cache_read_tokens": 4000,
+                "cache_write_tokens": 10,
                 "confidence": 68,
                 "confluence_factors": {"pattern_quality": 90.0},
                 "ev_diagnostics": {"scenarios": [{"side": "SHORT", "net_ev": 0.42}]},

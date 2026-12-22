@@ -6,7 +6,7 @@ import json
 import math
 import time
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -268,7 +268,7 @@ class DecisionGate:
 
         entry = {
             "schema": self.SCHEMA,
-            "ts": datetime.now(timezone.utc).isoformat(),
+            "ts": datetime.now(UTC).isoformat(),
             "mode": self.mode,
             "model": self.client.model,
             "signal": analysis.get("signal"),

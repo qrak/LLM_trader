@@ -39,6 +39,8 @@ class StopLossTighteningPolicy:
         ceiling: float = 0.40,
         min_brain_samples: int = 10,
         breakeven_progress: float = 0.0,
+        fee_percent: float = 0.0,
+        slippage_percent: float = 0.0,
     ) -> None:
 
         self._scalping = scalping_threshold
@@ -49,6 +51,8 @@ class StopLossTighteningPolicy:
         self._ceiling = ceiling
         self._min_brain_samples = min_brain_samples
         self._breakeven = breakeven_progress
+        self._fee_percent = fee_percent
+        self._slippage_percent = slippage_percent
 
     @classmethod
     def from_config(cls, config: Any) -> "StopLossTighteningPolicy":
@@ -62,6 +66,8 @@ class StopLossTighteningPolicy:
             ceiling=config.SL_TIGHTENING_CEILING,
             min_brain_samples=config.SL_TIGHTENING_MIN_SAMPLES,
             breakeven_progress=config.SL_BREAKEVEN_PROGRESS,
+            fee_percent=config.TRANSACTION_FEE_PERCENT,
+            slippage_percent=config.SLIPPAGE_PERCENT,
         )
 
     @property
@@ -88,7 +94,37 @@ class StopLossTighteningPolicy:
             return None
         if abs(position.entry_price - current_price) < self.entry_buffer(position):
             return None
-        return position.entry_price
+        price = self.breakeven_price(position)
+        if position.direction == "SHORT":
+            return price if price > current_price else None
+        return price if price < current_price else None
+
+    def breakeven_price(self, position: Position) -> float:
+
+        fee_rate = self._fee_percent if math.isfinite(self._fee_percent) else 0.0
+        slippage = self._slippage_percent if math.isfinite(self._slippage_percent) else 0.0
+        fee_rate = max(0.0, fee_rate)
+        slippage = max(0.0, slippage)
+        quantity = abs(position.size)
+        notional = position.entry_price * quantity
+        if quantity <= 0 or notional <= 0:
+            return position.entry_price
+        entry_fee = position.entry_fee
+        if (
+            not isinstance(entry_fee, (int, float))
+            or isinstance(entry_fee, bool)
+            or not math.isfinite(entry_fee)
+            or entry_fee < 0
+        ):
+            entry_fee = notional * fee_rate
+        entry_fee = min(entry_fee, notional)
+        if position.direction == "SHORT":
+            denominator = quantity * (1.0 + fee_rate) * (1.0 + slippage)
+            price = (notional - entry_fee) / denominator
+        else:
+            denominator = quantity * (1.0 - fee_rate) * (1.0 - slippage)
+            price = (notional + entry_fee) / denominator if denominator > 0 else position.entry_price
+        return price if math.isfinite(price) and price > 0 else position.entry_price
 
     @staticmethod
     def entry_buffer(position: Position) -> float:

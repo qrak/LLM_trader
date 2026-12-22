@@ -9,7 +9,7 @@ import logging
 import sqlite3
 import sys
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -93,7 +93,7 @@ def spearman(pairs: list[tuple[float, float]]) -> float | None:
 
 def utc(value: str) -> datetime:
 
-    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+    return datetime.fromisoformat(value).astimezone(UTC)
 
 
 class GateReport:

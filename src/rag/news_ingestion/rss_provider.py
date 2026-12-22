@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
@@ -102,7 +102,7 @@ class RSSNewsProvider:
                 )),
                 timeout=float(fetch_total_timeout),
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             self.logger.warning(
                 "RSS fetch stage timed out after %.1fs (limit=%ss); "
                 "continuing with empty fresh-news set",
@@ -166,7 +166,7 @@ class RSSNewsProvider:
                     len(enrichment_candidates),
                     perf_counter() - enrich_start,
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 self.logger.warning(
                     "News enrichment timed out after %.1fs (limit=%ss); "
                     "skipping remaining enrichment and continuing",
@@ -189,7 +189,7 @@ class RSSNewsProvider:
     ) -> list[dict[str, Any]]:
 
         cutoff = (
-            datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
+            datetime.now(UTC) - timedelta(hours=max_age_hours)
         ).timestamp()
         recent = [a for a in articles if a.get("published_on", 0) > cutoff]
         recent.sort(key=lambda a: a.get("published_on", 0), reverse=True)

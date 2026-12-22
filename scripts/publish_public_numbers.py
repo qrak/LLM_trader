@@ -6,7 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -66,7 +66,7 @@ class PublicNumbersPublisher:
         self.site = site
         self.dry_run = dry_run
         self.market = market
-        self.today = datetime.now(timezone.utc).date().isoformat()
+        self.today = datetime.now(UTC).date().isoformat()
 
     def run(self, force: bool = False) -> int:
         snapshot_dir = self.root / "results" / self.today

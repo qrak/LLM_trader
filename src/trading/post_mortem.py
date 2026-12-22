@@ -266,7 +266,7 @@ class PostMortemService:
         lines.extend([
             "## Exit Data:",
             (
-                f"- Exit Price (paper simulation, observed market price): {exit_decision.price}"
+                f"- Exit Price (paper simulation, simulated fill price): {exit_decision.price}"
                 if closed_position.paper
                 else f"- Exit Fill Price: {exit_decision.price}"
             ),

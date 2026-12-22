@@ -315,6 +315,7 @@ async def test_no_repository_write_and_single_warning_on_parse_failure(payload):
 
     assert result is None
     repository.insert_post_mortem.assert_not_called()
+    assert repository.method_calls == []
     warnings = service.logger.warning.call_args_list
     assert len(warnings) == 1
     assert warnings[0].args[0] == "Post-mortem: failed to parse LLM response (reason=%s) | preview: %s"
@@ -324,17 +325,6 @@ async def test_no_repository_write_and_single_warning_on_parse_failure(payload):
     assert len(preview) <= 203
     assert "\n" not in preview
     assert "Analyze the following closed trade" not in preview
-
-
-@pytest.mark.asyncio
-async def test_parse_failure_touches_no_repository_method():
-    repository = MagicMock()
-    service = make_service(TRUNCATED_RESPONSE, repository)
-
-    result = await analyze(service)
-
-    assert result is None
-    assert repository.method_calls == []
 
 
 def test_parser_helpers_reject_non_json_input():

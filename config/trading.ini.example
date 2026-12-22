@@ -109,9 +109,10 @@ sl_tightening_floor = 0.05             # brain can't push below this
 sl_tightening_ceiling = 0.40           # brain can't push above this
 sl_tightening_min_samples = 10         # min paired samples before brain override
 # Deterministic breakeven floor: once price covers this fraction of the entry-to-TP distance the bot
-# moves the SL to the entry itself and refuses to widen it back, whichever decision the model sends.
-# 0 disables it. The bot applies the floor itself, so no learned threshold can veto it. 0.5 is about
-# 1R only when the target sits roughly 2R from the entry.
+# moves the SL to breakeven (entry adjusted for entry/exit fees and the slippage assumption below)
+# and refuses to widen it back, whichever decision the model sends. 0 disables it. The bot applies
+# the floor itself, so no learned threshold can veto it. 0.5 is about 1R only when the target sits
+# roughly 2R from the entry.
 sl_breakeven_progress = 0.50
 
 # === Executor API ===
@@ -121,8 +122,9 @@ sl_breakeven_progress = 0.50
 # and NO latest_decision.json file fallback is written (a live executor would
 # poll that file and execute decisions despite the disable).
 [executor_api]
-# false = PAPER MODE: no orders are placed; SL/TP exits are simulated at the real
-# production price with the configured fee. true = the executor places orders.
+# false = PAPER MODE: no orders are placed; entries and SL/TP exits fill at the
+# observed price moved adversely by slippage_percent, with the configured fee.
+# true = the executor places orders.
 enabled = false
 url = http://127.0.0.1:9199/decision
 # Verdict journal: JSONL file the executor appends one outcome line per
@@ -152,9 +154,11 @@ max_position_usdc = 0
 [demo_trading]
 # Initial paper-trading capital (USDC) for one exchange + market type (spot/futures) + sandbox
 # account, shared by all pairs there; current capital = initial + realized P&L. Plus the fee
-# used in EV / profit calculations.
+# used in EV / profit calculations and the per-side slippage applied to paper fills and the
+# breakeven floor allowance (0.0005 = 0.05%).
 demo_quote_capital = 10000
 transaction_fee_percent = 0.00075
+slippage_percent = 0.0005
 
 # === Exchanges ===
 [exchanges]

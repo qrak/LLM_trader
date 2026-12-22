@@ -2,8 +2,9 @@
 
 import asyncio
 import dataclasses
+import math
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from src.utils.format_utils import FormatUtils
@@ -82,6 +83,25 @@ class PositionManagementMixin:
         self._paper_analysis_exit_reason = None
         return reason
 
+    def _paper_slippage_rate(self) -> float:
+        raw = getattr(self.config, "SLIPPAGE_PERCENT", 0.0)
+        if isinstance(raw, bool):
+            return 0.0
+        try:
+            value = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            return 0.0
+        if not math.isfinite(value) or value <= 0:
+            return 0.0
+        return min(value, 0.99)
+
+    def _paper_fill_price(self, price: float, direction: str, *, exiting: bool) -> float:
+        rate = self._paper_slippage_rate()
+        if rate <= 0 or not math.isfinite(price) or price <= 0:
+            return price
+        buying = (direction == "LONG") != exiting
+        return price * (1.0 + rate) if buying else price * (1.0 - rate)
+
     async def _handle_existing_position(
         self,
         signal: str,
@@ -129,7 +149,7 @@ class PositionManagementMixin:
 
             self.logger.info("Closing position based on analysis signal...")
             if self._executor_query_available():
-                close_order_id = f"close-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}"
+                close_order_id = f"close-{datetime.now(UTC).strftime('%Y%m%d%H%M%S%f')}"
                 self.register_position_intent(
                     INTENT_ACTION_CLOSE,
                     symbol,
@@ -141,7 +161,7 @@ class PositionManagementMixin:
                     ),
                 )
                 return TradeDecision(
-                    timestamp=datetime.now(timezone.utc),
+                    timestamp=datetime.now(UTC),
                     symbol=symbol,
                     action="CLOSE",
                     confidence=confidence,
@@ -220,9 +240,9 @@ class PositionManagementMixin:
             except Exception as e:  # noqa: BLE001
                 self.logger.warning("Failed to track position update: %s", e)
 
-            update_order_id = f"update-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}"
+            update_order_id = f"update-{datetime.now(UTC).strftime('%Y%m%d%H%M%S%f')}"
             decision = TradeDecision(
-                timestamp=datetime.now(timezone.utc),
+                timestamp=datetime.now(UTC),
                 symbol=symbol,
                 action="UPDATE",
                 confidence=confidence,
@@ -320,7 +340,7 @@ class PositionManagementMixin:
         for result in failed:
             await self._store_guard_rejection(result, intent, confidence, current_price, order_id)
         return TradeDecision(
-            timestamp=datetime.now(timezone.utc), symbol=intent.symbol,
+            timestamp=datetime.now(UTC), symbol=intent.symbol,
             action="HOLD", confidence=confidence, price=current_price, fee=0.0,
             reasoning=f"Order {order_id} rejected by guard pipeline: {failure_reasons}",
         )
@@ -399,7 +419,7 @@ class PositionManagementMixin:
         intent.transition_to(OrderLifecycle.REJECTED, reason=f"R/R {risk.rr_ratio:.2f} below minimum")
         detail = f" {reasoning[:150]}" if reasoning else ""
         return TradeDecision(
-            timestamp=datetime.now(timezone.utc), symbol=intent.symbol,
+            timestamp=datetime.now(UTC), symbol=intent.symbol,
             action="HOLD", confidence=confidence, price=current_price, fee=0.0,
             reasoning=f"Entry blocked: R/R {risk.rr_ratio:.2f} below minimum {min_rr_text}.{detail}",
         )
@@ -448,7 +468,7 @@ class PositionManagementMixin:
     ) -> TradeDecision:
 
         direction = entry_direction(signal)
-        order_id = f"order-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}"
+        order_id = f"order-{datetime.now(UTC).strftime('%Y%m%d%H%M%S%f')}"
         intent = OrderIntent(
             order_id=order_id, signal=signal, direction=direction, symbol=symbol,
             confidence=confidence, current_price=current_price,
@@ -491,7 +511,7 @@ class PositionManagementMixin:
                 )
                 intent.transition_to(OrderLifecycle.REJECTED, reason=portfolio_result.reason)
                 return TradeDecision(
-                    timestamp=datetime.now(timezone.utc),
+                    timestamp=datetime.now(UTC),
                     symbol=symbol,
                     action="HOLD",
                     confidence=confidence,
@@ -532,7 +552,7 @@ class PositionManagementMixin:
                         self.logger.warning("Order REJECTED by learned rule: %s", reason)
                         intent.transition_to(OrderLifecycle.REJECTED, reason=reason)
                         return TradeDecision(
-                            timestamp=datetime.now(timezone.utc),
+                            timestamp=datetime.now(UTC),
                             symbol=symbol,
                             action="HOLD",
                             confidence=confidence,
@@ -564,7 +584,7 @@ class PositionManagementMixin:
                     reason="shared account has no available capital",
                 )
                 return TradeDecision(
-                    timestamp=datetime.now(timezone.utc),
+                    timestamp=datetime.now(UTC),
                     symbol=symbol,
                     action="HOLD",
                     confidence=confidence,
@@ -612,6 +632,29 @@ class PositionManagementMixin:
             size_pct *= scale
             quote_amount *= scale
 
+        entry_price = risk.entry_price
+        sl_distance_pct = risk.sl_distance_pct
+        tp_distance_pct = risk.tp_distance_pct
+        rr_ratio_at_entry = risk.rr_ratio
+        if paper_mode:
+            fill_price = self._paper_fill_price(risk.entry_price, direction, exiting=False)
+            if fill_price != risk.entry_price and fill_price > 0 and quote_amount > 0:
+                entry_price = fill_price
+                quantity = quote_amount / entry_price
+                risk_distance = max(
+                    0.0,
+                    entry_price - risk.stop_loss if direction == "LONG"
+                    else risk.stop_loss - entry_price,
+                )
+                reward = max(
+                    0.0,
+                    risk.take_profit - entry_price if direction == "LONG"
+                    else entry_price - risk.take_profit,
+                )
+                sl_distance_pct = risk_distance / entry_price
+                tp_distance_pct = reward / entry_price
+                rr_ratio_at_entry = reward / risk_distance if risk_distance > 0 else risk.rr_ratio
+
         entry_fee = quote_amount * self.config.TRANSACTION_FEE_PERCENT if paper_mode else None
         self.logger.info(
             "Position sizing: Capital=$%s, Size=%.2f%%, Allocation=$%s, Quantity=%.6f",
@@ -619,17 +662,17 @@ class PositionManagementMixin:
         )
         self.logger.info(
             "Risk metrics: SL=%.2f%%, TP=%.2f%%, R/R=%.2f",
-            risk.sl_distance_pct * 100, risk.tp_distance_pct * 100, risk.rr_ratio,
+            sl_distance_pct * 100, tp_distance_pct * 100, rr_ratio_at_entry,
         )
 
         mc = market_conditions
         ec = build_exit_execution_context_from_config(self.config, self.config.TIMEFRAME)
         self.current_position = Position(
-            entry_price=risk.entry_price,
+            entry_price=entry_price,
             stop_loss=risk.stop_loss,
             take_profit=risk.take_profit,
             size=quantity,
-            entry_time=datetime.now(timezone.utc),
+            entry_time=datetime.now(UTC),
             confidence=confidence,
             direction=direction,
             symbol=symbol,
@@ -642,9 +685,9 @@ class PositionManagementMixin:
             atr_percentage_at_entry=mc.atr_percentage,
             conditions_at_entry=mc,
             volatility_level=risk.volatility_level,
-            sl_distance_pct=risk.sl_distance_pct,
-            tp_distance_pct=risk.tp_distance_pct,
-            rr_ratio_at_entry=risk.rr_ratio,
+            sl_distance_pct=sl_distance_pct,
+            tp_distance_pct=tp_distance_pct,
+            rr_ratio_at_entry=rr_ratio_at_entry,
             adx_at_entry=mc.adx,
             rsi_at_entry=mc.rsi,
             trend_direction_at_entry=mc.trend_direction,
@@ -666,7 +709,7 @@ class PositionManagementMixin:
         await self.persistence.async_save_position(self.current_position)
         self.logger.info(
             "Opened %s position @ $%s (SL: $%s, TP: $%s, Qty: %.6f, %s)",
-            direction, FormatUtils.fmt_price(current_price), FormatUtils.fmt_price(risk.stop_loss),
+            direction, FormatUtils.fmt_price(entry_price), FormatUtils.fmt_price(risk.stop_loss),
             FormatUtils.fmt_price(risk.take_profit), quantity, self._commission_text(entry_fee),
         )
         intent.transition_to(
@@ -675,11 +718,11 @@ class PositionManagementMixin:
         )
 
         decision = TradeDecision(
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
             symbol=symbol,
             action=signal,
             confidence=confidence,
-            price=current_price,
+            price=entry_price,
             stop_loss=risk.stop_loss,
             take_profit=risk.take_profit,
             position_size=size_pct,
@@ -697,9 +740,9 @@ class PositionManagementMixin:
                 "volume_state_at_entry": mc.volume_state,
                 "market_sentiment_at_entry": mc.market_sentiment,
                 "order_book_bias_at_entry": mc.order_book_bias,
-                "sl_distance_pct": risk.sl_distance_pct,
-                "tp_distance_pct": risk.tp_distance_pct,
-                "rr_ratio_at_entry": risk.rr_ratio,
+                "sl_distance_pct": sl_distance_pct,
+                "tp_distance_pct": tp_distance_pct,
+                "rr_ratio_at_entry": rr_ratio_at_entry,
                 "trend_direction_at_entry": mc.trend_direction,
             },
             order_id=order_id,
@@ -737,7 +780,7 @@ class PositionManagementMixin:
         position = self.current_position
         if position is None:
             return
-        attempt = f"{action.lower()}-refused-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}"
+        attempt = f"{action.lower()}-refused-{datetime.now(UTC).strftime('%Y%m%d%H%M%S%f')}"
         payload = {
             "old_stop_loss": old_sl,
             "old_take_profit": old_tp,
@@ -804,19 +847,19 @@ class PositionManagementMixin:
         if requested_sl is None or requested_sl == prior_sl:
             what = "the analysis did not request a tighter stop"
         elif gate_reason is None:
-            what = f"the analysis proposed ${requested_sl:,.2f} on the losing side of the entry"
+            what = f"the analysis proposed ${requested_sl:,.2f} on the losing side of the breakeven floor"
         else:
             what = f"the analysis proposed ${requested_sl:,.2f}, which the tightening policy refused"
         suffix = f" ({gate_reason})" if gate_reason else ""
-        if what.endswith("on the losing side of the entry"):
+        if what.endswith("on the losing side of the breakeven floor"):
             return (
-                f"{what}; the bot's breakeven floor clamped it to the entry ${floor_sl:,.2f} "
+                f"{what}; the bot's breakeven floor clamped it to ${floor_sl:,.2f} "
                 f"(the stop in force was ${prior_sl:,.2f}) because price covered the configured "
                 f"{share} of the entry-to-TP distance{suffix}"
             )
         return (
             f"{what}; the bot's breakeven floor moved the stop from ${prior_sl:,.2f} to the "
-            f"entry ${floor_sl:,.2f} because price covered the configured {share} of the "
+            f"breakeven ${floor_sl:,.2f} because price covered the configured {share} of the "
             f"entry-to-TP distance{suffix}"
         )
 
@@ -907,6 +950,25 @@ class PositionManagementMixin:
             )
             take_profit = None
 
+        if take_profit and current_price and (
+            take_profit <= current_price if direction == "LONG" else take_profit >= current_price
+        ):
+            self.logger.warning(
+                "REJECTED TP on the wrong side of the %s live price: requested $%.2f (price %.2f)",
+                direction, take_profit, current_price,
+            )
+            self._record_refused_command(
+                INTENT_ACTION_UPDATE,
+                reason=(
+                    f"{direction} take profit {take_profit} is not beyond the "
+                    f"live price {current_price}"
+                ),
+                requested_tp=take_profit,
+                old_sl=new_sl,
+                old_tp=new_tp,
+            )
+            take_profit = None
+
         if stop_loss and current_price and (
             stop_loss >= current_price if direction == "LONG" else stop_loss <= current_price
         ):
@@ -937,7 +999,7 @@ class PositionManagementMixin:
                 requested_sl, prior_sl, floor_sl
             )
             self.logger.info(
-                "Breakeven floor: SL %s → the entry %s",
+                "Breakeven floor: SL %s → %s",
                 f"{prior_sl:,.2f}", f"{floor_sl:,.2f}",
             )
             new_sl = floor_sl

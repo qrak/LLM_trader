@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI
@@ -29,6 +30,19 @@ def seeded(entries: dict[str, list[str]]) -> ConsoleBuffer:
     buffer = ConsoleBuffer()
     asyncio.run(buffer.seed(entries))
     return buffer
+
+
+def test_a_foreign_origin_cannot_open_a_console_socket():
+    manager = ConnectionManager(config=SimpleNamespace(DASHBOARD_ENABLE_CORS=False))
+    socket = MagicMock()
+    socket.client = SimpleNamespace(host="127.0.0.1")
+    socket.headers = {"origin": "https://evil.example", "host": "semanticsignal.qrak.org"}
+    socket.accept = AsyncMock()
+    socket.close = AsyncMock()
+
+    assert asyncio.run(manager.connect(socket)) is False
+    socket.accept.assert_not_awaited()
+    socket.close.assert_awaited_once()
 
 
 def console_router(

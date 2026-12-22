@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import pytest
 
+from src.config import loader
 from src.config.loader import Config
 from src.config.markets import MarketSpec, MarketTable, MarketTableError
 
@@ -118,7 +119,7 @@ def write_config(tmp_path: Path, *, pairs="BTC/USDC", frames="4h", extra="", sl=
 
 
 def load(path: Path, env=None) -> Config:
-    with patch.dict(os.environ, env or {}, clear=True):
+    with patch.dict(os.environ, env or {}, clear=True), patch.object(loader, "KEYS_ENV_PATH", path.parent / "keys.env"):
         return Config(config_paths=[path])
 
 

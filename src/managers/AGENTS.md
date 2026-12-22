@@ -27,6 +27,7 @@ ATR > 3% → HIGH volatility; < 1.5% → LOW; else MEDIUM (kept in friction meta
 Single facade for positions, statistics, monitor state, previous/last analysis snapshots and trade history. Trade history is SQLite-only, no legacy JSON path.
 
 - Append: `save_trade_decision()` → `SQLiteTradeHistory.insert()`; failure raises (`RuntimeError` when no row id). Never continue on another store.
+- `save_position()`/`async_save_position()` fail loudly by default; an explicit `strict=False` is best-effort only. `validate_loaded_position()` reports a corrupt or unloadable `positions.json` instead of treating it as flat.
 - `load_trade_history()` exports from SQLite; `get_entry_decision_for_position()` queries by timestamp window plus optional symbol, skips malformed rows and returns `None` with a warning when absent.
 - Dashboard routes reach history only through the injected `PersistenceManager`.
 - Do not reintroduce `trade_history.json` reads, writes, fallbacks or auto-migration; `*.json.migrated` files are backups, not inputs. Do not pass `json_path` — the constructor takes `logger` and `db_path` only.

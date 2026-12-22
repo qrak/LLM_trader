@@ -8,7 +8,6 @@ import pytest
 from src.trading.data_models import (
     FILL_DIVERGENCE_MARKER,
     PHANTOM_CLOSE_MARKER,
-    TradeDecision,
     TradingMemory,
 )
 from src.trading.statistics_calculator import StatisticsCalculator
@@ -44,24 +43,6 @@ def mixed_history() -> list[dict]:
         row(7, "CLOSE", 105.0, INELIGIBLE, f"{FILL_DIVERGENCE_MARKER}: the fill diverged. Position closed."),
         row(8, "BUY", 100.0, ELIGIBLE, "entry"),
         row(9, "CLOSE", 100.0, ELIGIBLE, "Position closed: stop_loss. P&L: +0.00%."),
-    ]
-
-
-def decisions(history: list[dict]) -> list[TradeDecision]:
-    return [
-        TradeDecision(
-            timestamp=datetime.fromisoformat(item["timestamp"]),
-            symbol="BTC/USDC",
-            action=item["action"],
-            confidence="HIGH",
-            price=item["price"],
-            quantity=item["quantity"],
-            quote_amount=item["quote_amount"],
-            fee=item["fee"],
-            reasoning=item["reasoning"],
-            execution_quality=item["execution_quality"],
-        )
-        for item in history
     ]
 
 

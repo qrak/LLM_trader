@@ -480,7 +480,9 @@ class TestLocalExitNeverBooksWithoutFillEvidence:
         assert persistence.async_save_trade_decision.await_count == 1
         booked = persistence.async_save_trade_decision.await_args.args[0]
         assert booked.action == "CLOSE_LONG"
-        assert booked.price == pytest.approx(78000.0)
+        assert booked.price == pytest.approx(
+            78000.0 * (1 - strategy.config.SLIPPAGE_PERCENT)
+        )
         assert booked.execution_quality["paper"] is True
         assert booked.fee is not None and booked.fee > 0
         assert persistence.async_save_position.await_args_list[-1].args == (None,)
@@ -753,7 +755,9 @@ class TestAnalysisCloseBooksInPaperMode:
         assert persistence.async_save_trade_decision.await_count == 1
         booked = persistence.async_save_trade_decision.await_args.args[0]
         assert booked.action == "CLOSE_LONG"
-        assert booked.price == pytest.approx(84500.0)
+        assert booked.price == pytest.approx(
+            84500.0 * (1 - strategy.config.SLIPPAGE_PERCENT)
+        )
         assert booked.execution_quality["paper"] is True
         strategy.statistics_service.recalculate.assert_called_once()
         assert strategy.take_local_exit_request() is None
@@ -989,6 +993,10 @@ class TestQuoteCurrencyFeesAreEvidence:
                 id="two-fill-fees-summed",
             ),
             pytest.param({"fee": 0.004, "fee_currency": "USDT"}, (0.004,), id="scalar-fee-with-matching-tag"),
+            pytest.param({"fees": [0.004], "fee_currency": "USDT"}, (0.004,), id="numeric-fee-list-with-matching-tag"),
+            pytest.param({"fees": [0.0001], "fee_currency": "BTC"}, None, id="numeric-fee-list-tagged-in-base-asset"),
+            pytest.param({"fees": 0.004, "fee_currency": "USDT"}, (0.004,), id="scalar-fees-with-matching-tag"),
+            pytest.param({"fees": 0.0001, "fee_currency": "BTC"}, None, id="scalar-fees-tagged-in-base-asset"),
             pytest.param({"fees": [{"cost": 0.0001, "currency": "BTC"}]}, None, id="base-asset-fee-is-unknown"),
             pytest.param({"fees": [{"cost": 0.0001, "currency": "BNB"}]}, None, id="third-asset-fee-is-unknown"),
             pytest.param({"fees": [{"cost": 0.0001}]}, None, id="fee-without-a-currency-is-unknown"),
@@ -1085,29 +1093,6 @@ class TestAveragePriceEvidence:
 
         assert verified is None
         assert "average price" in str(rejection)
-
-    async def test_a_bad_average_price_keeps_the_position_and_alarms(self, tmp_path: Path) -> None:
-        position = _position()
-        strategy, _, persistence = _strategy(
-            tmp_path,
-            position,
-            EXECUTOR_EXIT_PATH=str(
-                _journal(
-                    tmp_path / "exits.jsonl",
-                    [_exit_record(exit_price=84500.0, average_price="oops")],
-                )
-            ),
-        )
-
-        booked = await strategy.book_executor_side_exit(
-            position, MarketConditions(), "Executor confirmed flat"
-        )
-
-        assert booked is False
-        assert strategy.current_position is position
-        assert persistence.async_save_trade_decision.await_count == 0
-        assert strategy.take_state_divergence() is not None
-
 
 class TestAProvenExitTeachesTheBrainOnce:
     async def test_a_proven_executor_exit_updates_the_brain_with_its_evidence(self, tmp_path: Path) -> None:

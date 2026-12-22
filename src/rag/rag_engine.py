@@ -5,7 +5,7 @@ import asyncio
 import json
 import re
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from src.logger.logger import Logger
@@ -88,7 +88,7 @@ class RagEngine:
             await self.news_manager.load_cached_news()  # type: ignore[reportOptionalMemberAccess]
 
             if self.news_manager.get_database_size() > 0:  # type: ignore[reportOptionalMemberAccess]
-                self.last_update = datetime.now(timezone.utc)
+                self.last_update = datetime.now(UTC)
                 self._build_indices()
                 self.logger.debug("Loaded %s recent news articles", self.news_manager.get_database_size())  # type: ignore[reportOptionalMemberAccess]
 
@@ -96,7 +96,7 @@ class RagEngine:
 
             if self.news_manager.get_database_size() < 10:  # type: ignore[reportOptionalMemberAccess]
                 await self.refresh_market_data()
-                self.last_update = datetime.now(timezone.utc)
+                self.last_update = datetime.now(UTC)
         except Exception:
             self.logger.exception("Error initializing RAG engine")
 
@@ -111,7 +111,7 @@ class RagEngine:
 
         try:
             await self.refresh_market_data()
-            self.last_update = datetime.now(timezone.utc)
+            self.last_update = datetime.now(UTC)
             return True
         except Exception as e:  # noqa: BLE001
             self.logger.error("Failed to update market knowledge: %s", e)
@@ -119,13 +119,13 @@ class RagEngine:
 
     async def update_if_needed(self, force_update: bool = False) -> bool:
 
-        self._last_update_attempt = datetime.now(timezone.utc)
+        self._last_update_attempt = datetime.now(UTC)
         async with self._update_lock:
             if not self.last_update:
                 self.logger.debug("No previous update, refreshing market knowledge base")
                 return await self._refresh_market_knowledge()
 
-            time_since_update = datetime.now(timezone.utc) - self.last_update
+            time_since_update = datetime.now(UTC) - self.last_update
             if force_update and time_since_update < self._force_refresh_cooldown:
                 self.logger.debug(
                     "Skipping forced market knowledge refresh: another market refreshed %.1fs ago",
@@ -253,7 +253,7 @@ class RagEngine:
     @staticmethod
     def _is_fresh(article: dict[str, Any]) -> bool:
 
-        age = datetime.now(timezone.utc).timestamp() - float(article.get("published_on") or 0.0)
+        age = datetime.now(UTC).timestamp() - float(article.get("published_on") or 0.0)
         return -300 <= age < 86400
 
     def build_context_query(self, symbol: str, ticker: dict[str, Any] | None = None) -> str:
@@ -301,9 +301,9 @@ class RagEngine:
             if rebuild_indices:
                 self._build_indices()
 
-            if not self.last_update or datetime.now(timezone.utc) - self.last_update > timedelta(minutes=30):
+            if not self.last_update or datetime.now(UTC) - self.last_update > timedelta(minutes=30):
                 if (not self._last_update_attempt
-                        or datetime.now(timezone.utc) - self._last_update_attempt > self._minimum_retry_interval):
+                        or datetime.now(UTC) - self._last_update_attempt > self._minimum_retry_interval):
                     await self.update_if_needed()
                 else:
                     self.logger.debug("Skipping redundant retrieve-path update — last attempt was within backoff window")

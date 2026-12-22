@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -84,8 +84,8 @@ def main(argv: list[str] | None = None) -> int:
         print("no trades in trade_history.db")
         return 1
 
-    first = datetime.fromisoformat(first_day).replace(tzinfo=timezone.utc)
-    last = datetime.fromisoformat(last_day).replace(tzinfo=timezone.utc)
+    first = datetime.fromisoformat(first_day).replace(tzinfo=UTC)
+    last = datetime.fromisoformat(last_day).replace(tzinfo=UTC)
     bench = benchmark(symbol, first, last)
     if "error" in bench:
         print(f"benchmark failed: {bench['error']}")

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +23,7 @@ class NewsArchive:
             return 0
         try:
             self.archive_dir.mkdir(parents=True, exist_ok=True)
-            path = self.archive_dir / f"{datetime.now(timezone.utc):%Y-%m}.jsonl"
+            path = self.archive_dir / f"{datetime.now(UTC):%Y-%m}.jsonl"
             known = self._known_ids(path)
             fresh = []
             for article in articles:
@@ -71,12 +71,12 @@ class NewsArchive:
 
     def _prune(self) -> None:
 
-        oldest = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        oldest = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         for _ in range(KEEP_MONTHS):
             oldest = (oldest - timedelta(days=1)).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         for path in self.archive_dir.glob("*.jsonl"):
             try:
-                stamp = datetime.strptime(path.stem, "%Y-%m").replace(tzinfo=timezone.utc)
+                stamp = datetime.strptime(path.stem, "%Y-%m").replace(tzinfo=UTC)
             except ValueError:
                 continue
             if stamp < oldest:

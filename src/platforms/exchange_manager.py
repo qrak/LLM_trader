@@ -1,6 +1,6 @@
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import ccxt.async_support as ccxt
@@ -102,7 +102,7 @@ class ExchangeManager:
 
             self.exchanges[exchange_id] = exchange
             self.symbols_by_exchange[exchange_id] = set(exchange.symbols)
-            self.exchange_last_loaded[exchange_id] = datetime.now(timezone.utc)
+            self.exchange_last_loaded[exchange_id] = datetime.now(UTC)
             self._note_exchange_success(exchange_id)
             self.logger.debug("Loaded %s with %s symbols", exchange_id, len(exchange.symbols))
 
@@ -144,7 +144,7 @@ class ExchangeManager:
         async with self._load_lock(exchange_id):
             if exchange_id in self.exchanges:
                 last_loaded = self.exchange_last_loaded.get(exchange_id)
-                age = (datetime.now(timezone.utc) - last_loaded).total_seconds() if last_loaded else None
+                age = (datetime.now(UTC) - last_loaded).total_seconds() if last_loaded else None
                 if age is not None and age < self.config.MARKET_REFRESH_HOURS * 3600:
                     return self.exchanges[exchange_id]
                 self.logger.info("Refreshing %s markets (last loaded: %s)", exchange_id, last_loaded)
@@ -162,7 +162,7 @@ class ExchangeManager:
             self.logger.debug("Refreshing %s markets", exchange_id)
             await exchange.load_markets(reload=True)
             self.symbols_by_exchange[exchange_id] = set(exchange.symbols)
-            self.exchange_last_loaded[exchange_id] = datetime.now(timezone.utc)
+            self.exchange_last_loaded[exchange_id] = datetime.now(UTC)
             self.logger.info("Refreshed %s with %s symbols", exchange_id, len(exchange.symbols))
         except Exception as e:  # noqa: BLE001
             self.logger.error("Failed to refresh %s markets: %s", exchange_id, e)

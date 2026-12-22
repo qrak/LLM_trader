@@ -68,12 +68,12 @@ async def test_restart_recovers_the_first_close_without_rebooking(tmp_path: Path
     assert restarted_persistence.load_position() is None
     assert await restarted._book_paper_exit("analysis_signal", 92) is None
     rows = restarted_persistence.sqlite_history.query(action="CLOSE_LONG")
-    assert [row["price"] for row in rows] == [94]
+    assert [row["price"] for row in rows] == pytest.approx([94 * (1 - 0.0005)])
     key = restarted.intent_identity("CLOSE", position.symbol, position_id=position_identity(position))
     intent = restarted.position_intents().get(key)
     assert intent is not None and intent.state == "confirmed"
     assert intent.payload["local_exit_reason"] == "stop_loss"
-    assert intent.payload["observed_price"] == 94
+    assert intent.payload["observed_price"] == pytest.approx(94 * (1 - 0.0005))
 
 
 async def test_failed_sqlite_close_does_not_confirm_or_clear_position(tmp_path: Path) -> None:

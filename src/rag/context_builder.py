@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import re
 from collections import namedtuple
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from src.logger.logger import Logger
@@ -80,7 +80,7 @@ class ContextBuilder:
         scores: list[tuple[int, float]] = []
         breakdowns: dict[int, ArticleScore] = {}
         trace = self.logger.isEnabledFor(logging.DEBUG)
-        current_time = datetime.now(timezone.utc).timestamp()
+        current_time = datetime.now(UTC).timestamp()
 
         for i, article in enumerate(news_database):
             content = self._extract_article_content(article)
@@ -166,7 +166,7 @@ class ContextBuilder:
         title = str(title).strip() if title is not None else "No Title"
         source = item.get("source_info", {"name": "Unknown Source"}).get("name", "Unknown Source")
         published_on = item.get("published_on", 0)
-        published = datetime.fromtimestamp(published_on, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        published = datetime.fromtimestamp(published_on, tz=UTC).strftime("%Y-%m-%d %H:%M UTC")
 
         body = item.get("body", "").strip()
         if not body:

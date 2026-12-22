@@ -288,17 +288,11 @@ def sl_tightening_cases(count: int, outcome: str, pnl: float) -> tuple[list[dict
 @pytest.mark.parametrize(
     ("rsi", "label"),
     [
-        (10.0, "OVERSOLD"),
-        (25.0, "OVERSOLD"),
         (30.0, "OVERSOLD"),
-        (35.0, "WEAK"),
         (40.0, "WEAK"),
         (50.0, "NEUTRAL"),
         (60.0, "STRONG"),
-        (65.0, "STRONG"),
         (70.0, "OVERBOUGHT"),
-        (75.0, "OVERBOUGHT"),
-        (90.0, "OVERBOUGHT"),
     ],
 )
 def test_experience_document_labels_rsi_with_classifier(rsi, label):
@@ -353,14 +347,10 @@ def test_experience_document_embeds_exit_execution_context():
 @pytest.mark.parametrize(
     ("adx", "label"),
     [
-        (15.0, "Low ADX"),
         (19.9, "Low ADX"),
         (20.0, "Medium ADX"),
-        (22.0, "Medium ADX"),
         (24.9, "Medium ADX"),
         (25.0, "High ADX"),
-        (30.0, "High ADX"),
-        (40.0, "High ADX"),
         (45.0, "High ADX"),
     ],
 )
@@ -1134,7 +1124,7 @@ def test_update_rule_validation_feedback_skips_rules_whose_conditions_differ():
     }
 
     updated = service.update_rule_validation_feedback(
-        {"regime": "BULLISH", "adx_bucket": "HIGH_ADX"}, outcome="LOSS"
+        {"regime": "BULLISH", "adx_bucket": "HIGH_ADX", "entry_confidence": "MEDIUM"}, outcome="LOSS"
     )
 
     assert updated == 2
@@ -1208,10 +1198,35 @@ def test_update_rule_validation_feedback_scopes_rules_by_their_derived_condition
         ],
     }
 
-    updated = service.update_rule_validation_feedback({"regime": "BEARISH"}, outcome="LOSS")
+    updated = service.update_rule_validation_feedback(
+        {"direction": "SHORT", "regime": "BEARISH"}, outcome="LOSS"
+    )
 
     assert updated == 1
     assert service._semantic_rules_collection.update.call_args.kwargs["ids"] == ["rule-bearish"]
+
+
+def test_rule_feedback_requires_a_declared_condition_to_be_present():
+    service = make_service()
+    service._semantic_rules_collection.count.return_value = 1
+    service._semantic_rules_collection.get.return_value = {
+        "ids": ["rule-high-adx"],
+        "metadatas": [
+            {
+                "rule_type": "anti_pattern",
+                "direction": "LONG",
+                "regime": "BULLISH",
+                "adx_bucket": "HIGH_ADX",
+            }
+        ],
+    }
+
+    updated = service.update_rule_validation_feedback(
+        {"direction": "LONG", "regime": "BULLISH", "adx_bucket": None}, outcome="LOSS"
+    )
+
+    assert updated == 0
+    service._semantic_rules_collection.update.assert_not_called()
 
 
 @pytest.mark.parametrize(

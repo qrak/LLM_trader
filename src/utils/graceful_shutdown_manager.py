@@ -18,6 +18,7 @@ except ImportError:
 class GracefulShutdownManager:
     CALLBACK_TIMEOUT_SECONDS = 15.0
     CALLBACK_BUDGET_SECONDS = 60.0
+    SHUTDOWN_SETTLE_SECONDS = 0.5
 
     def __init__(
         self,
@@ -77,7 +78,7 @@ class GracefulShutdownManager:
             return True
         try:
             await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return False
         return True
 
@@ -138,7 +139,7 @@ class GracefulShutdownManager:
                         await asyncio.wait_for(callback(), timeout=timeout)
                     else:
                         callback()
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     self._log_shutdown(
                         "Shutdown callback %s/%s %s exceeded %.1f s and was abandoned; continuing",
                         index, len(self._callbacks), label, timeout,
@@ -160,7 +161,7 @@ class GracefulShutdownManager:
 
         try:
             await asyncio.wait_for(self.loop.shutdown_asyncgens(), timeout=2.0)
-        except (asyncio.TimeoutError, Exception) as e:  # noqa: BLE001
+        except (TimeoutError, Exception) as e:  # noqa: BLE001
             err_msg = f"Error shutting down async generators: {e}"
             if self.logger:
                 self.logger.error(err_msg)
@@ -180,7 +181,7 @@ class GracefulShutdownManager:
             message="unclosed transport",
         )
 
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(self.SHUTDOWN_SETTLE_SECONDS)
 
     @staticmethod
     def _prompt_exit_confirmation() -> bool:

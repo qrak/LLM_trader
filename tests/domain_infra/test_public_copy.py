@@ -5,8 +5,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 DASHBOARD_COPY = (
@@ -40,34 +38,33 @@ def _markdown_files() -> list[Path]:
     return root + docs + agents
 
 
-@pytest.mark.parametrize(
-    "phrase",
-    [pytest.param(phrase, id=phrase) for phrase in PERSONAL_PHRASES + PERSONAL_PLACES],
-)
-def test_markdown_has_no_personal_identifiers(phrase):
+def test_markdown_has_no_personal_identifiers():
     offenders = []
     for path in _markdown_files():
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if re.search(phrase, line, re.IGNORECASE):
-                offenders.append(f"{path.relative_to(REPO_ROOT)}:{number}")
-    assert not offenders, f"{phrase!r} names a person, employer or career framing: {offenders}"
+            for phrase in PERSONAL_PHRASES + PERSONAL_PLACES:
+                if re.search(phrase, line, re.IGNORECASE):
+                    offenders.append(f"{path.relative_to(REPO_ROOT)}:{number} ({phrase})")
+    assert not offenders, offenders
 
 
-@pytest.mark.parametrize("relative", DASHBOARD_COPY)
-@pytest.mark.parametrize("phrase", [pytest.param(p, id=p) for p in PERSONAL_PHRASES + PERSONAL_PLACES])
-def test_shipped_dashboard_copy_has_no_personal_identifiers(relative, phrase):
-    text = (REPO_ROOT / relative).read_text(encoding="utf-8")
-    assert not re.search(phrase, text, re.IGNORECASE), (
-        f"{relative} names a person, employer or career framing: {phrase!r}"
-    )
+def test_shipped_dashboard_copy_has_no_personal_identifiers():
+    offenders = []
+    for relative in DASHBOARD_COPY:
+        path = REPO_ROOT / relative
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for phrase in PERSONAL_PHRASES + PERSONAL_PLACES:
+                if re.search(phrase, line, re.IGNORECASE):
+                    offenders.append(f"{relative}:{number} ({phrase})")
+    assert not offenders, offenders
 
 
-@pytest.mark.parametrize("relative", DASHBOARD_COPY)
-@pytest.mark.parametrize("phrase", [pytest.param(p, id=p) for p in FIRST_PERSON])
-def test_shipped_dashboard_copy_is_not_first_person(relative, phrase):
-    offenders = [
-        number
-        for number, line in enumerate((REPO_ROOT / relative).read_text(encoding="utf-8").splitlines(), 1)
-        if re.search(phrase, line)
-    ]
-    assert not offenders, f"{relative} speaks in the first person at lines {offenders}: {phrase!r}"
+def test_shipped_dashboard_copy_is_not_first_person():
+    offenders = []
+    for relative in DASHBOARD_COPY:
+        path = REPO_ROOT / relative
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for phrase in FIRST_PERSON:
+                if re.search(phrase, line):
+                    offenders.append(f"{relative}:{number} ({phrase})")
+    assert not offenders, offenders

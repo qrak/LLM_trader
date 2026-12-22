@@ -1278,6 +1278,10 @@ class TestOpenNewPosition:
         expected_fee = 100.0 * strategy.config.TRANSACTION_FEE_PERCENT
         assert position.entry_fee == pytest.approx(expected_fee)
         assert decision.fee == pytest.approx(expected_fee)
+        rate = strategy.config.SLIPPAGE_PERCENT
+        assert position.entry_price == pytest.approx(100.0 * (1 + rate))
+        assert decision.price == pytest.approx(position.entry_price)
+        assert position.size == pytest.approx(100.0 / position.entry_price)
         assert position.entry_execution_quality == decision.execution_quality == {
             "source": "paper_simulation", "paper": True, "eligible": True,
         }
@@ -1754,7 +1758,11 @@ class TestCheckPosition:
         assert strategy.current_position is None, "paper mode books the exit and clears the position"
         assert persistence.async_save_trade_decision.await_count == 1
         booked = persistence.async_save_trade_decision.await_args.args[0]
-        assert booked.price == pytest.approx(price)
+        expected_fill = price * (
+            1 - strategy.config.SLIPPAGE_PERCENT if direction == "LONG"
+            else 1 + strategy.config.SLIPPAGE_PERCENT
+        )
+        assert booked.price == pytest.approx(expected_fill)
         assert booked.execution_quality["paper"] is True
         assert strategy.take_local_exit_request() is None
 
@@ -2009,4 +2017,3 @@ class TestTemplateManagerPreviousAnalysis:
             "reasoning": "Breakdown confirmed.",
         }
         assert manager._extract_previous_analysis("no json block at all") is None
-

@@ -1,7 +1,7 @@
 
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -58,7 +58,7 @@ class PerformanceRouter:
         except (TypeError, ValueError):
             return None
         if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
+            parsed = parsed.replace(tzinfo=UTC)
         return int(parsed.timestamp() * 1000)
 
     def _default_statistics(self) -> dict[str, Any]:
@@ -209,7 +209,7 @@ class PerformanceRouter:
         except (AttributeError, RuntimeError):
             exchange = ""
         return {
-            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "generated_at": datetime.now(UTC).isoformat(),
             "account": {
                 "exchange": exchange,
                 "market_type": str(self.config.MARKET_TYPE),

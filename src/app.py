@@ -7,7 +7,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -181,7 +181,7 @@ class CryptoTradingBot:
 
     def lifecycle_snapshot(self) -> dict[str, Any]:
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         checkpoint = self._cycle_checkpoints.load()
         position = self.trading_strategy.current_position
         ledger = self.trading_strategy.position_intents()
@@ -447,7 +447,7 @@ class CryptoTradingBot:
         if self._market_stream is not None:
             try:
                 await asyncio.wait_for(self._market_stream.stop(), timeout=5.0)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 self.logger.warning("Market stream stop timed out after 5 s; continuing shutdown")
             self._market_stream = None
 
@@ -459,13 +459,13 @@ class CryptoTradingBot:
                     task.cancel()
             try:
                 await asyncio.wait(pending_tasks, timeout=3.0)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 self.logger.warning("Bot tasks shutdown timed out")
 
         if self.discord_notifier:
             try:
                 await asyncio.wait_for(self.discord_notifier.shutdown(), timeout=5.0)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 self.logger.warning("Discord notifier shutdown timed out after 5 s; continuing shutdown")
             except Exception as e:  # noqa: BLE001
                 self.logger.warning("Error shutting down Discord notifier: %s", e)
@@ -473,7 +473,7 @@ class CryptoTradingBot:
         if self._discord_task and not self._discord_task.done():
             try:
                 await asyncio.wait_for(asyncio.shield(self._discord_task), timeout=5.0)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 self.logger.warning("Discord task did not exit after bot shutdown; cancelling it")
                 self._discord_task.cancel()
                 try:
@@ -608,7 +608,7 @@ class CryptoTradingBot:
         cost_before = self._cost_snapshot()
         cycle_started = time.perf_counter()
         stage_marks: dict[str, float] = {}
-        self._analyzing_since = datetime.now(timezone.utc)
+        self._analyzing_since = datetime.now(UTC)
         self._log_check_header(check_count)
 
         current_ticker, current_price = await self._fetch_ticker_data()
@@ -837,7 +837,7 @@ class CryptoTradingBot:
         self._analyzing_since = None
 
         if paper_exit_reason:
-            execution_note = "CLOSE simulated locally at the fresh market price (paper mode)."
+            execution_note = "CLOSE simulated locally at the paper fill price with slippage (paper mode)."
         elif missing_paper_quote:
             execution_note = "Paper CLOSE skipped: no fresh valid market price was available."
         else:
@@ -1183,7 +1183,7 @@ class CryptoTradingBot:
 
     def _log_check_header(self, check_count: int):
 
-        current_time = datetime.now(timezone.utc)
+        current_time = datetime.now(UTC)
         self.logger.info("=" * 60)
         self.logger.info("Trading Check #%s at %s", check_count, self._format_utc_and_local(current_time))
         self.logger.info("=" * 60)
@@ -1234,7 +1234,7 @@ class CryptoTradingBot:
                 time.perf_counter() - update_start,
                 updated,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             self.logger.warning(
                 "Market knowledge update timed out after %.1fs (limit=%ss); %s",
                 time.perf_counter() - update_start,
@@ -1286,7 +1286,7 @@ class CryptoTradingBot:
         position = self.trading_strategy.current_position
         if position is not None:
             position.update_metrics(print_.price)
-        traded_at = datetime.fromtimestamp(print_.timestamp_ms / 1000.0, tz=timezone.utc)
+        traded_at = datetime.fromtimestamp(print_.timestamp_ms / 1000.0, tz=UTC)
         state = self.dashboard_state
         if state is None:
             return
@@ -1361,7 +1361,7 @@ class CryptoTradingBot:
             await asyncio.wait_for(
                 self._social_first_sample.wait(), timeout=SOCIAL_FIRST_SAMPLE_TIMEOUT
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             self.logger.warning(
                 "No social sample after %ss — sending the section empty",
                 SOCIAL_FIRST_SAMPLE_TIMEOUT,
@@ -1568,7 +1568,7 @@ class CryptoTradingBot:
             return None
         streamed = self.latest_market_print()
         if streamed is not None and streamed.is_fresh(
-            datetime.now(timezone.utc), REFERENCE_TARGET_MAX_AGE_SECONDS
+            datetime.now(UTC), REFERENCE_TARGET_MAX_AGE_SECONDS
         ):
             return streamed.price
         try:
@@ -1591,7 +1591,7 @@ class CryptoTradingBot:
         stamp = float(raw_stamp)
         if not math.isfinite(price) or price <= 0 or not math.isfinite(stamp):
             return None
-        age = datetime.now(timezone.utc).timestamp() - stamp / 1000.0
+        age = datetime.now(UTC).timestamp() - stamp / 1000.0
         if age > REFERENCE_TARGET_MAX_AGE_SECONDS or age < -REFERENCE_TARGET_FUTURE_SKEW_SECONDS:
             return None
         return price
@@ -1605,7 +1605,7 @@ class CryptoTradingBot:
         next_candle_ms = TimeframeValidator.calculate_next_candle_time(source_time_ms, timeframe)
         delay_ms = next_candle_ms - current_time_ms + (CANDLE_BUFFER_SECONDS * 1000)
         delay_seconds = max(0, delay_ms / 1000)
-        next_check_time = datetime.fromtimestamp(next_candle_ms / 1000, timezone.utc)
+        next_check_time = datetime.fromtimestamp(next_candle_ms / 1000, UTC)
         return delay_seconds, next_check_time
 
     async def _wait_for_next_timeframe(self):
@@ -1632,7 +1632,7 @@ class CryptoTradingBot:
 
         try:
             if last_time.tzinfo is None:
-                last_time = last_time.replace(tzinfo=timezone.utc)
+                last_time = last_time.replace(tzinfo=UTC)
 
             current_time_ms = int(time.time() * 1000)
             last_time_ms = int(last_time.timestamp() * 1000)
@@ -1675,9 +1675,6 @@ class CryptoTradingBot:
     async def _interruptible_sleep(self, seconds: float, respect_force_analysis: bool = True):
 
         start_time = time.monotonic()
-
-        if respect_force_analysis:
-            self._force_analysis.clear()
 
         try:
             while self.running:

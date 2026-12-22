@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone, tzinfo
+from datetime import UTC, datetime, tzinfo
 from functools import lru_cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -21,7 +21,7 @@ def system_timezone() -> tzinfo:
             return ZoneInfo(name)
         except (ZoneInfoNotFoundError, ValueError):
             pass
-    return datetime.now().astimezone().tzinfo or timezone.utc
+    return datetime.now().astimezone().tzinfo or UTC
 
 
 def resolve_timezone(name: str | None) -> tzinfo:
@@ -65,8 +65,8 @@ def reset_timezone_cache() -> None:
 def as_utc(moment: datetime) -> datetime:
 
     if moment.tzinfo is None:
-        return moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(timezone.utc)
+        return moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC)
 
 
 def format_offset(moment: datetime) -> str:
@@ -101,7 +101,7 @@ def local_stamp(moment: datetime) -> str:
 
 def day_stamp(moment: datetime | None = None) -> str:
 
-    instant = moment or datetime.now(timezone.utc)
+    instant = moment or datetime.now(UTC)
     return as_utc(instant).astimezone(local_timezone()).strftime(DISPLAY_DAY_FORMAT)
 
 

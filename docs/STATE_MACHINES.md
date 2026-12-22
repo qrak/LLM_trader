@@ -204,11 +204,11 @@ With the executor enabled the trading model sees one proof line in its position 
 - Read `/api/status/state` before acting on a position; do not reconstruct state from logs.
 - A `refused` command did not run; do not treat its requested SL/TP as active.
 - An `unknown` intent is not a failure and not a success; local state stays unchanged.
-- With the executor enabled a close is booked only from fill evidence (price, positive quantity, fee provenance); in paper mode a simulated CLOSE is booked from a fresh market price with the paper fee.
+- With the executor enabled a close is booked only from fill evidence (price, positive quantity, fee provenance); in paper mode a simulated CLOSE is booked from a fresh market price moved adversely by `slippage_percent` with the paper fee.
 - A rolled-back phantom books a compensating `CLOSE` at the entry price. Its reasoning
   starts with `PHANTOM ROLLBACK` (`PHANTOM_CLOSE_MARKER`), and that row is bookkeeping:
   statistics and learning skip the pair, so it never becomes a 0.00% "trade".
-- A local exit condition (ticker hit) is an intent, not an exit price, when the executor is enabled; it books nothing until fill evidence arrives. In paper mode it books a simulated CLOSE at the real market price with the paper fee.
+- A local exit condition (ticker hit) is an intent, not an exit price, when the executor is enabled; it books nothing until fill evidence arrives. In paper mode it books a simulated CLOSE at the real market price moved adversely by `slippage_percent` with the paper fee.
 - `divergence` means the local book and the venue disagree; never sell assets to make a
   local CLOSE true.
 - The exchange's protective leg is a catastrophe backstop; the stop that runs is the bot's

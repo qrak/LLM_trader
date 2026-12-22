@@ -1,6 +1,6 @@
 
 import math
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.logger.logger import Logger
@@ -41,10 +41,10 @@ class MarketDataCache:
 
         if timestamp and math.isfinite(timestamp):
             try:
-                data_time = datetime.fromtimestamp(timestamp, tz=timezone.utc)
+                data_time = datetime.fromtimestamp(timestamp, tz=UTC)
             except (OSError, OverflowError, ValueError):
                 return True
-            current_time = datetime.now(timezone.utc)
+            current_time = datetime.now(UTC)
             return current_time - data_time > timedelta(hours=max_age_hours)
 
         return True

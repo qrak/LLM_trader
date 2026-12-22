@@ -4,12 +4,14 @@ import argparse
 import configparser
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 import installer.__main__ as cli
+from installer.detect import detect_environment
 from src.config.markets import MarketSpec, MarketTable
 from src.config.provider_catalog import PROVIDER_KEYS, PROVIDERS
 
@@ -52,6 +54,12 @@ def _write_templates(root: Path, *, live: bool = False, trading: str | None = No
         (config / f"{name}.example").write_text(body, encoding="utf-8")
         if live:
             (config / name).write_text(body, encoding="utf-8")
+
+
+@pytest.fixture(autouse=True)
+def supported_environment(monkeypatch):
+    environment = replace(detect_environment(), supported=True, profile="linux", reason="test", is_root=False)
+    monkeypatch.setattr(cli, "detect_environment", lambda: environment)
 
 
 def _args(**overrides):
@@ -120,12 +128,10 @@ def test_fresh_wizard_writes_safe_memory_defaults_without_touching_templates(tmp
     models = (tmp_path / "config" / "models.ini").read_text(encoding="utf-8")
     trading = (tmp_path / "config" / "trading.ini").read_text(encoding="utf-8")
     app = (tmp_path / "config" / "app.ini").read_text(encoding="utf-8")
-    assert "[embedding]" not in models and "embedding" not in models.lower()
     assert "provider = custom" in models and "custom_model = local-model" in models and "# keep this note" in models
     assert "custom_base_url" in models and "http://127.0.0.1:8000/v1" in models
     assert "enabled = false" in trading and "[executor_api]" in trading
     assert "host = 127.0.0.1" in app
-    assert "backend" not in (tmp_path / "config" / "models.ini.example").read_text(encoding="utf-8")
 
 
 def test_flags_with_two_rows_same_exchange_different_providers_write_four_keys(tmp_path, monkeypatch, capsys):

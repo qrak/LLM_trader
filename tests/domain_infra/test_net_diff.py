@@ -138,13 +138,8 @@ def test_a_custom_quota_is_enforced() -> None:
     code, _ = _checker().check(labels="cleanup", quota=-150, numstat="10\t110\tsrc/a.py\n")
     assert code == 1
 
-    code, _ = _checker().check(labels="cleanup", quota=-150, numstat="10\t210\tsrc/a.py\n")
+    code, output = _checker().check(labels="cleanup", quota=-150, numstat="10\t210\tsrc/a.py\n")
     assert code == 0
-
-
-def test_the_quota_is_reported() -> None:
-    _, output = _checker().check(labels="refactor", quota=-150, numstat="10\t210\tsrc/a.py\n")
-
     assert "quota -150" in output
 
 

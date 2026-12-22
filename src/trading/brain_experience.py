@@ -1,6 +1,6 @@
 
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -220,7 +220,7 @@ class BrainExperienceRecorder:
         market_context = build_context_string_from_classified_values(
             MarketSnapshot.from_conditions(conditions, exit_execution_context)
         )
-        update_id = f"update_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S_%f')}_{uuid4().hex[:8]}"
+        update_id = f"update_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S_%f')}_{uuid4().hex[:8]}"
         reasoning_str = f"Moved {action_type}: SL {old_sl:.2f}→{new_sl:.2f}, TP {old_tp:.2f}→{new_tp:.2f}"
         position_entry_timestamp = position.entry_time.isoformat()
         position_entry_trade_id = f"trade_{position_entry_timestamp}"

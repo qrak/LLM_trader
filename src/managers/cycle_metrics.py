@@ -6,7 +6,7 @@ import json
 import math
 from collections import Counter
 from collections.abc import Iterable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +19,7 @@ def append_cycle(path: str | Path, record: dict[str, Any], *, now: datetime | No
         raise TypeError(f"metrics path must be str/Path, got {type(path).__name__}")
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"ts": (now or datetime.now(timezone.utc)).isoformat(timespec="seconds"), **record}
+    payload = {"ts": (now or datetime.now(UTC)).isoformat(timespec="seconds"), **record}
     with target.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
     return payload
@@ -75,17 +75,17 @@ def _finite_non_negative(value: Any) -> float | None:
 
 def _parse_ts(raw: Any) -> datetime | None:
     try:
-        parsed = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(str(raw))
     except (TypeError, ValueError):
         return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def summarize(
     records: Iterable[dict[str, Any]], *, days: int = 1, now: datetime | None = None
 ) -> dict[str, Any]:
 
-    moment = now or datetime.now(timezone.utc)
+    moment = now or datetime.now(UTC)
     cutoff = moment - timedelta(days=days)
     window = [record for record in records if (ts := _parse_ts(record.get("ts"))) is not None and ts >= cutoff]
 

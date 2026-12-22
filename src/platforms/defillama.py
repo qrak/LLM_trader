@@ -2,7 +2,7 @@
 import asyncio
 import json
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import aiohttp
@@ -291,7 +291,7 @@ class DefiLlamaClient:
     async def get_defi_fundamentals(self) -> DeFiFundamentalsData | None:
 
 
-        current_time = datetime.now(timezone.utc)
+        current_time = datetime.now(UTC)
         if self.last_update and (current_time - self.last_update < self.update_interval):
             try:
                 cached_data = await asyncio.to_thread(self._read_cache_file_sync)

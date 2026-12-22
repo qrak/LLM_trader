@@ -1,11 +1,10 @@
 
 from __future__ import annotations
 
-import asyncio
 import html as html_module
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from typing import Any, cast
@@ -241,15 +240,15 @@ def parse_pub_date_to_epoch(raw_date: str | None) -> float:
     try:
         parsed = parsedate_to_datetime(raw_date)
         if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
-        return parsed.astimezone(timezone.utc).timestamp()
+            parsed = parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC).timestamp()
     except (TypeError, ValueError):
         pass
     try:
-        parsed = datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(raw_date)
         if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
-        return parsed.astimezone(timezone.utc).timestamp()
+            parsed = parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC).timestamp()
     except (TypeError, ValueError):
         return 0.0
 
@@ -272,7 +271,7 @@ def parse_rss_items(
     if parsed.bozo or not parsed.version.startswith("rss"):
         return results
 
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = datetime.now(UTC).isoformat()
 
     for item in cast(list[dict[str, Any]], parsed.entries):
         if len(results) >= max_items:
@@ -298,7 +297,7 @@ def parse_rss_items(
 
         published_epoch = parse_pub_date_to_epoch(pub_date)
         if not published_epoch and not pub_date.strip():
-            published_epoch = datetime.now(timezone.utc).timestamp()
+            published_epoch = datetime.now(UTC).timestamp()
 
         results.append({
             "source_name": source_name,
@@ -351,7 +350,7 @@ async def fetch_source(
                 error=None,
                 normalized_items=items,
             )
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return FetchResult(
             source_name=source_name,
             source_type="rss",

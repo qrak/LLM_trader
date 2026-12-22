@@ -4,7 +4,7 @@ import math
 import os
 import threading
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -158,7 +158,7 @@ class ChartGenerator:
                     if self.format_utils:
                         timestamp = self.format_utils.format_current_time("%Y%m%d_%H%M%S")
                     else:
-                        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+                        timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
 
                     chart_type = "simple" if simple_mode else "full"
                     base_path = self.config.DEBUG_CHART_SAVE_PATH if self.config else "test_images"
@@ -178,8 +178,8 @@ class ChartGenerator:
                             first_time_dt = self.format_utils.parse_timestamp_ms(ohlcv[0][0])
                             last_time_dt = self.format_utils.parse_timestamp_ms(ohlcv[-1][0])
                         else:
-                            first_time_dt = datetime.fromtimestamp(ohlcv[0][0] / 1000, tz=timezone.utc)
-                            last_time_dt = datetime.fromtimestamp(ohlcv[-1][0] / 1000, tz=timezone.utc)
+                            first_time_dt = datetime.fromtimestamp(ohlcv[0][0] / 1000, tz=UTC)
+                            last_time_dt = datetime.fromtimestamp(ohlcv[-1][0] / 1000, tz=UTC)
 
                         first_time = first_time_dt.strftime("%Y-%m-%d %H:%M UTC") if first_time_dt else "N/A"
                         last_time = last_time_dt.strftime("%Y-%m-%d %H:%M UTC") if last_time_dt else "N/A"

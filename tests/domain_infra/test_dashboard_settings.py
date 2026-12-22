@@ -90,18 +90,24 @@ def desk(tmp_path, monkeypatch):
 
 @pytest.fixture
 def local_client(desk):
-    with TestClient(
+    client = TestClient(
         desk.app,
         client=("127.0.0.1", 50000),
         headers={"host": "localhost:8000", "origin": "http://localhost:8000"},
-    ) as client:
+    )
+    try:
         yield client
+    finally:
+        client.close()
 
 
 @pytest.fixture
 def remote_client(desk):
-    with TestClient(desk.app) as client:
+    client = TestClient(desk.app)
+    try:
         yield client
+    finally:
+        client.close()
 
 
 def test_status_reports_local_for_loopback(local_client):

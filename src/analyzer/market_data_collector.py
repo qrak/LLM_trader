@@ -1,6 +1,6 @@
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import aiohttp
@@ -242,13 +242,13 @@ class MarketDataCollector:
             historical = []
             for fg in fear_greed_data:
                 historical.append({
-                    "timestamp": datetime.fromtimestamp(int(fg["timestamp"]), tz=timezone.utc),
+                    "timestamp": datetime.fromtimestamp(int(fg["timestamp"]), tz=UTC),
                     "value": int(fg["value"]),
                     "value_classification": fg["value_classification"]
                 })
 
             context.sentiment = {
-                "timestamp": datetime.fromtimestamp(int(latest_fg["timestamp"]), tz=timezone.utc),
+                "timestamp": datetime.fromtimestamp(int(latest_fg["timestamp"]), tz=UTC),
                 "fear_greed_index": int(latest_fg["value"]),
                 "value_classification": latest_fg["value_classification"],
                 "historical": historical

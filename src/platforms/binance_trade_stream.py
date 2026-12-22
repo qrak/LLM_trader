@@ -7,7 +7,7 @@ import math
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import aiohttp
@@ -29,7 +29,7 @@ class MarketPrint:
 
     def age_seconds(self, now: datetime) -> float:
 
-        traded_at = datetime.fromtimestamp(self.timestamp_ms / 1000.0, tz=timezone.utc)
+        traded_at = datetime.fromtimestamp(self.timestamp_ms / 1000.0, tz=UTC)
         return (now - traded_at).total_seconds()
 
     def is_fresh(self, now: datetime, max_age_seconds: float) -> bool:
@@ -109,7 +109,7 @@ class BinanceTradeStream:
             task.cancel()
             try:
                 await asyncio.wait_for(task, timeout=5.0)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 self.logger.warning("Binance trade stream did not stop within 5 s; abandoning it")
             except asyncio.CancelledError:
                 pass

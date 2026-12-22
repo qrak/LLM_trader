@@ -39,8 +39,8 @@ def _reference_window_seconds(value: dict[str, Any]) -> float | None:
     if window is not None and math.isfinite(window) and window > 0:
         return window
     try:
-        start = datetime.fromisoformat(str(value["reference_window_start"]).replace("Z", "+00:00"))
-        end = datetime.fromisoformat(str(value["reference_window_end"]).replace("Z", "+00:00"))
+        start = datetime.fromisoformat(str(value["reference_window_start"]))
+        end = datetime.fromisoformat(str(value["reference_window_end"]))
     except (KeyError, TypeError, ValueError, OverflowError):
         return None
     if start.tzinfo is None or end.tzinfo is None:
@@ -56,8 +56,8 @@ def market_verification_is_verified(value: Any) -> bool:
     if value.get("reference_source") != "binance_spot_agg_trades":
         return False
     try:
-        fill = datetime.fromisoformat(str(value["fill_timestamp"]).replace("Z", "+00:00"))
-        reference = datetime.fromisoformat(str(value["reference_timestamp"]).replace("Z", "+00:00"))
+        fill = datetime.fromisoformat(str(value["fill_timestamp"]))
+        reference = datetime.fromisoformat(str(value["reference_timestamp"]))
         price = float(value["reference_price"])
     except (KeyError, TypeError, ValueError, OverflowError):
         return False

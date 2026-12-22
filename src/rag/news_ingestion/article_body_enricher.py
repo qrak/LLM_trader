@@ -85,7 +85,9 @@ class ArticleBodyEnricher:
         try:
             infos = await asyncio.get_running_loop().getaddrinfo(host, None)
         except OSError:
-            return True
+            return False
+        if not infos:
+            return False
         return all(ipaddress.ip_address(str(info[4][0]).split("%")[0]).is_global for info in infos)
 
     @classmethod

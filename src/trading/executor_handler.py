@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -149,7 +149,7 @@ class ExecutorHandler:
                 return val != 0
             return str(val).strip().lower() in ("true", "1", "yes", "on")
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         return {
             "timestamp": now.isoformat(),
             "symbol": str(symbol),
@@ -278,7 +278,7 @@ class ExecutorHandler:
     @staticmethod
     def _is_older_than_phantom_grace(entry: dict[str, Any]) -> bool:
 
-        age = LifecycleProjection.age_seconds(entry.get("timestamp"), datetime.now(timezone.utc))
+        age = LifecycleProjection.age_seconds(entry.get("timestamp"), datetime.now(UTC))
         return age is None or age > PHANTOM_ENTRY_GRACE_SECONDS
 
     def _read_dead_letters(self) -> list[dict[str, Any]]:

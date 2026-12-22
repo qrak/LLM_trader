@@ -4,7 +4,7 @@ import os
 import sys
 import time
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from src.logger.logger import Logger
@@ -83,7 +83,7 @@ class RagFileHandler:
 
     def filter_articles_by_age(self, articles: list[dict], max_age_seconds: int) -> list[dict]:
 
-        current_timestamp = datetime.now(timezone.utc).timestamp()
+        current_timestamp = datetime.now(UTC).timestamp()
         cutoff_time = current_timestamp - max_age_seconds
 
         filtered_articles = []
@@ -118,7 +118,7 @@ class RagFileHandler:
             )
 
             news_data = {
-                "last_updated": datetime.now(timezone.utc).isoformat(),
+                "last_updated": datetime.now(UTC).isoformat(),
                 "count": len(recent_articles),
                 "articles": recent_articles
             }

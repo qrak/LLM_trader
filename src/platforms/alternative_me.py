@@ -2,7 +2,7 @@
 import asyncio
 import json
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import aiohttp
@@ -45,7 +45,7 @@ class AlternativeMeAPI:
                 if "timestamp" in cached_data and "data" in cached_data:
                     loaded_time = datetime.fromisoformat(cached_data["timestamp"])
                     if loaded_time.tzinfo is None:
-                        loaded_time = loaded_time.replace(tzinfo=timezone.utc)
+                        loaded_time = loaded_time.replace(tzinfo=UTC)
                     self.last_update = loaded_time
                     self.current_index = cached_data["data"]
                     self.logger.debug("Loaded Fear & Greed cache from %s", self.last_update.isoformat())
@@ -60,7 +60,7 @@ class AlternativeMeAPI:
                 if "timestamp" in cached_history and "data" in cached_history:
                     loaded_time = datetime.fromisoformat(cached_history["timestamp"])
                     if loaded_time.tzinfo is None:
-                        loaded_time = loaded_time.replace(tzinfo=timezone.utc)
+                        loaded_time = loaded_time.replace(tzinfo=UTC)
                     self.history_update = loaded_time
                     self.history = list(cached_history["data"])
                     self.history_limit = int(cached_history.get("limit", len(self.history)))
@@ -83,7 +83,7 @@ class AlternativeMeAPI:
     @retry_async(max_retries=3, initial_delay=2, backoff_factor=2, max_delay=30)
     async def get_fear_greed_index(self, force_refresh: bool = False) -> dict[str, Any]:
 
-        current_time = datetime.now(timezone.utc)
+        current_time = datetime.now(UTC)
 
         if not force_refresh and self.last_update and self.current_index and \
            current_time - self.last_update < self.update_interval and \
@@ -107,7 +107,7 @@ class AlternativeMeAPI:
                         "value": int(index_data.get("value", 0)),
                         "value_classification": index_data.get("value_classification", "Unknown"),
                         "timestamp": int(index_data.get("timestamp", 0)),
-                        "time": datetime.fromtimestamp(int(index_data.get("timestamp", 0)), tz=timezone.utc).isoformat()
+                        "time": datetime.fromtimestamp(int(index_data.get("timestamp", 0)), tz=UTC).isoformat()
                     }
 
                     cache_data = {
@@ -163,7 +163,7 @@ class AlternativeMeAPI:
                             "value": int(item.get("value", 0)),
                             "value_classification": item.get("value_classification", "Unknown"),
                             "timestamp": int(item.get("timestamp", 0)),
-                            "time": datetime.fromtimestamp(int(item.get("timestamp", 0)), tz=timezone.utc).isoformat()
+                            "time": datetime.fromtimestamp(int(item.get("timestamp", 0)), tz=UTC).isoformat()
                         })
 
                     history.sort(key=lambda x: x["timestamp"], reverse=True)
@@ -183,19 +183,19 @@ class AlternativeMeAPI:
 
         if not self.history or self.history_update is None or self.history_limit < limit:
             return False
-        return datetime.now(timezone.utc) - self.history_update < self.update_interval and \
+        return datetime.now(UTC) - self.history_update < self.update_interval and \
             self._published_today(self.history[0]["timestamp"])
 
     @staticmethod
     def _published_today(timestamp: int) -> bool:
 
-        return datetime.fromtimestamp(int(timestamp), tz=timezone.utc).date() == datetime.now(timezone.utc).date()
+        return datetime.fromtimestamp(int(timestamp), tz=UTC).date() == datetime.now(UTC).date()
 
     async def _store_history(self, history: list[dict[str, Any]], limit: int) -> None:
 
         self.history = history[:limit]
         self.history_limit = limit
-        self.history_update = datetime.now(timezone.utc)
+        self.history_update = datetime.now(UTC)
         payload = {
             "timestamp": self.history_update.isoformat(),
             "limit": limit,

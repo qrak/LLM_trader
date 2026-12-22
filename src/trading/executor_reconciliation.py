@@ -7,7 +7,7 @@ import logging
 import math
 import os
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -264,7 +264,7 @@ class PositionIntentLedger:
     ) -> PositionIntent:
 
         self._load()
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         existing = self._intents.get(key)
         intent = PositionIntent(
             key=key,
@@ -379,7 +379,7 @@ class PositionIntentLedger:
                 "event_id": event_id,
                 "position_id": position_id,
                 "state": INTENT_CONFIRMED,
-                "created_at": datetime.now(timezone.utc).isoformat(),
+                "created_at": datetime.now(UTC).isoformat(),
             }
         )
 
@@ -767,7 +767,7 @@ class ExitRecords:
             parsed = datetime.fromisoformat(str(raw))
         except ValueError:
             return None
-        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
     @staticmethod
     def _positive_float(raw: Any) -> float | None:
@@ -825,6 +825,9 @@ class ExitRecords:
 
         raw = record.get("fees")
         quote = quote_asset(record.get("symbol"))
+        tagged = record.get("fee_currency", record.get("currency"))
+        if tagged is not None and (quote is None or str(tagged).strip().upper() != quote):
+            return None
         collected: list[float] = []
         if isinstance(raw, (list, tuple)):
             for item in raw:
@@ -845,9 +848,6 @@ class ExitRecords:
                 return None
             return (value,)
 
-        tagged = record.get("fee_currency", record.get("currency"))
-        if tagged is not None and (quote is None or str(tagged).strip().upper() != quote):
-            return None
         for key in ("total_fee", "fee"):
             value = ExitRecords._non_negative_float(record.get(key))
             if value is not None:
@@ -1076,7 +1076,7 @@ class ExecutorReconciliationMixin:
         self._unconfirmed_intent_alert = UnconfirmedIntentAlert(
             message=message,
             intent_key=intent_key,
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
         )
         self._unconfirmed_intent_alert_at = None
 
@@ -1306,7 +1306,7 @@ class ExecutorReconciliationMixin:
                 or result.bot_protection_levels != levels
                 or (position_view.get("stop_loss"), position_view.get("take_profit")) != levels
                 or result.exchange_verified_at is None
-                or (datetime.now(timezone.utc) - result.exchange_verified_at).total_seconds() > max_age_seconds):
+                or (datetime.now(UTC) - result.exchange_verified_at).total_seconds() > max_age_seconds):
             return None
         ledger = self.position_intents()
         identity = position_identity(position)
@@ -1441,8 +1441,8 @@ class ExecutorReconciliationMixin:
         except (TypeError, ValueError):
             return False
         if created_at.tzinfo is None:
-            created_at = created_at.replace(tzinfo=timezone.utc)
-        return (datetime.now(timezone.utc) - created_at).total_seconds() >= PHANTOM_ENTRY_GRACE_SECONDS
+            created_at = created_at.replace(tzinfo=UTC)
+        return (datetime.now(UTC) - created_at).total_seconds() >= PHANTOM_ENTRY_GRACE_SECONDS
 
     def _executor_verdict_path(self) -> Path:
 
@@ -2145,7 +2145,7 @@ class ExecutorReconciliationMixin:
             self.logger.critical("ENTRY FILL NOT SETTLED: %s — continuing with the exit check", error)
             self._state_divergence = f"the entry fill could not be settled ({error}); the exit check still runs"
         await self._reconcile_late_updates()
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         position = self.current_position
         symbol = symbol or (position.symbol if position is not None else None)
 
@@ -2334,7 +2334,7 @@ class ExecutorReconciliationMixin:
     async def _record_blocked_entry_close(self, entry: Position, reason: str | None = None) -> None:
 
         decision = TradeDecision(
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
             symbol=entry.symbol,
             action="CLOSE",
             confidence=entry.confidence,

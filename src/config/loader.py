@@ -131,8 +131,20 @@ class Config:
                             converted_value = [source.strip() for source in value.split(",") if source.strip()]
                         elif section_name == "rag" and key == "news_source_weights":
                             converted_value = self._parse_source_weights(value)
-                        elif section_name == "risk_management" and key == "sl_breakeven_progress":
+                        elif section_name == "risk_management" and key in (
+                            "sl_breakeven_progress", "max_daily_loss_pct", "max_portfolio_exposure_pct"
+                        ):
                             converted_value = self._parse_fraction(value, key)
+                        elif section_name == "risk_management" and key in (
+                            "max_open_positions", "max_same_direction_positions", "loss_streak_limit"
+                        ):
+                            if value.strip() in ("0", "1"):
+                                converted_value = int(value.strip())
+                        elif section_name == "risk_management" and key == "loss_streak_cooldown_hours":
+                            if value.strip() in ("0", "1"):
+                                converted_value = float(value.strip())
+                        elif section_name == "demo_trading" and key == "slippage_percent":
+                            converted_value = self._parse_fraction(value, key, "demo_trading")
                         elif section_name == "model_config" and key in ("commandcode_reasoning_effort", "meta_reasoning_effort"):
                             converted_value = value.strip()
                         section_data[key] = converted_value
@@ -411,19 +423,17 @@ class Config:
         return weights
 
     @staticmethod
-    def _parse_fraction(value: Any, key: str) -> float:
+    def _parse_fraction(value: Any, key: str, section: str = "risk_management") -> float:
 
         if isinstance(value, bool):
-            raise ValueError(f"[risk_management] {key} must be a fraction between 0 and 1")  # noqa: TRY004
+            raise ValueError(f"[{section}] {key} must be a fraction between 0 and 1")  # noqa: TRY004
         try:
             fraction = float(value.strip() if isinstance(value, str) else value)
         except (TypeError, ValueError, OverflowError) as exc:
-            raise ValueError(
-                f"[risk_management] {key} must be a fraction between 0 and 1"
-            ) from exc
+            raise ValueError(f"[{section}] {key} must be a fraction between 0 and 1") from exc
         if not math.isfinite(fraction) or fraction < 0 or fraction > 1:
             raise ValueError(
-                f"[risk_management] {key} must be 0 (disabled) or between 0 and 1"
+                f"[{section}] {key} must be 0 (disabled) or between 0 and 1"
             )
         return fraction
 
@@ -927,7 +937,18 @@ class Config:
 
     @property
     def MARKET_REFRESH_HOURS(self):
-        return self.get_config("exchanges", "market_refresh_hours", 24)
+        raw = self.get_config("exchanges", "market_refresh_hours", 24)
+        if isinstance(raw, bool):
+            raise ValueError("[exchanges] market_refresh_hours must be a positive number")  # noqa: TRY004
+        try:
+            value = float(raw)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(
+                "[exchanges] market_refresh_hours must be a positive number"
+            ) from exc
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("[exchanges] market_refresh_hours must be a positive number")
+        return value
 
     @property
     def EXCHANGE_SANDBOX(self) -> bool:
@@ -939,6 +960,15 @@ class Config:
     def TRANSACTION_FEE_PERCENT(self):
 
         return float(self.get_config("demo_trading", "transaction_fee_percent", 0.00075))
+
+    @property
+    def SLIPPAGE_PERCENT(self) -> float:
+
+        return self._parse_fraction(
+            self.get_config("demo_trading", "slippage_percent", 0.0005),
+            "slippage_percent",
+            "demo_trading",
+        )
 
     @property
     def DEMO_QUOTE_CAPITAL(self):

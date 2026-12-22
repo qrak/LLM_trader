@@ -1,6 +1,6 @@
 
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
@@ -104,12 +104,12 @@ class FormatUtils:
 
     def format_current_time(self, format_str: str = "%Y-%m-%d %H:%M:%S") -> str:
 
-        return datetime.now(timezone.utc).strftime(format_str)
+        return datetime.now(UTC).strftime(format_str)
 
     def format_timestamp_seconds(self, timestamp_sec: float, format_str: str = "%Y-%m-%d") -> str:
 
         try:
-            dt = datetime.fromtimestamp(timestamp_sec, tz=timezone.utc)
+            dt = datetime.fromtimestamp(timestamp_sec, tz=UTC)
             return dt.strftime(format_str)
         except (ValueError, TypeError, OSError):
             return "N/A"
@@ -142,7 +142,7 @@ class FormatUtils:
     def parse_timestamp_ms(self, timestamp_ms: float) -> datetime | None:
 
         try:
-            return datetime.fromtimestamp(timestamp_ms / 1000, tz=timezone.utc)
+            return datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC)
         except (ValueError, TypeError, OSError, OverflowError):
             return None
 

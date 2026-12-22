@@ -6,6 +6,11 @@ import io
 import tokenize
 from pathlib import Path
 
+try:
+    from .ast_cache import AstCache
+except ImportError:
+    from ast_cache import AstCache
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PYTHON_DIRECTORIES = ("src", "tests", "scripts")
 PYTHON_DIRECTIVES = (
@@ -84,31 +89,44 @@ class CommentPolicyChecker:
 
     def _python_violations(self, path: Path) -> list[str]:
         try:
-            text = path.read_text(encoding="utf-8")
-            tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
-            tree = ast.parse(text)
+            tree, text = AstCache.parse_and_text(path)
         except (OSError, SyntaxError, tokenize.TokenError) as exc:
             raise CommentPolicyError(f"{path}: {exc}") from exc
         relative = self._relative(path)
         violations: list[str] = []
-        for token in tokens:
-            if token.type == tokenize.COMMENT and not self._is_directive(token.string):
-                violations.append(f"COMMENT {relative}:{token.start[0]} {token.string.strip()}")
+        if "#" in text:
+            try:
+                for token in tokenize.generate_tokens(io.StringIO(text).readline):
+                    if token.type == tokenize.COMMENT and not self._is_directive(token.string):
+                        violations.append(f"COMMENT {relative}:{token.start[0]} {token.string.strip()}")
+            except tokenize.TokenError as exc:
+                raise CommentPolicyError(f"{path}: {exc}") from exc
         docstrings: set[int] = set()
+        bare_strings: list[ast.Expr] = []
         for node in ast.walk(tree):
-            if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                if not node.body:
+                    continue
+                first = node.body[0]
+                if not (
+                    isinstance(first, ast.Expr)
+                    and isinstance(first.value, ast.Constant)
+                    and isinstance(first.value.value, str)
+                ):
+                    continue
+                docstrings.add(id(first))
+                kind = self._docstring_kind(node)
+                name = getattr(node, "name", "")
+                violations.append(f"DOCSTRING {relative}:{first.lineno} {kind} {name}".rstrip())
                 continue
-            if ast.get_docstring(node, clean=False) is None or not node.body:
-                continue
-            first = node.body[0]
-            docstrings.add(id(first))
-            kind = self._docstring_kind(node)
-            name = getattr(node, "name", "")
-            violations.append(f"DOCSTRING {relative}:{first.lineno} {kind} {name}".rstrip())
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Expr) or not isinstance(node.value, ast.Constant):
-                continue
-            if not isinstance(node.value.value, str) or id(node) in docstrings:
+            if (
+                isinstance(node, ast.Expr)
+                and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str)
+            ):
+                bare_strings.append(node)
+        for node in bare_strings:
+            if id(node) in docstrings:
                 continue
             violations.append(f"STRING {relative}:{node.lineno} {node.value.value.strip()[:60]!r}")
         return violations

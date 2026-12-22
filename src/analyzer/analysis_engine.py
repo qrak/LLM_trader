@@ -2,7 +2,7 @@
 import asyncio
 import io
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -531,14 +531,14 @@ class AnalysisEngine:
 
         self.last_generated_prompt = prompt
         self.last_generated_system_prompt = system_prompt
-        self.last_prompt_timestamp = datetime.now(timezone.utc).isoformat()
+        self.last_prompt_timestamp = datetime.now(UTC).isoformat()
 
         assert self.result_processor is not None
         result = await self.result_processor.process_analysis(
             system_prompt, prompt, provider=provider, model=model,
         )
         self.last_llm_response = result.get("raw_response")
-        self.last_response_timestamp = datetime.now(timezone.utc).isoformat()
+        self.last_response_timestamp = datetime.now(UTC).isoformat()
         self.last_response_validation = result.get("response_validation")
         return result
 
@@ -689,7 +689,7 @@ class AnalysisEngine:
         assert self.context is not None
         bb_position = classify_bb_position(technical_data, self.context.current_price)
 
-        is_weekend = datetime.now(timezone.utc).weekday() >= 5
+        is_weekend = datetime.now(UTC).weekday() >= 5
 
         market_sentiment = classify_market_sentiment(self.context.sentiment)
 

@@ -43,14 +43,25 @@ class NaiveUtcDateTime(datetime):
         raise AssertionError("naive UTC timestamps must not be reinterpreted as local time")
 
 
+@pytest.fixture(autouse=True)
+def instant_shutdown_settle(monkeypatch):
+    monkeypatch.setattr(GracefulShutdownManager, "SHUTDOWN_SETTLE_SECONDS", 0.0)
+
+
 def shutdown_manager() -> GracefulShutdownManager:
 
     return GracefulShutdownManager(loop=asyncio.new_event_loop(), logger=MagicMock())
 
 
-@pytest.mark.parametrize("reload_requested", [False, True])
-@pytest.mark.parametrize("client_created", [False, True])
-@pytest.mark.parametrize("earlier_cleanup_fails", [False, True])
+@pytest.mark.parametrize(
+    ("reload_requested", "client_created", "earlier_cleanup_fails"),
+    [
+        pytest.param(False, False, False, id="plain-shutdown"),
+        pytest.param(True, True, False, id="reload-with-client"),
+        pytest.param(False, True, True, id="client-and-cleanup-failure"),
+        pytest.param(True, False, True, id="reload-and-cleanup-failure"),
+    ],
+)
 async def test_initialize_wires_executor_cleanup_into_real_shutdown(reload_requested, client_created, earlier_cleanup_fails):
     loop = MagicMock()
     loop.shutdown_asyncgens = AsyncMock()
@@ -524,6 +535,15 @@ async def test_wait_for_next_timeframe_logs_updates_dashboard_and_recovers():
     with patch("src.app.ERROR_WAIT_LONG", 1):
         assert await bot._wait_for_next_timeframe() is False
     bot._interruptible_sleep.assert_awaited_with(1)
+
+
+async def test_force_analysis_requested_before_sleep_wakes_the_wait_immediately():
+    bot: Any = wait_bot()
+    bot.running = True
+    bot._force_analysis.set()
+
+    assert await CryptoTradingBot._interruptible_sleep(bot, 30) is True
+    assert not bot._force_analysis.is_set()
 
 
 async def test_wait_until_next_timeframe_after_short_circuits_and_recovers():

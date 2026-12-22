@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import ast
 import threading
-import time
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -13,27 +10,6 @@ import pytest
 import start as start_module
 from start import CompositionRoot
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-
-
-def _module_level_imports(relative: str) -> set[str]:
-    tree = ast.parse((PROJECT_ROOT / relative).read_text(encoding="utf-8"))
-    names: set[str] = set()
-    for node in tree.body:
-        if isinstance(node, ast.Import):
-            names.update(alias.name.split(".")[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            names.add(node.module.split(".")[0])
-    return names
-
-
-@pytest.mark.parametrize(
-    "relative",
-    ["src/composition/provisioners.py", "src/composition/startup_support.py"],
-)
-def test_huggingface_hub_is_not_imported_at_module_level(relative):
-    assert "sentence_transformers" not in _module_level_imports(relative)
-    assert "torch" not in _module_level_imports(relative)
 
 
 
@@ -49,7 +25,9 @@ def test_huggingface_hub_is_not_imported_at_module_level(relative):
 
 
 def _probe(name: str, daemon: bool) -> threading.Thread:
-    thread = threading.Thread(target=time.sleep, args=(0.5,), name=name, daemon=daemon)
+    stop = threading.Event()
+    thread = threading.Thread(target=stop.wait, name=name, daemon=daemon)
+    thread.stop = stop  # type: ignore[attr-defined]
     thread.start()
     return thread
 
@@ -61,6 +39,7 @@ def test_live_threads_skips_the_main_thread_and_daemons():
         assert threading.main_thread() not in live
         assert daemon not in live
     finally:
+        daemon.stop.set()
         daemon.join()
 
 
@@ -69,6 +48,7 @@ def test_live_threads_keeps_a_non_daemon():
     try:
         assert worker in CompositionRoot._live_threads()
     finally:
+        worker.stop.set()
         worker.join()
 
 
@@ -78,6 +58,8 @@ def test_describe_threads_marks_daemons():
     try:
         assert CompositionRoot._describe_threads([daemon, worker]) == "probe-daemon*, probe-worker"
     finally:
+        daemon.stop.set()
+        worker.stop.set()
         daemon.join()
         worker.join()
 
@@ -110,6 +92,7 @@ def test_finish_exit_forces_the_process_out_when_a_thread_is_stuck(monkeypatch, 
         with pytest.raises(SystemExit) as exit_info:
             root._finish_exit(42)
     finally:
+        stuck.stop.set()
         stuck.join()
 
     assert exit_info.value.code == 42

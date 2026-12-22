@@ -3,7 +3,7 @@
 import math
 import sqlite3
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 
@@ -166,12 +166,12 @@ class PostMortemRepository:
         if not value:
             return None
         try:
-            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(str(value))
         except ValueError:
             return None
         if parsed.tzinfo is None:
-            return parsed.replace(tzinfo=timezone.utc)
-        return parsed.astimezone(timezone.utc)
+            return parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
 
     @staticmethod
     def _number(value: Any) -> float | None:
@@ -218,7 +218,7 @@ class PostMortemRepository:
     ) -> list[dict[str, Any]]:
         if limit <= 0:
             return []
-        current_time = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+        current_time = (now or datetime.now(UTC)).astimezone(UTC)
         age_days = self.LESSON_MAX_AGE_DAYS if max_age_days is None else max_age_days
         cutoff = current_time - timedelta(days=age_days)
         selected_columns = [

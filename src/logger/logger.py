@@ -5,7 +5,7 @@ import os
 import shutil
 import sys
 import traceback
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar, cast
 
 from rich.console import Console
@@ -105,7 +105,7 @@ class DailyRotatingFileHandler(logging.FileHandler):
 
     def _prune_old_days(self, current_date: str) -> None:
         try:
-            today = datetime.strptime(current_date, DISPLAY_DAY_FORMAT).replace(tzinfo=timezone.utc).date()
+            today = datetime.strptime(current_date, DISPLAY_DAY_FORMAT).replace(tzinfo=UTC).date()
         except ValueError:
             return
         cutoff = today - timedelta(days=self.RETENTION_DAYS)
@@ -116,7 +116,7 @@ class DailyRotatingFileHandler(logging.FileHandler):
             return
         for entry in entries:
             try:
-                day = datetime.strptime(entry, DISPLAY_DAY_FORMAT).replace(tzinfo=timezone.utc).date()
+                day = datetime.strptime(entry, DISPLAY_DAY_FORMAT).replace(tzinfo=UTC).date()
             except ValueError:
                 continue
             if day < cutoff:
@@ -198,7 +198,7 @@ class Logger(logging.Logger):
             if dirname:
                 os.makedirs(dirname, exist_ok=True)
             with open(path, "a", encoding="utf-8") as f:
-                now = local_stamp(datetime.now(timezone.utc))
+                now = local_stamp(datetime.now(UTC))
                 f.write(f"[{now}] {tag}\n")
                 traceback.print_exception(exc_type, exc_value, exc_tb, file=f)
                 f.write("\n")

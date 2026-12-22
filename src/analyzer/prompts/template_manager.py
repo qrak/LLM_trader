@@ -2,7 +2,7 @@
 
 import math
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from src.analyzer.prompts.prompt_text import (
@@ -380,7 +380,7 @@ class TemplateManager:
         self, earlier_responses: list[dict[str, Any]], latest: dict[str, Any] | None, timeframe: str
     ) -> list[str]:
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         candle_minutes = self._timeframe_minutes(timeframe)
         lines = ["### EARLIER CYCLES (oldest first)"]
         chain: list[dict[str, Any]] = []
@@ -421,9 +421,9 @@ class TemplateManager:
         except ValueError:
             return "unknown time"
         if at.tzinfo is None:
-            at = at.replace(tzinfo=timezone.utc)
+            at = at.replace(tzinfo=UTC)
         ago = round((now - at).total_seconds() / 60 / candle_minutes)
-        return f"{at.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC ({ago} candles ago)"
+        return f"{at.astimezone(UTC):%Y-%m-%d %H:%M} UTC ({ago} candles ago)"
 
     @staticmethod
     def _earlier_cycle_parts(analysis: dict[str, Any]) -> list[str]:
@@ -798,13 +798,15 @@ class TemplateManager:
         if sl_breakeven_pct is None:
             breakeven_rule = (
                 "- PROTECT BREAKEVEN: once the trade has covered a large part of the entry-to-TP "
-                "distance the bot may move the SL to the entry itself and never widens it back."
+                "distance the bot may move the SL to breakeven (entry plus fees and estimated exit "
+                "slippage) and never widens it back."
             )
         elif sl_breakeven_pct:
             breakeven_rule = (
                 f"- PROTECT BREAKEVEN: from {sl_breakeven_pct}% of the entry-to-TP distance, if "
                 "the price is at least the displayed Noise buffer away from the entry, the bot "
-                "moves the SL to the entry itself and never widens it back. The bot rechecks both "
+                "moves the SL to breakeven (entry plus fees and estimated exit slippage) and never "
+                "widens it back. The bot rechecks both "
                 "conditions against a fresh ticker after analysis; snapshot eligibility does not "
                 "mean the stop has moved. Outside that automatic move, a proposed tightening at or "
                 "beyond entry in the profitable direction must clear the displayed Noise buffer "

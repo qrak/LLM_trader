@@ -1,7 +1,7 @@
 
 
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from src.logger.logger import Logger
@@ -146,7 +146,7 @@ class BrainReflectionEngine:
                 evaluation["pattern_key"]: threshold
                 for evaluation, threshold in zip(family, thresholds)
             }
-            tested_at = datetime.now(timezone.utc).isoformat()
+            tested_at = datetime.now(UTC).isoformat()
             for evaluation in evaluations:
                 pattern_key = evaluation["pattern_key"]
                 group_metas = evaluation["group_metas"]

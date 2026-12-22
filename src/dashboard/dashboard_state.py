@@ -3,7 +3,7 @@ import asyncio
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -35,7 +35,7 @@ class DashboardState:
 
         async with self._lock:
             self.current_price = price
-            self.price_at = at or datetime.now(timezone.utc)
+            self.price_at = at or datetime.now(UTC)
 
     async def broadcast_price(self, price: float, at: str) -> None:
 
@@ -74,9 +74,9 @@ class DashboardState:
 
         if not self.next_check_utc:
             return {"next_check_utc": None, "seconds_remaining": None}
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         next_check = (
-            self.next_check_utc.replace(tzinfo=timezone.utc)
+            self.next_check_utc.replace(tzinfo=UTC)
             if self.next_check_utc.tzinfo is None
             else self.next_check_utc
         )
@@ -148,7 +148,7 @@ class DashboardState:
         async with self._lock:
             self.brain_rebuild_sequence += 1
             self.brain_rebuild_status = "updating"
-            self.brain_rebuild_started_at = datetime.now(timezone.utc)
+            self.brain_rebuild_started_at = datetime.now(UTC)
             self.brain_rebuild_completed_at = None
             self.brain_rebuild_message = message
         self.invalidate_brain_caches()
@@ -159,7 +159,7 @@ class DashboardState:
 
         async with self._lock:
             self.brain_rebuild_status = "rebuilt"
-            self.brain_rebuild_completed_at = datetime.now(timezone.utc)
+            self.brain_rebuild_completed_at = datetime.now(UTC)
             self.brain_rebuild_message = message
         self.invalidate_brain_caches()
         if self.stream is not None:
@@ -170,7 +170,7 @@ class DashboardState:
 
         async with self._lock:
             self.brain_rebuild_status = "error"
-            self.brain_rebuild_completed_at = datetime.now(timezone.utc)
+            self.brain_rebuild_completed_at = datetime.now(UTC)
             self.brain_rebuild_message = message
         self.invalidate_brain_caches()
         if self.stream is not None:

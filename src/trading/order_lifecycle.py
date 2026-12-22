@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -41,7 +41,7 @@ class OrderIntent(BaseModel):
     reasoning: str = ""
     confluence_factors: tuple = Field(default_factory=tuple)
     market_conditions: object | None = None
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     def transition_to(self, target: OrderLifecycle, reason: str = "") -> bool:
 

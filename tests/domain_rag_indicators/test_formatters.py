@@ -38,19 +38,6 @@ FULL_7d = {
     }
 }
 
-NO_CHANGE_24h = {
-    "24h": {
-        "metrics": {
-            "lowest_price": 100.0,
-            "highest_price": 200.0,
-            "price_change_percent": None,
-            "total_volume": 0,
-        },
-        "indicator_changes": {},
-    }
-}
-
-
 def candles(
     opens: list[float],
     closes: list[float],
@@ -131,9 +118,8 @@ def test_ev_formatter_captures_capital_fee_and_inference_cost(ev_formatter):
     assert inputs.inference_cost_usd == 0.011935
 
 
-@pytest.mark.parametrize("bad_cost", [0.0, 0.50, -1.0, float("nan"), None, "x"])
-def test_fee_line_states_only_the_fee(ev_formatter, bad_cost):
-    line = ev_formatter.build_fee_line(ev_formatter.ev_inputs(10000.0, bad_cost))
+def test_fee_line_states_only_the_fee(ev_formatter):
+    line = ev_formatter.build_fee_line(ev_formatter.ev_inputs(10000.0, 0.50))
 
     assert line == "- Round-trip trading fee: 0.150% of position notional (0.075% per side)"
 

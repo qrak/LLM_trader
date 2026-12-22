@@ -7,7 +7,7 @@ import json
 import os
 import tempfile
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -82,7 +82,7 @@ class CycleCheckpointStore:
 
     def record(self, state: CycleState, *, symbol: str | None = None,
                decision_hash: str | None = None, detail: str | None = None) -> CycleCheckpoint:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         checkpoint = CycleCheckpoint(
             cycle_id=now.strftime("%Y%m%dT%H%M%S%f"),
             state=state.value,

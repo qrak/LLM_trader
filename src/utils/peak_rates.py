@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 DAY_ORDER = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -190,10 +190,10 @@ class PeakRates:
     @staticmethod
     def _as_utc(at: datetime | None) -> datetime:
 
-        moment = at if at is not None else datetime.now(timezone.utc)
+        moment = at if at is not None else datetime.now(UTC)
         if moment.tzinfo is None:
-            return moment.replace(tzinfo=timezone.utc)
-        return moment.astimezone(timezone.utc)
+            return moment.replace(tzinfo=UTC)
+        return moment.astimezone(UTC)
 
     @staticmethod
     def _normalize(model: str) -> str:

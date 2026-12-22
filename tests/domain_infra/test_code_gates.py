@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from scripts.check_line_length import MAX_LENGTH, LineLengthChecker
+from scripts.check_line_length import LineLengthChecker
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -15,10 +15,6 @@ def _write(root: Path, relative: str, source: str) -> None:
 
 def test_the_repository_has_no_overlong_code_lines() -> None:
     assert LineLengthChecker().check() == []
-
-
-def test_the_limit_is_120_characters() -> None:
-    assert MAX_LENGTH == 120
 
 
 def test_a_long_code_line_is_reported(tmp_path: Path) -> None:

@@ -61,6 +61,43 @@ def test_tp_at_nearest_level_is_not_flagged():
     assert result is not None and result["mismatches"] == []
 
 
+@pytest.mark.parametrize(
+    "claimed_tp,nearest_level,current_price",
+    [
+        (0.75061, 0.7506080666666666, 0.74),
+        (442.53, 442.5175333333333, 439.0),
+    ],
+)
+def test_tp_rounded_to_claimed_precision_is_not_flagged(claimed_tp, nearest_level, current_price):
+    context = make_context()
+    context.current_price = current_price
+    context.technical_data = {
+        "atr": 4.0,
+        "fib_pivot_r1": nearest_level,
+        "basic_resistance": nearest_level * 1.02,
+        "sma_200": nearest_level * 1.01,
+    }
+    result = make_validator().validate(response("LONG", claimed_tp), context)
+
+    assert result is not None
+    assert result["nearest_resistance"]["price"] == pytest.approx(nearest_level)
+    assert result["mismatches"] == []
+
+
+def test_clear_skip_beyond_rounding_tolerance_is_still_flagged():
+    context = make_context()
+    context.current_price = 439.0
+    context.technical_data = {
+        "atr": 4.0,
+        "fib_pivot_r1": 441.8973333333333,
+        "basic_resistance": 445.0,
+        "sma_200": 444.0,
+    }
+    result = make_validator().validate(response("LONG", 442.13), context)
+
+    assert result is not None and len(result["mismatches"]) == 1
+
+
 def test_indicator_rows_are_not_qualifying_levels():
     result = make_validator().validate(response("LONG", 1490.0), make_context())
 
@@ -69,7 +106,7 @@ def test_indicator_rows_are_not_qualifying_levels():
     assert result["nearest_resistance"]["sources"] == ["Fibonacci pivot R1 1h (next-candle pivot)"]
 
 
-def test_processor_records_and_logs_mismatch_without_changing_decision():
+def test_processor_records_and_debugs_mismatch_without_changing_decision():
     processor = AnalysisResultProcessor(
         MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(),
         nearest_level_validator=make_validator(),
@@ -82,7 +119,8 @@ def test_processor_records_and_logs_mismatch_without_changing_decision():
     assert payload["analysis"]["signal"] == "HOLD"
     assert payload["analysis"]["nearest_level_check"]["mismatches"][0]["claimed_tp"] == 1470.0
     assert payload["ev_scenarios"][0]["take_profit"] == 1470.0
-    processor.logger.warning.assert_called_once()
+    processor.logger.debug.assert_called_once()
+    processor.logger.warning.assert_not_called()
 
 
 def test_refresh_response_text_replaces_stale_social_assessment():

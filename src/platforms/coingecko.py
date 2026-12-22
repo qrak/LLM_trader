@@ -2,7 +2,7 @@
 import asyncio
 import json
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from os.path import exists, getsize
 from typing import Any
 
@@ -98,7 +98,7 @@ class CoinGeckoAPI:
                 if cached_data and "timestamp" in cached_data:
                     loaded_time = datetime.fromisoformat(cached_data["timestamp"])
                     if loaded_time.tzinfo is None:
-                        loaded_time = loaded_time.replace(tzinfo=timezone.utc)
+                        loaded_time = loaded_time.replace(tzinfo=UTC)
                     self.last_update = loaded_time
                     self.logger.debug("Loaded CoinGecko cache from %s", self.last_update.isoformat())
             except Exception as e:  # noqa: BLE001
@@ -212,7 +212,7 @@ class CoinGeckoAPI:
     @retry_async(max_retries=3, initial_delay=2, backoff_factor=2, max_delay=30)
     async def get_global_market_data(self, force_refresh: bool = False) -> dict[str, Any]:
 
-        current_time = datetime.now(timezone.utc)
+        current_time = datetime.now(UTC)
 
         if not force_refresh and self.last_update and \
            current_time - self.last_update < self.update_interval:
@@ -312,7 +312,7 @@ class CoinGeckoAPI:
                 cached_data = await self._read_cache_file()
                 if cached_data and "data" in cached_data:
                     data = cached_data["data"]
-                    data["data_timestamp"] = cached_data.get("timestamp", datetime.now(timezone.utc).isoformat())
+                    data["data_timestamp"] = cached_data.get("timestamp", datetime.now(UTC).isoformat())
                     source_age = self._source_age_hours(cached_data)
                     if source_age is not None and source_age > self.SOURCE_STALE_AFTER_HOURS:
                         self.logger.warning(
@@ -352,7 +352,7 @@ class CoinGeckoAPI:
         if updated_at:
             try:
                 processed["source_updated_at"] = datetime.fromtimestamp(
-                    int(updated_at), tz=timezone.utc
+                    int(updated_at), tz=UTC
                 ).isoformat()
             except (TypeError, ValueError, OverflowError, OSError):
                 self.logger.warning("Unusable CoinGecko updated_at value: %r", updated_at)
@@ -433,15 +433,15 @@ class CoinGeckoAPI:
             return None
 
         if source_time.tzinfo is None:
-            source_time = source_time.replace(tzinfo=timezone.utc)
+            source_time = source_time.replace(tzinfo=UTC)
 
-        return (datetime.now(timezone.utc) - source_time).total_seconds() / 3600
+        return (datetime.now(UTC) - source_time).total_seconds() / 3600
 
     async def close(self) -> None:
         if self.session:
             try:
                 await asyncio.wait_for(self.session.close(), timeout=1.0)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 self.logger.error("CoinGecko session close timed out")
             except Exception as e:  # noqa: BLE001
                 self.logger.error("Error closing CoinGecko session: %s", e)

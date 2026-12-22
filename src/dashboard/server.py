@@ -315,7 +315,7 @@ class DashboardServer:
         )
         app.include_router(settings_router.router)
 
-        console_connections = ws_router.ConnectionManager()
+        console_connections = ws_router.ConnectionManager(config=self.config)
         self.console_connections = console_connections
         console_router = ConsoleRouter(
             buffer=self.console_buffer,
@@ -443,7 +443,7 @@ class DashboardServer:
         if self.server_task and not self.server_task.done():
             try:
                 await asyncio.wait_for(self.server_task, timeout=5.0)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 self.server_task.cancel()
                 try:
                     await self.server_task
@@ -698,7 +698,7 @@ class DashboardServer:
                         return await asyncio.wait_for(
                             call_next(request), timeout=state["timeout_s"]
                         )
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         return JSONResponse(
                             status_code=504,
                             content={"error": "Request timed out. Try again later."},

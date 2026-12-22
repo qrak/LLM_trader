@@ -6,7 +6,7 @@ import asyncio
 import json
 import os
 import tempfile
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +35,7 @@ class PersistenceManager:
     def _ensure_utc(dt: datetime) -> datetime:
 
         if dt.tzinfo is None:
-            return dt.replace(tzinfo=timezone.utc)
+            return dt.replace(tzinfo=UTC)
         return dt
 
     def __init__(self, logger: Logger, data_dir: str = "trading_data"):
@@ -68,7 +68,7 @@ class PersistenceManager:
 
         return self._sqlite
 
-    def save_position(self, position: Position | None, *, strict: bool = False) -> None:
+    def save_position(self, position: Position | None, *, strict: bool = True) -> None:
 
         try:
             if position is None:
@@ -132,7 +132,7 @@ class PersistenceManager:
             if strict:
                 raise
 
-    async def async_save_position(self, position: Position | None, *, strict: bool = False) -> None:
+    async def async_save_position(self, position: Position | None, *, strict: bool = True) -> None:
 
         await asyncio.to_thread(self.save_position, position, strict=strict)
 
@@ -205,10 +205,6 @@ class PersistenceManager:
     def validate_loaded_position(self, expected_symbol: str | None = None) -> list[str]:
 
         warnings: list[str] = []
-        position = self._position_cache if self._position_cache_valid else None
-        if position is None:
-            return warnings
-
         if not self.positions_file.exists():
             return warnings
 
@@ -219,6 +215,15 @@ class PersistenceManager:
                 f"positions.json exists but could not be parsed: {e}. "
                 "The file may be corrupt — consider removing it."
             )
+            return warnings
+
+        position = self._position_cache if self._position_cache_valid else None
+        if position is None:
+            if raw is not None:
+                warnings.append(
+                    "positions.json exists but could not be loaded. "
+                    "The file may be corrupt — review or remove it before trading."
+                )
             return warnings
 
         if expected_symbol and position.symbol != expected_symbol:
@@ -490,7 +495,7 @@ class PersistenceManager:
 
             data_to_save = {
                 "response": response_dict,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
                 "symbol": symbol,
                 "timeframe": timeframe,
                 "earlier_responses": self._earlier_responses_after_save(),
@@ -541,7 +546,7 @@ class PersistenceManager:
                 self.system_prompt_file,
                 {
                     "system_prompt": system_prompt,
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "timestamp": datetime.now(UTC).isoformat(),
                 },
             )
         except Exception as e:  # noqa: BLE001
@@ -637,7 +642,7 @@ class PersistenceManager:
 
         try:
             if timestamp is None:
-                timestamp = datetime.now(timezone.utc)
+                timestamp = datetime.now(UTC)
 
             self._last_analysis_time_cache = timestamp
             self._last_analysis_time_cache_valid = True
@@ -671,4 +676,3 @@ class PersistenceManager:
         except Exception as e:  # noqa: BLE001
             self.logger.warning("Could not get last analysis time: %s", e)
             return None
-

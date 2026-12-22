@@ -64,8 +64,9 @@ log stream stay at INFO and above. Set the flag to `false` and restart to stop r
 | `take_profit_check_interval` | configured timeframe (template: 15m) | Same as `stop_loss_check_interval`, for the take-profit leg |
 | `stop_loss_confirm_seconds` | 0 | Anti-wick guard for hard stops: require consecutive valid observations beyond the stop spanning this many seconds (`0` = first breach). A missing or invalid quote, a gap of at least two polling intervals, or a changed level resets confirmation. Polling does not prove what happened between samples |
 | `take_profit_confirm_seconds` | 0 | Same as `stop_loss_confirm_seconds`, for the take-profit level |
-| `enabled` (`[executor_api]`) | `false` | `false` = **paper mode**: no orders leave the bot, SL/TP/CLOSE exits are simulated at the real production price with `transaction_fee_percent` and booked into history, statistics and the Brain |
-| `sl_breakeven_progress` | 0.5 | Fraction of the entry-to-TP distance required to move the SL to entry; the price must also be at least one entry buffer away. The bot does not widen the stop back (`0` disables that automatic move). It is evaluated only during a successful analysis cycle and only against a freshly fetched ticker price, and the bot applies it whichever decision the model sends: a worse proposal is clamped to the floor, a proposal the tightening policy rejects still leaves the floor in force. `0` does not permit widening a stop that already sits at or beyond the entry |
+| `enabled` (`[executor_api]`) | `false` | `false` = **paper mode**: no orders leave the bot; entries and SL/TP/CLOSE exits are simulated at the observed market price moved adversely by `slippage_percent`, charged `transaction_fee_percent` and booked into history, statistics and the Brain |
+| `sl_breakeven_progress` | 0.5 | Fraction of the entry-to-TP distance required to move the SL to breakeven; the price must also be at least one entry buffer away. The breakeven level is the entry adjusted for the entry fee, the estimated exit fee and `slippage_percent` (never below cost for the side). The bot does not widen the stop back (`0` disables that automatic move). It is evaluated only during a successful analysis cycle and only against a freshly fetched ticker price, and the bot applies it whichever decision the model sends: a worse proposal is clamped to the floor, a proposal the tightening policy rejects still leaves the floor in force. `0` does not permit widening a stop that already sits at or beyond the entry |
+| `slippage_percent` (`[demo_trading]`) | 0.0005 | Per-side slippage assumption (fraction, `0.0005` = 5 bps). Paper entries and exits fill at the market price moved adversely by this fraction; the same rate is the exit slippage allowance in the breakeven floor |
 | `reference_exit_check_seconds` | 10 | How often the SL/TP is checked against the REAL market while a position is open and the executor is live (`0` = off). This is the stop that runs; the exchange leg is only a catastrophe backstop |
 | `market_overview_max_age_hours` | 24 | Age (hours) at which the periodic RAG task rebuilds the market overview |
 | `market_overview_read_max_age_hours` | 1 | Age (hours) at which a prompt read refreshes the market overview itself instead of serving the cached one |
@@ -239,8 +240,9 @@ leaves the decision and the size untouched and logs one warning.
 ## Executor handoff
 
 `[executor_api]` points at the separate executor service. `enabled = false` is paper mode: no
-orders are sent over HTTP, and SL/TP or an analysis CLOSE exit is simulated locally at the real
-production price with `transaction_fee_percent` and booked into history, statistics and the Brain.
+orders are sent over HTTP, and entry, SL/TP or an analysis CLOSE exit is simulated locally at the
+observed price moved adversely by `slippage_percent`, with `transaction_fee_percent`, and booked
+into history, statistics and the Brain.
 With `enabled = true`, a decision is POSTed to `[executor_api] url`; HTTP 200 means **queued**, not
 executed, and the verdict journal (`[executor_api] verdict_path`) plus the exit journal provide the
 fill evidence that closes a trade. A local SL/TP trigger or CLOSE signal then records a pending or

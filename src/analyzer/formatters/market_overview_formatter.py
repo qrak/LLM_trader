@@ -1,5 +1,5 @@
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from src.logger.logger import Logger
@@ -25,8 +25,8 @@ class MarketOverviewFormatter:
         except (TypeError, ValueError):
             return ""
         if updated.tzinfo is None:
-            updated = updated.replace(tzinfo=timezone.utc)
-        hours = (datetime.now(timezone.utc) - updated).total_seconds() / 3600
+            updated = updated.replace(tzinfo=UTC)
+        hours = (datetime.now(UTC) - updated).total_seconds() / 3600
         if hours > CoinGeckoAPI.SOURCE_STALE_AFTER_HOURS:
             return f" ({hours:.1f} h old) — STALE, treat as historical, not current"
         return f" ({hours:.1f} h old)"
@@ -225,7 +225,7 @@ class MarketOverviewFormatter:
             ath_date_str = ""
             if ath_date:
                 try:
-                    dt = datetime.fromisoformat(ath_date.replace("Z", "+00:00"))
+                    dt = datetime.fromisoformat(ath_date)
                     ath_date_str = dt.strftime("%b %d, %Y")
                 except (ValueError, TypeError):
                     pass

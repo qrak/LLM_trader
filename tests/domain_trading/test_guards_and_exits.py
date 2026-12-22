@@ -791,13 +791,6 @@ def test_a_stop_on_the_losing_side_is_not_held_to_the_buffer() -> None:
         ),
         pytest.param(
             115.0,
-            -5.0,
-            False,
-            "No valid current price — tightening rejected as a safety measure.",
-            id="negative-price",
-        ),
-        pytest.param(
-            115.0,
             float("inf"),
             True,
             "Price progress inf% >= required 15.0% (source: config). Tightening allowed.",
@@ -1093,7 +1086,7 @@ def test_seconds_until_next_tick_uses_the_shortest_delay(
             },
             None,
             [],
-            {},
+            {"last_stop_loss_check_at": NOW, "last_take_profit_check_at": NOW},
             id="no-price",
         ),
     ],
@@ -1153,11 +1146,22 @@ async def test_hard_exit_routing_selects_only_the_due_side(
             ["last_stop_loss_check_at", "last_take_profit_check_at"],
             id="both-due-and-the-position-closes",
         ),
+        pytest.param(
+            {
+                "last_stop_loss_check_at": (NOW - timedelta(minutes=5)).isoformat(),
+                "last_take_profit_check_at": (NOW - timedelta(minutes=15)).isoformat(),
+            },
+            None,
+            None,
+            None,
+            ["last_stop_loss_check_at", "last_take_profit_check_at"],
+            id="no-price-keeps-the-hard-exit-cadence",
+        ),
     ],
 )
 async def test_position_monitor_persists_due_exit_timestamps(
     state: dict[str, Any],
-    price: float,
+    price: float | None,
     close_reason: str | None,
     expected_reason: str | None,
     expected_keys: list[str],

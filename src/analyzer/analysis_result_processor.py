@@ -183,7 +183,7 @@ class AnalysisResultProcessor:
         if not check or not check.get("mismatches"):
             return
         for mismatch in check["mismatches"]:
-            self.logger.warning(
+            self.logger.debug(
                 "Nearest level: %s TP %s skips %s (%s)",
                 mismatch["side"],
                 mismatch["claimed_tp"],

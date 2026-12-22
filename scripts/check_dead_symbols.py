@@ -7,6 +7,11 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+try:
+    from .ast_cache import AstCache
+except ImportError:
+    from ast_cache import AstCache
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 START_FILE = "start.py"
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -141,7 +146,7 @@ class DeadSymbolChecker:
     def _parse(self, path: Path) -> ast.Module:
         if path not in self._trees:
             try:
-                self._trees[path] = ast.parse(path.read_text(encoding="utf-8"))
+                self._trees[path] = AstCache.parse(path)
             except (OSError, SyntaxError) as exc:
                 raise DeadSymbolScannerError(f"{path}: {exc}") from exc
         return self._trees[path]
@@ -301,8 +306,58 @@ class DeadSymbolChecker:
 
     def _reference_counts(self) -> dict[str, Counter[str]]:
         counts = {"runtime": Counter(), "tooling": Counter(), "tests": Counter()}
-        for event in self.reference_events():
-            counts[event.bucket][event.name] += 1
+        for path in self.all_files:
+            tree = self._parse(path)
+            bucket = self._bucket(path)
+            target = counts[bucket]
+            is_init = path.name == "__init__.py"
+            strings: list[ast.Constant] = []
+            dynamic: list[str] = []
+            skipped: set[int] = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                    target[node.id] += 1
+                elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
+                    target[node.attr] += 1
+                elif isinstance(node, ast.ImportFrom) and not is_init:
+                    for alias in node.names:
+                        target[alias.name] += 1
+                elif isinstance(node, ast.Import) and not is_init:
+                    for alias in node.names:
+                        target[alias.asname or alias.name.split(".")[0]] += 1
+                if bucket != "runtime":
+                    continue
+                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if node.body:
+                        first = node.body[0]
+                        if (
+                            isinstance(first, ast.Expr)
+                            and isinstance(first.value, ast.Constant)
+                            and isinstance(first.value.value, str)
+                        ):
+                            skipped.add(id(first.value))
+                elif isinstance(node, ast.Assign) and any(
+                    isinstance(target_node, ast.Name) and target_node.id == "__all__"
+                    for target_node in node.targets
+                ):
+                    for child in ast.walk(node.value):
+                        if isinstance(child, ast.Constant):
+                            skipped.add(id(child))
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    strings.append(node)
+                elif isinstance(node, ast.Call) and self._call_name(node.func) in DYNAMIC_CALLS:
+                    arguments = [*node.args, *(keyword.value for keyword in node.keywords)]
+                    for argument in arguments:
+                        if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
+                            dynamic.append(argument.value)
+            for node in strings:
+                if id(node) in skipped:
+                    continue
+                for token in IDENTIFIER.findall(node.value):
+                    target[token] += 1
+            for value in dynamic:
+                for token in IDENTIFIER.findall(value):
+                    target[token] += 1
         return counts
 
     def references_to(self, symbol: str) -> list[str]:

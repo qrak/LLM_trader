@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from .guards import GuardResult
@@ -15,7 +15,7 @@ class PortfolioRiskPolicy:
         config: Any,
         now: datetime | None = None,
     ) -> GuardResult:
-        checked_at = now or datetime.now(timezone.utc)
+        checked_at = now or datetime.now(UTC)
         if account is None:
             return self._block(
                 "portfolio_unavailable", "Shared account is not available", checked_at,

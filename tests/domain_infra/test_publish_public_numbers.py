@@ -87,12 +87,17 @@ def test_an_unmeasured_net_is_published_as_unavailable_not_as_zero(tmp_path: Pat
     pub = publisher(tmp_path)
     snapshot = write_snapshot(pub.root)
     claims = json.loads(json.dumps(CLAIMS))
-    claims["ledger"]["net_after_inference_usd"] = None
+    claims["ledger"].update({"net_after_inference_usd": None, "tokens_in": 0, "tokens_out": 0})
+    claims["repo"] = {
+        "full_name": "qrak/LLM_trader",
+        "url": "https://github.com/qrak/LLM_trader",
+        "homepage": "https://semanticsignal.qrak.org",
+    }
+    claims["generated"] = "2026-11-12"
+    claims["tests"] = {**claims["tests"], "deselected": 0, "command_full": "python -m pytest tests -q"}
 
     assert "n/a (inference cost not measured for every cycle)" in pub._block(claims, FACTS, snapshot)
-    published = json.loads((Path(__file__).resolve().parents[2] / "claims.json").read_text(encoding="utf-8"))
-    published["ledger"]["net_after_inference_usd"] = None
-    numbers = render_numbers(published)
+    numbers = render_numbers(claims)
     assert "| Net after inference | n/a (inference cost not measured for every cycle) |" in numbers
     assert "+0.00%" not in numbers
 

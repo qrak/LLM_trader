@@ -6,9 +6,9 @@ import pytest
 
 from scripts.check_dead_symbols import (
     ALLOWLIST,
-    KNOWN_USED,
     DeadSymbolChecker,
     DeadSymbolScannerError,
+    Violation,
 )
 
 
@@ -23,18 +23,13 @@ def _check(root: Path) -> list[str]:
     return DeadSymbolChecker(root=root, allowlist={}).check()
 
 
-def test_the_repository_has_no_dead_symbols() -> None:
-    assert DeadSymbolChecker().check() == []
+@pytest.fixture(scope="module")
+def repository_scan() -> list[Violation]:
+    return DeadSymbolChecker().scan()
 
 
-def test_known_live_symbols_are_not_reported() -> None:
-    reported = {
-        violation.name
-        for violation in DeadSymbolChecker().scan()
-        if violation.category in {"DEAD", "TEST-ONLY"}
-    }
-
-    assert reported.isdisjoint(KNOWN_USED)
+def test_the_repository_has_no_dead_symbols(repository_scan: list[Violation]) -> None:
+    assert [violation.render() for violation in repository_scan] == []
 
 
 def test_an_orphan_function_is_reported(tmp_path: Path) -> None:

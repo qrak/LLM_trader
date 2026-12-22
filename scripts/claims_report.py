@@ -5,7 +5,7 @@ import json
 import re
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,7 +50,7 @@ def repo_facts(previous: dict) -> dict:
         "open_issues": None,
         "commits": git_commit_count(),
         "releases": None,
-        "measured_at": datetime.now(timezone.utc).date().isoformat(),
+        "measured_at": datetime.now(UTC).date().isoformat(),
     }
     info = gh_json(f"repos/{REPO_SLUG}", '{"created": .created_at, "stars": .stargazers_count, "forks": .forks_count, "issues": .open_issues_count}')
     if isinstance(info, dict):
@@ -99,7 +99,7 @@ def test_facts(previous: dict, measure: bool, suite_seconds: int | None) -> dict
         "suite_seconds": suite_seconds or previous.get("suite_seconds"),
         "command_full": "python -m pytest tests -q",
         "command_ci": 'python -m pytest tests -q -m "not integration"',
-        "measured_at": datetime.now(timezone.utc).date().isoformat() if measure else previous.get("measured_at"),
+        "measured_at": datetime.now(UTC).date().isoformat() if measure else previous.get("measured_at"),
     }
 
 
@@ -155,7 +155,7 @@ def build_claims(
     ledger = ledger_block(previous, data_dir, with_benchmark, snapshot_at)
     return {
         "schema": 1,
-        "generated": datetime.now(timezone.utc).date().isoformat(),
+        "generated": datetime.now(UTC).date().isoformat(),
         "repo": repo_facts(previous.get("repo", {})),
         "tests": tests,
         "ledger": ledger,

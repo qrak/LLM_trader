@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -126,8 +126,8 @@ def main(argv: list[str] | None = None) -> int:
 
     first, last = load_period(data_dir)
     if first and last:
-        start = datetime.fromisoformat(first).replace(tzinfo=timezone.utc)
-        end = datetime.fromisoformat(last).replace(tzinfo=timezone.utc)
+        start = datetime.fromisoformat(first).replace(tzinfo=UTC)
+        end = datetime.fromisoformat(last).replace(tzinfo=UTC)
         bench = benchmark(args.symbol, start, end)
         print("## Buy-and-hold benchmark\n")
         if "error" in bench:

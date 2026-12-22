@@ -24,6 +24,11 @@ BTC = MarketSpec("BTC/USDC", "4h", "binance", "default")
 ETH_AUTO = MarketSpec("ETH/USDC", "1h", "auto", "default")
 
 
+@pytest.fixture(autouse=True)
+def fast_market_supervision(monkeypatch):
+    monkeypatch.setattr("start.MARKET_SUPERVISION_SECONDS", 0.05)
+
+
 def registry(tmp_path: Path) -> MarketRegistry:
     return MarketRegistry(tmp_path / "data", "spot", False)
 

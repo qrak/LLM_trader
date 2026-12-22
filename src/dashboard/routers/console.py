@@ -94,7 +94,7 @@ class ConsoleRouter:
         while True:
             try:
                 line = await asyncio.wait_for(queue.get(), timeout=PING_INTERVAL_SECONDS)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 await self._send(websocket, send_lock, {"type": "ping"})
                 continue
             if line is None:

@@ -6,15 +6,15 @@ import math
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlparse
 
 from fastapi import WebSocket, WebSocketDisconnect
 
 from .client_ip import resolve_client_ip
 from .portfolio import PortfolioProjection
 from .routers.performance import PRICE_CHART_DAYS, PRICE_CHART_FALLBACK_TIMEFRAME
+from .routers.ws_router import origin_allowed
 
 TABS = ("trading", "brain", "model", "console")
 FRAMES = tuple(PRICE_CHART_DAYS)
@@ -61,19 +61,10 @@ class DashboardStream:
 
     @staticmethod
     def _now() -> datetime:
-        return datetime.now(timezone.utc)
+        return datetime.now(UTC)
 
     def _origin_allowed(self, websocket: WebSocket) -> bool:
-        origin = websocket.headers.get("origin")
-        if not origin:
-            return True
-        parsed = urlparse(origin)
-        if websocket.headers.get("host") and parsed.netloc == websocket.headers.get("host"):
-            return True
-        if getattr(self._config, "DASHBOARD_ENABLE_CORS", False):
-            origins = getattr(self._config, "DASHBOARD_CORS_ORIGINS", []) or []
-            return "*" in origins or origin in origins
-        return False
+        return origin_allowed(websocket, self._config)
 
     def _default_market(self) -> str:
         return self._order[0]
@@ -108,13 +99,13 @@ class DashboardStream:
         if self._ip_counts[client_ip] >= self._max_per_ip:
             await websocket.close(code=1008, reason="Rate limit exceeded")
             return
-        await websocket.accept()
         tab, market_id, frame = self._parse_selection(websocket)
         client = _Client(websocket=websocket, tab=tab, market_id=market_id, frame=frame)
         self._clients[websocket] = client
         self._client_ips[websocket] = client_ip
         self._ip_counts[client_ip] += 1
         try:
+            await websocket.accept()
             await self._send_initial(client)
             while True:
                 text = await websocket.receive_text()
@@ -370,7 +361,7 @@ class DashboardStream:
             price_at = state.price_at
             if isinstance(price_at, datetime):
                 if price_at.tzinfo is None:
-                    price_at = price_at.replace(tzinfo=timezone.utc)
+                    price_at = price_at.replace(tzinfo=UTC)
                 age = (now - price_at).total_seconds()
                 stale = age > PRICE_STALE_AFTER_SECONDS
                 price_at_text = price_at.isoformat()
@@ -501,7 +492,7 @@ class DashboardStream:
             return False
         try:
             await asyncio.wait_for(client.lock.acquire(), timeout=SEND_TIMEOUT_SECONDS)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             await self._close_client(client)
             return False
         try:

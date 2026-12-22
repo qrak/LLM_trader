@@ -72,6 +72,8 @@ class LineLengthChecker:
             lines = path.read_text(encoding="utf-8").splitlines()
         except OSError as exc:
             raise LineLengthCheckerError(f"{path}: {exc}") from exc
+        if all(len(line) <= self.max_length for line in lines):
+            return []
         spans = self._text_spans(path, lines)
         relative = self._relative(path)
         violations: list[str] = []

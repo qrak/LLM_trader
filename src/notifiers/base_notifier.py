@@ -2,7 +2,7 @@
 import copy
 import io
 from abc import ABC, abstractmethod
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Self
 
 from src.trading.data_models import (
@@ -181,9 +181,9 @@ class BaseNotifier(ABC):
     @staticmethod
     def calculate_time_held(entry_time: datetime) -> float:
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if entry_time.tzinfo is None:
-            entry_time = entry_time.replace(tzinfo=timezone.utc)
+            entry_time = entry_time.replace(tzinfo=UTC)
         time_held = now - entry_time
         return time_held.total_seconds() / 3600
 

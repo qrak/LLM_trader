@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import math
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from src.logger.logger import Logger
@@ -77,12 +77,12 @@ class TradingAccountService:
         if not value:
             return None
         try:
-            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(str(value))
         except ValueError:
             return None
         if parsed.tzinfo is None:
-            return parsed.replace(tzinfo=timezone.utc)
-        return parsed.astimezone(timezone.utc)
+            return parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
 
     @staticmethod
     def _time_text(value: Any) -> str | None:
@@ -104,7 +104,7 @@ class TradingAccountService:
                 scan.trades, self.initial_capital
             )
             for trade in scan.trades:
-                exit_dt = self._parse_time(trade.exit_time) or datetime.min.replace(tzinfo=timezone.utc)
+                exit_dt = self._parse_time(trade.exit_time) or datetime.min.replace(tzinfo=UTC)
                 entries.append((exit_dt, order, trade, member))
                 order += 1
         entries.sort(key=lambda item: (item[0], item[1]))
@@ -224,7 +224,7 @@ class TradingAccountService:
         return rows
 
     def daily_realized_pnl(self, now: datetime | None = None) -> float:
-        day = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).date()
+        day = (now or datetime.now(UTC)).astimezone(UTC).date()
         total = 0.0
         for trade in self._closed_trades:
             closed_at = self._parse_time(trade.get("time"))
@@ -288,7 +288,7 @@ class TradingAccountService:
         pnl_quote = current - self.initial_capital
         pnl_pct = (pnl_quote / self.initial_capital) * 100 if self.initial_capital > 0 else 0.0
         payload = {
-            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "generated_at": datetime.now(UTC).isoformat(),
             "account": {
                 "exchange": self.exchange,
                 "market_type": self.market_type,

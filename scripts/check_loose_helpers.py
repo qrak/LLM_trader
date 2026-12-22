@@ -5,6 +5,11 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+try:
+    from .ast_cache import AstCache
+except ImportError:
+    from ast_cache import AstCache
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SRC_DIR = PROJECT_ROOT / "src"
 NUMBA_DECORATORS = ("njit", "jit")
@@ -41,7 +46,7 @@ class LooseHelperChecker:
     def _parse(self, path: Path) -> ast.Module | None:
         if path not in self._trees:
             try:
-                self._trees[path] = ast.parse(path.read_text(encoding="utf-8"))
+                self._trees[path] = AstCache.parse(path)
             except (OSError, SyntaxError):
                 return None
         return self._trees[path]
@@ -56,9 +61,7 @@ class LooseHelperChecker:
                 package = self._import_path(path)
                 if not package:
                     continue
-                for node in ast.walk(tree):
-                    if not isinstance(node, ast.ImportFrom):
-                        continue
+                for node in self._import_nodes(tree):
                     dotted = self._resolved_module(node, package)
                     if not dotted.startswith("src"):
                         continue
@@ -67,6 +70,22 @@ class LooseHelperChecker:
                         continue
                     for alias in node.names:
                         self._foreign_imports.setdefault(target, set()).add(alias.name)
+
+    @staticmethod
+    def _import_nodes(tree: ast.Module):
+        stack = list(tree.body)
+        while stack:
+            node = stack.pop()
+            if isinstance(node, ast.ImportFrom):
+                yield node
+            for attribute in ("body", "orelse", "finalbody"):
+                children = getattr(node, attribute, None)
+                if isinstance(children, list):
+                    stack.extend(children)
+            for handler in getattr(node, "handlers", ()):
+                stack.extend(handler.body)
+            for case in getattr(node, "cases", ()):
+                stack.extend(case.body)
 
     @staticmethod
     def _resolved_module(node: ast.ImportFrom, package: str) -> str:

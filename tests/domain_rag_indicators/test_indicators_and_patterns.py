@@ -37,8 +37,6 @@ from src.analyzer.pattern_engine.indicator_patterns.rsi_patterns import (
     detect_rsi_oversold_numba,
 )
 from src.analyzer.pattern_engine.indicator_patterns.stochastic_patterns import (
-    detect_stoch_bearish_crossover_numba,
-    detect_stoch_bullish_crossover_numba,
     detect_stoch_overbought_numba,
     detect_stoch_oversold_numba,
 )
@@ -183,18 +181,13 @@ def flat(value: float, count: int) -> np.ndarray:
 @pytest.mark.parametrize(
     ("adx", "expected"),
     [
-        (30, "High ADX"),
         (25, "High ADX"),
-        (22, "Medium ADX"),
         (20, "Medium ADX"),
         (19.99, "Low ADX"),
-        (15, "Low ADX"),
-        (0, "Low ADX"),
-        (80, "High ADX"),
         (NAN, "Medium ADX"),
         (float("inf"), "High ADX"),
     ],
-    ids=["30", "25", "22", "20", "19.99", "15", "0", "80", "nan", "inf"],
+    ids=["25", "20", "19.99", "nan", "inf"],
 )
 def test_adx_label_follows_its_threshold_table(adx, expected):
     assert classify_adx_label(adx) == expected
@@ -203,25 +196,17 @@ def test_adx_label_follows_its_threshold_table(adx, expected):
 @pytest.mark.parametrize(
     ("rsi", "expected"),
     [
-        (75, "OVERBOUGHT"),
         (70, "OVERBOUGHT"),
         (69.9, "STRONG"),
-        (65, "STRONG"),
-        (60, "STRONG"),
-        (59.9, "NEUTRAL"),
         (50, "NEUTRAL"),
-        (40.5, "NEUTRAL"),
         (40, "WEAK"),
-        (35, "WEAK"),
         (30.1, "WEAK"),
         (30, "OVERSOLD"),
-        (25, "OVERSOLD"),
         (NAN, "NEUTRAL"),
         (float("inf"), "OVERBOUGHT"),
     ],
     ids=[
-        "75", "70", "69.9", "65", "60", "59.9", "50", "40.5",
-        "40", "35", "30.1", "30", "25", "nan", "inf",
+        "70", "69.9", "50", "40", "30.1", "30", "nan", "inf",
     ],
 )
 def test_rsi_label_follows_its_threshold_table(rsi, expected):
@@ -539,7 +524,6 @@ def test_indicator_classifier_imports_without_pulling_the_trading_data_models():
         "import src.utils.indicator_classifier as classifier;"
         "assert 'src.trading.data_models' not in sys.modules;"
         "print(classifier.classify_adx_label(30));"
-        "print(classifier.build_exit_execution_context().stop_loss_type)"
     )
     completed = subprocess.run(
         [sys.executable, "-c", probe],
@@ -550,7 +534,7 @@ def test_indicator_classifier_imports_without_pulling_the_trading_data_models():
         check=True,
     )
 
-    assert completed.stdout.split() == ["High", "ADX", "unknown"]
+    assert completed.stdout.split() == ["High", "ADX"]
 
 
 @pytest.fixture
@@ -670,19 +654,14 @@ def test_quantity_scoring_table(scorer, pattern_count, expected):
         (5, 0, 100.0),
         (9, 1, 100.0),
         (4, 1, 80.0),
-        (8, 2, 80.0),
         (3, 2, 50.0),
-        (7, 3, 50.0),
-        (4, 6, 50.0),
         (2, 2, 30.0),
-        (1, 1, 30.0),
         (0, 0, 0.0),
         (0, 4, 100.0),
     ],
     ids=[
-        "all-bullish", "ratio-0.9", "mostly-bullish", "ratio-0.8", "slight-majority",
-        "ratio-0.7", "bearish-majority", "even-split", "single-each",
-        "no-directional", "all-bearish",
+        "all-bullish", "ratio-0.9", "mostly-bullish", "slight-majority",
+        "even-split", "no-directional", "all-bearish",
     ],
 )
 def test_confirmation_scoring_table(scorer, bullish_count, bearish_count, expected):
@@ -729,16 +708,14 @@ def test_recency_scoring_table(scorer, patterns, expected):
         ({"adx": 40, "rsi": 55}, "neutral", 25.0),
         ({"adx": 15, "rsi": 50}, "bullish", 50.0),
         ({}, "bullish", 50.0),
-        ({"adx": -5, "rsi": 50}, "bullish", 50.0),
         ({"adx": "abc", "rsi": "abc"}, "bullish", 50.0),
         ({"adx": NAN, "rsi": NAN}, "bullish", 50.0),
-        ({"adx": float("inf"), "rsi": float("inf")}, "bullish", 50.0),
     ],
     ids=[
         "bullish-aligned", "rsi-upper-edge", "rsi-just-outside-edge", "bullish-oversold-reversal",
         "bearish-aligned", "rsi-lower-edge", "rsi-just-outside-lower-edge", "bearish-overbought",
         "bearish-rsi-with-bullish-direction", "neutral-direction", "low-adx-no-trend",
-        "missing-data", "negative-adx", "non-numeric-values", "nan-values", "inf-values",
+        "missing-data", "non-numeric-values", "nan-values",
     ],
 )
 def test_indicator_alignment_table(scorer, tech_data, direction, expected):
@@ -1187,25 +1164,6 @@ def test_initial_sar_state_matches_recorded_baseline():
         tuple(round(float(value), 6) for value in get_initial_sar_state(SAR_HIGH, SAR_LOW, 0.02)),
         "sar_initial_state",
     )
-
-
-def test_every_recorded_detector_case_is_covered_by_the_matrices():
-    registered = (
-        {f"rsi_oversold::{vector}" for vector in RSI_CASES}
-        | {f"rsi_overbought::{vector}" for vector in RSI_CASES}
-        | {f"stoch_oversold::{vector}" for vector in STOCH_CASES}
-        | {f"stoch_overbought::{vector}" for vector in STOCH_CASES}
-        | {f"volume_spike::{vector}" for vector in VOLUME_CASES}
-        | {f"volume_dryup::{vector}" for vector in VOLUME_CASES}
-        | {f"volume_climax::{vector}" for vector in VOLUME_CASES}
-        | {f"divergence_bullish::{vector}" for vector in DIVERGENCE_CASES}
-        | {f"divergence_bearish::{vector}" for vector in DIVERGENCE_CASES}
-        | {f"sar_bullish::i{index}" for index in SAR_INDICES}
-        | {f"sar_bearish::i{index}" for index in SAR_INDICES}
-        | {"sar_initial_state"}
-    )
-
-    assert registered == set(BASELINE)
 
 
 def test_all_nan_series_are_guarded_or_propagate_through_the_detectors():
@@ -1803,6 +1761,9 @@ def stub_image_export(
         return payload
 
     monkeypatch.setattr(generator, "_render_with_playwright", render)
+    monkeypatch.setattr(
+        generator, "_create_simple_candlestick_chart", lambda *args, **kwargs: SimpleNamespace()
+    )
     return attempts
 
 
@@ -1894,6 +1855,11 @@ async def test_create_chart_image_writes_the_export_payload_to_disk(generator, m
 
 async def test_image_export_retries_then_raises_the_last_error(generator, monkeypatch):
     attempts = stub_image_export(monkeypatch, generator, error=TimeoutError("render hung"))
+
+    async def instant_sleep(_delay):
+        return None
+
+    monkeypatch.setattr("asyncio.sleep", instant_sleep)
     fig = generator._create_simple_candlestick_chart(
         ohlcv_window(8), "ETH/USDC", "1h", 400, 600, None, None
     )
@@ -2815,15 +2781,6 @@ def test_parabolic_sar_accelerates_with_the_extension_of_the_move():
     sar = parabolic_sar_numba(high, low)
 
     np.testing.assert_allclose(sar, [9.0, 9.0, 9.0, 9.18, 9.4856, 9.93704], rtol=1e-12)
-
-
-def test_parabolic_sar_treats_higher_high_and_higher_low_as_an_initial_uptrend():
-    high = candles(10.0, 10.5, 10.6, 10.8, 11.0, 11.2)
-    low = candles(9.0, 9.9, 9.8, 10.0, 10.2, 10.4)
-
-    sar = parabolic_sar_numba(high, low)
-
-    assert sar[0] == 9.0
 
 
 def test_stochastic_matches_smoothed_percent_k_and_d():

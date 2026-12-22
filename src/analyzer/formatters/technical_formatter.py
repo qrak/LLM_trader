@@ -1,7 +1,7 @@
 
 import math
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -23,9 +23,9 @@ if TYPE_CHECKING:
 
 
 class TechnicalFormatter:
-    EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
-    MIN_TIMESTAMP_MS = (datetime.min.replace(tzinfo=timezone.utc) - EPOCH).days * 86_400_000
-    END_TIMESTAMP_MS = ((datetime.max.replace(tzinfo=timezone.utc) - EPOCH).days + 1) * 86_400_000
+    EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+    MIN_TIMESTAMP_MS = (datetime.min.replace(tzinfo=UTC) - EPOCH).days * 86_400_000
+    END_TIMESTAMP_MS = ((datetime.max.replace(tzinfo=UTC) - EPOCH).days + 1) * 86_400_000
     VOLUME_BASELINE_BARS = 20
     CLOSE_TREND_BARS = 24
     CHANGE_WINDOW = 12

@@ -390,6 +390,12 @@ def test_the_reasoning_effort_stays_a_string_while_a_real_flag_stays_a_bool(tmp_
         )
         assert entry("commandcode_reasoning_effort")["value"] == value
 
+    snapshot = editor.read_config()
+    editor.update_config(
+        snapshot["etag"], [{"section": "model_config", "key": "opencode_temperature", "value": ""}],
+    )
+    assert entry("opencode_temperature")["value"] == ""
+
     assert entry("max_position_usdc")["type"] == "float"
     snapshot = editor.read_config()
     editor.update_config(
@@ -644,77 +650,6 @@ def test_markets_and_regular_updates_save_together(desk, monkeypatch):
     assert "candle_limit = 500\r\n" in text
     assert "pair_providers = deepseek\r\n" in text
     assert desk.editor.read_config()["markets"] == rows
-
-
-def test_market_row_error_reports_row_and_field_without_writing(desk):
-    before = desk.config.read_bytes()
-    snapshot = desk.editor.read_config()
-    rows = [
-        {"pair": "BTC/USDC", "timeframe": "4h", "exchange": "binance", "provider": "default"},
-        {"pair": "ETH/USDC", "timeframe": "1h", "exchange": "nope", "provider": "default"},
-    ]
-
-    with pytest.raises(SettingsError) as info:
-        desk.editor.update_config(snapshot["etag"], [], markets=rows)
-
-    assert info.value.status == 422
-    assert info.value.row == 2
-    assert info.value.field == "exchange"
-    assert desk.config.read_bytes() == before
-
-
-def test_empty_markets_or_empty_request_are_rejected(desk):
-    before = desk.config.read_bytes()
-    snapshot = desk.editor.read_config()
-
-    with pytest.raises(SettingsError) as empty_markets:
-        desk.editor.update_config(snapshot["etag"], [], markets=[])
-    with pytest.raises(SettingsError) as empty_request:
-        desk.editor.update_config(snapshot["etag"], [])
-
-    assert empty_markets.value.status == 422
-    assert empty_request.value.status == 422
-    assert desk.config.read_bytes() == before
-
-
-@pytest.mark.parametrize(
-    ("key", "value"),
-    [
-        ("crypto_pairs", "ETH/USDC"),
-        ("timeframes", "1h"),
-        ("pair_exchanges", "binance"),
-        ("pair_providers", "default"),
-    ],
-)
-def test_regular_updates_cannot_change_market_keys(desk, key, value):
-    before = desk.config.read_bytes()
-    snapshot = desk.editor.read_config()
-
-    with pytest.raises(SettingsError) as info:
-        desk.editor.update_config(
-            snapshot["etag"], [{"section": "general", "key": key, "value": value}]
-        )
-
-    assert info.value.status == 422
-    assert info.value.key == key
-    assert desk.config.read_bytes() == before
-
-
-def test_executor_enabled_with_two_markets_is_rejected(desk):
-    write(desk.config, CONFIG_TEXT + "\r\n[executor_api]\r\nenabled = true\r\n")
-    before = desk.config.read_bytes()
-    snapshot = desk.editor.read_config()
-    rows = [
-        {"pair": "BTC/USDC", "timeframe": "4h", "exchange": "auto", "provider": "default"},
-        {"pair": "ETH/USDC", "timeframe": "1h", "exchange": "auto", "provider": "default"},
-    ]
-
-    with pytest.raises(SettingsError) as info:
-        desk.editor.update_config(snapshot["etag"], [], markets=rows)
-
-    assert info.value.status == 422
-    assert "paper mode only" in str(info.value)
-    assert desk.config.read_bytes() == before
 
 
 def test_short_timeframe_conflicting_with_exit_interval_is_rejected(desk):

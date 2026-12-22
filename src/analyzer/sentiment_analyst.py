@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from html import unescape
 from typing import TYPE_CHECKING, Any
@@ -65,7 +65,7 @@ class SocialSentimentAnalyst:
 
         try:
             posts, error = await self._fetch_stream(limit)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             posts, error = [], f"{self._symbol}: timeout"
         except Exception as e:  # noqa: BLE001
             posts, error = [], f"{self._symbol}: {e}"
@@ -134,8 +134,8 @@ class SocialSentimentAnalyst:
         if target is None:
             return None
         if target.tzinfo is None:
-            target = target.replace(tzinfo=timezone.utc)
-        return max(0.0, (target - datetime.now(timezone.utc)).total_seconds())
+            target = target.replace(tzinfo=UTC)
+        return max(0.0, (target - datetime.now(UTC)).total_seconds())
 
     def _get(self, url: str) -> tuple[int, dict[str, str], str]:
 
@@ -174,16 +174,16 @@ class SocialSentimentAnalyst:
     def _parse_timestamp(value: Any) -> int:
 
         try:
-            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(str(value))
         except (TypeError, ValueError):
             return 0
         if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
+            parsed = parsed.replace(tzinfo=UTC)
         return int(parsed.timestamp())
 
     def build_context(self, posts_data: dict[str, Any], now: datetime | None = None) -> SocialContext:
 
-        now = now if now is not None else datetime.now(timezone.utc)
+        now = now if now is not None else datetime.now(UTC)
         lines = [
             (
                 "Assess price outlook for the traded asset; ignore unrelated assets/stocks. "
@@ -223,7 +223,7 @@ class SocialSentimentAnalyst:
             text_key = text.casefold()
             if quarantined or not text or not 0 <= age <= self.MAX_POST_AGE_SECONDS or text_key in seen:
                 continue
-            date = datetime.fromtimestamp(post["published_utc"], timezone.utc).strftime("%Y-%m-%d %H:%M")
+            date = datetime.fromtimestamp(post["published_utc"], UTC).strftime("%Y-%m-%d %H:%M")
             line = f"{len(messages) + 1}. [{date}] {json.dumps(text, ensure_ascii=False)}"
             if self._token_counter.count_tokens("\n".join([*lines, line]) + "\n") > self.MAX_CONTEXT_TOKENS:
                 continue

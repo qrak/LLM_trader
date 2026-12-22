@@ -71,7 +71,10 @@ class ConfigContractChecker:
     def _loader_reads(self) -> list[tuple[str, str, str]]:
         reads: list[tuple[str, str, str]] = []
         for path in sorted(self.src_dir.rglob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+            if "get_config" not in text:
+                continue
+            tree = ast.parse(text)
             relative = path.relative_to(self.root).as_posix()
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Call):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from src.utils.indicator_classifier import (
@@ -138,7 +138,7 @@ class MarketConditionsExtractor:
             conditions["market_sentiment"] = classify_market_sentiment(sentiment_data)
             conditions["fear_greed_index"] = sentiment_data.get("fear_greed_index", 50) if sentiment_data else 50
             conditions["order_book_bias"] = classify_order_book_bias(microstructure_data)
-            conditions["is_weekend"] = datetime.now(timezone.utc).weekday() >= 5
+            conditions["is_weekend"] = datetime.now(UTC).weekday() >= 5
 
             social_assessment = analysis.get("social_sentiment")
             conditions["social_sentiment"] = social_assessment["outlook"] if social_assessment else ""

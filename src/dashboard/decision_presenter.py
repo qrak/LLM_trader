@@ -2,7 +2,7 @@
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -260,7 +260,7 @@ def build_current_market_context(config, logger, unified_parser=None) -> tuple[s
         response = data.get("response", {})
         current_price = response.get("current_price")
         sentiment_data: dict[str, Any] | None = data.get("sentiment")
-        is_weekend = datetime.now(timezone.utc).weekday() >= 5
+        is_weekend = datetime.now(UTC).weekday() >= 5
         shared_kwargs: dict[str, Any] = {
             "technical_data": technical_data,
             "current_price": current_price,

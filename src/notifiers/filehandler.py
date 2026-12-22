@@ -2,7 +2,7 @@
 import asyncio
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import discord
@@ -58,7 +58,7 @@ class DiscordFileHandler:
                 ready_coro = self.bot.discord_notifier.wait_until_ready()
                 try:
                     await asyncio.wait_for(ready_coro, timeout=10.0)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     self.logger.warning("Timeout waiting for FileHandler initialization, cannot track message")
                     return False
             except AttributeError:
@@ -67,7 +67,7 @@ class DiscordFileHandler:
 
         if expire_after is None:
             expire_after = self.config.FILE_MESSAGE_EXPIRY or 0
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         message_data = {
             "channel_id": channel_id,
             "user_id": user_id,
@@ -152,7 +152,7 @@ class DiscordFileHandler:
         async with self._tracking_lock:
             tracking_data = await self._load_tracking_data()
 
-        current_time = datetime.now(timezone.utc).timestamp()
+        current_time = datetime.now(UTC).timestamp()
         expired_messages = []
         for message_id_str, data in tracking_data.items():
             try:

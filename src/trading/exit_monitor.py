@@ -1,7 +1,7 @@
 
 
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, TypeGuard
 
 from src.utils.timeframe_validator import TimeframeValidator
@@ -67,8 +67,8 @@ class ExitMonitor:
         except ValueError:
             return None
         if parsed.tzinfo is None:
-            return parsed.replace(tzinfo=timezone.utc)
-        return parsed.astimezone(timezone.utc)
+            return parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
 
     @staticmethod
     def seconds_until_due(last_check: datetime | None, interval_seconds: int, now: datetime) -> float:
@@ -164,7 +164,7 @@ class ExitMonitor:
 
             if not self.valid_price(current_price):
                 self._breaches.clear()
-                return None, {}
+                return None, {self.last_check_key(kind): now for kind in due_exits}
 
             timestamps = {self.last_check_key(kind): now for kind in due_exits}
 
@@ -254,7 +254,7 @@ class ExitMonitor:
         })
         for key, value in timestamps.items():
             if value is not None:
-                state[key] = value.astimezone(timezone.utc).isoformat()
+                state[key] = value.astimezone(UTC).isoformat()
         await persistence.async_save_position_monitor_state(state)
 
     async def clear_state(self, persistence: Any) -> None:
@@ -271,4 +271,3 @@ class ExitMonitor:
         if seconds > timeframe_seconds:
             raise ValueError(f"{label} interval '{interval}' must not be greater than timeframe '{self.timeframe}'")
         return seconds
-

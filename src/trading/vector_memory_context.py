@@ -2,7 +2,7 @@
 
 import math
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from src.utils.indicator_classifier import (
@@ -66,10 +66,10 @@ class VectorMemoryContextMixin:
         try:
             parsed = datetime.fromisoformat(timestamp)
             if parsed.tzinfo is None:
-                parsed = parsed.replace(tzinfo=timezone.utc)
+                parsed = parsed.replace(tzinfo=UTC)
             return parsed
         except (TypeError, ValueError):
-            return datetime.min.replace(tzinfo=timezone.utc)
+            return datetime.min.replace(tzinfo=UTC)
 
     @staticmethod
     def _build_experience_document(
@@ -226,9 +226,9 @@ class VectorMemoryContextMixin:
         try:
             trade_dt = datetime.fromisoformat(trade_timestamp)
             if trade_dt.tzinfo is None:
-                trade_dt = trade_dt.replace(tzinfo=timezone.utc)
+                trade_dt = trade_dt.replace(tzinfo=UTC)
 
-            age_days = (datetime.now(timezone.utc) - trade_dt).days
+            age_days = (datetime.now(UTC) - trade_dt).days
             decay_rate = math.log(2) / half_life_days
             return math.exp(-decay_rate * age_days)
         except (ValueError, TypeError):
@@ -266,7 +266,7 @@ class VectorMemoryContextMixin:
             results = self._collection.get(**get_kwargs)
 
             experiences: list[VectorSearchResult] = []
-            cutoff_dt = datetime.now(timezone.utc) - timedelta(days=effective_max_age_days)
+            cutoff_dt = datetime.now(UTC) - timedelta(days=effective_max_age_days)
             if results and results.get("ids"):
                 for i, doc_id in enumerate(results["ids"]):
                     meta = results["metadatas"][i] if results.get("metadatas") else {}

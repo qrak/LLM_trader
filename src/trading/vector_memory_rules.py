@@ -1,7 +1,7 @@
 
 
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 _LOG2: float = math.log(2)
@@ -59,8 +59,8 @@ class VectorMemoryRulesMixin:
         try:
             parsed = datetime.fromisoformat(str(timestamp))
             if parsed.tzinfo is None:
-                parsed = parsed.replace(tzinfo=timezone.utc)
-            return parsed.astimezone(timezone.utc)
+                parsed = parsed.replace(tzinfo=UTC)
+            return parsed.astimezone(UTC)
         except (TypeError, ValueError):
             return None
 
@@ -155,7 +155,7 @@ class VectorMemoryRulesMixin:
         now: datetime | None = None,
     ) -> dict[str, Any]:
 
-        current_time = now or datetime.now(timezone.utc)
+        current_time = now or datetime.now(UTC)
         age_days = self._rule_age_days(metadata, current_time)
         freshness_score = self._rule_freshness_score(age_days)
         evidence_score = self._rule_evidence_score(metadata)
@@ -200,7 +200,7 @@ class VectorMemoryRulesMixin:
     def _metadata_with_rule_defaults(self, metadata: dict[str, Any]) -> dict[str, Any]:
 
         enriched = dict(metadata or {})
-        timestamp = enriched.get("timestamp") or datetime.now(timezone.utc).isoformat()
+        timestamp = enriched.get("timestamp") or datetime.now(UTC).isoformat()
         enriched.setdefault("timestamp", timestamp)
         enriched.setdefault("created_at", timestamp)
         enriched.setdefault("support_count", self._rule_support_count(enriched))
@@ -256,7 +256,7 @@ class VectorMemoryRulesMixin:
             return False
 
         try:
-            now_iso = datetime.now(timezone.utc).isoformat()
+            now_iso = datetime.now(UTC).isoformat()
             collection = self._semantic_rules_collection
             embedding = self._placeholder_embedding(collection)
             rule_meta = {"active": True, "timestamp": now_iso, "created_at": now_iso}
@@ -294,7 +294,7 @@ class VectorMemoryRulesMixin:
                 stored["metadatas"][0] if stored["metadatas"] else {}
             )
             metadata["active"] = False
-            metadata["deactivated_at"] = datetime.now(timezone.utc).isoformat()
+            metadata["deactivated_at"] = datetime.now(UTC).isoformat()
             if reason:
                 metadata["deactivation_reason"] = reason
             self._semantic_rules_collection.update(
@@ -321,7 +321,7 @@ class VectorMemoryRulesMixin:
             all_rules = self._semantic_rules_collection.get(where={"active": True})
 
             rules: list[dict[str, Any]] = []
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             if all_rules and all_rules["ids"]:
                 for i, rule_id in enumerate(all_rules["ids"]):
                     rules.append(self._rule_result(
@@ -388,8 +388,10 @@ class VectorMemoryRulesMixin:
 
         for key in cls.RULE_CONDITION_KEYS:
             declared = metadata.get(key)
+            if not declared:
+                continue
             current = conditions.get(key)
-            if declared and current and str(declared).upper() != str(current).upper():
+            if not current or str(declared).upper() != str(current).upper():
                 return False
         return True
 
@@ -410,7 +412,7 @@ class VectorMemoryRulesMixin:
             stored = self._semantic_rules_collection.get(where={"active": True}, limit=count)
             stored_ids = stored.get("ids") or []
             stored_metadatas = stored.get("metadatas") or []
-            now = datetime.now(timezone.utc).isoformat()
+            now = datetime.now(UTC).isoformat()
             updated_ids: list[str] = []
             updated_metadatas: list[dict[str, Any]] = []
             normalized_outcome = str(outcome).upper()

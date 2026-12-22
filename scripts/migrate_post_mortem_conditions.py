@@ -4,7 +4,7 @@ import argparse
 import hashlib
 import sqlite3
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -51,7 +51,7 @@ class PostMortemConditionMigrator:
         if not report["table"] or not missing:
             report["changed"] = False
             return report
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         backup = self.database.with_name(f"{self.database.name}.bak-{stamp}")
         with self._connect() as source, sqlite3.connect(str(backup)) as target:
             source.backup(target)

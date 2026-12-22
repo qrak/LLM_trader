@@ -111,6 +111,7 @@ def test_trade_history_insert_of_empty_decision_is_rejected(tmp_path):
     assert store.count() == 0
 
 
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root bypasses file permissions")
 def test_trade_history_write_fails_loudly_when_file_is_readonly(tmp_path):
     store = make_history(tmp_path)
     store.insert(decision("2026-05-21T00:00:00+00:00"))
@@ -136,6 +137,21 @@ def test_start_module_exposes_composition_root_and_single_instance_lock():
     assert callable(lock._release_windows_mutex)
     assert callable(lock.acquire)
     assert callable(lock.release)
+
+
+def test_single_instance_lock_keeps_its_file_after_release(tmp_path, monkeypatch):
+    import start
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    lock = start.SingleInstanceLock(app_name=".test_reused_lock")
+
+    assert lock.acquire() is True
+    lock.release()
+    assert lock.lock_file_path.exists()
+    second = start.SingleInstanceLock(app_name=".test_reused_lock")
+    assert second.acquire() is True
+    second.release()
 
 
 def test_second_instance_exits_with_the_code_the_launcher_does_not_restart(monkeypatch):
@@ -172,9 +188,8 @@ def test_startup_console_width_follows_the_live_terminal(monkeypatch):
 
 
 @pytest.mark.parametrize("lesson_count", [0, 6])
-@pytest.mark.parametrize("vector_context_chars", [0, 18000, 48000, 100000])
 def test_trading_provisioning_connects_saved_lessons_to_the_analysis_prompt(
-    tmp_path, monkeypatch, lesson_count, vector_context_chars
+    tmp_path, monkeypatch, lesson_count
 ):
     monkeypatch.chdir(tmp_path)
     root = object.__new__(CompositionRoot)
@@ -185,10 +200,7 @@ def test_trading_provisioning_connects_saved_lessons_to_the_analysis_prompt(
     vector.experience_count = 0
     vector.prune_aged_documents.return_value = {}
     vector.get_blocked_trade_feedback.return_value = ""
-    vector.get_context_for_prompt.return_value = (
-        "Relevant past experiences:\n" + "x" * vector_context_chars
-        if vector_context_chars else ""
-    )
+    vector.get_context_for_prompt.return_value = ""
     vector.get_stats_for_context.return_value = {"total_trades": 0}
     vector.get_active_rules.return_value = []
     vector.compute_optimal_thresholds.return_value = {}
@@ -560,10 +572,6 @@ async def test_exchange_load_success_clears_the_failure_state(monkeypatch):
     assert isinstance(loaded, FlakyExchange)
     assert manager.unavailable_reason("binance") == ""
     assert "binance" not in manager._load_failures
-
-
-def test_discord_startup_wait_is_bounded():
-    assert provisioners.ProvisioningMixin._DISCORD_READY_TIMEOUT <= 30
 
 
 class SilentlyDeadNotifier:

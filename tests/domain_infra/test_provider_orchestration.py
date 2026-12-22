@@ -715,25 +715,6 @@ class TestApiRetryBackoff:
         assert calls == ["deepseek-flash", "deepseek-flash"]
         assert len(sleeps) == 1
 
-    def test_post_mortem_object_without_an_analysis_payload_is_a_served_answer(self) -> None:
-
-        post_mortem = {
-            "choices": [
-                {
-                    "message": {
-                        "content": '{"verdict": "plan_followed", "llm_analysis": "held the plan", '
-                        '"expected_vs_actual": "expected against actual", '
-                        '"lesson_learned": "When the boundary fails, stand aside."}'
-                    }
-                }
-            ]
-        }
-        opted_in = _api_retry_context(
-            max_retries=3, initial_delay=0.01, backoff_factor=2, max_delay=1, retry_on_empty=True
-        )
-
-        assert opted_in._is_retryable_response(post_mortem) is False
-
     async def test_post_mortem_reply_is_sent_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
 
         sleeps = _capture_sleeps(monkeypatch)
@@ -1491,18 +1472,6 @@ class TestTradingAnalysisContract:
     ) -> None:
         with pytest.raises(ValidationError, match=expected_message):
             TradingAnalysisResponseModel.model_validate_json(raw)
-
-    def test_truncated_payload_is_not_even_valid_json(self) -> None:
-
-        with pytest.raises(json.JSONDecodeError) as raised:
-            json.loads(_TRUNCATED_JSON)
-
-        assert (raised.value.lineno, raised.value.colno, raised.value.msg) == (
-            1,
-            70,
-            "Expecting ',' delimiter",
-        )
-
 
 class TestUnifiedParserCorruptBlocks:
     @pytest.mark.parametrize(

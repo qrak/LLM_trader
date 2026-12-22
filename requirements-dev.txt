@@ -14,9 +14,9 @@ pytest-xdist==3.8.0
 psutil==7.2.2
 # Playwright is a production dependency (requirements.txt); its browser is installed by
 # `python -m playwright install chromium`.
-# Pinned: ruff 0.17 turned UP/RUF into default rules and flags 178 pre-existing lines.
+# Pinned: ruff 0.17 enables new UP/RUF default rules; 0.17.8 cleanup applied.
 # Bump deliberately, with the cleanup, not implicitly on every CI run.
-ruff==0.16.0
+ruff==0.17.8
 # Pinned: pyright is a gate, not a convenience. A new release turns new rules on and would
 # fail CI on code nobody touched; bump it in its own commit with the resulting fixes.
 pyright==1.1.414

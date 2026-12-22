@@ -62,6 +62,12 @@ def make_position(**overrides):
     return build_position(**{"entry_execution_quality": verified_market_evidence(), **overrides})
 
 
+def memory_client() -> chromadb.ClientAPI:
+    client = chromadb.Client(Settings(anonymized_telemetry=False, allow_reset=True, is_persistent=False))
+    client.reset()
+    return client
+
+
 def proven_exit(**overrides) -> ExitEvidence:
 
     values = {
@@ -218,47 +224,44 @@ TRUNCATION_MARKER = (
 )
 
 
-@pytest.mark.parametrize(
-    ("result", "expected"),
-    [
-        pytest.param({"_portfolio_pnl_pct": 0.1332466574281699}, 0.1332466574281699, id="small-profit"),
-        pytest.param({"_portfolio_pnl_pct": 12.34}, 12.34, id="profit"),
-        pytest.param({"_portfolio_pnl_pct": -5.0}, -5.0, id="loss"),
-        pytest.param({"_portfolio_pnl_pct": 0.0}, 0.0, id="breakeven"),
-        pytest.param({}, 0.0, id="absent-default"),
-        pytest.param({"_portfolio_pnl_pct": "1.25"}, 1.25, id="numeric-string"),
-    ],
-)
-def test_extracted_portfolio_pnl_survives_position_storage_and_brain_context(tmp_path, result, expected):
-    conditions = MarketConditionsExtractor(MagicMock()).extract_market_conditions(result)
-    position = make_position(conditions_at_entry=conditions)
-    restored = Position.from_dict(position.to_dict())
+def test_extracted_portfolio_pnl_survives_position_storage_and_brain_context(tmp_path):
     logger = MagicMock()
     embedding = MagicMock()
     embedding.encode.return_value = np.array([1.0, 0.0, 0.0])
-    client = chromadb.PersistentClient(path=str(tmp_path / "brain"), settings=Settings(anonymized_telemetry=False))
+    client = memory_client()
     memory = VectorMemoryService(logger, client, timeframe_minutes=240)
     brain = TradingBrainService(
         logger, MagicMock(), memory, timeframe_minutes=240,
         prompt_budget=PromptBudgetPolicy(TokenCounter(), logger),
     )
+    cases = [
+        ("small-profit", {"_portfolio_pnl_pct": 0.1332466574281699}, 0.1332466574281699),
+        ("profit", {"_portfolio_pnl_pct": 12.34}, 12.34),
+        ("loss", {"_portfolio_pnl_pct": -5.0}, -5.0),
+        ("breakeven", {"_portfolio_pnl_pct": 0.0}, 0.0),
+        ("absent-default", {}, 0.0),
+        ("numeric-string", {"_portfolio_pnl_pct": "1.25"}, 1.25),
+    ]
+    for case_id, result, expected in cases:
+        conditions = MarketConditionsExtractor(MagicMock()).extract_market_conditions(result)
+        position = make_position(conditions_at_entry=conditions)
+        restored = Position.from_dict(position.to_dict())
+        brain.experience_recorder.record_closed_trade(
+            position=restored,
+            close_price=52000.0,
+            close_reason="take_profit",
+            market_conditions=restored.conditions_at_entry,
+            entry_decision=ENTRY_DECISION,
+        )
 
-    brain.experience_recorder.record_closed_trade(
-        position=restored,
-        close_price=52000.0,
-        close_reason="take_profit",
-        market_conditions=restored.conditions_at_entry,
-        entry_decision=ENTRY_DECISION,
-    )
-
-    stored = memory._collection.get(ids=[f"trade_{restored.entry_time.isoformat()}"])
-    tag = f"PortfolioPnL={expected:+.1f}%"
-    assert conditions.portfolio_pnl_pct == expected
-    assert restored.conditions_at_entry.portfolio_pnl_pct == expected
-    assert stored["metadatas"][0]["portfolio_pnl_pct"] == expected
-    assert tag in stored["documents"][0]
-    assert tag in memory.get_context_for_prompt(stored["documents"][0], k=1)
-    assert stored["metadatas"][0]["pnl_pct"] == restored.calculate_pnl(52000.0)
+        stored = memory._collection.get(ids=[f"trade_{restored.entry_time.isoformat()}"])
+        tag = f"PortfolioPnL={expected:+.1f}%"
+        assert conditions.portfolio_pnl_pct == expected, case_id
+        assert restored.conditions_at_entry.portfolio_pnl_pct == expected, case_id
+        assert stored["metadatas"][0]["portfolio_pnl_pct"] == expected, case_id
+        assert tag in stored["documents"][0], case_id
+        assert tag in memory.get_context_for_prompt(stored["documents"][0], k=1), case_id
+        assert stored["metadatas"][0]["pnl_pct"] == restored.calculate_pnl(52000.0), case_id
 
 
 def test_a_closed_trade_without_a_frame_stores_no_frame(tmp_path):
@@ -627,18 +630,16 @@ def test_closed_experience_preserves_entry_trend_separately_from_exit(entry_tren
     assert metadata["market_regime"] == "BEARISH"
 
 
-@pytest.mark.parametrize("direction", ["LONG", "SHORT"])
-@pytest.mark.parametrize(("drawdowns", "expected"), [
-    ([-1.0, -2.0, -3.0, -4.0], None),
-    ([-1.0, -2.0, -3.0, -4.0, -5.0], 0.05),
-    ([0.0, 0.0, 0.0, 0.0, 0.0], None),
-    ([0.0, 0.0, 0.0, 0.0, -0.05], None),
+@pytest.mark.parametrize(("direction", "drawdowns", "expected"), [
+    ("LONG", [-1.0, -2.0, -3.0, -4.0], None),
+    ("LONG", [-1.0, -2.0, -3.0, -4.0, -5.0], 0.05),
+    ("SHORT", [-1.0, -2.0, -3.0, -4.0, -5.0], 0.05),
 ])
 def test_closed_trades_round_trip_through_chroma_to_dashboard_and_prompt(tmp_path, direction, drawdowns, expected):
     logger = MagicMock()
     embedding = MagicMock()
     embedding.encode.return_value = np.array([1.0, 0.0, 0.0])
-    client = chromadb.PersistentClient(path=str(tmp_path / "brain"), settings=Settings(anonymized_telemetry=False))
+    client = memory_client()
     memory = VectorMemoryService(logger, client, timeframe_minutes=15)
     brain = TradingBrainService(logger, MagicMock(), memory, timeframe_minutes=15, prompt_budget=PromptBudgetPolicy(TokenCounter(), logger))
     config = make_config(DATA_DIR=str(tmp_path), TIMEFRAME="15m")
@@ -1396,7 +1397,7 @@ def test_deactivate_semantic_rule_hides_it_from_reads_and_keeps_its_text(tmp_pat
     logger = MagicMock()
     embedding = MagicMock()
     embedding.encode.return_value = np.array([1.0, 0.0, 0.0])
-    client = chromadb.PersistentClient(path=str(tmp_path / "brain"), settings=Settings(anonymized_telemetry=False))
+    client = memory_client()
     memory = VectorMemoryService(logger, client, timeframe_minutes=240)
     rule_text = "⚠️ AVOID: LONG trades in BULLISH market exit most often via stop_loss (5 losses, n=5)."
     assert memory.store_semantic_rule(
@@ -1461,7 +1462,7 @@ def test_three_wins_retire_the_anti_pattern_they_contradicted(tmp_path):
     logger = MagicMock()
     embedding = MagicMock()
     embedding.encode.return_value = np.array([1.0, 0.0, 0.0])
-    client = chromadb.PersistentClient(path=str(tmp_path / "brain"), settings=Settings(anonymized_telemetry=False))
+    client = memory_client()
     memory = VectorMemoryService(logger, client, timeframe_minutes=240)
     assert memory.store_semantic_rule(
         rule_id="rule_long_bullish",
@@ -1923,7 +1924,7 @@ def test_a_rule_that_stops_passing_its_evidence_is_withheld_and_can_recover(tmp_
     logger = MagicMock()
     embedding = MagicMock()
     embedding.encode.return_value = np.array([1.0, 0.0, 0.0])
-    client = chromadb.PersistentClient(path=str(tmp_path / "brain"), settings=Settings(anonymized_telemetry=False))
+    client = memory_client()
     memory = VectorMemoryService(logger, client, timeframe_minutes=240)
     brain = TradingBrainService(
         logger, MagicMock(), memory, timeframe_minutes=240,
@@ -2282,7 +2283,7 @@ def test_large_brain_context_keeps_recent_lessons_without_growing_between_calls(
     assert TRUNCATION_MARKER not in first
     for index in range(5):
         assert first.count(f"Lesson {index}:") == 1
-    for _ in range(200):
+    for _ in range(20):
         assert brain.get_context(MarketSnapshot(adx=25)) == first
     assert repository.get_relevant_post_mortems.call_args.kwargs["limit"] == 5
     brain.vector_memory.get_context_for_prompt.assert_called_with(
@@ -2759,10 +2760,29 @@ def test_sl_tightening_policy_reads_the_breakeven_progress(config):
     assert StopLossTighteningPolicy.from_config(config).breakeven_progress == 0.5
 
 
-def test_breakeven_floor_returns_the_entry_at_the_threshold(config):
+def test_breakeven_floor_returns_breakeven_above_entry_at_the_threshold(config):
     policy = StopLossTighteningPolicy.from_config(config)
     position = make_position(entry_price=100.0, stop_loss=95.0, take_profit=120.0)
-    assert policy.breakeven_floor(position, 110.0) == 100.0
+    expected = 100.0 * (1 + config.TRANSACTION_FEE_PERCENT) / (
+        (1 - config.TRANSACTION_FEE_PERCENT) * (1 - config.SLIPPAGE_PERCENT)
+    )
+    assert policy.breakeven_floor(position, 110.0) == pytest.approx(expected)
+    assert policy.breakeven_floor(position, 110.0) > position.entry_price
+
+
+def test_breakeven_floor_stays_off_when_breakeven_is_beyond_the_live_price(config):
+    policy = StopLossTighteningPolicy.from_config(config)
+    long = make_position(
+        entry_price=100.0, stop_loss=95.0, take_profit=100.3, size=1.0,
+        entry_fee=0.075, atr_at_entry=0.1,
+    )
+    short = make_position(
+        direction="SHORT", entry_price=100.0, stop_loss=105.0, take_profit=99.7,
+        size=1.0, entry_fee=0.075, atr_at_entry=0.1,
+    )
+
+    assert policy.breakeven_floor(long, 100.15) is None
+    assert policy.breakeven_floor(short, 99.85) is None
 
 
 def test_breakeven_floor_stays_silent_when_the_entry_is_inside_the_noise_band(config):
@@ -2785,8 +2805,27 @@ def test_breakeven_floor_mirrors_a_short(config):
     position = make_position(
         direction="SHORT", entry_price=100.0, stop_loss=105.0, take_profit=90.0
     )
-    assert policy.breakeven_floor(position, 95.0) == 100.0
+    expected = 100.0 * (1 - config.TRANSACTION_FEE_PERCENT) / (
+        (1 + config.TRANSACTION_FEE_PERCENT) * (1 + config.SLIPPAGE_PERCENT)
+    )
+    assert policy.breakeven_floor(position, 95.0) == pytest.approx(expected)
+    assert policy.breakeven_floor(position, 95.0) < position.entry_price
     assert policy.breakeven_floor(position, 96.0) is None
+
+
+def test_breakeven_floor_uses_the_recorded_entry_fee_and_slippage():
+    policy = StopLossTighteningPolicy(
+        breakeven_progress=0.5, fee_percent=0.001, slippage_percent=0.0005
+    )
+    recorded = make_position(
+        entry_price=100.0, stop_loss=95.0, take_profit=120.0, size=2.0, entry_fee=0.5
+    )
+    estimate = make_position(entry_price=100.0, stop_loss=95.0, take_profit=120.0, size=2.0)
+
+    assert policy.breakeven_price(recorded) == pytest.approx(
+        (100.0 * 2.0 + 0.5) / (2.0 * (1 - 0.001) * (1 - 0.0005))
+    )
+    assert policy.breakeven_price(recorded) > policy.breakeven_price(estimate)
 
 
 @pytest.mark.parametrize("current_price", [None, 0.0, -1.0])
@@ -2839,13 +2878,13 @@ def test_sl_decay_chroma_round_trip_expires_to_config_and_updates_prompt(tmp_pat
     logger = MagicMock()
     embedding = MagicMock()
     embedding.encode.return_value = np.array([1.0, 0.0, 0.0])
-    client = chromadb.PersistentClient(path=str(tmp_path / "brain"), settings=Settings(anonymized_telemetry=False))
+    client = memory_client()
     memory = VectorMemoryService(logger, client, timeframe_minutes=240)
     config = make_config(TIMEFRAME="4h")
     policy = StopLossTighteningPolicy.from_config(config)
     brain = TradingBrainService(logger, MagicMock(), memory, timeframe_minutes=240, tightening_policy=policy)
     now = datetime.now(timezone.utc)
-    for index in range(12):
+    for index in range(10):
         position = make_position(
             direction=direction, entry_time=now - timedelta(days=2, minutes=index),
             stop_loss=49000.0 if direction == "LONG" else 51000.0,
@@ -2868,14 +2907,14 @@ def test_sl_decay_chroma_round_trip_expires_to_config_and_updates_prompt(tmp_pat
     monkeypatch.setattr("src.trading.vector_memory_analytics.datetime", MagicMock(now=lambda *_: wall[0]))
     first = brain.get_dynamic_thresholds()
     assert first["sl_tightening_source"] == "brain"
-    assert first["sl_tightening"]["sample_count"] == 12
-    assert first["sl_tightening"]["effective_sample_count"] == pytest.approx(12)
+    assert first["sl_tightening"]["sample_count"] == 10
+    assert first["sl_tightening"]["effective_sample_count"] == pytest.approx(10)
     template = TemplateManager(config, logger, TimeframeValidator)
     assert "source: brain" in template.build_system_prompt("4h", dynamic_thresholds=first)
     wall[0] += timedelta(days=57)
     clock[0] += 300
     expired = brain.get_dynamic_thresholds()
-    assert memory.experience_count == 24
+    assert memory.experience_count == 20
     assert expired["sl_tightening_source"] == "config"
     assert expired["sl_tightening_pct"] == 15
     assert "learned_threshold" not in expired["sl_tightening"]

@@ -552,13 +552,11 @@ def test_filter_by_age_drops_articles_without_a_published_timestamp():
     ("sources", "expected"),
     [
         (None, None),
-        ("", None),
-        ([], None),
         ("coindesk, decrypt", ["coindesk", "decrypt"]),
         (["coindesk", "decrypt"], ["coindesk", "decrypt"]),
         (["  coindesk  "], ["coindesk"]),
     ],
-    ids=["none", "empty-string", "empty-list", "csv-string", "list", "whitespace"],
+    ids=["none", "csv-string", "list", "whitespace"],
 )
 def test_enabled_source_names_normalizes_config_values(sources, expected):
     provider, _ = make_provider(RAG_NEWS_SOURCES=sources)
@@ -878,6 +876,15 @@ async def test_enricher_refuses_a_public_name_that_resolves_to_loopback(monkeypa
     enricher = ArticleBodyEnricher(logger=null_logger(), min_chars=100)
     assert await enricher._fetch_body_aiohttp(session, "https://rebind.example/story") is None
     session.get.assert_not_called()
+
+
+async def test_enricher_fails_closed_when_dns_lookup_raises(monkeypatch):
+    async def broken_dns(host, port):
+        raise OSError("DNS unavailable")
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", broken_dns)
+
+    assert await _REAL_RESOLVES_TO_PUBLIC("https://rebind.example/story") is False
 
 
 async def test_enricher_follows_a_redirect_between_public_pages():

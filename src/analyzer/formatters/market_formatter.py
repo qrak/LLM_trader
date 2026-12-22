@@ -1,5 +1,5 @@
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from src.logger.logger import Logger
@@ -36,7 +36,7 @@ class MarketFormatter:
         if not timestamp_ms:
             return "Unavailable"
 
-        snapshot_dt = datetime.fromtimestamp(timestamp_ms / 1000, tz=timezone.utc)
+        snapshot_dt = datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC)
         return snapshot_dt.strftime("%Y-%m-%d %H:%M:%S UTC")
 
     def _format_signed_number(self, value: float | None, precision: int = 3) -> str:
@@ -347,6 +347,6 @@ class MarketFormatter:
             return f"{header}\n- Unavailable this cycle. Do not reuse funding from a previous thesis."
 
         rate_pct = funding["funding_rate_percent"]
-        timestamp = datetime.fromtimestamp(funding["funding_timestamp"] / 1000, tz=timezone.utc)
+        timestamp = datetime.fromtimestamp(funding["funding_timestamp"] / 1000, tz=UTC)
         payer = "longs pay shorts" if rate_pct > 0 else "shorts pay longs" if rate_pct < 0 else "no payment at zero"
         return f"{header}\n- Reported funding rate: {rate_pct:+.6f}% ({payer}); snapshot {timestamp:%Y-%m-%d %H:%M:%S} UTC."

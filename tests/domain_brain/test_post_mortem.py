@@ -1,5 +1,6 @@
 
 
+import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
@@ -430,6 +431,7 @@ def test_repository_accepts_nullable_columns(tmp_path):
     assert record["id"] == 1
 
 
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root bypasses file permissions")
 def test_repository_write_fails_loudly_on_readonly_database(tmp_path):
     repository = make_repository(tmp_path)
     repository.insert_post_mortem(**POST_MORTEM_PAYLOAD)
@@ -473,7 +475,7 @@ def test_the_prompt_names_a_paper_exit_as_observed_instead_of_a_fill():
 
     prompt = make_service()._build_prompt(position, entry, exit_record, -1.06, "stop_loss")
 
-    assert "- Exit Price (paper simulation, observed market price): 65443.89" in prompt
+    assert "- Exit Price (paper simulation, simulated fill price): 65443.89" in prompt
     assert "- Exit Fill Price" not in prompt
 
 

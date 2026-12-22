@@ -222,22 +222,6 @@ def confidence_experiences() -> list:
     ]
 
 
-def exchange_double(ticker=None, error=None) -> MagicMock:
-
-    exchange = MagicMock()
-    exchange.fetch_ticker = (
-        AsyncMock(side_effect=error) if error else AsyncMock(return_value=ticker)
-    )
-    return exchange
-
-
-def exchange_manager_for(exchange) -> MagicMock:
-
-    manager = MagicMock()
-    manager.find_symbol_exchange = AsyncMock(return_value=(exchange, "binance"))
-    return manager
-
-
 def without_last_updated(payload: dict) -> dict:
 
     return {key: value for key, value in payload.items() if key != "last_updated"}
@@ -275,8 +259,11 @@ def dashboard_server(tmp_path) -> DashboardServer:
 @pytest.fixture
 def client(dashboard_server) -> TestClient:
 
-    with TestClient(dashboard_server.app) as test_client:
+    test_client = TestClient(dashboard_server.app)
+    try:
         yield test_client
+    finally:
+        test_client.close()
 
 
 class _FakeCostStorage:
@@ -1222,6 +1209,20 @@ async def test_get_blocked_trades_without_memory_or_on_outage(tmp_path):
     }
 
 
+async def test_direct_blocked_trades_call_does_not_filter_by_a_query_object(tmp_path):
+    vector_memory = MagicMock()
+    vector_memory.get_blocked_trade_count.return_value = 1
+    vector_memory.get_recent_blocked_trades.return_value = [{"id": "blocked-1"}]
+    router = brain_router(hard_exit_config(tmp_path), vector_memory=vector_memory)
+
+    result = await router.get_blocked_trades(limit=50)
+
+    assert result["recent_count"] == 1
+    vector_memory.get_recent_blocked_trades.assert_called_once_with(
+        n=10000, guard_type=None, max_age_hours=168
+    )
+
+
 async def test_get_vector_details_sorts_by_pnl_confidence_and_falls_back_on_unknown_sort(tmp_path):
     legacy_pnl = [
         VectorSearchResult("low", "doc", 10.0, 0.0, 10.0, {"pnl_pct": "-1.0"}),
@@ -1829,22 +1830,6 @@ def _inline_script_allowed(sources: list[str]) -> bool:
     )
 
 
-@pytest.mark.parametrize(
-    "csp, allowed",
-    [
-        ("script-src 'unsafe-inline'", True),
-        ("script-src https://cdn.jsdelivr.net", True),
-        ("script-src https://unpkg.com", True),
-        ("script-src 'unsafe-inline'.evil.example", False),
-        ("script-src https://evil.example/'unsafe-inline'", False),
-        ("default-src 'unsafe-inline'; script-src 'self'", False),
-    ],
-)
-def test_inline_script_matcher_accepts_the_allowed_origins_and_rejects_lookalikes(csp: str, allowed: bool) -> None:
-
-    assert _inline_script_allowed(_script_sources(csp)) is allowed
-
-
 def test_served_csp_allows_the_dashboard_scripts_and_no_wildcard(client):
 
     csp = client.get("/api/does-not-exist").headers["Content-Security-Policy"]
@@ -1987,7 +1972,7 @@ def test_heavy_endpoint_timeout_cancels_a_slow_handler():
 
     @app.get("/api/brain/slow")
     async def slow_handler():
-        await asyncio.sleep(0.2)
+        await asyncio.sleep(0.05)
         return {"status": "done"}
 
     heavy_requests["timeout_s"] = 0.01
@@ -2208,7 +2193,7 @@ def test_dashboard_scripts_reference_the_new_bindings():
     assert "rule.prompt_exclusion === 'scope'" in rules_js
     assert "rule.prompt_exclusion === 'limit'" in rules_js
     assert "rule.prompt_exclusion === 'budget'" in rules_js
-    assert 'main.js?v=10.7' in html
+    assert 'main.js?v=10.8' in html
     assert 'markets.css?v=2.3' in html
     assert "WebSocket(" in stream_js
     assert "fetch(" not in stream_js

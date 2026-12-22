@@ -1,7 +1,7 @@
 
 import asyncio
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -448,7 +448,7 @@ class BrainRouter:
     async def get_blocked_trades(
         self,
         limit: int = Query(default=50, ge=1, le=500),
-        guard_type: str | None = Query(default=None),
+        guard_type: str | None = None,
     ) -> dict[str, Any]:
 
         if not self.vector_memory:
@@ -530,7 +530,7 @@ class BrainRouter:
         )
 
         result = {
-            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "generated_at": datetime.now(UTC).isoformat(),
             "synopsis_data": synopsis_data,
             "now": now,
             "last_decision": last_decision,

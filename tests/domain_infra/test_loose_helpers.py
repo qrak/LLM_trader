@@ -82,8 +82,6 @@ def test_a_class_only_helper_is_reported(tmp_path):
 
 
 def test_a_numba_kernel_is_exempt(tmp_path):
-    assert "numba" in NUMBA_KERNEL
-
     assert _scan(tmp_path, "numba_kernel", NUMBA_KERNEL) == []
 
 

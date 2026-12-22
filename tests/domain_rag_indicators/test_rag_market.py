@@ -34,7 +34,6 @@ EXCHANGE_LIMIT_WARNING = (
     "Requested limit %s exceeds exchange standard limits, may be truncated"
 )
 NOT_ENOUGH_CANDLES = "Not enough candles to exclude incomplete one. Received: %s"
-NO_CANDLES = "No data returned for %s on %s"
 TIMEFRAME_UNSUPPORTED = "Timeframe %s not supported by %s. Supported: %s"
 TIMEFRAME_UNLISTED = (
     "Timeframe %s may not be supported by %s. Attempting fetch anyway..."
@@ -49,18 +48,6 @@ FETCHING_OVERVIEW = "Fetching market overview data"
 OVERVIEW_UPDATED = "Market overview updated successfully."
 DERIVED_LIMIT = "Calculated candle limit: %s for %s timeframe (~%s days of data)"
 
-COINGECKO_TOP_COINS = {
-    "data": {
-        "top_coins": [
-            {
-                "symbol": "BTC",
-                "current_price": 40000,
-                "price_change_percentage_24h": 0.0,
-                "total_volume": 0,
-            }
-        ]
-    }
-}
 BTC_PRICE_DATA = {"BTC/USDT": {"price": 50000, "change_24h": 2.0, "volume": 1e6}}
 ABC_DETAILS = {
     "description": "",

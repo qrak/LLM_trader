@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 
 
 class NearestLevelValidator:
+    PRICE_TOLERANCE_RELATIVE = 1e-4
     NON_LEVEL_PREFIXES = (
         "1x ATR SL floor",
         "SMA",
@@ -109,6 +110,8 @@ class NearestLevelValidator:
 
     def _skips_level(self, side: str, claimed: float, level: float) -> bool:
 
+        if math.isclose(claimed, level, rel_tol=self.PRICE_TOLERANCE_RELATIVE, abs_tol=1e-12):
+            return False
         decimals = self._decimals(level)
         claimed_rounded = round(claimed, decimals)
         level_rounded = round(level, decimals)

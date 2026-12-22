@@ -3,7 +3,7 @@
 import asyncio
 import math
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from .data_models import LocalExitRequest
@@ -119,7 +119,7 @@ class PositionStatusMonitor:
 
         if self.reconcile_position is None:
             return None
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if not force and self.seconds_until_next_reconcile(now) > 0:
             return self._last_reconcile_outcome
 
@@ -131,7 +131,7 @@ class PositionStatusMonitor:
             self._last_reconcile_outcome = None
             return None
 
-        self._last_reconcile_at = datetime.now(timezone.utc)
+        self._last_reconcile_at = datetime.now(UTC)
         self._last_reconcile_outcome = outcome
         if outcome.state == RECONCILE_OPEN_EXECUTOR_REPORTED:
             self._last_executor_reported_open_at = outcome.checked_at or now
@@ -150,7 +150,7 @@ class PositionStatusMonitor:
             exchange_verified_at=outcome.exchange_verified_at if outcome is not None else None,
             last_reported_at=self._last_executor_reported_open_at,
             detail=outcome.detail if outcome is not None else None,
-            now=datetime.now(timezone.utc),
+            now=datetime.now(UTC),
             max_age_seconds=max(
                 self.reconcile_interval_seconds * VERIFICATION_FRESHNESS_FACTOR,
                 self.reconcile_interval_seconds,
@@ -284,7 +284,7 @@ class PositionStatusMonitor:
         if not self.trading_strategy.current_position:
             return
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         self._last_reference_check_at = now
         if current_price is None:
             self._warn_missing_reference_price(now)
@@ -453,7 +453,7 @@ class PositionStatusMonitor:
 
             await self._send_position_status(self.trading_strategy.current_position, current_price)
 
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             await self.save_state(
                 last_stop_loss_check_at=now,
                 last_take_profit_check_at=now,
@@ -555,7 +555,7 @@ class PositionStatusMonitor:
         try:
             while self.is_running():
                 state = await self.exit_monitor.load_state(self.persistence)
-                now = datetime.now(timezone.utc)
+                now = datetime.now(UTC)
                 delay_seconds = min(
                     self.exit_monitor.seconds_until_next_tick(state, now),
                     self.seconds_until_next_reconcile(now),
@@ -587,7 +587,7 @@ class PositionStatusMonitor:
 
                 try:
                     state = await self.exit_monitor.load_state(self.persistence)
-                    now = datetime.now(timezone.utc)
+                    now = datetime.now(UTC)
                     current_price = await self._current_market_price(now)
 
                     close_reason = await self.run_hard_exit_checks(current_price, now, state)
@@ -604,15 +604,17 @@ class PositionStatusMonitor:
                         break
 
                     if (
-                        self.notifier and self.trading_strategy.current_position
-                        and current_price is not None and self.exit_monitor.is_status_due(now, state)
+                        self.trading_strategy.current_position
+                        and self.exit_monitor.is_status_due(now, state)
                     ):
-                        await self._send_position_status(self.trading_strategy.current_position, current_price)
+                        if self.notifier and current_price is not None:
+                            await self._send_position_status(
+                                self.trading_strategy.current_position, current_price
+                            )
+                            self.logger.debug("Sent position status update")
                         await self.save_state(last_status_sent_at=now)
-                        self.logger.debug("Sent position status update")
                 except Exception as e:  # noqa: BLE001
                     self.logger.warning("Error running position monitor update: %s", e)
         except asyncio.CancelledError:
             self.logger.debug("Position status loop cancelled")
             raise
-

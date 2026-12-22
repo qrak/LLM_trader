@@ -3,7 +3,7 @@
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
@@ -114,7 +114,7 @@ class StatisticsCalculator:
             sharpe_ratio=sharpe,
             sortino_ratio=sortino,
             profit_factor=profit_factor,
-            last_updated=datetime.now(timezone.utc),
+            last_updated=datetime.now(UTC),
         )
 
     @staticmethod

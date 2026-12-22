@@ -2,7 +2,7 @@
 
 import math
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from src.logger.logger import Logger
@@ -235,7 +235,7 @@ class VectorMemoryService(
                 "confidence": confidence,
                 "market_context": market_context,
                 "reasoning": reasoning,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
             }
             if meta:
                 market_regime = meta.pop("market_regime", "NEUTRAL")
@@ -322,7 +322,7 @@ class VectorMemoryService(
                 "current_price": current_price,
                 "volatility_level": volatility_level,
                 "reasoning_snippet": reasoning_snippet,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
                 "event_type": "system_rejection",
             }
             if metadata:
@@ -330,7 +330,7 @@ class VectorMemoryService(
 
             block_metadata = self._sanitize_metadata(block_metadata)
 
-            block_id = f"blocked_{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}"
+            block_id = f"blocked_{datetime.now(UTC).strftime('%Y%m%d%H%M%S%f')}"
             collection.upsert(
                 ids=[block_id],
                 embeddings=[embedding],
@@ -370,7 +370,7 @@ class VectorMemoryService(
                 "confidence": confidence,
                 "reason": snippet,
                 "reasoning_snippet": snippet,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
                 "event_type": "system_rejection",
                 "feedback_kind": "guard_rejection",
             }
@@ -378,7 +378,7 @@ class VectorMemoryService(
                 block_metadata.update(metadata)
             block_metadata = self._sanitize_metadata(block_metadata)
             collection.upsert(
-                ids=[f"blocked_{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}"],
+                ids=[f"blocked_{datetime.now(UTC).strftime('%Y%m%d%H%M%S%f')}"],
                 embeddings=[self._placeholder_embedding(collection)],
                 documents=[document],
                 metadatas=[block_metadata],
@@ -410,7 +410,7 @@ class VectorMemoryService(
                 return []
 
             blocked: list[dict[str, Any]] = []
-            cutoff_dt = datetime.now(timezone.utc)
+            cutoff_dt = datetime.now(UTC)
 
             for i, block_id in enumerate(all_blocks["ids"]):
                 meta = all_blocks["metadatas"][i] if all_blocks["metadatas"] else {}
@@ -423,7 +423,7 @@ class VectorMemoryService(
                 try:
                     event_dt = datetime.fromisoformat(ts)
                     if event_dt.tzinfo is None:
-                        event_dt = event_dt.replace(tzinfo=timezone.utc)
+                        event_dt = event_dt.replace(tzinfo=UTC)
                     age_hours = (cutoff_dt - event_dt).total_seconds() / 3600
                     if age_hours > max_age_hours:
                         continue
@@ -564,7 +564,7 @@ class VectorMemoryService(
 
         from datetime import timedelta
 
-        prune_cutoff = datetime.now(timezone.utc) - timedelta(
+        prune_cutoff = datetime.now(UTC) - timedelta(
             days=self._max_age_days * self.PRUNE_AGE_MULTIPLIER
         )
 
@@ -596,7 +596,7 @@ class VectorMemoryService(
 
                     ts = meta.get("timestamp", "")
                     parsed_ts = self._parse_trade_timestamp(ts)
-                    if parsed_ts == datetime.min.replace(tzinfo=timezone.utc):
+                    if parsed_ts == datetime.min.replace(tzinfo=UTC):
                         continue
 
                     if parsed_ts < prune_cutoff:

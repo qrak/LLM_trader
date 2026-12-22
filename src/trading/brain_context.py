@@ -1,7 +1,7 @@
 
 
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from time import monotonic
 from typing import Any
 
@@ -254,7 +254,7 @@ class BrainContextProvider:
             },
             "trend_direction": snapshot.trend_direction,
             "adx": snapshot.adx,
-            "recorded_at": datetime.now(timezone.utc).isoformat(),
+            "recorded_at": datetime.now(UTC).isoformat(),
         }
         self.vector_memory.record_rule_prompt_recall(recall)
         if hasattr(self.prompt_budget, "track_brain_rule_recall"):

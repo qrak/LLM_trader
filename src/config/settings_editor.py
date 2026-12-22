@@ -145,6 +145,7 @@ class SettingsEditor:
         ("risk_management", "sl_tightening_floor"),
         ("risk_management", "sl_tightening_ceiling"),
         ("risk_management", "sl_breakeven_progress"),
+        ("demo_trading", "slippage_percent"),
         ("risk_management", "reference_exit_check_seconds"),
         ("risk_management", "stop_loss_confirm_seconds"),
         ("risk_management", "take_profit_confirm_seconds"),
@@ -668,6 +669,8 @@ class SettingsEditor:
             raise SettingsError("A value cannot contain control characters.", section, key)
         if len(value) > 4000:
             raise SettingsError("A value cannot exceed 4000 characters.", section, key)
+        if not value and entry.get("default_when_empty"):
+            return ""
         kind = entry["type"]
         if kind == "bool":
             lowered = value.lower()

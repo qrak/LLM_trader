@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 import warnings
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TextIO
 
@@ -109,6 +109,8 @@ class SingleInstanceLock:
                 try:
                     msvcrt.locking(self._lock_handle, msvcrt.LK_NBLCK, 1)
                 except OSError:
+                    os.close(self._lock_handle)
+                    self._lock_handle = None
                     self._release_windows_mutex()
                     return False
             else:
@@ -117,6 +119,8 @@ class SingleInstanceLock:
                 try:
                     fcntl.flock(self._lock_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
+                    os.close(self._lock_handle)
+                    self._lock_handle = None
                     return False
 
             atexit.register(self.release)
@@ -143,11 +147,6 @@ class SingleInstanceLock:
             except Exception:  # noqa: BLE001
                 self.logger.warning("Failed to release lock")
             self._lock_handle = None
-
-            try:
-                self.lock_file_path.unlink(missing_ok=True)
-            except Exception:  # noqa: BLE001
-                self.logger.warning("Failed to unlink lock file")
 
         self._release_windows_mutex()
 
@@ -581,7 +580,7 @@ class CompositionRoot(ProvisioningMixin):
         )
         try:
             await asyncio.wait_for(event.wait(), timeout=MARKET_STOP_DRAIN_SECONDS)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             self.logger.warning(
                 "Markets still running %.0f s after the stop request", MARKET_STOP_DRAIN_SECONDS
             )
@@ -687,7 +686,7 @@ class CompositionRoot(ProvisioningMixin):
         if handle is None:
             return
         handle.write(
-            f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} exit armed; "
+            f"{datetime.now(UTC).isoformat(timespec='seconds')} exit armed; "
             f"threads: {self._describe_threads(threading.enumerate())}\n"
         )
         handle.flush()
@@ -710,7 +709,7 @@ class CompositionRoot(ProvisioningMixin):
         handle = self._open_exit_diag()
         if handle is not None:
             handle.write(
-                f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} forced exit; threads: {names}\n"
+                f"{datetime.now(UTC).isoformat(timespec='seconds')} forced exit; threads: {names}\n"
             )
             faulthandler.dump_traceback(file=handle, all_threads=True)
             handle.flush()
