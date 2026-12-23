@@ -39,6 +39,12 @@ SIMPLE_RESPONSE = (
     '"lesson_learned": "When a level is untested, wait for the retest before entering."}'
 )
 
+SAFE_NEGATED_RESPONSE = (
+    '{"verdict": "plan_followed", "llm_analysis": "The plan held.", '
+    '"expected_vs_actual": "Expected a trend, got a trend.", '
+    '"lesson_learned": "When volatility spikes, never widen the stop and do not ignore risk."}'
+)
+
 MISSING_VERDICT = '{"llm_analysis": "ok", "expected_vs_actual": "ok", "lesson_learned": "ok"}'
 
 
@@ -157,6 +163,20 @@ async def test_logged_response_is_stored_end_to_end(tmp_path):
     found = repository.search_post_mortems("overbought")
     assert len(found) == 1
     assert found[0]["trade_id"] == 7
+
+
+@pytest.mark.asyncio
+async def test_safe_negated_lesson_is_parsed_and_stored(tmp_path):
+    repository = make_repository(tmp_path)
+    service = make_service(SAFE_NEGATED_RESPONSE, repository)
+
+    result = await analyze(service, trade_id=8)
+
+    assert result is not None
+    assert result.lesson_learned == "When volatility spikes, never widen the stop and do not ignore risk."
+    stored = repository.get_recent_post_mortems()
+    assert len(stored) == 1
+    assert stored[0]["lesson_learned"] == result.lesson_learned
 
 
 @pytest.mark.asyncio

@@ -272,6 +272,9 @@ class TestSharedBaseContract:
 
             client.api_key = "secret-api-key"
             assert client._sanitize_error_message("boom secret-api-key") == "boom [REDACTED_API_KEY]"
+            assert client._sanitize_error_message(
+                "boom https://api.example/v1?token=SECRET"
+            ) == "boom https://api.example/v1?[REDACTED]"
 
             assert client._detect_unsupported_param(
                 "got an unexpected keyword argument 'reasoning_effort'"
@@ -299,6 +302,33 @@ class TestSharedBaseContract:
         logged = " ".join(str(arg) for call in logger.error.call_args_list for arg in call.args)
         assert "sk-live-SECRET-123456" not in logged
         assert "[REDACTED_API_KEY]" in logged
+
+    async def test_timeout_log_includes_exception_and_cause_classes_without_cause_secret(self) -> None:
+        logger = MagicMock()
+        client = _commandcode_client()
+        client.logger = logger
+        cause = httpx.ConnectTimeout("connect timeout https://secret.example/?token=SECRET")
+        error = RuntimeError("Request timed out.")
+        error.__cause__ = cause
+        client._client = _openai_sdk(AsyncMock(side_effect=error))
+
+        await client._chat("m", [{"role": "user", "content": "x"}], {})
+
+        logged = " ".join(str(arg) for call in logger.error.call_args_list for arg in call.args)
+        assert "RuntimeError cause=ConnectTimeout" in logged
+        assert "Request timed out." in logged
+        assert "SECRET" not in logged
+
+    async def test_timeout_log_uses_unknown_cause_when_exception_has_no_cause(self) -> None:
+        logger = MagicMock()
+        client = _commandcode_client()
+        client.logger = logger
+        client._client = _openai_sdk(AsyncMock(side_effect=RuntimeError("Request timed out.")))
+
+        await client._chat("m", [{"role": "user", "content": "x"}], {})
+
+        logged = " ".join(str(arg) for call in logger.error.call_args_list for arg in call.args)
+        assert "RuntimeError cause=unknown" in logged
 
 
 class TestGoogleGenerationConfig:

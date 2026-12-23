@@ -2,7 +2,57 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.dashboard.portfolio import PortfolioProjection
-from tests.domain_infra.test_dashboard_markets import ID_A, ID_B, _two_markets
+from tests.domain_infra.test_dashboard_markets import (
+    ID_A,
+    ID_B,
+    _config,
+    _panel,
+    _server,
+    _two_markets,
+)
+
+
+class _FakeAccount:
+    def __init__(self, report):
+        self._report = report
+        self.calls = 0
+
+    def report(self):
+        self.calls += 1
+        return self._report
+
+
+def _account_report(initial, current, realized, pairs, *, trades, winning, losing, win_rate, profit_factor):
+    return {
+        "generated_at": "2026-01-02T00:00:00+00:00",
+        "account": {
+            "exchange": "binance",
+            "market_type": "spot",
+            "sandbox": False,
+            "initial_capital": initial,
+            "current_capital": current,
+            "realized_pnl_quote": realized,
+            "realized_pnl_pct": realized / initial * 100 if initial > 0 else 0.0,
+            "allocated_quote": 0.0,
+            "available_quote": current,
+            "open_positions": [],
+        },
+        "stats": {
+            "total_trades": trades,
+            "winning_trades": winning,
+            "losing_trades": losing,
+            "win_rate": win_rate,
+            "profit_factor": profit_factor,
+            "max_drawdown_pct": 0.0,
+            "total_pnl_quote": realized,
+            "gross_profit_quote": max(realized, 0),
+            "gross_loss_quote": max(-realized, 0),
+            "total_pnl_pct": realized / initial * 100 if initial > 0 else 0.0,
+        },
+        "pairs": pairs,
+        "equity": [],
+        "trades": [],
+    }
 
 
 def _pair(market_id, pair, *, position=None, trades=0, win_rate=None):
@@ -142,3 +192,65 @@ def test_price_publish_pushes_updated_portfolio_to_the_root_stream(tmp_path):
     assert rows[ID_A]["live_price"] == pytest.approx(52000.0)
     assert rows[ID_A]["unrealized_pnl_quote"] == pytest.approx(20.0)
     assert rows[ID_B]["live_price"] == pytest.approx(3100.0)
+
+
+def test_combined_profit_factor_counts_both_sides_of_a_break_even_account():
+    first = _account_report(1000, 1000, 0, [], trades=2, winning=1, losing=1, win_rate=50, profit_factor=1)
+    first["stats"].update(gross_profit_quote=10, gross_loss_quote=10)
+    second = _account_report(1000, 1005, 5, [], trades=1, winning=1, losing=0, win_rate=100, profit_factor=None)
+    merged = PortfolioProjection.merge_reports([first, second])
+    assert merged["stats"]["profit_factor"] == 1.5
+
+
+def test_global_portfolio_merges_every_account_and_view_uses_selected_account(tmp_path):
+    inactive_id = "d" * 64
+    pair_a = _pair(ID_A, "BTC/USDC", trades=1, win_rate=100.0)
+    pair_a.update(realized_pnl_quote=10.0, realized_pnl_pct=1.0)
+    pair_history = _pair(inactive_id, "SOL/USDC", trades=1, win_rate=100.0)
+    pair_history.update(active=False, realized_pnl_quote=5.0, realized_pnl_pct=0.5)
+    pair_b = _pair(ID_B, "ETH/USDC", trades=1, win_rate=0.0)
+    pair_b.update(realized_pnl_quote=-5.0, realized_pnl_pct=-0.5)
+    account_a = _FakeAccount(_account_report(
+        1000.0, 1015.0, 15.0, [pair_a, pair_history],
+        trades=2, winning=2, losing=0, win_rate=100.0, profit_factor=None,
+    ))
+    account_b = _FakeAccount(_account_report(
+        1000.0, 995.0, -5.0, [pair_b],
+        trades=1, winning=0, losing=1, win_rate=0.0, profit_factor=0.0,
+    ))
+    config_a = _config(
+        tmp_path / "a", CRYPTO_PAIR="BTC/USDC", TIMEFRAME="4h", PROVIDER="googleai", EXCHANGE="binance"
+    )
+    config_b = _config(
+        tmp_path / "b", CRYPTO_PAIR="ETH/USDC", TIMEFRAME="1h", PROVIDER="deepseek", EXCHANGE="kucoin"
+    )
+    panel_a = _panel(ID_A, config_a, account=account_a)
+    panel_b = _panel(ID_B, config_b, account=account_b)
+    server = _server(tmp_path, [panel_a, panel_b])
+
+    with TestClient(server.app) as client, client.websocket_connect(
+        f"/ws?tab=trading&market={ID_A}&frame=4h"
+    ) as socket:
+        messages = [socket.receive_json() for _ in range(4)]
+        assert [message["type"] for message in messages] == ["bootstrap", "portfolio", "market", "view"]
+        bootstrap, portfolio, _market, view = (message["data"] for message in messages)
+        assert [row["market_id"] for row in bootstrap["markets"]] == [ID_A, ID_B]
+        assert {row["market_id"] for row in portfolio["markets"]} == {ID_A, ID_B, inactive_id}
+        historical = next(row for row in portfolio["markets"] if row["market_id"] == inactive_id)
+        assert historical["active"] is False
+        assert historical["realized_pnl_quote"] == pytest.approx(5.0)
+        totals = portfolio["totals"]
+        assert totals["initial_capital"] == pytest.approx(2000.0)
+        assert totals["current_capital"] == pytest.approx(2010.0)
+        assert totals["realized_pnl_quote"] == pytest.approx(10.0)
+        assert totals["closed_trades"] == 3
+        assert totals["win_rate"] == pytest.approx(200.0 / 3.0)
+        assert totals["profit_factor"] == pytest.approx(3.0)
+        assert view["account"]["account"]["current_capital"] == pytest.approx(1015.0)
+        assert {row["market_id"] for row in view["account"]["pairs"]} == {ID_A, inactive_id}
+        socket.send_json({"type": "select", "tab": "trading", "market": ID_B, "frame": "1h"})
+        selection, _market, selected_view = (socket.receive_json() for _ in range(3))
+        assert selection["data"]["market_id"] == ID_B
+        assert selected_view["data"]["account"]["account"]["current_capital"] == pytest.approx(995.0)
+        assert [row["market_id"] for row in selected_view["data"]["account"]["pairs"]] == [ID_B]
+    assert account_a.calls >= 2 and account_b.calls >= 2

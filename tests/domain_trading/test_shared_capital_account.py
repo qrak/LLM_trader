@@ -19,7 +19,7 @@ class FakePersistence:
     def load_trade_history(self, limit=None):
         return list(self.history)
 
-    def load_position(self):
+    def load_position(self, *, strict=False):
         return self.position
 
     def load_statistics(self):

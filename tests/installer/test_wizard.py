@@ -445,6 +445,20 @@ def test_existing_configuration_is_not_rewritten_without_configure(tmp_path, mon
     assert "No settings will be changed." in output
 
 
+def test_existing_plan_reports_live_executor_and_runtime_host_without_configure(tmp_path, monkeypatch, capsys):
+    _write_templates(tmp_path, live=True)
+    (tmp_path / "config" / "app.ini").write_text("[dashboard]\nenabled = true\n", encoding="utf-8")
+    (tmp_path / "config" / "app.ini.example").write_text("[dashboard]\nhost = 127.0.0.1\n", encoding="utf-8")
+    _clear_provider_env(monkeypatch)
+    _stub_runtime(monkeypatch)
+    assert cli._run_wizard(tmp_path, _args()) == 0
+    output = capsys.readouterr().out
+    assert "Trading mode  : live orders forwarded (executor_api.enabled = true)" in output
+    assert "Dashboard     : host 0.0.0.0" in output
+    assert "paper trading" not in output
+    assert "127.0.0.1" not in output
+
+
 def test_running_bot_is_refused_before_any_question_or_file_change(tmp_path, monkeypatch):
     _write_templates(tmp_path, live=True)
     before = {path.name: path.read_bytes() for path in (tmp_path / "config").iterdir()}
@@ -460,3 +474,20 @@ def test_custom_provider_requires_an_endpoint_url(tmp_path):
     args = _args(provider="custom", ai_model="local-model")
     with pytest.raises(cli.InstallerError, match="--custom-base-url"):
         cli._interactive_settings(tmp_path, args, fresh=True)
+
+
+def test_invalid_timezone_fails_before_any_write(tmp_path, monkeypatch):
+    _write_templates(tmp_path)
+    before = _snapshot(tmp_path)
+    _clear_provider_env(monkeypatch)
+    _stub_runtime(monkeypatch)
+    args = _args(
+        provider="custom",
+        ai_model="local-model",
+        custom_base_url="http://127.0.0.1:8000/v1",
+        timezone="Mars/Phobos",
+    )
+    with pytest.raises(cli.InstallerError, match="Invalid timezone"):
+        cli._run_wizard(tmp_path, args)
+    assert _snapshot(tmp_path) == before
+    assert not (tmp_path / ".installer").exists()

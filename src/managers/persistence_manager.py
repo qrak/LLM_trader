@@ -136,7 +136,7 @@ class PersistenceManager:
 
         await asyncio.to_thread(self.save_position, position, strict=strict)
 
-    def load_position(self) -> Position | None:
+    def load_position(self, *, strict: bool = False) -> Position | None:
 
         if self._position_cache_valid:
             return self._position_cache
@@ -198,8 +198,10 @@ class PersistenceManager:
                 self._position_cache_valid = True
 
                 return position
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             self.logger.error("Error loading position: %s", e)
+            if strict:
+                raise
             return None
 
     def validate_loaded_position(self, expected_symbol: str | None = None) -> list[str]:
@@ -484,6 +486,7 @@ class PersistenceManager:
         prompt: str | None = None,
         symbol: str | None = None,
         timeframe: str | None = None,
+        cycle_facts: dict[str, Any] | None = None,
     ) -> None:
 
         try:
@@ -503,6 +506,8 @@ class PersistenceManager:
 
             if prompt:
                 data_to_save["prompt"] = prompt
+            if cycle_facts:
+                data_to_save["cycle_facts"] = cycle_facts
 
             data_to_save = serialize_for_json(data_to_save)
 
@@ -533,10 +538,17 @@ class PersistenceManager:
         prompt: str | None = None,
         symbol: str | None = None,
         timeframe: str | None = None,
+        cycle_facts: dict[str, Any] | None = None,
     ) -> None:
 
         await asyncio.to_thread(
-            self.save_previous_response, response, technical_data, prompt, symbol, timeframe
+            self.save_previous_response,
+            response,
+            technical_data,
+            prompt,
+            symbol,
+            timeframe,
+            cycle_facts,
         )
 
     def save_system_prompt(self, system_prompt: str) -> None:
@@ -610,6 +622,7 @@ class PersistenceManager:
                     "timestamp": data.get("timestamp"),
                     "symbol": data.get("symbol"),
                     "timeframe": data.get("timeframe"),
+                    "cycle_facts": data.get("cycle_facts") if isinstance(data.get("cycle_facts"), dict) else None,
                     "earlier_responses": [
                         entry for entry in earlier
                         if isinstance(entry, dict) and isinstance(entry.get("response"), str)

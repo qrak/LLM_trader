@@ -1,6 +1,6 @@
 
 import { escapeHtml } from './html_utils.js?v=1.0';
-import { getSelection, requestQuery } from './dashboard_stream.js?v=1.2';
+import { getSelection, requestQuery } from './dashboard_stream.js?v=1.3';
 
 const RECENT_LIMIT = 5;
 const ARCHIVE_LIMIT = 100;

@@ -54,9 +54,9 @@ log stream stay at INFO and above. Set the flag to `false` and restart to stop r
 | `min_rr_entry` | 1.0 | Baseline R/R floor for the entry gate (`0` disables the fixed floor; the brain can raise it) |
 | `max_daily_loss_pct` | 0.02 | Block new entries when the shared account's realized loss for the current UTC day reaches this fraction of current capital (`0` disables) |
 | `max_portfolio_exposure_pct` | 0.25 | Block a new entry when open allocations plus the planned entry exceed this fraction of the shared account's current capital (`0` disables) |
-| `max_open_positions` | 3 | Maximum open positions across every market on the shared account; further entries are blocked (`0` disables) |
-| `max_same_direction_positions` | 2 | Maximum open positions in the same direction across the shared account; further entries in that direction are blocked (`0` disables) |
-| `loss_streak_limit` | 3 | Number of consecutive closed losses across the shared account that starts an entry cooldown (`0` disables) |
+| `max_open_positions` | 3 | Non-negative integer: maximum open positions across every market on the shared account; further entries are blocked (`0` disables). Fractional, negative or non-numeric values fail startup and settings-desk saves, never rounded |
+| `max_same_direction_positions` | 2 | Non-negative integer: maximum open positions in the same direction across the shared account; further entries in that direction are blocked (`0` disables). Fractional, negative or non-numeric values fail startup and settings-desk saves, never rounded |
+| `loss_streak_limit` | 3 | Non-negative integer: number of consecutive closed losses across the shared account that starts an entry cooldown (`0` disables). Fractional, negative or non-numeric values fail startup and settings-desk saves, never rounded |
 | `loss_streak_cooldown_hours` | 4 | Hours during which new entries are blocked after the loss-streak limit is reached (`0` disables the cooldown) |
 | `learned_rule_enforcement` | `shadow` | Enforcement of learned rules: `anti_pattern` rules must match declared direction and scope; `ai_mistake` rules match stored `entry_confidence` plus the non-trending premise (declared scope, when present, must also match): `off`, `shadow` (log only) or `active` (reject the entry) |
 | `stop_loss_type` | `soft` | `hard` (interval polling) or `soft` (candle close). The template uses `hard` |

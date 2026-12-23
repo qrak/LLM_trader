@@ -23,7 +23,6 @@ from .vector_memory import VectorMemoryService
 class BrainContextProvider:
     STATS_CACHE_TTL_SECONDS = 300
     RULE_PROMPT_LIMIT = 3
-    RULE_CANDIDATE_LIMIT = 9
 
     def __init__(
         self,

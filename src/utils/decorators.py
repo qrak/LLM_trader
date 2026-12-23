@@ -297,10 +297,24 @@ class _ApiRetryContext:
             try:
                 error_value = json.loads(error_value)
             except ValueError:
-                return f"({error_value})" if error_value else "(unspecified)"
+                pass
+        if isinstance(error_value, str):
+            if error_value == "timeout":
+                return "(timeout)"
+            for prefix in _TRANSIENT_ERROR_PREFIXES:
+                if error_value.startswith(prefix):
+                    return f"({prefix[:-1]})"
+            return "(unspecified)"
         if isinstance(error_value, dict):
             code = error_value.get("code")
-            return f"({code})" if code is not None else "(unspecified)"
+            if code is not None:
+                return f"({code})"
+            message = error_value.get("message")
+            if isinstance(message, str):
+                for prefix in _TRANSIENT_ERROR_PREFIXES:
+                    if message.startswith(prefix):
+                        return f"({prefix[:-1]})"
+            return "(unspecified)"
         return "(unspecified)"
 
     @staticmethod
@@ -357,9 +371,18 @@ class _ApiRetryContext:
             if "error" in first_choice:
                 choice_error = first_choice["error"]
                 if self._should_retry_api_error(choice_error):
-                    error_code = choice_error.get("code", "unknown")
-                    error_msg = choice_error.get("message", "unknown")
-                    provider = choice_error.get("metadata", {}).get("provider_name", "unknown")
+                    if isinstance(choice_error, dict):
+                        error_code = choice_error.get("code", "unknown")
+                        error_msg = choice_error.get("message", "unknown")
+                        metadata = choice_error.get("metadata")
+                        provider = (
+                            metadata.get("provider_name", "unknown")
+                            if isinstance(metadata, dict) else "unknown"
+                        )
+                    else:
+                        error_code = "unknown"
+                        error_msg = str(choice_error)
+                        provider = "unknown"
                     self.retry_reason = f"provider error {self._error_label(choice_error)}"
                     self.logger.warning("Retryable error from %s in response choices for model %s: [%s] %s", provider, self.model, error_code, error_msg)
                     return True

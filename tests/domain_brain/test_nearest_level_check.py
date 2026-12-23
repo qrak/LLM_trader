@@ -98,12 +98,89 @@ def test_clear_skip_beyond_rounding_tolerance_is_still_flagged():
     assert result is not None and len(result["mismatches"]) == 1
 
 
+def test_ladder_and_validator_share_low_price_level_precision():
+    context = make_context()
+    context.current_price = 0.04739
+    context.technical_data = {
+        "atr": 0.0004,
+        "retested_support": 0.047355,
+        "pivot_point": 0.0474,
+        "pivot_s1": 0.0472,
+        "basic_support": 0.0470,
+        "basic_resistance": 0.048,
+    }
+    ladder = PriceLevelLadderFormatter(FormatUtils()).format_ladder(context, "1h")
+
+    assert "0.047355 | retested support (120 1h candles)" in ladder
+    result = make_validator().validate(response("SHORT", 0.0472), context)
+    assert result is not None
+    assert result["nearest_support"]["price"] == pytest.approx(0.047355)
+
+
 def test_indicator_rows_are_not_qualifying_levels():
     result = make_validator().validate(response("LONG", 1490.0), make_context())
 
     assert result is not None
     assert result["mismatches"][0]["nearest"] == pytest.approx(1480.86)
     assert result["nearest_resistance"]["sources"] == ["Fibonacci pivot R1 1h (next-candle pivot)"]
+
+
+def test_boundary_fade_target_at_opposite_range_edge_is_not_flagged():
+    context = make_context()
+    context.current_price = 58.15
+    context.technical_data = {
+        "atr": 0.609,
+        "adx": 21.9,
+        "choppiness": 62.82,
+        "donchian_lower": 56.49,
+        "donchian_upper": 58.33,
+        "basic_support": 56.49,
+        "basic_resistance": 58.33,
+        "fib_pivot_r1": 58.09657,
+    }
+
+    result = make_validator().validate(response("SHORT", 56.49), context)
+
+    assert result is not None and result["mismatches"] == []
+
+
+@pytest.mark.parametrize(("choppiness", "adx"), [(50.0, 30.0), (30.0, 15.0)])
+def test_boundary_target_is_flagged_outside_range_regime(choppiness, adx):
+    context = make_context()
+    context.current_price = 58.15
+    context.technical_data = {
+        "atr": 0.609,
+        "adx": adx,
+        "choppiness": choppiness,
+        "donchian_lower": 56.49,
+        "donchian_upper": 58.33,
+        "basic_support": 56.49,
+        "basic_resistance": 58.33,
+        "fib_pivot_r1": 58.09657,
+    }
+
+    result = make_validator().validate(response("SHORT", 56.49), context)
+
+    assert result is not None and len(result["mismatches"]) == 1
+
+
+def test_boundary_fade_does_not_exempt_a_different_target():
+    context = make_context()
+    context.current_price = 58.15
+    context.technical_data = {
+        "atr": 0.609,
+        "adx": 21.9,
+        "choppiness": 62.82,
+        "donchian_lower": 56.49,
+        "donchian_upper": 58.33,
+        "basic_support": 56.49,
+        "basic_resistance": 58.33,
+        "fib_pivot_r1": 58.09657,
+    }
+
+    result = make_validator().validate(response("SHORT", 57.0), context)
+
+    assert result is not None and len(result["mismatches"]) == 1
 
 
 def test_processor_records_and_debugs_mismatch_without_changing_decision():
@@ -138,3 +215,124 @@ def test_refresh_response_text_replaces_stale_social_assessment():
     assert result["raw_response"].startswith("1) MARKET: flat.")
     assert '"social_sentiment": null' in result["raw_response"]
     assert "stale raw response" not in result["raw_response"]
+
+
+def boundary_context(
+    *,
+    choppiness: float | None = 50.0,
+    adx: float | None = 22.0,
+    plus_di: float | None = 30.0,
+    minus_di: float | None = 20.0,
+    price: float = 58.15,
+    lower: float = 56.49,
+    upper: float = 58.33,
+    atr: float = 0.609,
+) -> AnalysisContext:
+    context = make_context()
+    context.current_price = price
+    context.technical_data = {
+        "atr": atr,
+        "adx": adx,
+        "plus_di": plus_di,
+        "minus_di": minus_di,
+        "choppiness": choppiness,
+        "basic_support": lower,
+        "basic_resistance": upper,
+        "donchian_lower": lower,
+        "donchian_upper": upper,
+        "fib_pivot_r1": 57.0,
+    }
+    return context
+
+
+@pytest.mark.parametrize(
+    ("choppiness", "adx", "plus_di", "minus_di", "threshold", "exempt"),
+    [
+        (62.0, 30.0, 30.0, 20.0, 25.0, True),
+        (61.81, None, None, None, 25.0, True),
+        (61.80, 22.0, 30.0, 25.0, 25.0, True),
+        (61.80, 25.0, 30.0, 20.0, 25.0, False),
+        (50.0, 22.0, 30.0, 25.0, 25.0, True),
+        (50.0, 22.0, 35.0, 25.0, 25.0, True),
+        (50.0, 24.999, 35.0, 25.0, 25.0, False),
+        (38.19, 22.0, 35.0, 25.0, 25.0, False),
+        (38.20, 22.0, 35.0, 25.0, 25.0, True),
+        (50.0, 22.0, 30.0, None, 25.0, False),
+        (50.0, None, 30.0, 20.0, 25.0, False),
+        (50.0, 23.0, 30.0, 20.0, 20.0, False),
+        (50.0, 19.0, 30.0, 20.0, 20.0, True),
+    ],
+)
+def test_boundary_fade_matches_the_exhaustive_regime_table(
+    choppiness, adx, plus_di, minus_di, threshold, exempt,
+):
+    context = boundary_context(
+        choppiness=choppiness, adx=adx, plus_di=plus_di, minus_di=minus_di
+    )
+    result = make_validator().validate(
+        response("SHORT", 56.49), context, adx_strong_threshold=threshold
+    )
+
+    assert result is not None
+    assert (result["mismatches"] == []) is exempt
+
+
+@pytest.mark.parametrize("price,exempt", [(58.03, True), (58.029, False)])
+def test_boundary_fade_requires_the_price_within_half_atr_of_the_edge(price, exempt):
+    context = boundary_context(
+        choppiness=62.0, adx=30.0, upper=58.33, lower=56.49, atr=0.6, price=price
+    )
+    result = make_validator().validate(response("SHORT", 56.49), context)
+
+    assert result is not None
+    assert (result["mismatches"] == []) is exempt
+
+
+def test_boundary_fade_rejects_price_outside_the_channel():
+    context = boundary_context(choppiness=62.0, adx=30.0, price=58.4, upper=58.33)
+    result = make_validator().validate(response("SHORT", 56.49), context)
+
+    assert result is not None and len(result["mismatches"]) == 1
+
+
+def test_donchian_bounds_skip_invalid_alias_from_ladder_and_validator():
+    context = boundary_context(choppiness=62.0, adx=30.0)
+    context.technical_data["basic_support"] = "N/A"
+    context.technical_data["donchian_lower"] = 56.49
+    ladder = PriceLevelLadderFormatter(FormatUtils()).format_ladder(context, "1h")
+
+    assert "56.49 | Donchian low (20 1h candles)" in ladder
+    result = make_validator().validate(response("SHORT", 56.49), context)
+    assert result is not None and result["mismatches"] == []
+
+
+def test_processor_passes_the_market_adx_threshold_to_the_validator():
+    processor = AnalysisResultProcessor(
+        MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(),
+        nearest_level_validator=make_validator(),
+    )
+    processor.context = boundary_context(choppiness=50.0, adx=23.0, plus_di=30.0, minus_di=20.0)
+    payload_at_20 = response("SHORT", 56.49)
+    payload_at_25 = response("SHORT", 56.49)
+
+    processor._validate_nearest_levels(payload_at_20, adx_strong_threshold=20.0)
+    processor._validate_nearest_levels(payload_at_25, adx_strong_threshold=25.0)
+
+    assert len(payload_at_20["analysis"]["nearest_level_check"]["mismatches"]) == 1
+    assert payload_at_25["analysis"]["nearest_level_check"]["mismatches"] == []
+
+
+def test_ladder_markers_match_the_validator_nearest_levels():
+    context = make_context()
+    ladder = PriceLevelLadderFormatter(FormatUtils()).format_ladder(context, "1h")
+    check = make_validator().validate(response("LONG", 1480.86), context)
+
+    assert check is not None
+    assert "1480.86 | Fibonacci pivot R1 1h (next-candle pivot)" in ladder
+    assert "[nearest qualifying above live]" in ladder
+    assert "1474.08 | Fibonacci pivot S1 1h (next-candle pivot)" in ladder
+    assert "[nearest qualifying below live]" in ladder
+    assert ladder.count("[nearest qualifying above live]") == 1
+    assert ladder.count("[nearest qualifying below live]") == 1
+    assert check["nearest_resistance"]["price"] == pytest.approx(1480.86)
+    assert check["nearest_support"]["price"] == pytest.approx(1474.08)

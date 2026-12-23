@@ -132,7 +132,7 @@ class DashboardStream:
     async def _send_initial(self, client: _Client) -> None:
         try:
             portfolio = await self._build_portfolio()
-            bootstrap = await self._build_bootstrap(client, portfolio)
+            bootstrap = self._build_bootstrap(client)
             await self._send(client, "bootstrap", bootstrap)
             await self._send(client, "portfolio", portfolio)
         except Exception as error:
@@ -219,17 +219,18 @@ class DashboardStream:
             )
         raise ValueError("unknown query panel")
 
-    async def _build_bootstrap(self, client: _Client, portfolio: dict[str, Any]) -> dict[str, Any]:
+    def _build_bootstrap(self, client: _Client) -> dict[str, Any]:
         markets = [
             {
-                "market_id": row["market_id"],
-                "pair": row["pair"],
-                "timeframe": row["timeframe"],
-                "exchange": row["exchange"],
-                "provider": row["provider"],
-                "active": row["active"],
+                "market_id": market_id,
+                "pair": panel.config.CRYPTO_PAIR,
+                "timeframe": panel.config.TIMEFRAME,
+                "exchange": panel.config.MARKET.exchange,
+                "provider": panel.config.PROVIDER,
+                "active": True,
             }
-            for row in portfolio.get("markets", [])
+            for market_id in self._order
+            for panel in (self._panels[market_id],)
         ]
         return {
             "server_now": self._now().isoformat(),
@@ -255,28 +256,46 @@ class DashboardStream:
         data["server_now"] = self._now().isoformat()
         return data
 
-    async def _report(self, *, force: bool = False) -> dict[str, Any] | None:
+    async def _report(self, *, force: bool = False) -> dict[str, Any]:
         if self._report_cache is not None and not force:
             return self._report_cache
-        shared = any(panel.account is not None for panel in self._panels.values())
-        if shared:
-            market_id = next(
-                panel.market_id for panel in self._panels.values() if panel.account is not None
-            )
-            report = await self._routers[market_id]["performance"].get_account_report()
-            if not isinstance(report, dict) or "account" not in report:
+        reports: list[dict[str, Any]] = []
+        seen_accounts: set[int] = set()
+        accountless: list[str] = []
+        for market_id in self._order:
+            panel = self._panels[market_id]
+            if panel.account is None:
+                accountless.append(market_id)
+                continue
+            account_key = id(panel.account)
+            if account_key in seen_accounts:
+                continue
+            seen_accounts.add(account_key)
+            account_report = await self._routers[market_id]["performance"].get_account_report()
+            if not isinstance(account_report, dict) or "account" not in account_report:
                 raise RuntimeError("account report unavailable")
-        else:
-            report = await self._fallback_report()
+            reports.append(account_report)
+        if accountless:
+            reports.append(await self._fallback_report(accountless))
+        report = PortfolioProjection.merge_reports(reports)
         self._report_cache = report
         return report
 
-    async def _fallback_report(self) -> dict[str, Any]:
+    async def _market_report(self, market_id: str) -> dict[str, Any]:
+        panel = self._panels[market_id]
+        if panel.account is None:
+            return await self._report()
+        report = await self._routers[market_id]["performance"].get_account_report()
+        if not isinstance(report, dict) or "account" not in report:
+            raise RuntimeError("account report unavailable")
+        return report
+
+    async def _fallback_report(self, market_ids: list[str] | None = None) -> dict[str, Any]:
         initial = float(getattr(self._config, "DEMO_QUOTE_CAPITAL", 10000.0) or 10000.0)
         pairs: list[dict[str, Any]] = []
         open_positions: list[dict[str, Any]] = []
         allocated = 0.0
-        for market_id in self._order:
+        for market_id in self._order if market_ids is None else market_ids:
             panel = self._panels[market_id]
             position = None
             if panel.persistence is not None:
@@ -396,7 +415,7 @@ class DashboardStream:
         monitor = self._routers[market_id]["monitor"]
         brain = self._routers[market_id]["brain"]
         chart = await performance.get_price_chart(timeframe=frame)
-        report = await self._report()
+        report = await self._market_report(market_id)
         if report is None:
             raise RuntimeError("account report unavailable")
         initial = float((report.get("account") or {}).get("initial_capital") or 0.0)

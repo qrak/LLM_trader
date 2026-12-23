@@ -55,7 +55,12 @@ class BaseAIClient(ABC):
             )
             return self.convert_pydantic_response(response)
         except Exception as e:  # noqa: BLE001
-            self.logger.error("Error during %s request: %s", type(self).__name__, self._sanitize_error_message(str(e)))
+            self.logger.error(
+                "Error during %s request: %s: %s",
+                type(self).__name__,
+                self._exception_label(e),
+                self._sanitize_error_message(str(e)),
+            )
             return self._handle_exception(e)
 
     def _prepare_messages(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -100,8 +105,16 @@ class BaseAIClient(ABC):
         sanitized = message
         if self.api_key and len(self.api_key) > 5:
             sanitized = sanitized.replace(self.api_key, "[REDACTED_API_KEY]")
+        sanitized = re.sub(r"(https?://\S+?)\?\S+", r"\1?[REDACTED]", sanitized)
 
         return sanitized
+
+    @staticmethod
+    def _exception_label(exception: Exception) -> str:
+
+        cause = getattr(exception, "__cause__", None) or getattr(exception, "__context__", None)
+        cause_name = type(cause).__name__ if cause is not None else "unknown"
+        return f"{type(exception).__name__} cause={cause_name}"
 
     @staticmethod
     def _status_code(exception: Exception) -> int | None:

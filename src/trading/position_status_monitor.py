@@ -3,7 +3,7 @@
 import asyncio
 import math
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from .data_models import LocalExitRequest
@@ -26,6 +26,7 @@ DEFAULT_REFERENCE_CHECK_SECONDS = 10.0
 REFERENCE_FORWARD_RETRY_SECONDS = 60.0
 REFERENCE_MISSING_ALERT_SECONDS = 300.0
 STREAM_PRICE_MAX_AGE_SECONDS = 15.0
+HARD_EXIT_MISSING_PRICE_RETRY_SECONDS = 5.0
 
 
 class PositionStatusMonitor:
@@ -96,6 +97,7 @@ class PositionStatusMonitor:
         self._last_reference_missing_alert_at: datetime | None = None
         self._last_virtual_target_alert_at: datetime | None = None
         self._virtual_take_profit_mode: tuple[str, bool] | None = None
+        self._hard_exit_retry_at: datetime | None = None
 
     def seconds_until_next_reference_check(self, now: datetime) -> float:
 
@@ -114,6 +116,12 @@ class PositionStatusMonitor:
             return 0.0
         elapsed = (now - self._last_reconcile_at).total_seconds()
         return max(0.0, self.reconcile_interval_seconds - elapsed)
+
+    def seconds_until_hard_exit_retry(self, now: datetime) -> float:
+
+        if self._hard_exit_retry_at is None:
+            return math.inf
+        return max(0.0, (self._hard_exit_retry_at - now).total_seconds())
 
     async def sync_position_state(self, *, force: bool = False) -> LocalPositionReconciliation | None:
 
@@ -541,11 +549,18 @@ class PositionStatusMonitor:
             state,
             self._position_close_lock,
         )
-        if not ExitMonitor.valid_price(current_price) and due_hard_exits:
-            self.logger.warning("Skipping hard exit checks because current ticker price is unavailable")
 
         if timestamps:
+            self._hard_exit_retry_at = None
             await self.save_state(**timestamps)
+        elif due_hard_exits and not ExitMonitor.valid_price(current_price):
+            if self._hard_exit_retry_at is None:
+                self.logger.warning("Skipping hard exit checks because current ticker price is unavailable")
+            self._hard_exit_retry_at = now + timedelta(
+                seconds=HARD_EXIT_MISSING_PRICE_RETRY_SECONDS
+            )
+        else:
+            self._hard_exit_retry_at = None
         if close_reason is None:
             await self._report_local_exit_request()
         return close_reason
@@ -556,8 +571,11 @@ class PositionStatusMonitor:
             while self.is_running():
                 state = await self.exit_monitor.load_state(self.persistence)
                 now = datetime.now(UTC)
+                due_delay = self.exit_monitor.seconds_until_next_tick(state, now)
+                if self._hard_exit_retry_at is not None:
+                    due_delay = max(due_delay, self.seconds_until_hard_exit_retry(now))
                 delay_seconds = min(
-                    self.exit_monitor.seconds_until_next_tick(state, now),
+                    due_delay,
                     self.seconds_until_next_reconcile(now),
                     self.seconds_until_next_reference_check(now),
                 )

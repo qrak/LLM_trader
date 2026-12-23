@@ -260,7 +260,7 @@ class IndicatorPatternEngine:
     def _fmt(self, value: float) -> str:
 
         if self.format_utils is not None:
-            return self.format_utils.fmt(float(value))
+            return self.format_utils.fmt_price(float(value), grouping=False)
         return f"{float(value):.2f}"
 
     def _detect_rsi_patterns(

@@ -165,6 +165,53 @@ def test_last_candle_reports_the_row_ratio_and_close_trend(technical_formatter):
     assert "close change over last 21 closed 4h candles +10.00% (21 green / 0 red)" in line
 
 
+def test_low_price_displays_keep_fmt_price_precision(technical_formatter, market_formatter):
+    line = technical_formatter.format_last_candle(
+        candles([0.04742], [0.04742], highs=[0.04747], lows=[0.04709]), "1h"
+    )
+    assert "open 0.04742 | high 0.04747 | low 0.04709 | close 0.04742" in line
+
+    ticker = {
+        "VWAP": 0.04742, "LAST": 0.04742, "BID": 0.04741, "ASK": 0.04743,
+        "HIGH24HOUR": 0.048, "LOW24HOUR": 0.047,
+    }
+    ticker_text = market_formatter.format_ticker_data(ticker, "DOGE/USDT")
+    assert "VWAP (24h): $0.04742" in ticker_text
+    assert "Best Bid: $0.04741 | Best Ask: $0.04743" in ticker_text
+    assert "24h Range: $0.047 - $0.048" in ticker_text
+
+    metrics = {"24h": {"metrics": {
+        "period": "24h", "last_price": 0.04742, "lowest_price": 0.047,
+        "highest_price": 0.048, "avg_price": 0.0475, "price_change_percent": 1.0,
+    }}}
+    windows = market_formatter.format_market_period_metrics(metrics, "1h")
+    assert "LAST CLOSE only (not live): 0.04742 at" in windows
+    assert "average close 0.0475" in windows
+
+
+def test_closed_candle_facts_share_rows_validation_and_volume_baseline(technical_formatter):
+    rows = candles(
+        [100.0] * 21, [100.0] * 21, volumes=[1.0] * 20 + [250.0]
+    )
+
+    facts = technical_formatter.closed_candle_facts(rows)
+
+    assert facts == {
+        "time": "1970-01-01 00:20 UTC",
+        "open": 100.0,
+        "high": 101.0,
+        "low": 99.5,
+        "close": 100.0,
+        "volume": 250.0,
+        "volume_mean": 1.0,
+        "volume_samples": 20,
+        "volume_ratio_x": 250.0,
+    }
+    assert "time 1970-01-01 00:20 UTC" in technical_formatter.format_last_candle(rows, "4h")
+    assert technical_formatter.closed_candle_facts(None) is None
+    assert technical_formatter.closed_candle_facts(np.zeros((0, 6))) is None
+
+
 def test_last_candle_reproduces_the_1300_cycle_ratio_and_refuses_a_guess(technical_formatter):
     volumes = [
         886.5, 408.8, 630.6, 1549.3, 842.8, 338.3, 776.0, 765.8, 1023.4, 1959.3,
@@ -202,7 +249,7 @@ def test_regime_inputs_hold_every_number_the_protocol_needs(technical_formatter)
 
     assert "- ADX(14) 4h 25.00 (change over last 12 closed candles +3.79)" in block
     assert "- +DI 30.00 | -DI 18.00 | leading DI: +DI by 12.00 points" in block
-    assert "- Choppiness(14) 45.00 = transitional (ranging >61.8, trending <38.2)" in block
+    assert "- Choppiness(14) 45.00 (ranging >61.8; 38.2-61.8 transitional band; below 38.2 requires ADX confirmation in Decision Protocol)" in block
     assert "- last close vs SMA20 4h +50.00%" in block
     assert "SMA200 4h" not in block
     assert "- Supertrend(20,3) 4h bearish" in block

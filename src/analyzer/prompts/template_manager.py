@@ -22,9 +22,11 @@ from src.trading.data_models import RetiredEvText
 from src.trading.regime_risk_profile import RegimeRiskProfile, RegimeRiskProfileSelector
 from src.trading.rr_policy import format_rr_floor, resolve_entry_rr_floor
 from src.trading.threshold_defaults import apply_defaults
+from src.utils.format_utils import FormatUtils
 from src.utils.indicator_classifier import resolve_primary_trend_strength
 from src.utils.timeframe_validator import TimeframeValidator
 
+from ..cycle_facts import CycleFacts
 from ..market_metrics_calculator import MarketMetricsCalculator
 
 if TYPE_CHECKING:
@@ -32,7 +34,7 @@ if TYPE_CHECKING:
 
 
 class TemplateManager:
-    PROMPT_VERSION = "trading-analysis-prompt-v2.55"
+    PROMPT_VERSION = "trading-analysis-prompt-v2.59"
     RESPONSE_CONTRACT_VERSION = "trading-analysis-response-v1"
     PROMPT_VARIANT = "decision-gated"
     NARRATIVE_TARGET_TOKENS = {  # noqa: RUF012
@@ -78,11 +80,18 @@ class TemplateManager:
         "MANDATORY:",
     )
 
-    def __init__(self, config: "Config", logger: Logger | None = None, timeframe_validator: Any = None):
+    def __init__(
+        self,
+        config: "Config",
+        logger: Logger | None = None,
+        timeframe_validator: Any = None,
+        format_utils: FormatUtils | None = None,
+    ):
 
         self.logger = logger
         self.config = config
         self.timeframe_validator = timeframe_validator
+        self.format_utils = format_utils if format_utils is not None else FormatUtils()
 
     def _normalise_timeframe(self, timeframe: str) -> str:
 
@@ -409,7 +418,6 @@ class TemplateManager:
             "- Levels from earlier cycles are historical; take current values only from this cycle's user data.",
             "- Entry/SL/TP shown for non-entry signals are model references, not executed fills.",
             "",
-            "### LAST CYCLE",
         ])
         return lines
 
@@ -497,11 +505,23 @@ class TemplateManager:
             _output_rule,
             "",
             "## Decision Protocol",
-            "- Classify regime first: trending, ranging, transitional, breakout, reversal, or unclear.",
-            "- TRENDING (ADX >= <ADX_STRONG>, Choppiness < 38.2): trade with trend. HOLD only when the edge fails or the thesis is invalidated.",
-            "- TRANSITIONAL (Choppiness 38.2-61.8): no clean regime — this is NOT an automatic HOLD. Classify it on ADX plus DI dominance, not on choppiness alone. (a) ADX >= <ADX_STRONG> with one DI clearly leading the other and price closing on the leader's side of the 20 SMA: treat it as an early/developing trend and trade WITH it (weigh the payoff and costs in Decision Rules). (b) ADX < <ADX_STRONG> with no directional dominance: the tape is undecided — HOLD in the middle of the recent range, but at a range boundary a mean-reversion entry against that boundary is valid (SL just beyond the boundary, TP per the boundary-fade rule in Decision Rules). (c) ADX < <ADX_STRONG> with one DI leading the other by more than 5 points: a developing bias, not a trend — location rules of (b) apply (HOLD in the middle of the range), but at a boundary an entry WITH the leading DI is the primary setup, and a mean-reversion entry against it counts that dominance as counter-evidence in the debate and the p_win estimate. The branch follows the printed ADX level, not its slope: ADX >= <ADX_STRONG> is never (b) or (c), even while it is falling — name exactly one branch and weigh fading momentum in the debate and the p_win estimate instead.",
-            "- RANGING (Choppiness > 61.8): DO NOT treat as a no-trade zone. Range boundaries provide natural entry/exit levels — mean-reversion trades at support/resistance are VALID. SL beyond the boundary and outside the entry ATR floor, TP per the boundary-fade rule in Decision Rules. Weigh the payoff and costs in Decision Rules in every regime. When price is in range middle: HOLD (no edge).",
-            "- BREAKOUT/REVERSAL: require volume + closed-candle confirmation. HOLD if unconfirmed or false breakout.",
+            "- Classify regime first using the exhaustive table below. C = Choppiness(14), A = ADX(14), S = <ADX_STRONG> for this market and cycle, D = the printed absolute leading-DI gap. Use the primary timeframe's printed values; missing or invalid values are unavailable. Read rows top to bottom; the first matching row wins.",
+            "- Regime table (first matching row wins):",
+            "  1. C unavailable -> UNCLEAR (no boundary-fade exception).",
+            "  2. C > 61.80 -> RANGING (boundary-fade exception allowed).",
+            "  3. Otherwise A or S unavailable -> UNCLEAR (no exception).",
+            "  4. C < 38.20 and A >= S -> TRENDING (trade with trend; only the trend waypoint exception in Decision Rules applies).",
+            "  5. C < 38.20 and A < S -> UNCLEAR (unconfirmed trend; no exception).",
+            "  6. 38.20 <= C <= 61.80 and D unavailable -> UNCLEAR (no exception).",
+            "  7. 38.20 <= C <= 61.80, A < S and D <= 5.00 -> TRANSITIONAL (b) (boundary-fade exception allowed).",
+            "  8. 38.20 <= C <= 61.80, A < S and D > 5.00 -> TRANSITIONAL (c) (boundary-fade exception allowed).",
+            "  9. 38.20 <= C <= 61.80, A >= S, D > 5.00 and the last close is on the leading DI's side of SMA20 -> TRANSITIONAL (a) (no boundary-fade exception). A missing DI or an ambiguous printed close-vs-SMA20 comparison does not satisfy this row.",
+            "  10. All other cases -> UNCLEAR (no exception).",
+            "- TRENDING: trade with trend. HOLD only when the edge fails or the thesis is invalidated.",
+            "- TRANSITIONAL: not an automatic HOLD. (a) ADX >= S with one DI leading by > 5 points and price closing on the leader's side of SMA20: treat as an early/developing trend and trade WITH it (weigh payoff and costs in Decision Rules). (b) A < S with D <= 5: the tape is undecided — HOLD in the middle of the recent range, but at a range boundary a mean-reversion entry against that boundary is valid (SL just beyond the boundary, TP per the boundary-fade rule in Decision Rules). (c) A < S with D > 5: a developing bias, not a trend — location rules of (b) apply (HOLD in the middle of the range), but at a boundary an entry WITH the leading DI is the primary setup, and a mean-reversion entry against it counts that dominance as counter-evidence in the debate and the p_win estimate. The branch follows the printed ADX level, not its slope: ADX >= S is never (b) or (c), even while it is falling.",
+            "- RANGING: DO NOT treat as a no-trade zone. Range boundaries provide natural entry/exit levels — mean-reversion trades at support/resistance are VALID. SL beyond the boundary and outside the entry ATR floor, TP per the boundary-fade rule in Decision Rules. Weigh the payoff and costs in Decision Rules in every regime. When price is in range middle: HOLD (no edge).",
+            "- UNCLEAR: the regime is not resolved by the table. It is not a trade signal and allows no TP exception; flat positions follow the Decision Gate and open positions keep HOLD/UPDATE/CLOSE rules.",
+            "- BREAKOUT/REVERSAL: setup types, not regime rows; they require volume + closed-candle confirmation and do not bypass the regime table or its TP exceptions. HOLD if unconfirmed or false breakout.",
             "- HOLD: flat when no setup passes; open when the thesis holds and no update is permitted.",
             "- Closed-candle structure > sentiment > stale analysis. Resolve conflicts explicitly.",
             "- Copy period highs/lows from current user-data period summaries, not prior analysis. Label older levels as historical, never as current 24h/7d extremes.",
@@ -583,6 +603,7 @@ class TemplateManager:
         brain_context: str | None = None,
         last_analysis_time: str | None = None,
         earlier_responses: list[dict[str, Any]] | None = None,
+        previous_cycle_facts: dict[str, Any] | None = None,
     ) -> str:
 
         timeframe = self._normalise_timeframe(timeframe or self.config.TIMEFRAME)
@@ -611,7 +632,8 @@ class TemplateManager:
                 if prior_analysis is not None else None
             )
 
-            if decision_snapshot or text_reasoning or feedback_line:
+            facts_lines = self._format_previous_cycle_facts(previous_cycle_facts)
+            if decision_snapshot or text_reasoning or feedback_line or facts_lines:
                 window_minutes = self._timeframe_minutes(timeframe) * 2
 
                 header_lines.extend([
@@ -619,8 +641,15 @@ class TemplateManager:
                     "## PREVIOUS ANALYSIS CONTEXT",
                     *([f"- Last analysis: {last_analysis_time}"] if last_analysis_time else []),
                 ])
+                earlier_lines: list[str] = []
                 if earlier_responses:
-                    header_lines.extend(self._format_earlier_cycles(earlier_responses, prior_analysis, timeframe))
+                    earlier_lines = self._format_earlier_cycles(
+                        earlier_responses, prior_analysis, timeframe
+                    )
+                header_lines.extend(earlier_lines)
+                if earlier_lines or facts_lines:
+                    header_lines.append("### LAST CYCLE")
+                header_lines.extend(facts_lines)
                 if feedback_line:
                     header_lines.extend([
                         "### R/R FEEDBACK (previous cycle)",
@@ -649,6 +678,83 @@ class TemplateManager:
                 ])
 
         return "\n".join(header_lines).strip()
+
+    def _format_previous_cycle_facts(self, facts: dict[str, Any] | None) -> list[str]:
+
+        if not isinstance(facts, dict):
+            return []
+        lines: list[str] = []
+        price = CycleFacts.number(facts.get("price"))
+        if price is not None:
+            lines.append(f"- Price at analysis: {self.format_utils.fmt_price(price)}")
+        candle = facts.get("candle")
+        if isinstance(candle, dict):
+            parts: list[str] = []
+            time_text = CycleFacts.text(candle.get("time"), 40)
+            if time_text:
+                parts.append(f"time {time_text}")
+            for key in ("open", "high", "low", "close"):
+                value = CycleFacts.number(candle.get(key))
+                if value is not None:
+                    parts.append(f"{key} {self.format_utils.fmt_price(value)}")
+            volume = CycleFacts.number(candle.get("volume"))
+            if volume is not None:
+                volume_text = f"volume {self.format_utils.fmt(volume, 2)}"
+                ratio = CycleFacts.number(candle.get("volume_ratio_x"))
+                mean = CycleFacts.number(candle.get("volume_mean"))
+                samples = candle.get("volume_samples")
+                if ratio is not None and mean is not None and isinstance(samples, int) and samples > 0:
+                    volume_text += (
+                        f" (mean of previous {samples} closed candles "
+                        f"{self.format_utils.fmt(mean, 2)} = {ratio:.2f}x)"
+                    )
+                parts.append(volume_text)
+            if parts:
+                lines.append("- Last closed candle: " + " | ".join(parts))
+        indicators = facts.get("indicators")
+        if isinstance(indicators, dict):
+            labels = (
+                ("adx", "ADX(14)"),
+                ("plus_di", "+DI"),
+                ("minus_di", "-DI"),
+                ("choppiness", "Choppiness(14)"),
+                ("rsi", "RSI(14)"),
+                ("atr_percent", "ATR%"),
+                ("macd_hist", "MACD hist"),
+            )
+            parts = []
+            for key, label in labels:
+                value = CycleFacts.number(indicators.get(key))
+                if value is not None:
+                    text = f"{value:.6g}" if key == "macd_hist" else f"{value:.2f}"
+                    parts.append(f"{label} {text}")
+            if parts:
+                lines.append("- Indicators: " + " | ".join(parts))
+        prompt_version = CycleFacts.text(facts.get("prompt_version"), 80)
+        if prompt_version:
+            lines.append(f"- Prompt: {prompt_version}")
+        outcome = facts.get("outcome")
+        if isinstance(outcome, dict):
+            parts = []
+            action = CycleFacts.text(outcome.get("action"), 40)
+            state = CycleFacts.text(outcome.get("cycle_state"), 40)
+            detail = CycleFacts.text(outcome.get("cycle_detail"), 160)
+            intent_state = CycleFacts.text(outcome.get("intent_state"), 80)
+            if action:
+                parts.append(f"action {action}")
+            if state:
+                parts.append(f"cycle_state {state}")
+            if detail:
+                parts.append(f"detail {detail}")
+            if intent_state:
+                parts.append(f"intent_state {intent_state}")
+            if parts:
+                lines.append("- Outcome: " + " | ".join(parts))
+        if not lines:
+            return []
+        lines.insert(0, "### LAST CYCLE FACTS (bot records)")
+        lines.append("- Prior-cycle bot records; current values come only from this cycle's user data.")
+        return lines
 
     def build_decision_rules(self, model_verbosity: str | None = None) -> str:
 

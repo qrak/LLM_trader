@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 from .data_models import (
     MarketConditions,
     Position,
+    RiskAssessment,
     TradeDecision,
     entry_direction,
 )
@@ -101,6 +102,28 @@ class PositionManagementMixin:
             return price
         buying = (direction == "LONG") != exiting
         return price * (1.0 + rate) if buying else price * (1.0 - rate)
+
+    def _paper_entry_risk(self, risk: RiskAssessment, direction: str) -> RiskAssessment:
+        fill_price = self._paper_fill_price(risk.entry_price, direction, exiting=False)
+        if fill_price == risk.entry_price or fill_price <= 0 or risk.quote_amount <= 0:
+            return risk
+        entry_price = fill_price
+        quantity = risk.quote_amount / entry_price
+        risk_distance = max(
+            0.0,
+            entry_price - risk.stop_loss if direction == "LONG"
+            else risk.stop_loss - entry_price,
+        )
+        reward = max(
+            0.0,
+            risk.take_profit - entry_price if direction == "LONG"
+            else entry_price - risk.take_profit,
+        )
+        return dataclasses.replace(
+            risk, entry_price=entry_price, quantity=quantity,
+            sl_distance_pct=risk_distance / entry_price, tp_distance_pct=reward / entry_price,
+            rr_ratio=reward / risk_distance if risk_distance > 0 else risk.rr_ratio,
+        )
 
     async def _handle_existing_position(
         self,
@@ -494,6 +517,9 @@ class PositionManagementMixin:
             market_conditions=market_conditions,
             choppiness=market_conditions.choppiness,
         )
+        paper_mode = bool(getattr(self.config, "PAPER_MODE", False))
+        if paper_mode:
+            risk = self._paper_entry_risk(risk, direction)
         min_rr_for_entry = self._resolve_min_rr_for_entry()
         if self.portfolio_risk_policy is not None:
             portfolio_result = self.portfolio_risk_policy.check(
@@ -615,11 +641,10 @@ class PositionManagementMixin:
         quantity = risk.quantity
         size_pct = risk.size_pct
         quote_amount = risk.quote_amount
-        paper_mode = bool(getattr(self.config, "PAPER_MODE", False))
         entry_quality = {"source": "paper_simulation", "paper": True, "eligible": True} if paper_mode else None
 
         executor_max = float(self.config.EXECUTOR_MAX_POSITION_USDC or 0.0)
-        notional = quantity * current_price
+        notional = quantity * risk.entry_price
         if executor_max > 0 and notional > executor_max:
             scale = executor_max / notional
             self.logger.warning(
@@ -636,24 +661,6 @@ class PositionManagementMixin:
         sl_distance_pct = risk.sl_distance_pct
         tp_distance_pct = risk.tp_distance_pct
         rr_ratio_at_entry = risk.rr_ratio
-        if paper_mode:
-            fill_price = self._paper_fill_price(risk.entry_price, direction, exiting=False)
-            if fill_price != risk.entry_price and fill_price > 0 and quote_amount > 0:
-                entry_price = fill_price
-                quantity = quote_amount / entry_price
-                risk_distance = max(
-                    0.0,
-                    entry_price - risk.stop_loss if direction == "LONG"
-                    else risk.stop_loss - entry_price,
-                )
-                reward = max(
-                    0.0,
-                    risk.take_profit - entry_price if direction == "LONG"
-                    else entry_price - risk.take_profit,
-                )
-                sl_distance_pct = risk_distance / entry_price
-                tp_distance_pct = reward / entry_price
-                rr_ratio_at_entry = reward / risk_distance if risk_distance > 0 else risk.rr_ratio
 
         entry_fee = quote_amount * self.config.TRANSACTION_FEE_PERCENT if paper_mode else None
         self.logger.info(

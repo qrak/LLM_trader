@@ -1,1 +1,2 @@
 results/** -text
+results/bench/report.md whitespace=cr-at-eol

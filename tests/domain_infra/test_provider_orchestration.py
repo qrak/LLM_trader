@@ -855,6 +855,23 @@ class TestApiRetryBackoff:
 
         assert measured == [expected for _value, expected in table]
 
+    @pytest.mark.parametrize(
+        ("payload", "expected"),
+        [
+            ({"error": "timeout: Request timed out."}, "provider error (timeout)"),
+            ({"error": "connection: Connection error."}, "provider error (connection)"),
+            ({"choices": [{"error": "timeout: Request timed out."}]}, "provider error (timeout)"),
+            (ChatResponseModel.from_error("timeout: Request timed out."), "provider error (timeout)"),
+            (SimpleNamespace(error={"code": 503}), "provider error (503)"),
+        ],
+    )
+    def test_retry_reason_uses_transient_prefix_when_code_is_missing(self, payload, expected):
+        assert _rejection_reason(payload) == expected
+
+    def test_error_label_never_embeds_unrecognized_message_text(self):
+        assert _ApiRetryContext._error_label({"message": "timeout: Request timed out."}) == "(timeout)"
+        assert _ApiRetryContext._error_label("mystery detail") == "(unspecified)"
+
     def test_sdk_error_with_explicit_none_metadata_is_not_retryable(self) -> None:
 
         context = _api_retry_context(

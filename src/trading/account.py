@@ -175,8 +175,8 @@ class TradingAccountService:
     def recent_trades(self, limit: int = 25) -> list[dict[str, Any]]:
         return [dict(trade) for trade in self._closed_trades[:limit]]
 
-    def _position_summary(self, member: AccountMember) -> dict[str, Any] | None:
-        position = member.persistence.load_position()
+    def _position_summary(self, member: AccountMember, *, strict: bool = False) -> dict[str, Any] | None:
+        position = member.persistence.load_position(strict=strict)
         if position is None:
             return None
         return {
@@ -205,7 +205,7 @@ class TradingAccountService:
     def open_positions(self) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
         for member in self._members.values():
-            summary = self._position_summary(member)
+            summary = self._position_summary(member, strict=True)
             if summary is None:
                 continue
             amount = float(summary.get("quote_amount") or 0.0)
@@ -301,7 +301,11 @@ class TradingAccountService:
                 "available_quote": current - allocated,
                 "open_positions": open_positions,
             },
-            "stats": self.statistics_dict(),
+            "stats": {
+                **self.statistics_dict(),
+                "gross_profit_quote": math.fsum(max(0.0, row["pnl_quote"]) for row in self._closed_trades),
+                "gross_loss_quote": math.fsum(max(0.0, -row["pnl_quote"]) for row in self._closed_trades),
+            },
             "pairs": pairs,
             "equity": self.equity_curve(),
             "trades": self.recent_trades(),

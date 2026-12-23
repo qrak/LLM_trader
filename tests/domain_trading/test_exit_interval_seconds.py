@@ -182,10 +182,7 @@ async def test_confirmation_drops_after_missing_quote_or_missed_poll() -> None:
                 reason, stamps = await monitor.check_hard_exits(
                     strategy, invalid, NOW + timedelta(seconds=10), _due_state(), MagicMock()
                 )
-                assert reason is None and stamps == {
-                    "last_stop_loss_check_at": NOW + timedelta(seconds=10),
-                    "last_take_profit_check_at": NOW + timedelta(seconds=10),
-                }
+                assert reason is None and stamps == {}
         for elapsed in (20, 30):
             reason, _ = await monitor.check_hard_exits(
                 strategy, 94.0, NOW + timedelta(seconds=elapsed), _due_state(), MagicMock()

@@ -22,6 +22,8 @@ def _unsatisfied_lines(path: Path, report_absent: bool) -> list[str]:
         except InvalidRequirement:
             missing.append(line)
             continue
+        if requirement.marker is not None and not requirement.marker.evaluate():
+            continue
         try:
             installed_version = version(requirement.name)
         except PackageNotFoundError:

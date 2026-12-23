@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from src.analyzer.prompts.template_manager import TemplateManager
+from src.utils.format_utils import FormatUtils
 from src.utils.timeframe_validator import TimeframeValidator
 from src.utils.token_counter import TokenCounter
 from tests.conftest import make_config, null_logger
@@ -220,7 +221,12 @@ EV_SCENARIO_KEYS = {
 def make_manager(config: Any = None, validator: Any = TimeframeValidator) -> TemplateManager:
 
     resolved: Any = config if config is not None else make_config()
-    return TemplateManager(config=resolved, logger=null_logger(), timeframe_validator=validator)
+    return TemplateManager(
+        config=resolved,
+        logger=null_logger(),
+        timeframe_validator=validator,
+        format_utils=FormatUtils(),
+    )
 
 
 def render(
@@ -257,7 +263,7 @@ def test_prompt_metadata_is_backend_only():
 
     manager = make_manager()
     assert manager.build_prompt_metadata() == {
-        "prompt_version": "trading-analysis-prompt-v2.55",
+        "prompt_version": "trading-analysis-prompt-v2.59",
         "response_contract_version": "trading-analysis-response-v1",
         "prompt_variant": "decision-gated",
         "model_verbosity": "high",
@@ -292,14 +298,17 @@ def test_system_prompt_renders_mandated_sections():
         "Your output must follow the Response Format sections exactly.",
         OUTPUT_RULES["high"],
         "## Decision Protocol",
-        ("- Classify regime first: trending, ranging, transitional, breakout, reversal, "
-        "or unclear."),
-        ("- TRENDING (ADX >= <ADX_STRONG>, Choppiness < 38.2): trade with trend. HOLD only when "
-        "the edge fails or the thesis is invalidated."),
-        ("- TRANSITIONAL (Choppiness 38.2-61.8): no clean regime — this is NOT an "
-        "automatic HOLD. Classify it on ADX plus DI dominance, not on choppiness "
-        "alone."),
-        "- RANGING (Choppiness > 61.8): DO NOT treat as a no-trade zone.",
+        ("- Classify regime first using the exhaustive table below. C = Choppiness(14), A = ADX(14), S = <ADX_STRONG> for this market and cycle, D = the printed absolute leading-DI gap."),
+        "- Regime table (first matching row wins):",
+        "  1. C unavailable -> UNCLEAR (no boundary-fade exception).",
+        "  2. C > 61.80 -> RANGING (boundary-fade exception allowed).",
+        "  4. C < 38.20 and A >= S -> TRENDING (trade with trend; only the trend waypoint exception in Decision Rules applies).",
+        "  5. C < 38.20 and A < S -> UNCLEAR (unconfirmed trend; no exception).",
+        "  7. 38.20 <= C <= 61.80, A < S and D <= 5.00 -> TRANSITIONAL (b) (boundary-fade exception allowed).",
+        "  8. 38.20 <= C <= 61.80, A < S and D > 5.00 -> TRANSITIONAL (c) (boundary-fade exception allowed).",
+        "  9. 38.20 <= C <= 61.80, A >= S, D > 5.00 and the last close is on the leading DI's side of SMA20 -> TRANSITIONAL (a) (no boundary-fade exception).",
+        "  10. All other cases -> UNCLEAR (no exception).",
+        "- RANGING: DO NOT treat as a no-trade zone.",
         "Weigh the payoff and costs in Decision Rules in every regime.",
         "When price is in range middle: HOLD (no edge).",
         "- HOLD: flat when no setup passes; open when the thesis holds and no update is permitted.",
@@ -770,7 +779,7 @@ def test_decision_rules_render_one_line_per_rule():
         "- ADX_WEAK = 20",
         "- DEVELOPING_TREND_RULE = 20 <= ADX < 25",
         "- ADX_STRONG = 25",
-        "Choppiness > 61.8 = ranging, < 38.2 = trending, 38.2–61.8 = transitional",
+            "Choppiness is not a standalone regime classifier: apply the Decision Protocol table. C > 61.8 is RANGING; C < 38.2 is TRENDING only when ADX >= <ADX_STRONG>, otherwise use its UNCLEAR row; 38.2 <= C <= 61.8 is resolved by ADX and DI dominance.",
         "SIGNALS:",
         ("- BUY/SELL: clear SL/TP, R/R >= 1.0 (sanity floor only)"),
         "- Follow the Decision Gate for flat and open positions.",
@@ -834,12 +843,11 @@ def test_one_take_profit_rule_owns_boundary_fades_and_nearest_levels():
 
     prompt = render(make_manager())
     assert_fragments(prompt, [
-        ("A mean-reversion entry at a range boundary (RANGING, or TRANSITIONAL (b)/(c) at a boundary) targets "
-         "the opposite boundary of that range."),
-        "Any other entry: TP at resistance/Fib levels (LONG) or support/Fib levels (SHORT)",
-        "Nearest means the first qualifying ladder row on the target side, including retested support/resistance and pivot rows",
-        "never skip a nearer row (for example a retested support inside 1% of entry) to target the range floor/high, a Donchian boundary, or a deeper Fib level",
-        "If the nearest row fails the R/R floor, reject that side; never skip it to repair the ratio.",
+        ("A mean-reversion entry at a range boundary (within 0.5× ATR of the Donchian high or low; RANGING, or "
+         "TRANSITIONAL (b)/(c) at a boundary) targets the opposite boundary of that range in both analysis and ev_scenarios."),
+        "Any other entry, and its LONG/SHORT ev_scenarios (including HOLD diagnostics), uses the nearest qualifying ladder row on the target side: above live for LONG, below live for SHORT, regardless of the row's support/resistance label.",
+        "Qualifying rows are retested support/resistance, classic or Fibonacci pivot rows, Donchian high/low rows, and window high/low rows; SMA, VWAP, TWAP, Bollinger, Keltner, Parabolic SAR, Chandelier, Ichimoku and 1x ATR SL floor rows are not qualifying.",
+        "Never skip the nearest qualifying row (including one inside 1% of entry) to target a farther range boundary, Donchian/window high/low or deeper pivot; if that row fails the R/R floor, reject that side.",
         "TP per the boundary-fade rule in Decision Rules",
     ])
     assert_absent(prompt, ["TP at the opposite boundary"])
@@ -980,9 +988,10 @@ def test_decision_protocol_uses_the_dynamic_adx_threshold():
         dynamic_thresholds={"adx_strong_threshold": 30}
     )
 
-    assert "TRENDING (ADX >= <ADX_STRONG>, Choppiness < 38.2)" in prompt
-    assert "(a) ADX >= <ADX_STRONG> with one DI clearly leading" in prompt
-    assert "(b) ADX < <ADX_STRONG> with no directional dominance" in prompt
+    assert "S = <ADX_STRONG> for this market and cycle" in prompt
+    assert "C < 38.20 and A >= S -> TRENDING" in prompt
+    assert "38.20 <= C <= 61.80, A >= S, D > 5.00" in prompt
+    assert "38.20 <= C <= 61.80, A < S and D <= 5.00 -> TRANSITIONAL (b)" in prompt
     assert "- ADX_STRONG = 30" in prompt
 
 
@@ -1408,6 +1417,70 @@ def test_previous_context_keeps_structured_thesis_once_and_preserves_feedback():
     assert "Your last analysis reasoning (for continuity):" not in prompt
 
 
+def test_last_cycle_facts_render_bot_records_and_outcome():
+    manager = make_manager()
+    previous = "```json\n" + json.dumps({"analysis": {"signal": "HOLD", "confidence": 72}}) + "\n```"
+    facts = {
+        "price": 0.04762,
+        "candle": {
+            "time": "2026-12-22 12:00 UTC",
+            "open": 0.0476,
+            "high": 0.0481,
+            "low": 0.0474,
+            "close": 0.0480,
+            "volume": 12933811.0,
+            "volume_mean": 9493296.0,
+            "volume_samples": 20,
+            "volume_ratio_x": 1.36,
+        },
+        "indicators": {
+            "adx": 25.89,
+            "plus_di": 22.98,
+            "minus_di": 26.11,
+            "choppiness": 56.23,
+            "rsi": 48.2,
+            "atr_percent": 1.24,
+            "macd_hist": -0.000123,
+        },
+        "prompt_version": "trading-analysis-prompt-v2.58",
+        "outcome": {
+            "action": "HOLD",
+            "cycle_state": "decided",
+            "cycle_detail": "hold",
+            "intent_state": None,
+        },
+    }
+    prompt = manager.build_history_section(previous_response=previous, previous_cycle_facts=facts)
+    assert "### LAST CYCLE\n### LAST CYCLE FACTS (bot records)" in prompt
+    assert prompt.index("### LAST CYCLE FACTS (bot records)") < prompt.index("Prior decision snapshot:")
+    assert "- Price at analysis: 0.04762" in prompt
+    assert "- Last closed candle: time 2026-12-22 12:00 UTC | open 0.0476 | high 0.0481" in prompt
+    assert "volume 12933811.00 (mean of previous 20 closed candles 9493296.00 = 1.36x)" in prompt
+    assert "- Indicators: ADX(14) 25.89 | +DI 22.98 | -DI 26.11 | Choppiness(14) 56.23" in prompt
+    assert "| RSI(14) 48.20 | ATR% 1.24 | MACD hist -0.000123" in prompt
+    assert "- Prompt: trading-analysis-prompt-v2.58" in prompt
+    assert "- Outcome: action HOLD | cycle_state decided | detail hold" in prompt
+    assert "intent_state" not in prompt
+    assert "Prior-cycle bot records; current values come only from this cycle's user data." in prompt
+    assert "LAST CYCLE FACTS" not in manager.build_system_prompt()
+
+
+def test_last_cycle_facts_skip_missing_or_malformed_fields():
+    manager = make_manager()
+    previous = "```json\n" + json.dumps({"analysis": {"signal": "HOLD", "confidence": 72}}) + "\n```"
+    for facts in (None, {}, {"price": "bad", "candle": "bad", "indicators": [], "outcome": None}):
+        prompt = manager.build_history_section(previous_response=previous, previous_cycle_facts=facts)
+        assert "LAST CYCLE FACTS" not in prompt
+    partial = {"price": 1.25, "candle": {"close": 1.2, "volume": 10.0}, "outcome": {"action": "HOLD", "cycle_detail": "x" * 300}}
+    prompt = manager.build_history_section(previous_response=previous, previous_cycle_facts=partial)
+    assert "- Price at analysis: 1.25" in prompt
+    assert "Last closed candle: close 1.2" in prompt
+    assert "volume 10.00" in prompt
+    assert "volume ratio" not in prompt
+    assert "- Outcome: action HOLD | detail " + "x" * 160 in prompt
+    assert "x" * 161 not in prompt
+
+
 def test_execution_contract_and_grounding_guidance_are_unambiguous():
     manager = make_manager(make_config(PROVIDER="deepseek", MODEL_VERBOSITY="high"))
     template = manager.build_response_template()
@@ -1770,14 +1843,15 @@ def test_one_reasoning_flow_reaches_every_data_section():
 def test_transitional_regime_covers_weak_adx_with_dominance():
 
     prompt = make_manager().build_system_prompt(dynamic_thresholds={"adx_strong_threshold": 20})
-    assert "(c) ADX < <ADX_STRONG> with one DI leading the other by more than 5 points" in prompt
+    assert "38.20 <= C <= 61.80, A < S and D > 5.00 -> TRANSITIONAL (c)" in prompt
+    assert "A < S with D > 5: a developing bias, not a trend" in prompt
     assert "- ADX_STRONG = 20" in prompt
 
 
 def test_transitional_branch_follows_adx_level_not_slope():
 
     prompt = make_manager().build_system_prompt(dynamic_thresholds={"adx_strong_threshold": 20})
-    assert "The branch follows the printed ADX level, not its slope: ADX >= <ADX_STRONG> is never (b) or (c)" in prompt
+    assert "The branch follows the printed ADX level, not its slope: ADX >= S is never (b) or (c)" in prompt
 
 
 @pytest.mark.parametrize("market_type", ["spot", "futures"])

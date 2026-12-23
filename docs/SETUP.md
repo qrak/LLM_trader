@@ -65,6 +65,12 @@ dashboard (`127.0.0.1`).
 
 Choosing `provider = custom` requires a full endpoint URL: pass `--custom-base-url http://127.0.0.1:8000/v1`
 or enter it in the interactive wizard. An empty or malformed URL stops the installer before it writes config.
+`--timezone` takes an IANA name; the configured `timezone` may also be empty to follow the OS zone. The
+installer validates the value before any configuration file is written.
+
+The installation plan reports the values that will be in force: a fresh install or `--configure` sets paper
+trading and loopback dashboard (`127.0.0.1`), while an existing configuration left unchanged shows its actual
+executor mode and dashboard host.
 
 A new or repaired runtime is built in `.venv.installing`, both by the installer and by a launcher that finds
 unsatisfied packages. It is swapped into `.venv` only after the dependency check passes; an old invalid environment
@@ -88,6 +94,8 @@ they use the same dependency checker as the installer. No embedding weights, tor
 
 `constraints.txt` carries the version floors and compatibility caps for packages that only arrive as dependencies;
 always install with `-c constraints.txt` (see [`CONTRIBUTING.md`](../CONTRIBUTING.md)).
+
+On macOS Intel, `requirements.txt` selects `ccxt==4.5.64` and `constraints.txt` pins `cryptography==48.0.1`, because newer cryptography releases ship no macOS x86_64 wheel and otherwise pip builds from source. Other platforms keep `ccxt==4.5.94`.
 
 `--no-compile` is deliberate: pip skips the eager bytecode pass, so the environment is smaller at rest, and the
 modules the bot imports are compiled on the first import instead. Expect a slower first start after an install;

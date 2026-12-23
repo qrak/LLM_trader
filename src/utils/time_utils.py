@@ -11,6 +11,7 @@ DISPLAY_DATETIME_FORMAT = "%d.%m.%Y %H:%M:%S"
 DISPLAY_DAY_FORMAT = "%Y_%m_%d"
 ISO_DATETIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 UTC_STAMP_FORMAT = "%Y-%m-%d %H:%M:%S UTC"
+UTC_MINUTE_STAMP_FORMAT = "%Y-%m-%d %H:%M UTC"
 
 
 def system_timezone() -> tzinfo:
@@ -105,8 +106,9 @@ def day_stamp(moment: datetime | None = None) -> str:
     return as_utc(instant).astimezone(local_timezone()).strftime(DISPLAY_DAY_FORMAT)
 
 
-def utc_stamp(moment: datetime | None) -> str:
+def utc_stamp(moment: datetime | None, *, include_seconds: bool = True) -> str:
 
     if moment is None:
         return "unknown"
-    return as_utc(moment).strftime(UTC_STAMP_FORMAT)
+    stamp_format = UTC_STAMP_FORMAT if include_seconds else UTC_MINUTE_STAMP_FORMAT
+    return as_utc(moment).strftime(stamp_format)

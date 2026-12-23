@@ -9,7 +9,12 @@ import pytest
 
 from src.notifiers.base_notifier import BaseNotifier
 from src.trading.brain import TradingBrainService
-from src.trading.data_models import TradeDecision, TradingMemory
+from src.trading.data_models import (
+    MarketConditions,
+    RiskAssessment,
+    TradeDecision,
+    TradingMemory,
+)
 from src.trading.executor_reconciliation import (
     ExitRecords,
     PaperExitEvidence,
@@ -101,6 +106,155 @@ def test_zero_slippage_keeps_the_market_price(tmp_path: Path) -> None:
 
     assert strategy._paper_fill_price(100.0, "LONG", exiting=False) == 100.0
     assert strategy._paper_fill_price(100.0, "SHORT", exiting=True) == 100.0
+
+
+def _entry_risk(direction: str, *, stop_loss: float, take_profit: float, rr_ratio: float) -> RiskAssessment:
+    return RiskAssessment(
+        direction=direction,
+        entry_price=100.0,
+        stop_loss=stop_loss,
+        take_profit=take_profit,
+        quantity=5.0,
+        size_pct=0.05,
+        quote_amount=500.0,
+        entry_fee=None,
+        sl_distance_pct=0.01,
+        tp_distance_pct=0.10,
+        rr_ratio=rr_ratio,
+        volatility_level="MEDIUM",
+        regime_profile="neutral",
+    )
+
+
+@pytest.mark.parametrize(
+    ("signal", "direction", "stop_loss", "take_profit"),
+    [
+        pytest.param("BUY", "LONG", 99.0, 101.0, id="long"),
+        pytest.param("SELL", "SHORT", 101.0, 99.0, id="short"),
+    ],
+)
+async def test_paper_entry_rr_gate_and_feedback_use_the_slippage_adjusted_fill(
+    tmp_path: Path,
+    signal: str,
+    direction: str,
+    stop_loss: float,
+    take_profit: float,
+) -> None:
+    strategy, persistence, _ = _strategy(tmp_path)
+    memory = MagicMock()
+    strategy.brain_service.vector_memory = memory
+    strategy.risk_manager.calculate_entry_parameters.return_value = _entry_risk(
+        direction, stop_loss=stop_loss, take_profit=take_profit, rr_ratio=1.0
+    )
+    strategy.risk_manager.get_and_clear_frictions.return_value = [{"guard_type": "risk_friction"}]
+
+    decision = await strategy._open_new_position(
+        signal=signal,
+        confidence="HIGH",
+        stop_loss=stop_loss,
+        take_profit=take_profit,
+        position_size=0.05,
+        current_price=100.0,
+        symbol="BTC/USDT",
+        reasoning="setup",
+        market_conditions=MarketConditions(),
+    )
+
+    rate = strategy.config.SLIPPAGE_PERCENT
+    fill = 100.0 * (1 + rate) if direction == "LONG" else 100.0 * (1 - rate)
+    risk_distance = abs(stop_loss - fill)
+    reward = abs(take_profit - fill)
+    expected_rr = reward / risk_distance
+    assert expected_rr < 1.0
+    assert decision is not None and decision.action == "HOLD"
+    assert strategy.current_position is None
+    persistence.async_save_position.assert_not_awaited()
+    calls = memory.store_blocked_trade.call_args_list
+    assert [call.kwargs["guard_type"] for call in calls] == ["risk_friction", "rr_minimum"]
+    assert all(call.kwargs["suggested_rr"] == pytest.approx(expected_rr) for call in calls)
+    assert all(call.kwargs["required_rr"] == pytest.approx(1.0) for call in calls)
+    assert calls[0].kwargs["suggested_sl_pct"] == pytest.approx(risk_distance / fill)
+
+
+@pytest.mark.parametrize(
+    ("signal", "direction", "stop_loss", "take_profit"),
+    [
+        pytest.param("BUY", "LONG", 99.0, 110.0, id="long"),
+        pytest.param("SELL", "SHORT", 101.0, 90.0, id="short"),
+    ],
+)
+async def test_paper_entry_uses_one_adjusted_risk_for_feedback_and_position(
+    tmp_path: Path,
+    signal: str,
+    direction: str,
+    stop_loss: float,
+    take_profit: float,
+) -> None:
+    strategy, persistence, _ = _strategy(tmp_path)
+    memory = MagicMock()
+    strategy.brain_service.vector_memory = memory
+    strategy.risk_manager.calculate_entry_parameters.return_value = _entry_risk(
+        direction, stop_loss=stop_loss, take_profit=take_profit, rr_ratio=10.0
+    )
+    strategy.risk_manager.get_and_clear_frictions.return_value = [{"guard_type": "risk_friction"}]
+
+    decision = await strategy._open_new_position(
+        signal=signal,
+        confidence="HIGH",
+        stop_loss=stop_loss,
+        take_profit=take_profit,
+        position_size=0.05,
+        current_price=100.0,
+        symbol="BTC/USDT",
+        reasoning="setup",
+        market_conditions=MarketConditions(),
+    )
+
+    rate = strategy.config.SLIPPAGE_PERCENT
+    fill = 100.0 * (1 + rate) if direction == "LONG" else 100.0 * (1 - rate)
+    expected_rr = abs(take_profit - fill) / abs(stop_loss - fill)
+    assert decision is not None and decision.action == signal
+    position = strategy.current_position
+    assert position is not None
+    assert position.entry_price == pytest.approx(fill)
+    assert position.size == pytest.approx(500.0 / fill)
+    assert position.rr_ratio_at_entry == pytest.approx(expected_rr)
+    assert position.quote_amount == pytest.approx(500.0)
+    stored = memory.store_blocked_trade.call_args_list
+    assert len(stored) == 1
+    assert stored[0].kwargs["suggested_rr"] == pytest.approx(expected_rr)
+    assert strategy.risk_manager.calculate_entry_parameters.call_count == 1
+    assert persistence.async_save_position.await_count == 1
+
+
+async def test_live_entry_keeps_the_market_price_without_paper_slippage(tmp_path: Path) -> None:
+    strategy, _, _ = _strategy(tmp_path, PAPER_MODE=False, EXECUTOR_API_ENABLED=True)
+    memory = MagicMock()
+    strategy.brain_service.vector_memory = memory
+    strategy.risk_manager.calculate_entry_parameters.return_value = _entry_risk(
+        "LONG", stop_loss=99.0, take_profit=101.0, rr_ratio=1.0
+    )
+    strategy.risk_manager.get_and_clear_frictions.return_value = []
+
+    decision = await strategy._open_new_position(
+        signal="BUY",
+        confidence="HIGH",
+        stop_loss=99.0,
+        take_profit=101.0,
+        position_size=0.05,
+        current_price=100.0,
+        symbol="BTC/USDT",
+        reasoning="setup",
+        market_conditions=MarketConditions(),
+    )
+
+    assert decision is not None and decision.action == "BUY"
+    position = strategy.current_position
+    assert position is not None
+    assert position.entry_price == pytest.approx(100.0)
+    assert position.size == pytest.approx(5.0)
+    assert position.rr_ratio_at_entry == pytest.approx(1.0)
+    memory.store_blocked_trade.assert_not_called()
 
 
 def test_an_open_executor_position_is_adopted_into_paper_mode(tmp_path: Path) -> None:

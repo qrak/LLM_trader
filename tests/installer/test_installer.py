@@ -49,6 +49,11 @@ def test_ini_edit_preserves_comments_other_keys_and_crlf():
     assert set_ini_value(with_comments, "s", "key", "new").startswith("[s]\nkey = new")
 
 
+def test_ini_insert_terminates_a_last_line_without_newline():
+    assert set_ini_value("[s]\na = 1", "s", "b", "2") == "[s]\na = 1\nb = 2\n"
+    assert set_ini_value("[s]", "s", "b", "2") == "[s]\nb = 2\n"
+
+
 def test_seed_configs_only_creates_missing_files(tmp_path):
     config = tmp_path / "config"
     config.mkdir()

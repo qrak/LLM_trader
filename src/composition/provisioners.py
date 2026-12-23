@@ -67,6 +67,7 @@ from src.platforms.ccxt_market_api import CCXTMarketAPI
 from src.platforms.coingecko import CoinGeckoAPI
 from src.platforms.defillama import DefiLlamaClient
 from src.platforms.exchange_manager import ExchangeManager
+from src.platforms.provider_session_store import ProviderSessionStore
 from src.rag import (
     CategoryProcessor,
     ContextBuilder,
@@ -133,6 +134,7 @@ class ProvisioningMixin:
     console: Any
     logger: Logger
     provider_sessions: dict[tuple[str, str, str], str]
+    provider_session_store: ProviderSessionStore | None
 
     _DISCORD_READY_TIMEOUT: ClassVar[float] = 30.0
 
@@ -525,8 +527,14 @@ class ProvisioningMixin:
 
     def _session_header(self, name: str, base_url: str, model: str) -> dict[str, str]:
 
+        key = (name, base_url, model)
+        store = getattr(self, "provider_session_store", None)
+        if store is not None:
+            session_id = store.get_or_create(name, base_url, model)
+            self.provider_sessions[key] = session_id
+            return {name: session_id}
         session_id = self.provider_sessions.setdefault(
-            (name, base_url, model), f"llm-trader-{uuid.uuid4().hex[:16]}"
+            key, f"llm-trader-{uuid.uuid4().hex[:16]}"
         )
         return {name: session_id}
 
@@ -579,6 +587,7 @@ class ProvisioningMixin:
             timeframe_validator=utils["timeframe_validator"],
             template_manager=TemplateManager(
                 config, self.logger, utils["timeframe_validator"],
+                format_utils=utils["format_utils"],
             ),
         )
 

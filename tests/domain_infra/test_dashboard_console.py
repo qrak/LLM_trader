@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -17,6 +19,8 @@ from src.dashboard.log_stream import LogStreamHandler
 from src.dashboard.routers.console import ConsoleRouter
 from src.dashboard.routers.ws_router import ConnectionManager
 
+STATIC_DIR = Path(__file__).resolve().parents[2] / "src" / "dashboard" / "static"
+
 
 class RecordingSocket:
     def __init__(self) -> None:
@@ -24,6 +28,14 @@ class RecordingSocket:
 
     async def send_json(self, payload: dict[str, Any]) -> None:
         self.sent.append(payload)
+
+
+def test_console_panel_imports_the_shell_dashboard_stream_version():
+    main_js = (STATIC_DIR / "main.js").read_text(encoding="utf-8")
+    console_js = (STATIC_DIR / "modules" / "console_panel.js").read_text(encoding="utf-8")
+    shell_version = re.search(r"dashboard_stream\.js\?v=([0-9.]+)", main_js).group(1)
+    console_version = re.search(r"dashboard_stream\.js\?v=([0-9.]+)", console_js).group(1)
+    assert console_version == shell_version
 
 
 def seeded(entries: dict[str, list[str]]) -> ConsoleBuffer:

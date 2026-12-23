@@ -11,6 +11,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from src.analyzer.analysis_context import AnalysisContext
+from src.analyzer.cycle_facts import CycleFacts
 from src.analyzer.ev_diagnostics import EVCalculator, EVInputs, EVScenarioExtractor
 from src.logger.logger import Logger
 from src.managers.cycle_metrics import DEFAULT_RELATIVE_PATH, append_cycle, load_cycles
@@ -851,7 +853,13 @@ class CryptoTradingBot:
         await self._send_discord_notification(result, execution_note=execution_note)
         await self._report_unconfirmed_intent()
         await self._report_rejected_intent()
-        await self._save_analysis_data(result)
+        await self._save_analysis_data(
+            result,
+            decision=decision,
+            intent_state=intent_state,
+            cycle_state=cycle_state,
+            cycle_detail=cycle_detail,
+        )
         inference_usage = self._inference_usage(cost_before)
         self._record_cycle_metric(
             result=result, decision=decision, intent_state=intent_state,
@@ -1383,6 +1391,7 @@ class CryptoTradingBot:
         previous_response = previous_data.get("response") if previous_data else None
         previous_indicators = previous_data.get("technical_indicators") if previous_data else None
         earlier_responses = (previous_data or {}).get("earlier_responses") or []
+        previous_cycle_facts = (previous_data or {}).get("cycle_facts")
 
         last_analysis_time_str = self._get_formatted_last_analysis_time()
         dynamic_thresholds = self.brain_service.get_dynamic_thresholds()
@@ -1406,6 +1415,7 @@ class CryptoTradingBot:
             "previous_response": previous_response,
             "earlier_responses": earlier_responses,
             "previous_indicators": previous_indicators,
+            "previous_cycle_facts": previous_cycle_facts,
             "position_context": position_context,
             "brain_service": self.brain_service,
             "last_analysis_time": last_analysis_time_str,
@@ -1498,22 +1508,51 @@ class CryptoTradingBot:
                 execution_note=execution_note
             )
 
-    async def _save_analysis_data(self, result: dict[str, Any]):
+    async def _save_analysis_data(
+        self,
+        result: dict[str, Any],
+        decision: TradeDecision | None = None,
+        intent_state: str | None = None,
+        cycle_state: CycleState | None = None,
+        cycle_detail: str | None = None,
+    ):
 
         raw_response = result.get("raw_response", "")
         if raw_response:
             technical_data = result.get("technical_data")
             generated_prompt = result.get("generated_prompt")
+            try:
+                cycle_facts = self._build_cycle_facts(
+                    result, decision, intent_state, cycle_state, cycle_detail
+                )
+            except Exception:
+                self.logger.debug("Cycle facts could not be built", exc_info=True)
+                cycle_facts = None
             await self.persistence.async_save_previous_response(
                 raw_response,
                 technical_data,
                 generated_prompt,
                 self.current_symbol,
                 self.current_timeframe,
+                cycle_facts,
             )
         generated_system_prompt = result.get("generated_system_prompt")
         if generated_system_prompt:
             await asyncio.to_thread(self.persistence.save_system_prompt, generated_system_prompt)
+
+    def _build_cycle_facts(
+        self,
+        result: dict[str, Any],
+        decision: TradeDecision | None,
+        intent_state: str | None,
+        cycle_state: CycleState | None,
+        cycle_detail: str | None,
+    ) -> dict[str, Any]:
+
+        context: AnalysisContext | None = self.market_analyzer.context
+        return CycleFacts.build(
+            context, result, decision, intent_state, cycle_state, cycle_detail
+        )
 
     def _patch_rejected_signal_in_response(
         self, result: dict[str, Any], decision: TradeDecision

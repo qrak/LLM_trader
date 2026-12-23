@@ -5,6 +5,9 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any
 
+from src.trading.threshold_defaults import apply_defaults
+from src.utils.data_utils import get_indicator_value
+
 if TYPE_CHECKING:
     from src.analyzer.analysis_context import AnalysisContext
     from src.analyzer.formatters.level_ladder_formatter import PriceLevelLadderFormatter
@@ -12,22 +15,19 @@ if TYPE_CHECKING:
 
 class NearestLevelValidator:
     PRICE_TOLERANCE_RELATIVE = 1e-4
-    NON_LEVEL_PREFIXES = (
-        "1x ATR SL floor",
-        "SMA",
-        "VWAP",
-        "TWAP",
-        "Bollinger",
-        "Keltner",
-        "Parabolic SAR",
-        "Chandelier",
-        "Ichimoku",
-    )
+    BOUNDARY_ATR_MULTIPLE = 0.5
+    RANGING_CHOPPINESS = 61.8
+    TRANSITIONAL_CHOPPINESS = 38.2
     def __init__(self, ladder_formatter: PriceLevelLadderFormatter) -> None:
 
         self.ladder_formatter = ladder_formatter
 
-    def validate(self, response: dict[str, Any], context: AnalysisContext | None) -> dict[str, Any] | None:
+    def validate(
+        self,
+        response: dict[str, Any],
+        context: AnalysisContext | None,
+        adx_strong_threshold: float | None = None,
+    ) -> dict[str, Any] | None:
 
         analysis = response.get("analysis")
         if context is None or not isinstance(analysis, dict):
@@ -36,10 +36,19 @@ class NearestLevelValidator:
         timeframe = context.timeframe
         if not isinstance(price, (int, float)) or not math.isfinite(price) or price <= 0 or not timeframe:
             return None
-        support, resistance = self._nearest_levels(context, timeframe, float(price))
+        support, resistance = self.ladder_formatter.nearest_qualifying_levels(
+            context, timeframe, float(price)
+        )
         if support is None and resistance is None:
             return None
-        mismatches = self._mismatches(response, analysis, support, resistance)
+        threshold = (
+            apply_defaults(None)["adx_strong_threshold"]
+            if adx_strong_threshold is None
+            else adx_strong_threshold
+        )
+        mismatches = self._mismatches(
+            response, analysis, support, resistance, context, float(price), threshold
+        )
         check: dict[str, Any] = {
             "nearest_support": self._describe(support),
             "nearest_resistance": self._describe(resistance),
@@ -48,30 +57,15 @@ class NearestLevelValidator:
         analysis["nearest_level_check"] = check
         return check
 
-    def _nearest_levels(
-        self, context: AnalysisContext, timeframe: str, price: float
-    ) -> tuple[tuple[float, list[str]] | None, tuple[float, list[str]] | None]:
-
-        below: list[tuple[float, list[str]]] = []
-        above: list[tuple[float, list[str]]] = []
-        for value, sources in self.ladder_formatter.grouped_levels(context, timeframe).values():
-            qualifying = [source for source in sources if not source.startswith(self.NON_LEVEL_PREFIXES)]
-            if not qualifying:
-                continue
-            if value < price:
-                below.append((value, qualifying))
-            elif value > price:
-                above.append((value, qualifying))
-        support = max(below, key=lambda row: row[0]) if below else None
-        resistance = min(above, key=lambda row: row[0]) if above else None
-        return support, resistance
-
     def _mismatches(
         self,
         response: dict[str, Any],
         analysis: dict[str, Any],
         support: tuple[float, list[str]] | None,
         resistance: tuple[float, list[str]] | None,
+        context: AnalysisContext,
+        price: float,
+        adx_strong_threshold: float | None,
     ) -> list[dict[str, Any]]:
 
         claims: list[tuple[str, float, str]] = []
@@ -92,6 +86,8 @@ class NearestLevelValidator:
             nearest = resistance if side == "LONG" else support
             if nearest is None or not math.isfinite(claimed):
                 continue
+            if self._is_boundary_fade(context, price, side, claimed, adx_strong_threshold):
+                continue
             level, sources = nearest
             if not self._skips_level(side, claimed, level):
                 continue
@@ -108,6 +104,47 @@ class NearestLevelValidator:
             })
         return mismatches
 
+    def _is_boundary_fade(
+        self,
+        context: AnalysisContext,
+        price: float,
+        side: str,
+        claimed: float,
+        adx_strong_threshold: float | None,
+    ) -> bool:
+
+        td = context.technical_data or {}
+        choppiness = self._finite(get_indicator_value(td, "choppiness"))
+        atr = self._finite(get_indicator_value(td, "atr"))
+        bounds = self.ladder_formatter.donchian_bounds(td)
+        threshold = self._finite(adx_strong_threshold)
+        if choppiness is None or atr is None or atr <= 0 or bounds is None or threshold is None:
+            return False
+        choppiness = float(f"{choppiness:.2f}")
+        if choppiness < self.TRANSITIONAL_CHOPPINESS:
+            return False
+        if choppiness <= self.RANGING_CHOPPINESS:
+            adx = self._finite(get_indicator_value(td, "adx"))
+            if adx is None or float(f"{adx:.2f}") >= threshold:
+                return False
+            plus_di = self._finite(get_indicator_value(td, "plus_di"))
+            minus_di = self._finite(get_indicator_value(td, "minus_di"))
+            if plus_di is None or minus_di is None:
+                return False
+        lower, upper = bounds
+        if not lower <= price <= upper:
+            return False
+
+        if side == "LONG":
+            at_boundary = price - lower <= self.BOUNDARY_ATR_MULTIPLE * atr
+            target = upper
+        elif side == "SHORT":
+            at_boundary = upper - price <= self.BOUNDARY_ATR_MULTIPLE * atr
+            target = lower
+        else:
+            return False
+        return at_boundary and math.isclose(claimed, target, rel_tol=self.PRICE_TOLERANCE_RELATIVE, abs_tol=1e-12)
+
     def _skips_level(self, side: str, claimed: float, level: float) -> bool:
 
         if math.isclose(claimed, level, rel_tol=self.PRICE_TOLERANCE_RELATIVE, abs_tol=1e-12):
@@ -121,7 +158,7 @@ class NearestLevelValidator:
 
     def _decimals(self, level: float) -> int:
 
-        text = self.ladder_formatter.format_utils.fmt(level)
+        text = self.ladder_formatter.format_utils.fmt_price(level, grouping=False)
         _, _, fraction = text.partition(".")
         return len(fraction)
 
@@ -131,3 +168,11 @@ class NearestLevelValidator:
         if level is None:
             return None
         return {"price": level[0], "sources": level[1]}
+
+    @staticmethod
+    def _finite(value: Any) -> float | None:
+
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        value = float(value)
+        return value if math.isfinite(value) else None

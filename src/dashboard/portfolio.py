@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Any
 
 from src.trading.data_models import paper_pnl_after_fees, recorded_fees
@@ -19,6 +21,92 @@ class PortfolioProjection:
         except (TypeError, ValueError):
             return None
         return parsed if math.isfinite(parsed) else None
+
+    @staticmethod
+    def _parse_timestamp(value: Any) -> datetime | None:
+        if not value:
+            return None
+        try:
+            parsed = datetime.fromisoformat(str(value))
+        except (TypeError, ValueError):
+            return None
+        return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+
+    @staticmethod
+    def _combined_max_drawdown(reports: Sequence[dict[str, Any]], initial_total: float) -> float | None:
+        starts: list[float] = []
+        events: list[tuple[datetime, int, float]] = []
+        for index, report in enumerate(reports):
+            account = report.get("account") or {}
+            starts.append(PortfolioProjection._finite(account.get("initial_capital")) or 0.0)
+            points = report.get("equity")
+            if not isinstance(points, list):
+                continue
+            for point in points:
+                if not isinstance(point, dict):
+                    continue
+                stamp = PortfolioProjection._parse_timestamp(point.get("time"))
+                value = PortfolioProjection._finite(point.get("value"))
+                if stamp is not None and value is not None:
+                    events.append((stamp, index, value))
+        if not events:
+            drawdowns = []
+            for report in reports:
+                value = PortfolioProjection._finite((report.get("stats") or {}).get("max_drawdown_pct"))
+                if value is not None:
+                    drawdowns.append(value)
+            return min(drawdowns) if drawdowns else None
+        events.sort(key=lambda item: item[0])
+        current = list(starts)
+        peak = initial_total
+        worst = 0.0
+        position = 0
+        while position < len(events):
+            stamp = events[position][0]
+            while position < len(events) and events[position][0] == stamp:
+                _, index, value = events[position]
+                current[index] = value
+                position += 1
+            total = math.fsum(current)
+            peak = max(peak, total)
+            if peak > 0:
+                worst = min(worst, (total - peak) / peak * 100)
+        return worst
+
+    @staticmethod
+    def merge_reports(reports: Sequence[dict[str, Any]]) -> dict[str, Any]:
+        if not reports:
+            raise RuntimeError("account report unavailable")
+        if len(reports) == 1:
+            return reports[0]
+        accounts = [report["account"] for report in reports]
+        initial = math.fsum(account["initial_capital"] for account in accounts)
+        current = math.fsum(account["current_capital"] for account in accounts)
+        allocated = math.fsum(account["allocated_quote"] for account in accounts)
+        realized = current - initial
+        stats = [report["stats"] for report in reports]
+        closed = sum(item["total_trades"] for item in stats)
+        wins = sum(item["winning_trades"] for item in stats)
+        profit = math.fsum(item["gross_profit_quote"] for item in stats if item["total_trades"])
+        loss = math.fsum(item["gross_loss_quote"] for item in stats if item["total_trades"])
+        return {
+            "generated_at": max(report["generated_at"] for report in reports),
+            "account": {
+                "initial_capital": initial,
+                "current_capital": current,
+                "realized_pnl_quote": realized,
+                "realized_pnl_pct": realized / initial * 100 if initial > 0 else None,
+                "allocated_quote": allocated,
+                "available_quote": current - allocated,
+            },
+            "stats": {
+                "total_trades": closed,
+                "win_rate": wins / closed * 100 if closed else None,
+                "profit_factor": round(profit / loss, 2) if loss else None,
+                "max_drawdown_pct": PortfolioProjection._combined_max_drawdown(reports, initial),
+            },
+            "pairs": [pair for report in reports for pair in report["pairs"]],
+        }
 
     def _open_pnl(self, market_id: str, position: dict[str, Any], price: float) -> tuple[float, float] | None:
         entry = self._finite(position.get("entry_price"))

@@ -1109,7 +1109,7 @@ def test_risk_fraction_limits_survive_the_real_ini_parser(tmp_path, monkeypatch,
     assert config.MAX_PORTFOLIO_EXPOSURE_PCT == pytest.approx(expected)
 
 
-@pytest.mark.parametrize(("written", "expected"), [("0", 0), ("1", 1)])
+@pytest.mark.parametrize(("written", "expected"), [("0", 0), ("1", 1), ("3", 3)])
 def test_risk_integer_limits_and_cooldown_survive_the_real_ini_parser(
     tmp_path, monkeypatch, written, expected
 ):
@@ -1129,6 +1129,33 @@ def test_risk_integer_limits_and_cooldown_survive_the_real_ini_parser(
     assert config.MAX_SAME_DIRECTION_POSITIONS == expected
     assert config.LOSS_STREAK_LIMIT == expected
     assert config.LOSS_STREAK_COOLDOWN_HOURS == expected
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["max_open_positions", "max_same_direction_positions", "loss_streak_limit"],
+)
+@pytest.mark.parametrize("written", ["-1", "2.5", "2.0", "abc", "true", "nan"])
+def test_an_invalid_risk_integer_limit_stops_the_loader(tmp_path, monkeypatch, key, written):
+    ini = _write_risk_ini(tmp_path, f"[risk_management]\n{key} = {written}\n")
+    monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
+    with patch.dict(os.environ, {}, clear=True), pytest.raises(
+        RuntimeError, match=f"{key} must be a non-negative integer"
+    ):
+        Config(config_paths=[ini])
+
+
+@pytest.mark.parametrize("written", ["-1", "2.5", "2.0", "abc", "true", "nan"])
+def test_risk_integer_properties_reject_non_integers_without_rounding(written):
+    config = config_with({"risk_management": {"max_open_positions": written}})
+    with pytest.raises(ValueError, match="max_open_positions must be a non-negative integer"):
+        _ = config.MAX_OPEN_POSITIONS
+
+
+@pytest.mark.parametrize(("written", "expected"), [("0", 0), ("3", 3)])
+def test_risk_integer_properties_accept_non_negative_integers(written, expected):
+    config = config_with({"risk_management": {"max_open_positions": written}})
+    assert config.MAX_OPEN_POSITIONS == expected
 
 
 @pytest.mark.parametrize(

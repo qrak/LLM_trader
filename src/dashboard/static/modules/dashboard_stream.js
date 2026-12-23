@@ -33,7 +33,7 @@ function readUrl() {
     const frame = params.get('frame') || '';
     return {
         tab: TABS.includes(tab) ? tab : 'trading',
-        market,
+        market_id: market,
         frame: FRAMES.includes(frame) ? frame : '',
     };
 }
@@ -356,7 +356,7 @@ function bindEvents() {
 export function initDashboardStream() {
     const initial = readUrl();
     state.tab = initial.tab;
-    state.market_id = initial.market;
+    state.market_id = initial.market_id;
     state.frame = initial.frame;
     activateTab(state.tab, { emit: false });
     syncNavLinks();

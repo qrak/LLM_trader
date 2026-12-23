@@ -34,6 +34,8 @@ def set_ini_value(text: str, section: str, key: str, value: str) -> str:
             lines[i] = f"{match.group(1)}{value}{match.group(3)}{newline}"
             return "".join(lines)
     newline = "\r\n" if "\r\n" in text else "\n"
+    if not lines[end - 1].endswith(("\n", "\r")):
+        lines[end - 1] += newline
     lines.insert(end, f"{key} = {value}{newline}")
     return "".join(lines)
 

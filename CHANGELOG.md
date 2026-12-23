@@ -1,5 +1,58 @@
 # Changelog
 
+## 2026-12-23 — macOS Intel installer wheels
+
+- **CI fix:** the `installer` fresh-install job on `macos-15-intel` failed because `ccxt==4.5.94` requires `cryptography>=50`, and cryptography 50+ ships no macOS x86_64 wheel; pip fell back to the source distribution and failed at crates.io DNS during metadata generation. `requirements.txt` now selects `ccxt==4.5.64` only on macOS x86_64, while `constraints.txt` pins `cryptography==48.0.1` there (the last universal2 release); all other platforms keep `ccxt==4.5.94`. `scripts/check_requirements.py` now evaluates PEP 508 environment markers, with regression coverage.
+- Verification: macOS Intel dependency resolution with `--only-binary=:all:` selects `ccxt 4.5.64` and `cryptography 48.0.1`; installer/check-requirements tests 38 passed; full suite 3860 passed, 2 skipped; static gates pass.
+
+## 2026-12-23 — Prompt v2.59 / exhaustive regime table and TP diagnostics
+
+- **Regime table:** Decision Protocol now has one first-match table over Choppiness, ADX (`ADX_STRONG` from active thresholds) and the printed leading-DI gap. Mixed states such as Choppiness <38.2 with ADX < `ADX_STRONG` resolve to `UNCLEAR`, which is not a trade signal and grants no TP exception; breakout and reversal remain confirmed setups, not regime rows. The `Regime Inputs` line prints Choppiness without a standalone `trending` label.
+- **Nearest levels:** the price-level ladder marks the first qualifying row above and below live with `[nearest qualifying above live]`/`[nearest qualifying below live]`; the formatter and `NearestLevelValidator` share one selection helper and one set of exclusions. The TP consistency rule now requires the same TP in the assessment and `ev_scenarios` for rejected sides and HOLD, without moving the target to improve R/R. The validator uses the effective `ADX_STRONG` passed from `apply_defaults(dynamic_thresholds)`, matches the table for boundary-fade exceptions, handles the inclusive 61.80 boundary and missing values, and resolves Donchian aliases from the printed ladder bounds. Diagnostics still never change a decision or rewrite model prices.
+- **Provider diagnostics:** client error logs include the exception class and cause class, redact URL query parameters, and retry labels use the recognized transient prefix (`timeout`, `connection`) when a provider code is absent, including string errors in the `choices` path; unknown labels remain `(unspecified)` and retry policy is unchanged.
+- **Prompt v2.59:** `PROMPT_VERSION` moves to `trading-analysis-prompt-v2.59`; analyzer rules, provider-cache docs, features and tests match. Verification: full suite 3859 passed, 2 skipped (root-permission environment skips); pyright 0 errors; static gates clean. Python/runtime changes require a bot restart to take effect; no restart, commit or push made.
+
+## 2026-12-22 — Prompt v2.58 / validator: boundary-fade exception
+
+- **Range-boundary fade:** prompt now defines a range boundary as within 0.5× ATR of the Donchian high/low and states that a mean-reversion entry there targets the opposite boundary in **both analysis and ev_scenarios**; the nearest-qualifying-row rule applies to every other entry and its ev_scenarios. This removes the v2.57 ambiguity where `every LONG/SHORT ev_scenario` could contradict the boundary exception.
+- **Validator:** `NearestLevelValidator` now exempts a boundary-fade target (opposite Donchian edge) when the tape is RANGING (Choppiness >61.8) or TRANSITIONAL (b)/(c) with ADX below the default strong threshold, and live is within 0.5× ATR of the entry boundary. This removes the SOL/USDT 1h false positive while non-boundary skips still flag.
+- **Prompt v2.58:** `PROMPT_VERSION` moves to `trading-analysis-prompt-v2.58`; analyzer AGENTS, provider-cache docs, tests and changelog match. Verification: prompt template + ownership + nearest 183 passed; prompt metadata subset 9 passed; ruff, line-length, comment-policy, AGENTS and claims clean. Python/runtime changes require a bot restart to take effect.
+
+## 2026-12-22 — Prompt v2.57: one explicit nearest-TP rule
+
+- **Nearest TP:** the SL/TP paragraph no longer mixes role-based (`resistance/Fib` for LONG, `support/Fib` for SHORT) and side-based language. It now says every LONG/SHORT scenario, including HOLD diagnostics, uses the nearest qualifying ladder row on the target side — above live for LONG, below live for SHORT — regardless of the row's support/resistance label. It lists qualifying rows (retested S/R, classic/Fibonacci pivots, Donchian/window high/low), excludes SMA/VWAP/TWAP/Bollinger/Keltner/Parabolic SAR/Chandelier/Ichimoku and 1x ATR SL floors, and keeps the rule: never skip the nearest row (including inside 1%), reject the side if it fails R/R, and only allow a waypoint in a TRENDING push. This matches `NearestLevelValidator` side semantics while making the scope explicit.
+- **Prompt v2.57:** `PROMPT_VERSION` moves to `trading-analysis-prompt-v2.57`; analyzer AGENTS, provider-cache docs and tests match. The system prompt remains a cacheable prefix.
+- Verification: prompt template + ownership suites 170 passed; prompt/nearest/cycle-facts/runtime subset 192 passed; ruff, line-length, comment-policy and AGENTS checks clean. Python/runtime changes require a bot restart to take effect; the bot was stopped before this edit and has not been restarted.
+
+## 2026-12-22 — Entry risk, portfolio reporting and cycle history
+
+- Gate simulated entries on the slipped fill, retry missing hard-exit quotes after five seconds, reject non-integer position and streak limits and block new entries when a member position cannot be read.
+- Combine distinct accounts in the portfolio, show the selected account in trading, and keep historical markets out of the picker. Restore market history navigation and per-market chart levels.
+- Report actual installer settings, validate time zones before writing and preserve final INI lines. Distinguish prohibitions from unsafe post-mortem directives and filter the full active rule set.
+- Record decided HOLD and completed paper CLOSE outcomes with the prior candle, using the same volume baseline as the current prompt.
+
+## 2026-12-22 — Low-price precision across prompt formatters
+
+- **Price formatting consolidation:** `FormatUtils.fmt_price` gains `grouping` (default on) so prompts can use full price precision without thousands separators; the ladder formatter and nearest-level validator no longer strip commas or keep duplicate `_fmt_level`/`_fmt_delta` helpers.
+- **fmt_price fixes:** `TechnicalFormatter.format_last_candle` (OHLC), `OhlcvTableFormatter.format_table`, `MarketFormatter.format_market_period_metrics` (last close/average close), `MarketFormatter.format_ticker_data` (VWAP, bid/ask, 24h range), `MarketFormatter._format_quote_value` (spread/order-book wall prices) and `IndicatorPatternEngine._fmt` now render prices through `fmt_price`; volumes, depth and percentages stay on `fmt`.
+- Verification: related indicator/formatter/prompt/platform suites 1,010 passed, 1 skipped; ruff, line-length and comment-policy checks clean. Python/runtime changes require a bot restart to take effect.
+
+## 2026-12-22 — Ladder price precision and nearest-level alignment
+
+- **Ladder precision:** `PriceLevelLadderFormatter` now renders ladder levels, the live price and signed price distances with `fmt_price` precision (thousands separators removed to keep the existing table shape). Low-priced levels no longer collapse into one rounded row — DOGE's `0.047355` retested support and `0.04740` pivot are separate rows, and distances show `-0.000035` instead of `-0.00`. `NearestLevelValidator` rounds the claimed TP with the same precision, so what the prompt prints and what the validator checks agree. This caused the v2.56 nearest-level audit noise: all six 17:00-era findings were levels 0.01–0.27% from live, and the DOGE/SOL rows were also rounded in presentation.
+- Verification: ladder/nearest/prompt/formatters suites 209 passed; 24 ladder+nearest regression cases passed; ruff, line-length and comment-policy checks clean. Python/runtime changes require a bot restart to take effect.
+
+## 2026-12-22 — Persist provider session IDs across restarts
+
+- **Provider sessions:** `ProviderSessionStore` persists the `CommandCode-Session-Id` and `x-opencode-session` values in `data/provider_sessions.json`, keyed by header + base URL + model, loaded at startup and atomically written when a new id is created. Every market sharing a provider/model reuses the same id across cycles and restarts; a corrupt or malformed file is ignored with a warning and regenerated on the next session. Other providers do not use session headers: DeepSeek, OpenRouter, Google AI and Meta rely on upstream caching/sticky routing, and `custom` endpoints keep explicit `custom_headers`.
+- Verification: targeted provider/session tests 8 passed; platform utils suite 41 passed, 1 skipped; ruff, line-length, comment-policy, AGENTS and claims checks clean. Python/runtime changes require a bot restart to take effect.
+
+## 2026-12-22 — Previous-cycle facts in history, prompt v2.56
+
+- **Previous-cycle facts:** `PersistenceManager.save_previous_response` stores a compact `cycle_facts` dict (price, last closed candle with volume ratio, ADX/+DI/-DI/Choppiness/RSI/ATR%/MACD histogram, prompt version, outcome action/cycle_state/cycle_detail/intent_state). The next prompt renders it as `### LAST CYCLE FACTS (bot records)` in the user-prompt history, right after `### LAST CYCLE` and before the prior decision snapshot; missing fields are omitted. Facts are not copied into `earlier_responses`.
+- **Prompt v2.56:** `PROMPT_VERSION` moves to `trading-analysis-prompt-v2.56`; analyzer AGENTS and provider-cache docs match. The system prompt remains a byte-identical cacheable prefix.
+- Verification: targeted prompt/app-runtime suites 359 passed; full suite 3744 passed, 2 skipped (both root-permission environment skips); ruff, py_compile, pyright and all static gates clean. Python/runtime changes require a bot restart to take effect; no restart, commit or push made.
+
 ## 2026-12-21 — Inclusive close triggers, low-price precision, cache provenance
 
 - **Prompt v2.55:** a flat HOLD close-trigger is written inclusively — "at or below" for the lower boundary and "at or above" for the upper — and a closed candle exactly at the level confirms it. The medium narrative instruction repeats the wording. `PROMPT_VERSION` moves to `trading-analysis-prompt-v2.55`; analyzer AGENTS and provider-cache docs match. This closes the DOGE 09:00 CLOSE-at-equality ambiguity from the audit.

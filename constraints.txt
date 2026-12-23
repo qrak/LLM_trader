@@ -23,3 +23,6 @@ urllib3>=2.7.0
 # chardet 6 is unverified against the feed/HTML parsers.
 chardet<6
 htmldate>=1.10,<1.11
+# Platform-only compatibility: cryptography 50+ has no macOS Intel wheel, while
+# ccxt 4.5.64 on macOS x86_64 allows the last universal2 release.
+cryptography==48.0.1; sys_platform == "darwin" and platform_machine == "x86_64"

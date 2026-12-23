@@ -1,5 +1,5 @@
 import { escapeHtml } from './html_utils.js?v=1.0';
-import { getSelection, selectDashboard } from './dashboard_stream.js?v=1.2';
+import { getSelection, selectDashboard } from './dashboard_stream.js?v=1.3';
 
 const usd = new Intl.NumberFormat(navigator.language, {
     style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2,
@@ -134,10 +134,12 @@ function realizedCell(row) {
 
 function marketRow(row) {
     const selected = row.market_id === selection.market_id;
+    const inactive = row.active === false;
+    const disabled = inactive ? ' disabled aria-disabled="true"' : '';
     const stale = row.stale && finite(row.live_price) ? '<span class="stats-sub is-stale">stale</span>' : '';
-    return `<tr class="market-row${selected ? ' is-selected' : ''}" data-market-id="${escapeHtml(row.market_id)}">
+    return `<tr class="market-row${selected ? ' is-selected' : ''}" data-market-id="${escapeHtml(row.market_id)}" data-inactive="${inactive}">
         <td data-label="Market"><span class="stats-cell-value">
-            <button type="button" class="market-select-btn" data-market-id="${escapeHtml(row.market_id)}" aria-pressed="${selected}">${escapeHtml(row.pair || '—')}</button>
+            <button type="button" class="market-select-btn" data-market-id="${escapeHtml(row.market_id)}" aria-pressed="${selected}"${disabled}>${escapeHtml(row.pair || '—')}</button>
             <span class="stats-sub">${escapeHtml(`${row.timeframe || '—'} · ${row.exchange || '—'}${row.active === false ? ' · inactive' : ''}`)}</span>
         </span></td>
         <td data-label="Position"><span class="stats-cell-value">${sideCell(row)}</span></td>
@@ -151,9 +153,10 @@ function marketRow(row) {
 function renderPicker(rows) {
     const picker = document.getElementById('market-picker');
     if (!picker) return;
-    const signature = rows.map((row) => `${row.market_id}:${row.pair}:${row.timeframe}`).join('|');
+    const activeRows = rows.filter((row) => row.active !== false);
+    const signature = activeRows.map((row) => `${row.market_id}:${row.pair}:${row.timeframe}`).join('|');
     if (picker.dataset.signature !== signature) {
-        picker.innerHTML = rows.map((row) => `<option value="${escapeHtml(row.market_id)}">${escapeHtml(`${row.pair || '—'} ${row.timeframe || ''}`.trim())}</option>`).join('');
+        picker.innerHTML = activeRows.map((row) => `<option value="${escapeHtml(row.market_id)}">${escapeHtml(`${row.pair || '—'} ${row.timeframe || ''}`.trim())}</option>`).join('');
         picker.dataset.signature = signature;
     }
     picker.value = selection.market_id;
@@ -162,7 +165,9 @@ function renderPicker(rows) {
 function renderSelectedHeader(rows) {
     const name = document.getElementById('selected-market-name');
     const meta = document.getElementById('selected-market-meta');
-    const row = rows.find((item) => item.market_id === selection.market_id) || rows[0];
+    const row = rows.find((item) => item.market_id === selection.market_id)
+        || rows.find((item) => item.active !== false)
+        || rows[0];
     if (name) name.textContent = row ? `${row.pair || '—'} ${row.timeframe || ''}`.trim() : 'Market';
     if (meta && row) meta.textContent = `${row.exchange || '—'} · ${row.provider || '—'}`;
 }
@@ -188,12 +193,14 @@ function renderPortfolio() {
     renderPicker(rows);
     renderSelectedHeader(rows);
     body && body.querySelectorAll('.market-row').forEach((row) => {
+        if (row.dataset.inactive === 'true') return;
         row.addEventListener('click', (event) => {
             if (event.target.closest('button')) return;
             choose(row.dataset.marketId);
         });
     });
     body && body.querySelectorAll('.market-select-btn').forEach((button) => {
+        if (button.disabled) return;
         button.addEventListener('click', () => choose(button.dataset.marketId));
     });
     if (focusedMarket) {
@@ -205,6 +212,10 @@ function renderPortfolio() {
 
 function choose(marketId) {
     if (!marketId || marketId === selection.market_id) return;
+    const row = portfolio && Array.isArray(portfolio.markets)
+        ? portfolio.markets.find((item) => item.market_id === marketId)
+        : null;
+    if (!row || row.active === false) return;
     selectDashboard({ market_id: marketId }, { push: true });
 }
 

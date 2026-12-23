@@ -124,3 +124,53 @@ def test_zero_retested_support_is_reported_as_missing(ladder):
     context = ladder_context()
     context.technical_data.update(retested_support=0.0, retested_resistance=50000.0)
     assert "no support level this cycle" in ladder.format_ladder(context, "4h")
+
+
+def test_low_priced_levels_keep_distinct_precision_and_distances(ladder):
+    context = ladder_context(price=0.04739, atr=0.0004)
+    context.technical_data = {
+        "atr": 0.0004,
+        "basic_support": 0.0470,
+        "retested_support": 0.047355,
+        "pivot_point": 0.0474,
+        "pivot_s1": 0.0472,
+        "donchian_lower": 0.0470,
+        "donchian_upper": 0.0480,
+    }
+    context.market_metrics = {}
+    context.long_term_data = {}
+    context.weekly_macro_indicators = {}
+    text = ladder.format_ladder(context, "1h")
+
+    assert ">>> live price 0.04739 <<<" in text
+    assert "0.0474 | classic pivot P 1h (next-candle pivot) | +0.00001; +0.02%; +0.02 ATR" in text
+    assert "0.047355 | retested support (120 1h candles) | -0.000035; -0.07%; -0.09 ATR" in text
+
+
+def test_ladder_marks_the_nearest_qualifying_rows_on_both_sides_of_live(ladder):
+    text = ladder.format_ladder(ladder_context(), "4h")
+    lines = text.splitlines()
+
+    assert any(line.startswith("48653.64 |") and line.endswith(" [nearest qualifying above live]") for line in lines)
+    assert any(line.startswith("48070.21 |") and line.endswith(" [nearest qualifying below live]") for line in lines)
+    assert not any(line.startswith("51087.48 |") and "nearest qualifying" in line for line in lines)
+    assert not any(line.startswith("48123.34 |") and "nearest qualifying" in line for line in lines)
+    assert not any(line.startswith("49782.30 |") and "nearest qualifying" in line for line in lines)
+
+
+def test_missing_live_price_does_not_mark_ladder_rows(ladder):
+    text = ladder.format_ladder(ladder_context(price=None), "4h")
+
+    assert "nearest qualifying" not in text
+
+
+def test_donchian_rows_fall_back_to_valid_alias_when_basic_values_are_invalid(ladder):
+    context = ladder_context()
+    context.technical_data["basic_support"] = "N/A"
+    context.technical_data["basic_resistance"] = None
+    context.technical_data["donchian_lower"] = 46041.74
+    context.technical_data["donchian_upper"] = 51087.48
+    text = ladder.format_ladder(context, "4h")
+
+    assert "51087.48 | Donchian high (20 4h candles); 24h high (4h candles)" in text
+    assert "46041.74 | Donchian low (20 4h candles)" in text

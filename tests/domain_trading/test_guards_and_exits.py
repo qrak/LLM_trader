@@ -27,7 +27,10 @@ from src.trading.guards.pipeline import GuardPipeline
 from src.trading.market_conditions_extractor import MarketConditionsExtractor
 from src.trading.order_lifecycle import OrderIntent, OrderLifecycle
 from src.trading.position_extractor import PositionExtractor
-from src.trading.position_status_monitor import PositionStatusMonitor
+from src.trading.position_status_monitor import (
+    HARD_EXIT_MISSING_PRICE_RETRY_SECONDS,
+    PositionStatusMonitor,
+)
 from src.trading.stop_loss_tightening_policy import StopLossTighteningPolicy
 from src.trading.trading_strategy import LocalExitRequest, TradingStrategy
 from src.utils.format_utils import FormatUtils
@@ -1086,7 +1089,7 @@ def test_seconds_until_next_tick_uses_the_shortest_delay(
             },
             None,
             [],
-            {"last_stop_loss_check_at": NOW, "last_take_profit_check_at": NOW},
+            {},
             id="no-price",
         ),
     ],
@@ -1154,8 +1157,8 @@ async def test_hard_exit_routing_selects_only_the_due_side(
             None,
             None,
             None,
-            ["last_stop_loss_check_at", "last_take_profit_check_at"],
-            id="no-price-keeps-the-hard-exit-cadence",
+            [],
+            id="no-price-does-not-fake-the-check-timestamp",
         ),
     ],
 )
@@ -1182,9 +1185,72 @@ async def test_position_monitor_persists_due_exit_timestamps(
         key: (NOW.isoformat() if key in expected_keys else value)
         for key, value in state.items()
     }
-    assert context.persistence.state["symbol"] == CONFIG_PAIR
-    assert context.persistence.state["stop_loss_type"] == "hard"
-    assert context.persistence.state["take_profit_check_interval"] == "15m"
+    if expected_keys:
+        assert context.persistence.state["symbol"] == CONFIG_PAIR
+        assert context.persistence.state["stop_loss_type"] == "hard"
+        assert context.persistence.state["take_profit_check_interval"] == "15m"
+    else:
+        assert context.persistence.state == state
+
+
+async def test_missing_price_does_not_stamp_due_exits_and_retries_within_a_short_bound() -> None:
+    state = {
+        "last_stop_loss_check_at": (NOW - timedelta(minutes=5)).isoformat(),
+        "last_take_profit_check_at": (NOW - timedelta(minutes=15)).isoformat(),
+    }
+    context = monitor_context(state=state, strategy=RecordingExitStrategy())
+
+    reason = await context.position_monitor.run_hard_exit_checks(None, NOW, state)
+
+    assert reason is None
+    assert context.persistence.state["last_stop_loss_check_at"] == state["last_stop_loss_check_at"]
+    assert context.persistence.state["last_take_profit_check_at"] == state["last_take_profit_check_at"]
+    assert context.position_monitor.seconds_until_hard_exit_retry(NOW) == pytest.approx(
+        HARD_EXIT_MISSING_PRICE_RETRY_SECONDS
+    )
+
+    await context.position_monitor.run_hard_exit_checks(None, NOW + timedelta(seconds=2), state)
+
+    assert context.position_monitor.seconds_until_hard_exit_retry(
+        NOW + timedelta(seconds=2)
+    ) == pytest.approx(HARD_EXIT_MISSING_PRICE_RETRY_SECONDS)
+
+
+async def test_position_status_loop_retries_missing_price_without_a_busy_loop() -> None:
+    started = datetime.now(timezone.utc)
+    state = {
+        "last_status_sent_at": (started - timedelta(minutes=1)).isoformat(),
+        "last_stop_loss_check_at": (started - timedelta(minutes=5)).isoformat(),
+        "last_take_profit_check_at": (started - timedelta(minutes=2)).isoformat(),
+    }
+    strategy = RecordingExitStrategy()
+    sleep_calls: list[tuple[float, bool]] = []
+    loop_checks = {"count": 0}
+
+    def is_running() -> bool:
+        loop_checks["count"] += 1
+        return loop_checks["count"] <= 3
+
+    async def fake_sleep(seconds: float, respect_force_analysis: bool = True) -> bool:
+        sleep_calls.append((seconds, respect_force_analysis))
+        return False
+
+    context = monitor_context(
+        state=state,
+        strategy=strategy,
+        is_running=is_running,
+        fetch_current_ticker=AsyncMock(return_value=None),
+        interruptible_sleep=fake_sleep,
+    )
+
+    await context.position_monitor._loop()
+
+    assert len(sleep_calls) == 1
+    assert 0 < sleep_calls[0][0] <= HARD_EXIT_MISSING_PRICE_RETRY_SECONDS
+    assert sleep_calls[0][1] is False
+    assert strategy.calls == []
+    assert context.persistence.state["last_stop_loss_check_at"] == state["last_stop_loss_check_at"]
+    assert context.persistence.state["last_take_profit_check_at"] == state["last_take_profit_check_at"]
 
 
 async def test_executor_owned_exits_skip_local_hard_close_but_keep_cadence() -> None:

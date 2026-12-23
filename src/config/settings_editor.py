@@ -131,9 +131,6 @@ class SettingsEditor:
         ("risk_management", "min_rr_entry"),
         ("risk_management", "max_daily_loss_pct"),
         ("risk_management", "max_portfolio_exposure_pct"),
-        ("risk_management", "max_open_positions"),
-        ("risk_management", "max_same_direction_positions"),
-        ("risk_management", "loss_streak_limit"),
         ("risk_management", "loss_streak_cooldown_hours"),
         ("risk_management", "position_size_fallback_low"),
         ("risk_management", "position_size_fallback_medium"),
@@ -156,6 +153,11 @@ class SettingsEditor:
         ("rag", "density_boost_multiplier"),
         ("decisions_gate", "min_confidence_pct"),
         ("decisions_gate", "timeout_seconds"),
+    })
+    NON_NEGATIVE_INTEGERS = frozenset({
+        ("risk_management", "max_open_positions"),
+        ("risk_management", "max_same_direction_positions"),
+        ("risk_management", "loss_streak_limit"),
     })
 
     def __init__(
@@ -614,6 +616,8 @@ class SettingsEditor:
             kind = "enum"
         elif (section, key) in self.STRINGS:
             kind = "string"
+        elif (section, key) in self.NON_NEGATIVE_INTEGERS:
+            kind = "int"
         elif (section, key) in self.NUMBERS:
             kind = "float"
         else:
@@ -672,6 +676,10 @@ class SettingsEditor:
         if not value and entry.get("default_when_empty"):
             return ""
         kind = entry["type"]
+        if (section, key) in self.NON_NEGATIVE_INTEGERS:
+            if not re.fullmatch(r"\d+", value):
+                raise SettingsError("Expected a non-negative integer.", section, key)
+            return str(int(value))
         if kind == "bool":
             lowered = value.lower()
             if lowered in TRUE_VALUES:

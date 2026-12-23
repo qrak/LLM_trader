@@ -456,6 +456,54 @@ def test_every_float_the_loader_reads_is_a_decimal_field():
     assert reads - SettingsEditor.NUMBERS == set()
 
 
+def _template_editor(tmp_path, monkeypatch):
+    paths = []
+    for name in loader.CONFIG_FILES:
+        target = tmp_path / name
+        target.write_bytes((ROOT_DIR / "config" / (name + ".example")).read_bytes())
+        paths.append(target)
+    monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
+    editor = SettingsEditor(
+        config_paths=paths, keys_path=tmp_path / "keys.env",
+        keys_example_path=ROOT_DIR / "keys.env.example", logger=MagicMock(),
+    )
+    return editor, paths
+
+
+def test_the_desk_validates_risk_limits_as_non_negative_integers(tmp_path, monkeypatch):
+    editor, paths = _template_editor(tmp_path, monkeypatch)
+    snapshot = editor.read_config()
+    risk = next(section for section in snapshot["sections"] if section["name"] == "risk_management")
+    entries = {entry["key"]: entry for entry in risk["keys"]}
+    for key in ("max_open_positions", "max_same_direction_positions", "loss_streak_limit"):
+        assert entries[key]["type"] == "int"
+
+    editor.update_config(snapshot["etag"], [
+        {"section": "risk_management", "key": "max_open_positions", "value": "0"},
+        {"section": "risk_management", "key": "max_same_direction_positions", "value": "2"},
+        {"section": "risk_management", "key": "loss_streak_limit", "value": "5"},
+    ])
+    config = Config(config_paths=paths)
+    assert (config.MAX_OPEN_POSITIONS, config.MAX_SAME_DIRECTION_POSITIONS, config.LOSS_STREAK_LIMIT) == (0, 2, 5)
+
+
+@pytest.mark.parametrize("key", ["max_open_positions", "max_same_direction_positions", "loss_streak_limit"])
+@pytest.mark.parametrize("value", ["-1", "2.5", "2.0", "abc"])
+def test_the_desk_rejects_invalid_risk_limit_integers(tmp_path, monkeypatch, key, value):
+    editor, paths = _template_editor(tmp_path, monkeypatch)
+    snapshot = editor.read_config()
+    before = {path.name: path.read_text(encoding="utf-8") for path in paths}
+
+    with pytest.raises(SettingsError) as info:
+        editor.update_config(
+            snapshot["etag"],
+            [{"section": "risk_management", "key": key, "value": value}],
+        )
+
+    assert info.value.status == 400
+    assert {path.name: path.read_text(encoding="utf-8") for path in paths} == before
+
+
 SECOND_FILE_TEXT = (
     "[robot_owned]\r\n"
     "# Second pair comment\r\n"

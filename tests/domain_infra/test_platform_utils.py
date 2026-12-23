@@ -2,6 +2,7 @@
 
 import ast
 import asyncio
+import json
 import os
 import sqlite3
 import sys
@@ -30,6 +31,7 @@ from src.composition import provisioners
 from src.managers.sqlite_trade_history import SQLiteTradeHistory
 from src.notifiers.console_notifier import ConsoleNotifier
 from src.platforms.exchange_manager import ExchangeManager
+from src.platforms.provider_session_store import ProviderSessionStore
 from src.trading.data_models import MarketSnapshot
 from src.trading.learned_rules import LearnedRuleFilter
 from src.trading.portfolio_risk import PortfolioRiskPolicy
@@ -331,6 +333,57 @@ def test_provider_clients_share_one_printable_session_header_per_provider_model(
     assert root._provider_clients(config).all()[0].default_headers[header_name] == session_id
     other_model = make_config(PROVIDER=provider, OPENCODE_MODEL="other-model", COMMANDCODE_MODEL="other-model")
     assert root._provider_clients(other_model).all()[0].default_headers[header_name] != session_id
+
+
+@pytest.mark.parametrize(("provider", "header_name"), [
+    ("commandcode", "CommandCode-Session-Id"),
+    ("opencode", "x-opencode-session"),
+])
+def test_provider_session_ids_persist_across_restarts(tmp_path, provider, header_name):
+    path = tmp_path / "provider_sessions.json"
+    config = make_config(PROVIDER=provider)
+
+    def make_root():
+        root = object.__new__(CompositionRoot)
+        root.logger = MagicMock()
+        root.provider_session_store = ProviderSessionStore(path, root.logger)
+        root.provider_sessions = root.provider_session_store.snapshot()
+        return root
+
+    first = make_root()._provider_clients(config).all()[0].default_headers[header_name]
+    second = make_root()._provider_clients(config).all()[0].default_headers[header_name]
+
+    assert first == second
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["version"] == 1
+    assert saved["sessions"] == [{
+        "header": header_name,
+        "base_url": config.COMMANDCODE_BASE_URL if provider == "commandcode" else config.OPENCODE_BASE_URL,
+        "model": config.COMMANDCODE_MODEL if provider == "commandcode" else config.OPENCODE_MODEL,
+        "session_id": first,
+    }]
+
+
+def test_provider_session_store_persists_multiple_providers_and_recovers_from_corrupt_file(tmp_path):
+    path = tmp_path / "provider_sessions.json"
+    logger = MagicMock()
+    store = ProviderSessionStore(path, logger)
+    commandcode = store.get_or_create("CommandCode-Session-Id", "https://a", "m1")
+    opencode = store.get_or_create("x-opencode-session", "https://b", "m2")
+    assert len({commandcode, opencode}) == 2
+
+    reloaded = ProviderSessionStore(path, logger)
+    assert reloaded.snapshot() == {
+        ("CommandCode-Session-Id", "https://a", "m1"): commandcode,
+        ("x-opencode-session", "https://b", "m2"): opencode,
+    }
+
+    path.write_text("{broken", encoding="utf-8")
+    corrupt = ProviderSessionStore(path, MagicMock())
+    assert corrupt.snapshot() == {}
+    generated = corrupt.get_or_create("CommandCode-Session-Id", "https://a", "m1")
+    assert generated.startswith("llm-trader-")
+    assert json.loads(path.read_text(encoding="utf-8"))["sessions"][0]["session_id"] == generated
 
 
 def test_opencode_client_opts_into_json_reply_retry():
@@ -668,3 +721,4 @@ def test_price_formatter_can_sign_moves():
 
     assert FormatUtils.fmt_price(0.00007, signed=True) == "+0.00007"
     assert FormatUtils.fmt_price(-0.00007, signed=True) == "-0.00007"
+    assert FormatUtils.fmt_price(47120.86, grouping=False) == "47120.86"

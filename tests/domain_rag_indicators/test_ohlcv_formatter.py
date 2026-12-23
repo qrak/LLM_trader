@@ -74,6 +74,15 @@ def test_non_finite_rows_are_dropped(formatter):
     assert lines[0] == "### 4h OHLCV (last 3 closed candles, UTC, oldest first)"
 
 
+def test_table_keeps_low_price_precision(formatter):
+    data = candles(2)
+    data[-1, 1:5] = [0.04742, 0.04747, 0.04709, 0.04742]
+
+    last = formatter.format_table(data, "4h").splitlines()[-1]
+
+    assert ",0.04742,0.04747,0.04709,0.04742," in last
+
+
 def test_missing_or_empty_series_render_nothing(formatter):
 
     assert formatter.format_table(None, "4h") == ""

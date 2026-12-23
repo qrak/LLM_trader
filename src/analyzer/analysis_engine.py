@@ -10,6 +10,7 @@ import numpy as np
 from src.analyzer.data_fetcher import DataFetcher
 from src.logger.logger import Logger
 from src.trading.data_models import MarketSnapshot
+from src.trading.threshold_defaults import apply_defaults
 from src.utils.indicator_classifier import (
     build_exit_execution_context_from_config,
     classify_bb_position,
@@ -60,7 +61,7 @@ class AnalysisEngine:
         self.exchange = None
         self.symbol = None
         self.base_symbol = None
-        self.context = None
+        self.context: AnalysisContext | None = None
         self.article_urls = {}
         self.last_rag_query = ""
         self._snapshot_store = snapshot_store
@@ -149,6 +150,7 @@ class AnalysisEngine:
         position_context: str | None = None,
         brain_service = None,
         earlier_responses: list[dict[str, Any]] | None = None,
+        previous_cycle_facts: dict[str, Any] | None = None,
         last_analysis_time: str | None = None,
         current_ticker: dict[str, Any] | None = None,
         dynamic_thresholds: dict[str, Any] | None = None,
@@ -223,6 +225,7 @@ class AnalysisEngine:
                     brain_context, last_analysis_time, dynamic_thresholds,
                     ev_inputs=ev_inputs,
                     earlier_responses=earlier_responses,
+                    previous_cycle_facts=previous_cycle_facts,
                 )
             finally:
                 await asyncio.gather(chart_task, return_exceptions=True)
@@ -440,6 +443,7 @@ class AnalysisEngine:
         dynamic_thresholds: dict[str, Any] | None = None,
         ev_inputs: EVInputs | None = None,
         earlier_responses: list[dict[str, Any]] | None = None,
+        previous_cycle_facts: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
 
         assert self.prompt_builder is not None
@@ -447,6 +451,7 @@ class AnalysisEngine:
         assert self.context is not None
         pattern_quality = self.result_processor.compute_pattern_quality(self.context)
         timeframe_alignment = self.result_processor.compute_timeframe_alignment(self.context)
+        adx_strong_threshold = apply_defaults(dynamic_thresholds)["adx_strong_threshold"]
         system_prompt = self.prompt_builder.build_system_prompt(
             self.context,
             dynamic_thresholds,
@@ -457,6 +462,7 @@ class AnalysisEngine:
             brain_context,
             last_analysis_time,
             earlier_responses,
+            previous_cycle_facts=previous_cycle_facts,
         )
         prompt = self.prompt_builder.build_prompt(
             context=self.context,
@@ -480,6 +486,7 @@ class AnalysisEngine:
         model_call_started = time.perf_counter()
         analysis_result = await self._execute_ai_request(
             system_prompt, prompt, provider, model,
+            adx_strong_threshold=adx_strong_threshold,
         )
         self.logger.info(
             "Model call completed in %.1fs", time.perf_counter() - model_call_started
@@ -521,6 +528,7 @@ class AnalysisEngine:
         prompt: str,
         provider: str | None,
         model: str | None,
+        adx_strong_threshold: float | None = None,
     ) -> dict[str, Any]:
 
         if provider and model:
@@ -536,6 +544,7 @@ class AnalysisEngine:
         assert self.result_processor is not None
         result = await self.result_processor.process_analysis(
             system_prompt, prompt, provider=provider, model=model,
+            adx_strong_threshold=adx_strong_threshold,
         )
         self.last_llm_response = result.get("raw_response")
         self.last_response_timestamp = datetime.now(UTC).isoformat()

@@ -75,7 +75,7 @@ class FormatUtils:
         return "N/A"
 
     @staticmethod
-    def fmt_price(val: float | None, signed: bool = False) -> str:
+    def fmt_price(val: float | None, signed: bool = False, grouping: bool = True) -> str:
 
         if val is None or not math.isfinite(val):
             return "N/A"
@@ -84,7 +84,8 @@ class FormatUtils:
             text = "0.00"
         else:
             decimals = min(10, max(2, 6 - math.floor(math.log10(abs_val)) - 1))
-            whole, _, fraction = f"{val:,.{decimals}f}".partition(".")
+            separator = "," if grouping else ""
+            whole, _, fraction = f"{val:{separator}.{decimals}f}".partition(".")
             fraction = fraction.rstrip("0").ljust(2, "0")
             text = f"{whole}.{fraction}"
         return f"+{text}" if signed and val > 0 else text

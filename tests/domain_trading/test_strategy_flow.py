@@ -17,6 +17,7 @@ from src.analyzer.prompts.template_manager import TemplateManager
 from src.dashboard.dashboard_state import DashboardState
 from src.parsing.unified_parser import UnifiedParser
 from src.trading.data_models import (
+    RiskAssessment,
     MarketConditions,
     Position,
     TradeDecision,
@@ -160,9 +161,11 @@ def _analysis_payload(**overrides: Any) -> dict[str, Any]:
     return {"analysis": values}
 
 
-def _risk(**overrides: Any) -> SimpleNamespace:
+def _risk(**overrides: Any) -> RiskAssessment:
 
     values: dict[str, Any] = {
+        "direction": "LONG",
+        "entry_fee": None,
         "entry_price": 100.0,
         "stop_loss": 95.0,
         "take_profit": 112.0,
@@ -176,7 +179,7 @@ def _risk(**overrides: Any) -> SimpleNamespace:
         "regime_profile": "neutral",
     }
     values.update(overrides)
-    return SimpleNamespace(**values)
+    return RiskAssessment(**values)
 
 
 def _isolated_config(**overrides: Any) -> Any:

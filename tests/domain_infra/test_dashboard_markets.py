@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -462,6 +463,43 @@ def test_dashboard_shell_uses_one_root_stream_and_no_client_data_fetch():
     assert "/api/console/live" in console
     assert "getSelection" in console
     assert "dashboard:selection" in console
+
+
+def test_dashboard_history_restores_market_and_levels_follow_bootstrap_and_selection():
+    stream_js = (STATIC_DIR / "modules" / "dashboard_stream.js").read_text(encoding="utf-8")
+    price_js = (STATIC_DIR / "modules" / "price_chart.js").read_text(encoding="utf-8")
+    assert "market_id: market" in stream_js
+    assert "state.market_id = initial.market_id" in stream_js
+    assert "onpopstate" not in stream_js
+    assert "popstate" in stream_js
+    assert "dashboard:bootstrap" in price_js
+    assert "dashboard:selection" in price_js
+    assert "reloadLevels()" in price_js
+    assert price_js.count("reloadLevels()") >= 3
+
+
+def test_dashboard_inactive_markets_are_not_selectable():
+    portfolio_js = (STATIC_DIR / "modules" / "portfolio_panel.js").read_text(encoding="utf-8")
+    assert "activeRows = rows.filter((row) => row.active !== false)" in portfolio_js
+    assert 'data-inactive="${inactive}"' in portfolio_js
+    assert "disabled aria-disabled" in portfolio_js
+    assert "if (row.dataset.inactive === 'true') return;" in portfolio_js
+    assert "if (!row || row.active === false) return;" in portfolio_js
+
+
+def test_dashboard_module_versions_are_consistent_and_cache_busters_bumped():
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    main_js = (STATIC_DIR / "main.js").read_text(encoding="utf-8")
+    shell_versions = dict(re.findall(r"from '\./(?:modules/)?([a-z0-9_]+\.js)\?v=([0-9.]+)'", main_js))
+    for module in (STATIC_DIR / "modules").glob("*.js"):
+        for name, version in re.findall(r"from '\./([a-z0-9_]+\.js)\?v=([0-9.]+)'", module.read_text(encoding="utf-8")):
+            if name in shell_versions:
+                assert version == shell_versions[name], module.name
+    main_version = re.search(r"main\.js\?v=([0-9.]+)", html).group(1)
+    assert main_version != "10.8"
+    assert "dashboard_stream.js?v=1.2" not in main_js
+    assert "portfolio_panel.js?v=1.3" not in main_js
+    assert "price_chart.js?v=4.3" not in main_js
 
 
 async def test_account_report_endpoint_serves_shared_statistics_and_equity(tmp_path):

@@ -167,6 +167,38 @@ def test_post_mortem_result_rejects_a_lesson_that_changes_protection():
 
 
 @pytest.mark.parametrize(
+    "lesson",
+    [
+        "When volatility spikes, never widen the stop and do not ignore risk.",
+        "When momentum fades, do not move the stop to breakeven.",
+        "Never widen the stop or increase risk after a loss.",
+        "Never, ever loosen the stop-loss after entry.",
+    ],
+    ids=["two-negations", "do-not-move", "negated-or", "comma-adverb"],
+)
+def test_post_mortem_result_accepts_safe_negated_protection_lessons(lesson):
+    result = PostMortemResult(**valid_payload(lesson_learned=lesson))
+
+    assert result.lesson_learned == lesson
+
+
+@pytest.mark.parametrize(
+    "lesson",
+    [
+        "Move the stop to entry after two candles.",
+        "Never widen the stop, but increase risk after a loss.",
+        "Never ignore risk; widen the stop if price stalls.",
+        "Never widen the stop and increase risk.",
+        "Do not ignore risk, widen the stop when wrong.",
+    ],
+    ids=["plain-unsafe", "contrastive-but", "semicolon-mixed", "and-mixed", "comma-mixed"],
+)
+def test_post_mortem_result_rejects_unsafe_and_mixed_protection_lessons(lesson):
+    with pytest.raises(ValidationError, match="must not direct changes to protection or risk"):
+        PostMortemResult(**valid_payload(lesson_learned=lesson))
+
+
+@pytest.mark.parametrize(
     ("response", "llm_error", "repo_error", "expected_log"),
     [
         ("", None, False, "Post-mortem: empty LLM response"),

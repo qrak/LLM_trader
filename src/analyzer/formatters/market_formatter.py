@@ -60,7 +60,7 @@ class MarketFormatter:
     def _format_quote_value(self, value: float, quote_currency: str) -> str:
 
         currency_symbol = "$" if quote_currency in ["USD", "USDT", "USDC"] else f"{quote_currency} "
-        return f"{currency_symbol}{self.format_utils.fmt(value, precision=2)}"
+        return f"{currency_symbol}{self.format_utils.fmt_price(value, grouping=False)}"
 
     def format_microstructure_snapshot_notice(self, timeframe: str, microstructure: dict[str, Any]) -> str:
 
@@ -143,7 +143,7 @@ class MarketFormatter:
         vwap = ticker_data.get("VWAP")
         last = ticker_data.get("LAST")
         if vwap:
-            lines.append(f"- VWAP (24h): ${self.format_utils.fmt(vwap, precision=2)}")
+            lines.append(f"- VWAP (24h): ${self.format_utils.fmt_price(vwap, grouping=False)}")
         if last and vwap:
             vwap_diff = (last - vwap) / vwap * 100
             direction = "above" if vwap_diff >= 0 else "below"
@@ -154,10 +154,10 @@ class MarketFormatter:
         if bid and ask:
             spread = ask - bid
             spread_pct = (spread / bid * 100) if bid > 0 else 0
-            lines.append(f"- Bid/Ask Spread: ${spread:.2f} ({spread_pct:.3f}%)")
+            lines.append(f"- Bid/Ask Spread: ${self.format_utils.fmt_price(spread, grouping=False)} ({spread_pct:.3f}%)")
             lines.append(
-                f"- Best Bid: ${self.format_utils.fmt(bid, precision=2)} | "
-                f"Best Ask: ${self.format_utils.fmt(ask, precision=2)}"
+                f"- Best Bid: ${self.format_utils.fmt_price(bid, grouping=False)} | "
+                f"Best Ask: ${self.format_utils.fmt_price(ask, grouping=False)}"
             )
 
         volume = ticker_data.get("VOLUME24HOUR")
@@ -184,8 +184,8 @@ class MarketFormatter:
             range_pct = (range_size / low * 100) if low > 0 else 0
             position_in_range = ((last - low) / range_size * 100) if range_size > 0 else 50
             lines.append(
-                f"- 24h Range: ${self.format_utils.fmt(low, precision=2)} - "
-                f"${self.format_utils.fmt(high, precision=2)} ({range_pct:.2f}% range)"
+                f"- 24h Range: ${self.format_utils.fmt_price(low, grouping=False)} - "
+                f"${self.format_utils.fmt_price(high, grouping=False)} ({range_pct:.2f}% range)"
             )
             lines.append(f"- LIVE ticker last position in 24h range: {position_in_range:.1f}%")
 
@@ -212,11 +212,11 @@ class MarketFormatter:
             low, high, last = metrics.get("lowest_price"), metrics.get("highest_price"), metrics.get("last_price")
             if low and high and last and high > low:
                 parts.append(
-                    f"LAST CLOSE only (not live): {self.format_utils.fmt(last)} at "
+                    f"LAST CLOSE only (not live): {self.format_utils.fmt_price(last, grouping=False)} at "
                     f"{(last - low) / (high - low) * 100:.0f}% of this window"
                 )
             if metrics.get("avg_price"):
-                parts.append(f"average close {self.format_utils.fmt(metrics['avg_price'])}")
+                parts.append(f"average close {self.format_utils.fmt_price(metrics['avg_price'], grouping=False)}")
             if metrics.get("total_volume"):
                 parts.append(f"volume {self.format_utils.fmt(metrics['total_volume'])}")
             if parts:

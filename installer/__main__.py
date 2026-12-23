@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import cast
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from src.config.markets import (
     AUTO_EXCHANGE,
@@ -60,6 +61,24 @@ def _ini_value(root: Path, filename: str, section: str, key: str, fallback: str 
         if value is not None:
             return value
     return fallback
+
+
+def _existing_ini_value(root: Path, filename: str, section: str, key: str, fallback: str = "") -> str:
+    value = _ini_optional(root / "config" / filename, section, key)
+    return fallback if value is None else value
+
+
+def _validated_timezone(name: str) -> str:
+    value = name.strip()
+    if not value or value == "UTC":
+        return value
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise InstallerError(
+            f"Invalid timezone {value!r} or missing timezone data; use UTC or install tzdata."
+        ) from exc
+    return value
 
 
 def _ask(label: str, default: str = "") -> str:
@@ -306,11 +325,12 @@ def _interactive_settings(root: Path, args: argparse.Namespace, *, fresh: bool) 
         settings["custom_base_url"] = base_url
     current_timezone = _ini_value(root, "trading.ini", "general", "timezone", "UTC")
     if args.timezone:
-        settings["timezone"] = args.timezone
+        timezone = args.timezone
     elif (fresh or args.configure) and not args.yes:
-        settings["timezone"] = _ask("IANA timezone", current_timezone)
+        timezone = _ask("IANA timezone", current_timezone)
     else:
-        settings["timezone"] = current_timezone
+        timezone = current_timezone
+    settings["timezone"] = _validated_timezone(timezone)
     return settings
 
 
@@ -360,8 +380,23 @@ def _run_wizard(root: Path, args: argparse.Namespace) -> int:
     print("  Markets:")
     _print_market_table(markets, provider, "    ")
     print(f"  Timezone      : {timezone}")
-    print("  Trading mode  : paper trading (no real orders; executor_api.enabled = false)")
-    print("  Dashboard     : this computer only (127.0.0.1)")
+    if fresh or args.configure:
+        trading_mode = "paper trading (no real orders; executor_api.enabled = false)"
+        dashboard = "this computer only (127.0.0.1)"
+    else:
+        enabled = _existing_ini_value(root, "trading.ini", "executor_api", "enabled", "false")
+        if enabled.strip().lower() in ("", "false", "no", "off", "0"):
+            trading_mode = "paper trading (no real orders; executor_api.enabled = false)"
+        else:
+            trading_mode = f"live orders forwarded (executor_api.enabled = {enabled})"
+        host = _existing_ini_value(root, "app.ini", "dashboard", "host", "0.0.0.0")
+        dashboard = (
+            f"this computer only ({host})"
+            if host.strip() in ("127.0.0.1", "localhost", "::1")
+            else f"host {host}"
+        )
+    print(f"  Trading mode  : {trading_mode}")
+    print(f"  Dashboard     : {dashboard}")
     print(f"  API keys      : {_key_status_text(used, existing_keys, new_keys)}")
     if not fresh and not args.configure:
         print("\nNo settings will be changed. The installer will only check the existing runtime and dependencies.")

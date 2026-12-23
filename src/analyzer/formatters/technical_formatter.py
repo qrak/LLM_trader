@@ -13,6 +13,7 @@ from src.utils.data_utils import (
     get_last_valid_value,
 )
 from src.utils.pattern_recency import is_pattern_recent
+from src.utils.time_utils import utc_stamp
 
 from ..pattern_engine.indicator_patterns.volume_patterns import (
     calculate_average_volume_numba,
@@ -111,17 +112,17 @@ class TechnicalFormatter:
         rows = self._finite_rows(ohlcv)
         if rows is None:
             return ""
-        last = rows[-1]
+        facts = self._candle_facts_from_rows(rows)
         fmt = self.format_utils.fmt
-        stamp = self.EPOCH + timedelta(milliseconds=math.floor(last[0]))
+        price = self.format_utils.fmt_price
         parts = [
-            f"time {stamp:%Y-%m-%d %H:%M} UTC",
-            f"open {fmt(float(last[1]))}",
-            f"high {fmt(float(last[2]))}",
-            f"low {fmt(float(last[3]))}",
-            f"close {fmt(float(last[4]))}",
-            f"volume {fmt(float(last[5]), 2)}",
-            self._volume_ratio(rows, timeframe),
+            f"time {facts['time']}",
+            f"open {price(facts['open'], grouping=False)}",
+            f"high {price(facts['high'], grouping=False)}",
+            f"low {price(facts['low'], grouping=False)}",
+            f"close {price(facts['close'], grouping=False)}",
+            f"volume {fmt(facts['volume'], 2)}",
+            self._volume_ratio(facts, timeframe),
         ]
         window = rows[-self.CLOSE_TREND_BARS:]
         if len(window) >= 2 and window[0, 4] != 0:
@@ -133,15 +134,45 @@ class TechnicalFormatter:
             )
         return f"### Last Closed Candle ({timeframe})\n" + " | ".join(parts)
 
-    def _volume_ratio(self, rows: np.ndarray, timeframe: str) -> str:
+    @classmethod
+    def closed_candle_facts(cls, ohlcv: Any) -> dict[str, Any] | None:
 
-        volumes = rows[:, 5]
-        is_valid, average, samples = calculate_average_volume_numba(volumes, self.VOLUME_BASELINE_BARS)
-        if not is_valid or average <= 0:
+        rows = cls._finite_rows(ohlcv)
+        if rows is None:
+            return None
+        return cls._candle_facts_from_rows(rows)
+
+    @classmethod
+    def _candle_facts_from_rows(cls, rows: np.ndarray) -> dict[str, Any]:
+
+        last = rows[-1]
+        volume = float(last[5])
+        is_valid, average, samples = calculate_average_volume_numba(
+            rows[:, 5], cls.VOLUME_BASELINE_BARS
+        )
+        mean = float(average) if is_valid and average > 0 else None
+        stamp = cls.EPOCH + timedelta(milliseconds=math.floor(last[0]))
+        return {
+            "time": utc_stamp(stamp, include_seconds=False),
+            "open": float(last[1]),
+            "high": float(last[2]),
+            "low": float(last[3]),
+            "close": float(last[4]),
+            "volume": volume,
+            "volume_mean": mean,
+            "volume_samples": int(samples) if is_valid else 0,
+            "volume_ratio_x": volume / mean if mean is not None else None,
+        }
+
+    def _volume_ratio(self, facts: dict[str, Any], timeframe: str) -> str:
+
+        mean = facts["volume_mean"]
+        ratio = facts["volume_ratio_x"]
+        if mean is None or ratio is None:
             return f"volume ratio unavailable (no {self.VOLUME_BASELINE_BARS}-candle baseline)"
         return (
-            f"volume vs mean of previous {samples} closed {timeframe} candles "
-            f"({self.format_utils.fmt(average, 2)}) = {volumes[-1] / average:.2f}x"
+            f"volume vs mean of previous {facts['volume_samples']} closed {timeframe} candles "
+            f"({self.format_utils.fmt(mean, 2)}) = {ratio:.2f}x"
         )
 
     def format_regime_inputs(self, td: dict, history: dict, ohlcv: Any, timeframe: str) -> str:
@@ -160,8 +191,9 @@ class TechnicalFormatter:
             leader = "+DI" if gap > 0 else "-DI" if gap < 0 else "neither"
             parts.append(f"+DI {plus_di:.2f} | -DI {minus_di:.2f} | leading DI: {leader} by {abs(gap):.2f} points")
         if chop is not None:
-            state = "ranging" if chop > 61.8 else "trending" if chop < 38.2 else "transitional"
-            parts.append(f"Choppiness(14) {chop:.2f} = {state} (ranging >61.8, trending <38.2)")
+            parts.append(
+                f"Choppiness(14) {chop:.2f} (ranging >61.8; 38.2-61.8 transitional band; below 38.2 requires ADX confirmation in Decision Protocol)"
+            )
         rows = self._finite_rows(ohlcv)
         close = float(rows[-1, 4]) if rows is not None else None
         sma_parts = []

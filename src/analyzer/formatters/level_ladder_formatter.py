@@ -13,6 +13,17 @@ if TYPE_CHECKING:
 
 class PriceLevelLadderFormatter:
     NEXT_CANDLE = "next-candle pivot"
+    NON_LEVEL_PREFIXES = (
+        "1x ATR SL floor",
+        "SMA",
+        "VWAP",
+        "TWAP",
+        "Bollinger",
+        "Keltner",
+        "Parabolic SAR",
+        "Chandelier",
+        "Ichimoku",
+    )
 
     def __init__(self, format_utils: "FormatUtils") -> None:
 
@@ -26,17 +37,27 @@ class PriceLevelLadderFormatter:
         grouped = self.grouped_levels(context, timeframe)
         if not grouped and price is None:
             return ""
+        below, above = (
+            self.nearest_qualifying_levels(context, timeframe, price, grouped)
+            if price is not None
+            else (None, None)
+        )
         ordered = sorted(grouped, key=lambda k: grouped[k][0], reverse=True)
         lines = [f"### Price Level Ladder (highest first; distance = level minus live price{'' if price else ', live price unavailable'})"]
         live_written = price is None
         for key in ordered:
             value, rows = grouped[key]
             if not live_written and price is not None and value < price:
-                lines.append(f">>> live price {self.format_utils.fmt(price)} <<<")
+                lines.append(f">>> live price {self.format_utils.fmt_price(price, grouping=False)} <<<")
                 live_written = True
-            lines.append(f"{key} | {'; '.join(rows)}{self._distance(value, price, atr)}")
+            marker = ""
+            if below is not None and value == below[0]:
+                marker = " [nearest qualifying below live]"
+            elif above is not None and value == above[0]:
+                marker = " [nearest qualifying above live]"
+            lines.append(f"{key} | {'; '.join(rows)}{self._distance(value, price, atr)}{marker}")
         if not live_written:
-            lines.append(f">>> live price {self.format_utils.fmt(price)} <<<")
+            lines.append(f">>> live price {self.format_utils.fmt_price(price, grouping=False)} <<<")
         position = self._donchian_position(td, price)
         if position:
             lines.append(position)
@@ -55,11 +76,34 @@ class PriceLevelLadderFormatter:
         atr = self._positive(get_indicator_value(td, "atr"))
         grouped: dict[str, tuple[float, list[str]]] = {}
         for value, source in self._collect(context, timeframe, price, atr):
-            key = self.format_utils.fmt(value)
+            key = self.format_utils.fmt_price(value, grouping=False)
             if key not in grouped:
                 grouped[key] = (value, [])
             grouped[key][1].append(source)
         return grouped
+
+    def nearest_qualifying_levels(
+        self,
+        context: Any,
+        timeframe: str,
+        price: float,
+        grouped: dict[str, tuple[float, list[str]]] | None = None,
+    ) -> tuple[tuple[float, list[str]] | None, tuple[float, list[str]] | None]:
+
+        levels = grouped if grouped is not None else self.grouped_levels(context, timeframe)
+        below: list[tuple[float, list[str]]] = []
+        above: list[tuple[float, list[str]]] = []
+        for value, sources in levels.values():
+            qualifying = [source for source in sources if not source.startswith(self.NON_LEVEL_PREFIXES)]
+            if not qualifying:
+                continue
+            if value < price:
+                below.append((value, qualifying))
+            elif value > price:
+                above.append((value, qualifying))
+        support = max(below, key=lambda row: row[0]) if below else None
+        resistance = min(above, key=lambda row: row[0]) if above else None
+        return support, resistance
 
     def _collect(self, context: Any, timeframe: str, price: float | None, atr: float | None) -> list[tuple[float, str]]:
 
@@ -68,8 +112,6 @@ class PriceLevelLadderFormatter:
         level = TechnicalCalculator.LEVEL_WINDOW
         average = TechnicalCalculator.PRICE_AVERAGE_WINDOW
         sources = [
-            ("basic_resistance", f"Donchian high ({level} {tf} candles)"),
-            ("basic_support", f"Donchian low ({level} {tf} candles)"),
             ("retested_resistance", f"retested resistance ({TechnicalCalculator.RETEST_WINDOW} {tf} candles)"),
             ("retested_support", f"retested support ({TechnicalCalculator.RETEST_WINDOW} {tf} candles)"),
             ("pivot_point", f"classic pivot P {tf} ({self.NEXT_CANDLE})"),
@@ -103,6 +145,14 @@ class PriceLevelLadderFormatter:
             for key, label in sources
             if (value := self._positive(get_indicator_value(td, key))) is not None
         ]
+        donchian_high = self._first_positive(td, ("basic_resistance", "donchian_upper"))
+        donchian_low = self._first_positive(td, ("basic_support", "donchian_lower"))
+        donchian_rows: list[tuple[float, str]] = []
+        if donchian_high is not None:
+            donchian_rows.append((donchian_high, f"Donchian high ({level} {tf} candles)"))
+        if donchian_low is not None:
+            donchian_rows.append((donchian_low, f"Donchian low ({level} {tf} candles)"))
+        levels[:0] = donchian_rows
         if price is not None and atr is not None:
             levels.append((price + atr, "1x ATR SL floor for SHORT (closest allowed SHORT stop)"))
             if price - atr > 0:
@@ -127,22 +177,38 @@ class PriceLevelLadderFormatter:
             levels.append((value, "SMA200 weekly"))
         return levels
 
+    def donchian_bounds(self, td: dict[str, Any]) -> tuple[float, float] | None:
+
+        lower = self._first_positive(td, ("basic_support", "donchian_lower"))
+        upper = self._first_positive(td, ("basic_resistance", "donchian_upper"))
+        if lower is None or upper is None or not 0 < lower < upper:
+            return None
+        return lower, upper
+
+    def _first_positive(self, td: dict[str, Any], keys: tuple[str, ...]) -> float | None:
+
+        for key in keys:
+            value = self._positive(get_indicator_value(td, key))
+            if value is not None:
+                return value
+        return None
+
     def _distance(self, value: float, price: float | None, atr: float | None) -> str:
 
         if price is None:
             return ""
         delta = value - price
-        text = f" | {delta:+.2f}; {delta / price * 100:+.2f}%"
+        text = f" | {self.format_utils.fmt_price(delta, signed=True, grouping=False)}; {delta / price * 100:+.2f}%"
         if atr is not None:
             text += f"; {delta / atr:+.2f} ATR"
         return text
 
     def _donchian_position(self, td: dict, price: float | None) -> str:
 
-        lower = self._finite(get_indicator_value(td, "donchian_lower"))
-        upper = self._finite(get_indicator_value(td, "donchian_upper"))
-        if price is None or lower is None or upper is None or not 0 < lower < upper:
+        bounds = self.donchian_bounds(td)
+        if price is None or bounds is None:
             return ""
+        lower, upper = bounds
         position = (price - lower) / (upper - lower) * 100
         return (
             f"Live price position inside the Donchian channel ({TechnicalCalculator.LEVEL_WINDOW} candles): "

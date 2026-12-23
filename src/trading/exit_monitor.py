@@ -164,7 +164,7 @@ class ExitMonitor:
 
             if not self.valid_price(current_price):
                 self._breaches.clear()
-                return None, {self.last_check_key(kind): now for kind in due_exits}
+                return None, {}
 
             timestamps = {self.last_check_key(kind): now for kind in due_exits}
 

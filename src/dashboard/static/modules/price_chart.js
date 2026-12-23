@@ -1,5 +1,5 @@
 import { escapeHtml } from './html_utils.js?v=1.0';
-import { selectDashboard } from './dashboard_stream.js?v=1.2';
+import { selectDashboard } from './dashboard_stream.js?v=1.3';
 
 const EMPTY_TEXT = 'No market data yet — waiting for the exchange.';
 const RIGHT_OFFSET = 3;
@@ -205,6 +205,11 @@ function saveLevels() {
     } catch (error) {
         return;
     }
+}
+
+function reloadLevels() {
+    levelPrices = loadLevels();
+    renderLevels();
 }
 
 function renderLevels() {
@@ -527,8 +532,8 @@ export function initPriceChart() {
     });
     bindButtons();
     bindTools();
-    levelPrices = loadLevels();
-    renderLevels();
+    reloadLevels();
+    document.addEventListener('dashboard:bootstrap', reloadLevels);
     document.addEventListener('dashboard:selection', () => {
         signature = null;
         activeFrame = null;
@@ -541,8 +546,7 @@ export function initPriceChart() {
         candleSeries.setData([]);
         volumeSeries.setData([]);
         markers.setMarkers([]);
-        levelPrices = loadLevels();
-        renderLevels();
+        reloadLevels();
         resetLegend();
         const meta = document.getElementById('price-chart-meta');
         if (meta) meta.textContent = 'Loading market data…';

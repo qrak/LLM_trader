@@ -34,6 +34,7 @@ from src.composition.startup_support import (
 from src.config.loader import Config, config
 from src.logger.logger import Logger
 from src.logger.market_log_context import MarketLogContext
+from src.platforms.provider_session_store import ProviderSessionStore
 from src.trading import (
     ExecutorHandler,
     PositionStatusMonitor,
@@ -170,7 +171,10 @@ class CompositionRoot(ProvisioningMixin):
         self.logger.install_crash_handler()
         self.loop = None
         self.shutdown_manager: GracefulShutdownManager | None = None
-        self.provider_sessions: dict[tuple[str, str, str], str] = {}
+        self.provider_session_store = ProviderSessionStore(
+            Path(config.ROOT_DATA_DIR) / "provider_sessions.json", self.logger
+        )
+        self.provider_sessions: dict[tuple[str, str, str], str] = self.provider_session_store.snapshot()
         self._market_tasks: dict[asyncio.Task, CryptoTradingBot] = {}
         self._markets_stopped: asyncio.Event | None = None
 

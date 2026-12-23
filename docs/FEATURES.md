@@ -158,6 +158,12 @@ independent trials or account P&L.
 `resolve_entry_rr_floor(config, thresholds)` in `rr_policy.py` is the single policy for that
 floor; the brain can only raise it, never lower it.
 
+## Decision regime and nearest-level diagnostics
+
+`src/analyzer/prompts/template_manager.py`, `src/analyzer/formatters/level_ladder_formatter.py`, `src/analyzer/nearest_level_validator.py`
+
+The Decision Protocol classifies a market with one exhaustive, first-match table over Choppiness, ADX (`ADX_STRONG` from the active thresholds) and the printed leading-DI gap. Cases the table does not resolve are `UNCLEAR`: that is not a trade signal and grants no take-profit exception; `BREAKOUT` and `REVERSAL` are setups, not regime rows. The price-level ladder marks the first qualifying row above and below live with a suffix, using the same helper as the post-response validator. Only retested support/resistance, classic and Fibonacci pivots, Donchian and window highs/lows qualify; moving averages, VWAP/TWAP, bands, SAR, Chandelier, Ichimoku and 1x ATR stop floors do not. A boundary-fade target is exempt from the nearest-row diagnostic only under the table's RANGING or TRANSITIONAL (b)/(c) rows, with valid Donchian bounds and live within 0.5 ATR of the entry boundary. The validator compares structured `ev_scenarios` and BUY/SELL take-profits, logs mismatches and records `nearest_level_check`; it never changes the decision or rewrites model prices.
+
 ## RAG news engine
 
 `src/rag/`
@@ -200,7 +206,9 @@ is rejected as HOLD. Each market's `statistics.json` stays its own trade ledger 
 `TradingStatisticsService` reads and recalculates the shared account; `/api/performance/stats`,
 `/history` and `/account` return the account-level statistics, equity curve and report (headline,
 metrics, per-pair P&L, open positions, recent closed trades). Closing a trade invalidates the cached
-account report and pushes the updated projection to every connected dashboard tab.
+global report and pushes the updated projection to every connected dashboard tab. The dashboard
+portfolio merges every distinct capital account report once, while a market's trading view carries
+only that market's account report.
 
 ## Live dashboard
 
@@ -229,7 +237,7 @@ query.
 
 `DashboardStream` (`stream.py`) serves `/ws?tab=trading|brain|model|console&market=<id>&frame=1h|4h|1d`
 with the origin/host check and connection limits. On connect it pushes `bootstrap` (server clock,
-selection, market list, allowed tabs and frames), `portfolio`, `market` (position with lifecycle,
+selection, active configured market list, allowed tabs and frames), `portfolio`, `market` (position with lifecycle,
 brain status, next check) and a `view` for the active tab; every message is
 `{"type":…,"revision":n,"data":…}`. A client `select` switches tab, market or candlestick frame and
 receives `selection` followed by fresh `market` and `view` payloads; a client `query` (`vectors` or
@@ -244,12 +252,14 @@ client timer polls the server. `DashboardState` delegates `publish_cycle()`,
 `update_next_check()` and `mark_brain_rebuild_*` to the attached stream, and `server.py` attaches it to
 every panel state.
 
-`PortfolioProjection` (`portfolio.py`) is the only place P&L is computed. Per open market it marks
+`PortfolioProjection` (`portfolio.py`) is the only place P&L is computed and merges every distinct
+capital account report once for the global portfolio. Per open market it marks
 `(price − entry) × size` for LONG or `(entry − price) × size` for SHORT and, for paper positions, takes
 off the recorded entry fee and an estimated exit fee of `abs(size) × price × TRANSACTION_FEE_PERCENT`.
 Totals add only priced positions; a quote older than 120 s is marked stale, and missing prices,
 win rate/profit factor/drawdown without closed trades, or equity when any open position is unpriced
-are `null`, never invented. `bootstrap` also lists every market row for the table and picker.
+are `null`, never invented. `bootstrap` lists only the configured active markets for the picker;
+the portfolio table keeps every account member, including inactive historical rows with their realized P&L.
 
 The URL carries the selection (`?tab=…&market=…&frame=…`): tab clicks and market picks push state and
 send `select`; Back/forward sends the stored selection. The client stores the last pushed payloads,
@@ -266,8 +276,8 @@ The first tab merges overview and account statistics. Six KPI cards show unreali
 open position (net of the estimated exit fee), equity (realized capital plus unrealized P&L), realized
 P&L, open allocation, win rate and max drawdown. Below them the select-only **Markets** table lists
 every row — pair, timeframe/exchange, side/size/allocation, entry, live price, unrealized P&L and
-realized P&L — with the open markets first; clicking a row or choosing it in the **Market** selector
-above the tabs selects that market.
+realized P&L — with the open markets first; inactive historical rows stay read-only, and clicking an
+active row or choosing it in the **Market** selector above the tabs selects that market.
 
 For the selected market the decision bar shows the brain action, confidence, trend and active rule
 count, followed by the lifecycle strip from the pushed position payload. The **Price & trades** panel

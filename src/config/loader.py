@@ -138,8 +138,7 @@ class Config:
                         elif section_name == "risk_management" and key in (
                             "max_open_positions", "max_same_direction_positions", "loss_streak_limit"
                         ):
-                            if value.strip() in ("0", "1"):
-                                converted_value = int(value.strip())
+                            converted_value = self._parse_non_negative_int(value, key)
                         elif section_name == "risk_management" and key == "loss_streak_cooldown_hours":
                             if value.strip() in ("0", "1"):
                                 converted_value = float(value.strip())
@@ -436,6 +435,21 @@ class Config:
                 f"[{section}] {key} must be 0 (disabled) or between 0 and 1"
             )
         return fraction
+
+    @staticmethod
+    def _parse_non_negative_int(value: Any, key: str) -> int:
+
+        if isinstance(value, bool):
+            raise ValueError(f"[risk_management] {key} must be a non-negative integer")  # noqa: TRY004
+        if isinstance(value, int):
+            parsed = value
+        elif isinstance(value, str) and re.fullmatch(r"\d+", value.strip()):
+            parsed = int(value.strip())
+        else:
+            raise ValueError(f"[risk_management] {key} must be a non-negative integer")
+        if parsed < 0:
+            raise ValueError(f"[risk_management] {key} must be a non-negative integer")
+        return parsed
 
     def _sampling_config(self, prefix: str) -> dict[str, Any]:
 
@@ -991,18 +1005,7 @@ class Config:
         )
 
     def _risk_non_negative_int(self, key: str, default: int) -> int:
-        raw = self.get_config("risk_management", key, default)
-        if isinstance(raw, bool):
-            raise ValueError(f"[risk_management] {key} must be a non-negative integer")  # noqa: TRY004
-        try:
-            value = int(raw.strip() if isinstance(raw, str) else raw)
-        except (TypeError, ValueError, OverflowError) as exc:
-            raise ValueError(
-                f"[risk_management] {key} must be a non-negative integer"
-            ) from exc
-        if value < 0:
-            raise ValueError(f"[risk_management] {key} must be a non-negative integer")
-        return value
+        return self._parse_non_negative_int(self.get_config("risk_management", key, default), key)
 
     @property
     def MAX_DAILY_LOSS_PCT(self) -> float:

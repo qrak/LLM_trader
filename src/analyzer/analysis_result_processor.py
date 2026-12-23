@@ -73,7 +73,8 @@ class AnalysisResultProcessor:
         return TimeframeValidator.to_minutes(timeframe) >= TimeframeValidator.MINUTES_IN_DAY
 
     async def process_analysis(self, system_prompt: str, prompt: str,
-                              provider: str | None = None, model: str | None = None) -> dict[str, Any]:
+                              provider: str | None = None, model: str | None = None,
+                              adx_strong_threshold: float | None = None) -> dict[str, Any]:
         # pylint: disable=too-many-arguments, too-many-positional-arguments
 
         complete_response = await self.model_manager.send_prompt(
@@ -149,7 +150,7 @@ class AnalysisResultProcessor:
         for issue in rr_issues:
             self.logger.warning("R/R validation: %s", issue)
         self._extract_ev_scenarios(parsed_response)
-        self._validate_nearest_levels(parsed_response)
+        self._validate_nearest_levels(parsed_response, adx_strong_threshold)
         self._log_analysis_result(parsed_response)
         if self._decision_gate is not None:
             await self._decision_gate.review(parsed_response, self.context)
@@ -175,11 +176,15 @@ class AnalysisResultProcessor:
         if not scenarios:
             self.logger.warning("EV scenarios discarded: no complete, consistent side was supplied")
 
-    def _validate_nearest_levels(self, parsed_response: dict[str, Any]) -> None:
+    def _validate_nearest_levels(
+        self, parsed_response: dict[str, Any], adx_strong_threshold: float | None = None
+    ) -> None:
 
         if self._nearest_level_validator is None:
             return
-        check = self._nearest_level_validator.validate(parsed_response, self.context)
+        check = self._nearest_level_validator.validate(
+            parsed_response, self.context, adx_strong_threshold=adx_strong_threshold
+        )
         if not check or not check.get("mismatches"):
             return
         for mismatch in check["mismatches"]:

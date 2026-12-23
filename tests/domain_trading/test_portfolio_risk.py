@@ -125,6 +125,64 @@ def test_policy_blocks_when_account_is_missing():
     assert result.guard_name == "portfolio_unavailable"
 
 
+def test_policy_allows_missing_or_null_member_position_files(tmp_path):
+    from src.managers.persistence_manager import PersistenceManager
+    from src.trading.account import TradingAccountService
+
+    for content in (None, "null"):
+        btc_dir = tmp_path / f"btc-{content}"
+        eth_dir = tmp_path / f"eth-{content}"
+        persisters = [
+            PersistenceManager(MagicMock(), data_dir=str(btc_dir)),
+            PersistenceManager(MagicMock(), data_dir=str(eth_dir)),
+        ]
+        if content is not None:
+            (eth_dir / "positions.json").write_text(content, encoding="utf-8")
+        account = TradingAccountService(
+            logger=MagicMock(), exchange="binance", market_type="spot", sandbox=False,
+            initial_capital=10000.0,
+        )
+        account.register(
+            market_id="btc", pair="BTC/USDC", timeframe="1h",
+            persistence=persisters[0], recalculate=False,
+        )
+        account.register(
+            market_id="eth", pair="ETH/USDC", timeframe="1h",
+            persistence=persisters[1], recalculate=False,
+        )
+        result = PortfolioRiskPolicy().check(intent(), risk(), account, make_config())
+        assert result.passed is True
+
+
+def test_unreadable_member_position_blocks_entries_but_keeps_tolerant_read(tmp_path):
+    from src.managers.persistence_manager import PersistenceManager
+    from src.trading.account import TradingAccountService
+
+    btc = PersistenceManager(MagicMock(), data_dir=str(tmp_path / "btc"))
+    eth_dir = tmp_path / "eth"
+    eth = PersistenceManager(MagicMock(), data_dir=str(eth_dir))
+    (eth_dir / "positions.json").write_text("{broken", encoding="utf-8")
+    account = TradingAccountService(
+        logger=MagicMock(), exchange="binance", market_type="spot", sandbox=False,
+        initial_capital=10000.0,
+    )
+    account.register(market_id="btc", pair="BTC/USDC", timeframe="1h", persistence=btc, recalculate=False)
+    account.register(market_id="eth", pair="ETH/USDC", timeframe="1h", persistence=eth, recalculate=False)
+    config = make_config(
+        MAX_DAILY_LOSS_PCT=0.0,
+        MAX_PORTFOLIO_EXPOSURE_PCT=0.0,
+        MAX_OPEN_POSITIONS=0,
+        MAX_SAME_DIRECTION_POSITIONS=0,
+        LOSS_STREAK_LIMIT=0,
+    )
+
+    result = PortfolioRiskPolicy().check(intent(), risk(), account, config)
+
+    assert result.passed is False
+    assert result.guard_name == "portfolio_unavailable"
+    assert eth.load_position() is None
+
+
 def test_shared_account_open_positions_and_loss_methods_aggregate_members():
     from src.trading.account import TradingAccountService
 
@@ -136,7 +194,7 @@ def test_shared_account_open_positions_and_loss_methods_aggregate_members():
         def load_trade_history(self, limit=None):
             return list(self.history)
 
-        def load_position(self):
+        def load_position(self, *, strict=False):
             return self.position
 
     class Position:

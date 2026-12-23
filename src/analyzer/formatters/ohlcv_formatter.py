@@ -72,12 +72,13 @@ class OhlcvTableFormatter:
             return ""
         date_only = timeframe in WEEKLY_TIMEFRAMES
         stamp_format = "%Y-%m-%d" if date_only else "%Y-%m-%d %H:%M"
+        price = self.format_utils.fmt_price
         rows = [
             f"{stamp:{stamp_format}},"
-            f"{self.format_utils.fmt(float(row[1]))},"
-            f"{self.format_utils.fmt(float(row[2]))},"
-            f"{self.format_utils.fmt(float(row[3]))},"
-            f"{self.format_utils.fmt(float(row[4]))},"
+            f"{price(float(row[1]), grouping=False)},"
+            f"{price(float(row[2]), grouping=False)},"
+            f"{price(float(row[3]), grouping=False)},"
+            f"{price(float(row[4]), grouping=False)},"
             f"{float(row[5]):.1f}"
             for row in finite
             if (stamp := self.format_utils.parse_timestamp_ms(float(row[0]))) is not None

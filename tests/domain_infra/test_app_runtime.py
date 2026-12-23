@@ -16,9 +16,11 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pytest
 from rich.console import Console
 
+from src.analyzer.analysis_context import AnalysisContext
 from src.analyzer.formatters.ev_formatter import EVFrameworkFormatter
 from src.app import BotServices, CryptoTradingBot
 from src.logger.logger import Logger
@@ -29,7 +31,7 @@ from src.trading.cycle_state import hash_decision
 from src.trading.data_models import TradeDecision
 from src.trading.executor_handler import ExecutorHandler
 from src.trading.executor_reconciliation import PositionIntentLedger
-from src.trading.lifecycle import INTENT_ACTION_ENTRY, INTENT_PENDING
+from src.trading.lifecycle import INTENT_ACTION_ENTRY, INTENT_PENDING, CycleState
 from src.utils.format_utils import FormatUtils
 from src.utils.graceful_shutdown_manager import GracefulShutdownManager
 from src.utils.keyboard_handler import KeyboardHandler
@@ -185,6 +187,7 @@ def trading_check_bot(**overrides: Any) -> SimpleNamespace:
     discord_notifier = MagicMock()
     discord_notifier.send_analysis_notification = AsyncMock()
     market_analyzer = MagicMock()
+    market_analyzer.context = None
     market_analyzer.analyze_market = AsyncMock(
         return_value={
             "analysis": {"signal": "SELL", "confidence": 82, "reasoning": "Bearish structure confirmed."},
@@ -1281,10 +1284,105 @@ async def test_save_analysis_data_persists_the_system_prompt() -> None:
         "generated_system_prompt": "system prompt",
     })
 
-    harness.bot.persistence.async_save_previous_response.assert_awaited_once_with(
-        "raw text", None, "user prompt", "BTC/USDC", "4h"
-    )
+    call_args = harness.bot.persistence.async_save_previous_response.await_args
+    assert call_args.args[:5] == ("raw text", None, "user prompt", "BTC/USDC", "4h")
+    assert call_args.args[5]["outcome"]["action"] is None
     harness.bot.persistence.save_system_prompt.assert_called_once_with("system prompt")
+
+
+def test_build_cycle_facts_records_candle_indicators_prompt_and_outcome() -> None:
+    harness = trading_check_bot()
+    stamp_ms = int(datetime(2026, 12, 22, 10, tzinfo=timezone.utc).timestamp() * 1000)
+    rows = []
+    for index in range(21):
+        rows.append([stamp_ms - (20 - index) * 3_600_000, 0.0476, 0.0481, 0.0474, 0.0480, 15_000_000.0])
+    rows[-1][5] = 20_600_000.0
+    context = AnalysisContext(
+        symbol="BTC/USDT",
+        current_price=0.04762,
+        ohlcv_candles=np.asarray(rows, dtype=float),
+        technical_data={"adx": 25.89, "plus_di": 22.98, "minus_di": 26.11, "choppiness": 56.23,
+                        "rsi": 48.2, "atr_percent": 1.24, "macd_hist": -0.000123, "vwap": 0.0475},
+    )
+    harness.market_analyzer.context = context
+    result = {
+        "technical_data": context.technical_data,
+        "prompt_metadata": {"prompt_version": "trading-analysis-prompt-v2.58"},
+    }
+
+    facts = harness.bot._build_cycle_facts(
+        result,
+        TradeDecision(
+            timestamp=datetime(2026, 12, 22, 10, tzinfo=timezone.utc),
+            symbol="BTC/USDT",
+            action="HOLD",
+            confidence="HIGH",
+            price=0.04762,
+        ),
+        None,
+        CycleState.DECIDED,
+        "hold\nreason",
+    )
+
+    assert facts["price"] == 0.04762
+    assert facts["candle"]["time"] == "2026-12-22 10:00 UTC"
+    assert facts["candle"]["volume_ratio_x"] == pytest.approx(20_600_000.0 / 15_000_000.0)
+    assert facts["candle"]["volume_samples"] == 20
+    assert facts["indicators"] == {
+        "adx": 25.89, "plus_di": 22.98, "minus_di": 26.11, "choppiness": 56.23,
+        "rsi": 48.2, "atr_percent": 1.24, "macd_hist": -0.000123,
+    }
+    assert facts["prompt_version"] == "trading-analysis-prompt-v2.58"
+    assert facts["outcome"] == {
+        "action": "HOLD", "cycle_state": "decided", "cycle_detail": "hold reason", "intent_state": None,
+    }
+
+
+def test_build_cycle_facts_tolerates_missing_context() -> None:
+    harness = trading_check_bot()
+    harness.market_analyzer.context = None
+
+    facts = harness.bot._build_cycle_facts({}, None, None, None, None)
+
+    assert facts == {
+        "price": None,
+        "candle": None,
+        "indicators": {},
+        "prompt_version": None,
+        "outcome": {"action": None, "cycle_state": None, "cycle_detail": None, "intent_state": None},
+    }
+
+
+@pytest.mark.parametrize(
+    ("decision", "intent_state", "cycle_state", "cycle_detail", "expected_action"),
+    [
+        pytest.param(None, None, CycleState.DECIDED, "hold", "HOLD", id="ordinary-hold"),
+        pytest.param(None, "paper_close", CycleState.DECIDED, "paper_close", "CLOSE", id="realized-paper-close"),
+        pytest.param(None, None, CycleState.SKIPPED, "paper_quote_unavailable", None, id="unbooked-paper-close"),
+        pytest.param(None, None, CycleState.SKIPPED, "stale_position", None, id="stale-recommendation"),
+        pytest.param(None, None, CycleState.INTENT_SENT, "duplicate_intent", None, id="duplicate-intent"),
+    ],
+)
+def test_build_cycle_facts_action_reflects_the_realized_outcome(
+    decision: TradeDecision | None,
+    intent_state: str | None,
+    cycle_state: CycleState,
+    cycle_detail: str,
+    expected_action: str | None,
+) -> None:
+    harness = trading_check_bot()
+    harness.market_analyzer.context = AnalysisContext(symbol="BTC/USDT")
+
+    facts = harness.bot._build_cycle_facts(
+        {}, decision, intent_state, cycle_state, cycle_detail
+    )
+
+    assert facts["outcome"] == {
+        "action": expected_action,
+        "cycle_state": str(cycle_state),
+        "cycle_detail": cycle_detail,
+        "intent_state": intent_state,
+    }
 
 
 async def test_analysis_context_scopes_history_to_the_current_pair() -> None:
@@ -1321,6 +1419,40 @@ async def test_analysis_context_ignores_a_previous_cycle_from_another_pair() -> 
 
     assert context["previous_response"] is None
     assert context["earlier_responses"] == []
+
+
+async def test_analysis_context_carries_previous_cycle_facts() -> None:
+    harness = trading_check_bot()
+    harness.bot.current_symbol = "ETH/USDT"
+    harness.bot.current_timeframe = "1h"
+    harness.bot.persistence.async_load_previous_response = AsyncMock(return_value={
+        "response": "eth cycle",
+        "symbol": "ETH/USDT",
+        "timeframe": "1h",
+        "cycle_facts": {"price": 1.25},
+        "earlier_responses": [],
+    })
+
+    context = await CryptoTradingBot._build_analysis_context(harness.bot, None, None)
+
+    assert context["previous_cycle_facts"] == {"price": 1.25}
+
+
+def test_previous_response_round_trips_cycle_facts_without_rolling_them(tmp_path) -> None:
+    persistence = PersistenceManager(null_logger(), data_dir=str(tmp_path))
+    persistence.save_previous_response(
+        "raw1", prompt="p1", symbol="BTC/USDC", timeframe="1h", cycle_facts={"price": 1.5}
+    )
+    assert persistence.load_previous_response()["cycle_facts"] == {"price": 1.5}
+
+    persistence.save_previous_response(
+        "raw2", prompt="p2", symbol="BTC/USDC", timeframe="1h", cycle_facts={"price": 2.0}
+    )
+    loaded = persistence.load_previous_response()
+
+    assert loaded["cycle_facts"] == {"price": 2.0}
+    assert len(loaded["earlier_responses"]) == 1
+    assert "cycle_facts" not in loaded["earlier_responses"][0]
 
 
 def test_the_saved_system_prompt_lands_on_disk(tmp_path) -> None:

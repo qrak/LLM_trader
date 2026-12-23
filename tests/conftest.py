@@ -269,4 +269,3 @@ def position():
 @pytest.fixture
 def market_conditions():
     return make_market_conditions()
-

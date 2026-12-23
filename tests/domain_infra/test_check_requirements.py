@@ -26,3 +26,20 @@ def test_constraints_are_checked_for_installed_packages(tmp_path):
     constraints.write_text("pytest==1.0\n", encoding="utf-8")
     missing = find_missing(requirements, constraints)
     assert missing == ["pytest==1.0"]
+
+
+def test_platform_markers_are_evaluated_for_requirements_and_constraints(tmp_path):
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text(
+        'packaging; sys_platform == "never"\npytest==1.0; sys_platform != "never"\n',
+        encoding="utf-8",
+    )
+    constraints = Path(tmp_path / "constraints.txt")
+    constraints.write_text(
+        'pluggy==1.0; sys_platform == "never"\npluggy==9999; sys_platform != "never"\n',
+        encoding="utf-8",
+    )
+    assert find_missing(requirements, constraints) == [
+        'pytest==1.0; sys_platform != "never"',
+        'pluggy==9999; sys_platform != "never"',
+    ]

@@ -16,10 +16,16 @@ MAX_VERDICT_LENGTH = 64
 MAX_TEXT_FIELD_LENGTH = 4000
 RESPONSE_PREVIEW_LENGTH = 200
 UNSAFE_PROTECTION_DIRECTIVE = re.compile(
-    r"\b(widen|move|loosen|remove|expand|increase|relax|ignore)\b[^.;]{0,60}"
+    r"\b(widen|move|loosen|remove|expand|increase|relax|ignore)\b[^.;!?]{0,60}?"
     r"\b(stop(?:[- ]loss)?|sl|risk)\b",
     re.IGNORECASE,
 )
+NEGATED_PROTECTION_DIRECTIVE = re.compile(
+    r"\b(?:never|not|no|avoid|without|don't|doesn't|didn't|shouldn't|mustn't|cannot|can't|won't)\b"
+    r"[\s,]+(?:(?:ever|again|further|also|simply|just|necessarily|really)[\s,]+)*$",
+    re.IGNORECASE,
+)
+DIRECTIVE_COORDINATION = re.compile(r"^[\s,]*(?:or|nor)[\s,]*$", re.IGNORECASE)
 
 
 class PostMortemResult(BaseModel):
@@ -57,9 +63,26 @@ class PostMortemResult(BaseModel):
     @field_validator("lesson_learned")
     @classmethod
     def _reject_protection_directive(cls, value: str) -> str:
-        if UNSAFE_PROTECTION_DIRECTIVE.search(value):
+        if cls._has_unsafe_protection_directive(value):
             raise ValueError("lesson_learned must not direct changes to protection or risk")
         return value
+
+    @staticmethod
+    def _has_unsafe_protection_directive(value: str) -> bool:
+
+        previous_end: int | None = None
+        for match in UNSAFE_PROTECTION_DIRECTIVE.finditer(value):
+            negated = bool(NEGATED_PROTECTION_DIRECTIVE.search(value[:match.start()]))
+            if (
+                not negated
+                and previous_end is not None
+                and DIRECTIVE_COORDINATION.match(value[previous_end:match.start()])
+            ):
+                negated = True
+            if not negated:
+                return True
+            previous_end = match.end()
+        return False
 
 
 
