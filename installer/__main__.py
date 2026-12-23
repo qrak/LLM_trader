@@ -4,6 +4,7 @@ import argparse
 import configparser
 import getpass
 import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import cast
@@ -68,9 +69,28 @@ def _existing_ini_value(root: Path, filename: str, section: str, key: str, fallb
     return fallback if value is None else value
 
 
-def _validated_timezone(name: str) -> str:
+def _timezone_data_available() -> bool:
+
+    try:
+        ZoneInfo("Europe/London")
+    except (ZoneInfoNotFoundError, ValueError):
+        return False
+    return True
+
+
+def _validated_timezone(name: str, python: Path | None = None) -> str:
     value = name.strip()
     if not value or value == "UTC":
+        return value
+    if python is not None:
+        completed = subprocess.run(
+            [str(python), "-c", "import sys; from zoneinfo import ZoneInfo; ZoneInfo(sys.argv[1])", value],
+            capture_output=True, text=True, check=False,
+        )
+        if completed.returncode != 0:
+            raise InstallerError(
+                f"Invalid timezone {value!r} or missing timezone data; use UTC or install tzdata."
+            )
         return value
     try:
         ZoneInfo(value)
@@ -330,7 +350,7 @@ def _interactive_settings(root: Path, args: argparse.Namespace, *, fresh: bool) 
         timezone = _ask("IANA timezone", current_timezone)
     else:
         timezone = current_timezone
-    settings["timezone"] = _validated_timezone(timezone)
+    settings["timezone"] = _validated_timezone(timezone) if _timezone_data_available() else timezone.strip()
     return settings
 
 
@@ -403,6 +423,17 @@ def _run_wizard(root: Path, args: argparse.Namespace) -> int:
     if not args.yes and input("\nApply this plan? Type yes to continue: ").strip().lower() not in ("yes", "y"):
         print("Cancelled without changes.")
         return 130
+    plan = prepare_venv(root, sys.executable, print)
+    if plan.staging is None and dependencies_are_satisfied(root, plan.python):
+        print("Virtual environment dependencies already match; not rebuilding the environment.")
+    else:
+        if plan.staging is None:
+            plan = prepare_venv(root, sys.executable, print, force_rebuild=True)
+        install_dependencies(root, plan.python, print)
+        commit_venv(root, plan, print)
+    python = venv_python(root)
+    if not _timezone_data_available():
+        timezone = _validated_timezone(timezone, python=python)
     backup = args.configure
     changed: list[str] = []
     if fresh or args.configure:
@@ -433,15 +464,6 @@ def _run_wizard(root: Path, args: argparse.Namespace) -> int:
         print("Saved changes: " + "; ".join(changed))
     else:
         print("Configuration unchanged.")
-    plan = prepare_venv(root, sys.executable, print)
-    if plan.staging is None and dependencies_are_satisfied(root, plan.python):
-        print("Virtual environment dependencies already match; not rebuilding the environment.")
-    else:
-        if plan.staging is None:
-            plan = prepare_venv(root, sys.executable, print, force_rebuild=True)
-        install_dependencies(root, plan.python, print)
-        commit_venv(root, plan, print)
-    python = venv_python(root)
     browser_ok = True
     if chromium_recommended(env) and not args.no_browser:
         browser_ok = install_browser(root, python, print)

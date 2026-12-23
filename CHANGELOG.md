@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-23 — Windows fresh-install timezone validation
+
+- **Installer fix:** fresh Windows installs use a uv-managed CPython without IANA timezone data until dependencies are installed, so validating the default `Europe/Warsaw` timezone before installing `tzdata` failed the run. When installer `ZoneInfo` data is unavailable, validation is deferred until after dependency installation and runs with the new venv interpreter; configuration is written only after validation succeeds.
+- Verification: installer and requirements tests 39 passed; full suite 3861 passed, 2 skipped; static gates pass.
+
 ## 2026-12-23 — macOS Intel installer wheels
 
 - **CI fix:** the `installer` fresh-install job on `macos-15-intel` failed because `ccxt==4.5.94` requires `cryptography>=50`, and cryptography 50+ ships no macOS x86_64 wheel; pip fell back to the source distribution and failed at crates.io DNS during metadata generation. `requirements.txt` now selects `ccxt==4.5.64` only on macOS x86_64, while `constraints.txt` pins `cryptography==48.0.1` there (the last universal2 release); all other platforms keep `ccxt==4.5.94`. `scripts/check_requirements.py` now evaluates PEP 508 environment markers, with regression coverage.

@@ -491,3 +491,26 @@ def test_invalid_timezone_fails_before_any_write(tmp_path, monkeypatch):
         cli._run_wizard(tmp_path, args)
     assert _snapshot(tmp_path) == before
     assert not (tmp_path / ".installer").exists()
+
+
+def test_timezone_validation_waits_for_installed_tzdata(tmp_path, monkeypatch):
+    _write_templates(tmp_path)
+    _clear_provider_env(monkeypatch)
+    _stub_runtime(monkeypatch)
+    calls = []
+    monkeypatch.setattr(cli, "_timezone_data_available", lambda: False)
+    monkeypatch.setattr(cli, "venv_python", lambda root: Path("/fake/venv/python"))
+    monkeypatch.setattr(
+        cli,
+        "_validated_timezone",
+        lambda value, python=None: calls.append((value, python)) or value,
+    )
+    args = _args(
+        provider="custom",
+        ai_model="local-model",
+        custom_base_url="http://127.0.0.1:8000/v1",
+        timezone="Europe/Warsaw",
+    )
+
+    assert cli._run_wizard(tmp_path, args) == 0
+    assert calls == [("Europe/Warsaw", Path("/fake/venv/python"))]
