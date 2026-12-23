@@ -982,6 +982,27 @@ class CryptoTradingBot:
 
         return await self._forward_local_exit_request()
 
+    async def forward_local_update_request(self) -> str | None:
+
+        if self.executor_handler is None or not self.config.EXECUTOR_API_ENABLED:
+            return None
+        decision = self.trading_strategy.take_pending_local_update_decision()
+        if decision is None:
+            return None
+        try:
+            delivered = await self.executor_handler.handle(
+                {"signal": "UPDATE"}, decision, self.current_symbol
+            )
+        except Exception as e:  # noqa: BLE001
+            self.logger.error("Forwarding the profit-lock update failed: %s", e)
+            delivered = False
+        self.logger.warning(
+            "Profit-lock UPDATE forwarded for %s (order_id=%s, delivered=%s) — local stop is "
+            "already tightened; executor confirmation remains pending until evidence arrives.",
+            self.current_symbol, decision.order_id, delivered,
+        )
+        return await self._resolve_position_intents(decision, delivered)
+
     async def _forward_local_exit_request(self) -> str | None:
 
         if self.executor_handler is None:

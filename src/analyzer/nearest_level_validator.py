@@ -47,7 +47,7 @@ class NearestLevelValidator:
             else adx_strong_threshold
         )
         mismatches = self._mismatches(
-            response, analysis, support, resistance, context, float(price), threshold
+            response, analysis, support, resistance, context, timeframe, float(price), threshold
         )
         check: dict[str, Any] = {
             "nearest_support": self._describe(support),
@@ -64,6 +64,7 @@ class NearestLevelValidator:
         support: tuple[float, list[str]] | None,
         resistance: tuple[float, list[str]] | None,
         context: AnalysisContext,
+        timeframe: str,
         price: float,
         adx_strong_threshold: float | None,
     ) -> list[dict[str, Any]]:
@@ -88,6 +89,11 @@ class NearestLevelValidator:
                 continue
             if self._is_boundary_fade(context, price, side, claimed, adx_strong_threshold):
                 continue
+            if self._trend_breakout(context, side, adx_strong_threshold):
+                levels = self.ladder_formatter.nearest_qualifying_levels(
+                    context, timeframe, price, structural=True
+                )
+                nearest = levels[1 if side == "LONG" else 0] or nearest
             level, sources = nearest
             if not self._skips_level(side, claimed, level):
                 continue
@@ -103,6 +109,26 @@ class NearestLevelValidator:
                 "sources": sources,
             })
         return mismatches
+
+    def _trend_breakout(self, context: Any, side: str, threshold: float | None) -> bool:
+
+        rows = getattr(context, "ohlcv_candles", None)
+        if rows is None or len(rows) < 2 or threshold is None or not math.isfinite(threshold):
+            return False
+        td = context.technical_data
+        chop, adx, plus, minus = (
+            self._finite(get_indicator_value(td, key)) for key in ("choppiness", "adx", "plus_di", "minus_di")
+        )
+        if chop is None or adx is None or plus is None or minus is None:
+            return False
+        if round(chop, 2) >= self.TRANSITIONAL_CHOPPINESS or round(adx, 2) < threshold:
+            return False
+        prev, last = rows[-2:]
+        if len(prev) < 6 or len(last) < 6 or not last[5] > prev[5] >= 0:
+            return False
+        if side == "LONG":
+            return bool(round(plus, 2) > round(minus, 2) and last[4] > prev[2])
+        return bool(round(minus, 2) > round(plus, 2) and last[4] < prev[3])
 
     def _is_boundary_fade(
         self,

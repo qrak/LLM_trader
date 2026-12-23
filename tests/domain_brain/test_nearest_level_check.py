@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 
 from src.analyzer.analysis_context import AnalysisContext
@@ -336,3 +337,20 @@ def test_ladder_markers_match_the_validator_nearest_levels():
     assert ladder.count("[nearest qualifying below live]") == 1
     assert check["nearest_resistance"]["price"] == pytest.approx(1480.86)
     assert check["nearest_support"]["price"] == pytest.approx(1474.08)
+
+
+def test_center_pivot_is_context_and_fee_uses_both_legs():
+    context = make_context()
+    context.technical_data["pivot_point"] = 1475.0
+    text = make_validator().ladder_formatter.format_ladder(context, "1h", 0.00075)
+    assert "1475.00 | classic pivot P" in text
+    assert "move minus round-trip fee +0.2868 pp [nearest qualifying above live]" in text
+
+
+@pytest.mark.parametrize("volume, skip", [(9, True), (10, True), (11, False)])
+def test_trend_target_needs_closed_break_with_volume(volume, skip):
+    context = make_context()
+    context.technical_data.update(choppiness=30, adx=31, plus_di=35, minus_di=15)
+    context.ohlcv_candles = np.array([[0, 1460, 1470, 1455, 1465, 10], [1, 1465, 1475, 1460, 1474, volume]])
+    check = make_validator().validate(response("LONG", 1493), context, 25)
+    assert bool(check["mismatches"]) is skip

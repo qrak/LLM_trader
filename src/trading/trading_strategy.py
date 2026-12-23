@@ -38,7 +38,9 @@ from .executor_reconciliation import (
 from .guards.pipeline import GuardPipeline
 from .lifecycle import (
     INTENT_ACTION_CLOSE,
+    INTENT_ACTION_UPDATE,
     INTENT_CONFIRMED,
+    INTENT_LOCAL_ONLY,
     INTENT_PENDING,
     INTENT_REFUSED,
     INTENT_UNKNOWN,
@@ -48,6 +50,7 @@ from .lifecycle import (
 )
 from .memory import TradingMemoryService
 from .position_management import PositionManagementMixin
+from .position_time_decay_policy import PositionTimeDecayPolicy
 from .statistics import TradingStatisticsService
 from .stop_loss_tightening_policy import StopLossTighteningPolicy, TighteningEvaluation
 
@@ -112,6 +115,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         self._state_divergence: str | None = None
         self._local_exit_request: LocalExitRequest | None = None
         self._pending_local_close_decision: TradeDecision | None = None
+        self._pending_local_update_decision: TradeDecision | None = None
 
         self._position_transition_lock: asyncio.Lock | None = None
         self._booked_exit_events: set[str] = set()
@@ -128,6 +132,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         self._tightening_policy: StopLossTighteningPolicy = (
             tightening_policy if tightening_policy is not None else StopLossTighteningPolicy()
         )
+        self._time_decay_policy = PositionTimeDecayPolicy()
 
         self._last_sl_tightening_evaluation: TighteningEvaluation | None = None
         self._last_floor_override: str | None = None
@@ -159,16 +164,88 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         self.memory_service.add_decision(decision)
         return row_id
 
-    async def _update_live_metrics(self, current_price: float) -> bool:
+    async def _update_live_metrics(
+        self, current_price: float, *, persist_metrics: bool = True
+    ) -> bool:
 
         if not self._usable_exit_price(current_price):
             return False
         async with self._position_lock():
-            if not self.current_position:
+            position = self.current_position
+            if not position:
                 return False
-            self.current_position.update_metrics(current_price)
-            await self.persistence.async_save_position(self.current_position)
+            before = (position.max_drawdown_pct, position.max_profit_pct, position.max_profit_at)
+            position.update_metrics(current_price)
+            metrics_changed = before != (
+                position.max_drawdown_pct, position.max_profit_pct, position.max_profit_at
+            )
+            floor = self._tightening_policy.profit_lock_floor(
+                position, current_price, allow_breached=True
+            )
+            if floor is not None and self._stop_is_tighter(floor, position.stop_loss):
+                old_sl = position.stop_loss
+                self.current_position = replace(position, stop_loss=floor)
+                await self.persistence.async_save_position(self.current_position)
+                await self._record_profit_lock_update(old_sl, floor, current_price)
+                return True
+            if metrics_changed and persist_metrics:
+                await self.persistence.async_save_position(position)
             return True
+
+    async def _record_profit_lock_update(
+        self,
+        old_sl: float,
+        new_sl: float,
+        current_price: float,
+    ) -> None:
+
+        position = self.current_position
+        if position is None:
+            return
+        order_id = f"profit-lock-{datetime.now(UTC).strftime('%Y%m%d%H%M%S%f')}"
+        reason = (
+            f"Bot profit lock — SL moved from ${old_sl:,.2f} to ${new_sl:,.2f} "
+            f"after peak unrealized profit reached {position.max_profit_pct:.2f}%"
+        )
+        decision = TradeDecision(
+            timestamp=datetime.now(UTC),
+            symbol=position.symbol,
+            action="UPDATE",
+            confidence=position.confidence,
+            price=current_price,
+            stop_loss=new_sl,
+            take_profit=position.take_profit,
+            fee=0.0,
+            reasoning=reason,
+            order_id=order_id,
+        )
+        live = self._executor_query_available()
+        self.register_position_intent(
+            INTENT_ACTION_UPDATE,
+            position.symbol,
+            order_id=order_id,
+            position_id=position_identity(position),
+            state=INTENT_PENDING if live else INTENT_LOCAL_ONLY,
+            payload={
+                "old_stop_loss": old_sl,
+                "old_take_profit": position.take_profit,
+                "new_stop_loss": new_sl,
+                "new_take_profit": position.take_profit,
+                "bot_override": reason.removeprefix("Bot profit lock — "),
+            },
+            detail=(
+                "profit lock tightened the local stop; the executor UPDATE awaits confirmation"
+                if live else "profit lock tightened the stop in local bookkeeping"
+            ),
+        )
+        await self._record_trade_decision(decision)
+        if live:
+            self._pending_local_update_decision = decision
+        self.logger.warning(
+            "PROFIT LOCK %s: SL %s → %s at price %s (peak profit %.2f%%)",
+            position.symbol, f"{old_sl:,.2f}", f"{new_sl:,.2f}",
+            f"{current_price:,.2f}", position.max_profit_pct,
+        )
 
     @staticmethod
     def _usable_exit_price(price: float | None) -> bool:
@@ -219,7 +296,11 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         position = self.current_position
         if position is None:
             return None
-        position.update_metrics(current_price)
+        if not await self._update_live_metrics(current_price, persist_metrics=False):
+            return None
+        position = self.current_position
+        if position is None:
+            return None
         if position.is_stop_hit(current_price):
             return await self._close_on_exit("stop_loss", current_price)
         effective_target = target_price if target_price is not None else current_price
@@ -428,6 +509,12 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
 
         decision = self._pending_local_close_decision
         self._pending_local_close_decision = None
+        return decision
+
+    def take_pending_local_update_decision(self) -> TradeDecision | None:
+
+        decision = self._pending_local_update_decision
+        self._pending_local_update_decision = None
         return decision
 
     @staticmethod
@@ -680,6 +767,20 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             confluence_factors = self._conditions.extract_confluence_factors(analysis_result)
 
             if self.current_position:
+                decay = self._time_decay_policy.evaluate(
+                    self.current_position,
+                    now=datetime.now(UTC),
+                    timeframe_minutes=self._tf_minutes,
+                    market_conditions=market_conditions,
+                    breakeven_price=self._tightening_policy.breakeven_price(self.current_position),
+                )
+                if decay.force_close:
+                    self.logger.warning("Time-decay close for %s: %s", symbol, decay.reason)
+                    return await self._handle_existing_position(
+                        "CLOSE", confidence, stop_loss, take_profit,
+                        current_price, symbol, f"Bot time-decay exit — {decay.reason}",
+                        market_conditions, market_price,
+                    )
                 return await self._handle_existing_position(
                     signal, confidence, stop_loss, take_profit,
                     current_price, symbol, reasoning, market_conditions,
@@ -886,6 +987,14 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             f"- Duration: {hours:.1f} hours",
             f"- Confidence: {pos.confidence}",
         ])
+        decay = self._time_decay_policy.evaluate(
+            pos,
+            now=now,
+            timeframe_minutes=self._tf_minutes,
+            breakeven_price=self._tightening_policy.breakeven_price(pos),
+        )
+        lines.append(f"- Position Age: {decay.age_candles:.1f} candles ({hours:.1f} hours)")
+        lines.append(f"- Time Decay: {decay.stage} — {decay.reason}")
         if current_price is not None and pos.direction in ("LONG", "SHORT"):
             side = 1 if pos.direction == "LONG" else -1
             if has_entry:

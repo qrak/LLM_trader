@@ -70,7 +70,7 @@ def test_every_source_names_its_timeframe(ladder):
     assert "68409.07 | SMA200 weekly |" in text
     assert "54592.51 | Ichimoku Kijun daily |" in text
     assert "87500.00 | 180d high (daily candles) |" in text
-    assert "49782.30 | 1x ATR SL floor for SHORT (closest allowed SHORT stop) | +1559.84; +3.23%; +1.00 ATR" in text
+    assert "49782.30 | 1x ATR SL floor for SHORT | +1559.84; +3.23%; +1.00 ATR" in text
 
 
 def test_invalid_levels_produce_no_row(ladder):
@@ -152,7 +152,7 @@ def test_ladder_marks_the_nearest_qualifying_rows_on_both_sides_of_live(ladder):
     lines = text.splitlines()
 
     assert any(line.startswith("48653.64 |") and line.endswith(" [nearest qualifying above live]") for line in lines)
-    assert any(line.startswith("48070.21 |") and line.endswith(" [nearest qualifying below live]") for line in lines)
+    assert any(line.startswith("47486.79 |") and line.endswith(" [nearest qualifying below live]") for line in lines)
     assert not any(line.startswith("51087.48 |") and "nearest qualifying" in line for line in lines)
     assert not any(line.startswith("48123.34 |") and "nearest qualifying" in line for line in lines)
     assert not any(line.startswith("49782.30 |") and "nearest qualifying" in line for line in lines)

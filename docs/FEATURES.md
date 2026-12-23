@@ -368,6 +368,20 @@ sits at or beyond the entry. A forced move is not silent: the next prompt's
 `### Last Action Outcome` says the bot, not the analysis, set the level, and the
 decision history carries the same sentence.
 
+`src/trading/stop_loss_tightening_policy.py`, `src/trading/position_time_decay_policy.py`,
+`src/trading/take_profit_policy.py`
+
+The deterministic profit lock runs on every live-reference or paper hard-exit price check: 0.75R
+moves the stop to breakeven after fees and slippage, then 1R protects 25% of peak unrealized
+profit, 1.5R 40%, 2R 60% and 3R 70%. It only tightens; live executor UPDATEs are forwarded through
+the position status monitor, while paper checks record the same bot override in history.
+Counter-trend positions carry a time-decay clock in analysis candles: review at 3, stale after 6
+with no new profit extreme for 3, justify at 9, and deterministic CLOSE at 12 unless the trend
+flipped with ADX >= 25 and the stop already locks profit. Model-proposed take profits are capped
+at the entry ATR multiple for the setup (1.5 ATR counter-trend MEDIUM/LOW, 2 ATR counter-trend
+HIGH or range, 3 ATR trend continuation, 4 ATR aligned breakout); the clipped level is recorded
+as `tp_regime_cap` friction and must still pass the R/R gate.
+
 ## Decisions gate
 
 `src/analyzer/decision_gate.py`, `scripts/decision_gate_report.py`

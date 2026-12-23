@@ -279,6 +279,8 @@ def exit_strategy(direction: str = "LONG", *, executor_api_enabled: bool = False
     strategy._rejected_intent_alert = None
     strategy._local_exit_request = None
     strategy._pending_local_close_decision = None
+    strategy._pending_local_update_decision = None
+    strategy._tightening_policy = StopLossTighteningPolicy(profit_lock_enabled=False)
     strategy._position_transition_lock = None
     strategy._booked_exit_events = set()
     strategy._position_intent_ledger = None
@@ -447,16 +449,16 @@ def test_guard_pipeline_stops_at_the_first_block(
         pytest.param(
             0.10,
             0.0,
-            True,
-            "Invalid position_size provided; RiskManager fallback sizing will apply",
+            False,
+            "Entry position_size must be positive and finite",
             True,
             id="size-zero",
         ),
         pytest.param(
             0.10,
             float("inf"),
-            True,
-            "Invalid position_size provided; RiskManager fallback sizing will apply",
+            False,
+            "Entry position_size must be positive and finite",
             True,
             id="size-infinite",
         ),

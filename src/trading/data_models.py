@@ -4,7 +4,7 @@ import json
 import math
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from src.utils.data_utils import SerializableMixin
@@ -213,6 +213,7 @@ class Position(SerializableMixin):
     take_profit_check_interval_at_entry: str = "unknown"
     max_drawdown_pct: float = 0.0
     max_profit_pct: float = 0.0
+    max_profit_at: datetime | None = None
     regime_profile: str = "NEUTRAL"
     paper: bool = False
 
@@ -238,6 +239,7 @@ class Position(SerializableMixin):
 
         if pnl > 0 and pnl > self.max_profit_pct:
             self.max_profit_pct = pnl
+            self.max_profit_at = datetime.now(UTC)
 
     def is_stop_hit(self, current_price: float) -> bool:
 

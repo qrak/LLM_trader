@@ -1033,6 +1033,22 @@ class TestBreakevenProgress:
             config.SL_BREAKEVEN_PROGRESS
 
 
+class TestProfitLockConfig:
+    def test_it_is_enabled_by_default(self) -> None:
+        assert config_with({}).SL_PROFIT_LOCK_ENABLED is True
+
+    @pytest.mark.parametrize(("value", "expected"), [("true", True), ("false", False), (True, True), (False, False)])
+    def test_boolean_values_are_accepted(self, value, expected) -> None:
+        config = config_with({"risk_management": {"sl_profit_lock_enabled": value}})
+        assert config.SL_PROFIT_LOCK_ENABLED is expected
+
+    @pytest.mark.parametrize("value", ["maybe", "2", "", None])
+    def test_anything_else_is_a_configuration_error(self, value) -> None:
+        config = config_with({"risk_management": {"sl_profit_lock_enabled": value}})
+        with pytest.raises(ValueError):
+            _ = config.SL_PROFIT_LOCK_ENABLED
+
+
 class TestSlippage:
     def test_the_default_is_five_basis_points_per_side(self) -> None:
         assert config_with({}).SLIPPAGE_PERCENT == 0.0005

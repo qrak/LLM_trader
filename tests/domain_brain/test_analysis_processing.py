@@ -345,6 +345,8 @@ async def test_ev_scenarios_keep_only_valid_inputs_for_the_calculator():
              "net_ev": 999.0, "threshold": 0.0},
             {"side": "SHORT", "entry_price": 61595.56, "stop_loss": 62750.0,
              "take_profit": 59299.93, "size_fraction": 0.02, "p_win": 0.9},
+            {"side": "LONG", "entry_price": 59000.0, "stop_loss": 58000.0,
+             "take_profit": 65000.0, "size_fraction": 0.05, "p_win": 0.42},
             {"side": "LONG", "entry_price": 100.0, "stop_loss": 110.0,
              "take_profit": 90.0, "size_fraction": 0.02, "p_win": 0.4},
         ],

@@ -19,8 +19,11 @@ from src.analyzer.prompts.prompt_text import (
 from src.logger.logger import Logger
 from src.parsing.unified_parser import UnifiedParser
 from src.trading.data_models import RetiredEvText
+from src.trading.position_time_decay_policy import PositionTimeDecayPolicy
 from src.trading.regime_risk_profile import RegimeRiskProfile, RegimeRiskProfileSelector
 from src.trading.rr_policy import format_rr_floor, resolve_entry_rr_floor
+from src.trading.stop_loss_tightening_policy import StopLossTighteningPolicy
+from src.trading.take_profit_policy import TakeProfitPolicy
 from src.trading.threshold_defaults import apply_defaults
 from src.utils.format_utils import FormatUtils
 from src.utils.indicator_classifier import resolve_primary_trend_strength
@@ -34,7 +37,7 @@ if TYPE_CHECKING:
 
 
 class TemplateManager:
-    PROMPT_VERSION = "trading-analysis-prompt-v2.59"
+    PROMPT_VERSION = "trading-analysis-prompt-v2.62"
     RESPONSE_CONTRACT_VERSION = "trading-analysis-response-v1"
     PROMPT_VARIANT = "decision-gated"
     NARRATIVE_TARGET_TOKENS = {  # noqa: RUF012
@@ -46,8 +49,8 @@ class TemplateManager:
     REASONING_SLOTS = (
         "(1) regime: branch and why, (2) structure and levels, (3) indicators and their changes, "
         "(4) context: macro, news, social, microstructure, (5) history: Brain rules and lessons applied "
-        "or discarded, (6) bull vs bear verdict and the resulting thesis, (7) payoff and trading costs, (8) invalidation trigger "
-        "and what to watch next."
+        "or discarded, (6) setup, SL, TP and thesis invalidation, (7) payoff and trading costs, (8) gates, "
+        "(9) bull vs bear verdict, decision and what to watch next."
     )
     PREVIOUS_REASONING_LINE_PATTERN = re.compile(r"^\d\)\s+[A-Z0-9 &/]+:")
     PREVIOUS_PROMPT_SECTION_MARKERS = (
@@ -517,7 +520,7 @@ class TemplateManager:
             "  8. 38.20 <= C <= 61.80, A < S and D > 5.00 -> TRANSITIONAL (c) (boundary-fade exception allowed).",
             "  9. 38.20 <= C <= 61.80, A >= S, D > 5.00 and the last close is on the leading DI's side of SMA20 -> TRANSITIONAL (a) (no boundary-fade exception). A missing DI or an ambiguous printed close-vs-SMA20 comparison does not satisfy this row.",
             "  10. All other cases -> UNCLEAR (no exception).",
-            "- TRENDING: trade with trend. HOLD only when the edge fails or the thesis is invalidated.",
+            "- Entry rules below apply only while flat. With an open position the Decision Gate takes precedence: CLOSE on confirmed invalidation, otherwise permitted UPDATE or HOLD. TRENDING: trade with trend only when the edge passes.",
             "- TRANSITIONAL: not an automatic HOLD. (a) ADX >= S with one DI leading by > 5 points and price closing on the leader's side of SMA20: treat as an early/developing trend and trade WITH it (weigh payoff and costs in Decision Rules). (b) A < S with D <= 5: the tape is undecided — HOLD in the middle of the recent range, but at a range boundary a mean-reversion entry against that boundary is valid (SL just beyond the boundary, TP per the boundary-fade rule in Decision Rules). (c) A < S with D > 5: a developing bias, not a trend — location rules of (b) apply (HOLD in the middle of the range), but at a boundary an entry WITH the leading DI is the primary setup, and a mean-reversion entry against it counts that dominance as counter-evidence in the debate and the p_win estimate. The branch follows the printed ADX level, not its slope: ADX >= S is never (b) or (c), even while it is falling.",
             "- RANGING: DO NOT treat as a no-trade zone. Range boundaries provide natural entry/exit levels — mean-reversion trades at support/resistance are VALID. SL beyond the boundary and outside the entry ATR floor, TP per the boundary-fade rule in Decision Rules. Weigh the payoff and costs in Decision Rules in every regime. When price is in range middle: HOLD (no edge).",
             "- UNCLEAR: the regime is not resolved by the table. It is not a trade signal and allows no TP exception; flat positions follow the Decision Gate and open positions keep HOLD/UPDATE/CLOSE rules.",
@@ -584,7 +587,9 @@ class TemplateManager:
             "- LET TRADES BREATHE: Do NOT tighten stops prematurely. <SL_TIGHTENING_RULE>",
             "- UPDATE sparingly: tighten SL only after the hybrid tightening policy threshold is met; TP/thesis updates require a material structure change confirmed by closed candles. Not on intra-candle wicks.",
             "<BREAKEVEN_RULES>",
-            "- BIAS TO ACTION: a setup that clears the gates on the latest closed candle must be taken THIS cycle. Do not skip a valid setup to wait for more confirmation.",
+            "<PROFIT_LOCK_RULES>",
+            "<POSITION_TIME_DECAY_RULE>",
+            "- BIAS TO ACTION: while flat, a setup that clears the gates on the latest closed candle must be taken THIS cycle. Do not skip a valid setup to wait for more confirmation.",
         ])
 
         body = "\n".join(header_lines)
@@ -938,6 +943,9 @@ class TemplateManager:
             "THRESHOLD_ORIGIN": threshold_origin,
             "SL_TIGHTENING_RULE": tightening_rule,
             "BREAKEVEN_RULES": breakeven_rule,
+            "PROFIT_LOCK_RULES": StopLossTighteningPolicy.profit_lock_rule_text(),
+            "POSITION_TIME_DECAY_RULE": PositionTimeDecayPolicy.prompt_rule_text(),
+            "TP_REGIME_RULE": TakeProfitPolicy.prompt_rule_text(),
         }
 
     def _prompt_token_values(self, timeframe: str | None = None,
@@ -1038,7 +1046,7 @@ class TemplateManager:
                 "2) FOR THE TRADE: the strongest evidence supporting the decision\n"
                 "3) AGAINST THE TRADE: the strongest counter-evidence and why it does or does not win\n"
                 "4) POSITION: open position status (entry, P&L%, SL/TP progress) or 'flat'\n"
-                "5) ACTION & NEXT CHECK: same signal as analysis.signal, the reason, and the ONE level that would change it (for flat HOLD: one close-trigger, the nearer range boundary, written 'at or below' for the lower edge or 'at or above' for the upper edge so equality confirms; the opposite edge in words only); with no open position describe the payoff in words (for example 'the stop sits wider than the remaining move'), never as a ratio - no '1:1', '0.68 reward-to-risk' or '2.4:1'"
+                "5) ACTION & NEXT CHECK: same signal as analysis.signal, the reason, and the ONE level that would change it (for flat HOLD: one close-trigger, the nearer range boundary, written 'at or below' for the lower edge or 'at or above' for the upper edge so equality confirms; omit the opposite price and any second trigger); with no open position describe the payoff in words (for example 'the stop sits wider than the remaining move'), never as a ratio - no '1:1', '0.68 reward-to-risk' or '2.4:1'"
             )
             _reasoning_example = self.REASONING_SLOTS
         else:

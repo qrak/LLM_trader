@@ -431,7 +431,8 @@ class TestSignalComesFromTheDecision:
         strategy, logger, _ = _strategy(
             position=make_position(
                 direction="LONG", entry_price=100.0, stop_loss=95.0, take_profit=110.0
-            )
+            ),
+            tightening_policy=StopLossTighteningPolicy(profit_lock_enabled=False),
         )
         strategy.extractor = PositionExtractor()
         return strategy, logger
@@ -548,7 +549,9 @@ class TestBreakevenRatchet:
 
         strategy, logger, _ = _strategy(
             position=make_position(**position_overrides),
-            tightening_policy=StopLossTighteningPolicy(breakeven_progress=0.5),
+            tightening_policy=StopLossTighteningPolicy(
+                breakeven_progress=0.5, profit_lock_enabled=False
+            ),
         )
         strategy.extractor = PositionExtractor()
         return strategy, logger
@@ -583,7 +586,7 @@ class TestBreakevenRatchet:
         assert (decision.stop_loss, decision.take_profit) == (100.0, 110.0)
 
     async def test_hold_past_the_threshold_applies_fee_and_slippage_to_breakeven(self) -> None:
-        policy = StopLossTighteningPolicy.from_config(make_config())
+        policy = StopLossTighteningPolicy.from_config(make_config(SL_PROFIT_LOCK_ENABLED=False))
         position = make_position(
             entry_price=100.0, stop_loss=95.0, take_profit=110.0, size=1.0, entry_fee=0.075
         )
@@ -681,7 +684,9 @@ class TestBreakevenRatchet:
 
         strategy, _, _ = _strategy(
             position=make_position(entry_price=100.0, stop_loss=95.0, take_profit=120.0),
-            tightening_policy=StopLossTighteningPolicy(breakeven_progress=0.3),
+            tightening_policy=StopLossTighteningPolicy(
+                breakeven_progress=0.3, profit_lock_enabled=False
+            ),
         )
         strategy.extractor = PositionExtractor()
         strategy.brain_service.get_dynamic_thresholds.return_value = {
@@ -706,7 +711,9 @@ class TestBreakevenRatchet:
 
         strategy, _, _ = _strategy(
             position=make_position(entry_price=100.0, stop_loss=95.0, take_profit=120.0),
-            tightening_policy=StopLossTighteningPolicy(breakeven_progress=0.3),
+            tightening_policy=StopLossTighteningPolicy(
+                breakeven_progress=0.3, profit_lock_enabled=False
+            ),
         )
         strategy.extractor = PositionExtractor()
         strategy.brain_service.get_dynamic_thresholds.return_value = {

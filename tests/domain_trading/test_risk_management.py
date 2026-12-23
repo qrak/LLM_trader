@@ -755,11 +755,12 @@ def test_extreme_distances_are_guarded_into_a_finite_rr() -> None:
     assert [item["guard_type"] for item in drain_frictions(manager)] == [
         "sl_distance_min",
         "tp_distance_max",
+        "tp_regime_cap",
     ]
     assert assessment.stop_loss == pytest.approx(99.0)
-    assert assessment.take_profit == pytest.approx(150.0)
+    assert assessment.take_profit == pytest.approx(101.0)
     assert math.isfinite(assessment.rr_ratio)
-    assert assessment.rr_ratio == pytest.approx(50.0)
+    assert assessment.rr_ratio == pytest.approx(1.0)
     assert assessment.rr_ratio >= 0
 
 

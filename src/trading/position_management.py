@@ -832,15 +832,23 @@ class PositionManagementMixin:
             return False
         return candidate < reference if position.direction == "SHORT" else candidate > reference
 
-    def _breakeven_floor(self, current_price: float | None) -> float | None:
+    def _stop_floor(self, current_price: float | None) -> tuple[float | None, str | None]:
 
         position = self.current_position
         if position is None:
-            return None
-        floor = self._tightening_policy.breakeven_floor(position, current_price)
-        if floor is None or not self._stop_is_tighter(floor, position.stop_loss):
-            return None
-        return floor
+            return None, None
+        candidates = []
+        breakeven = self._tightening_policy.breakeven_floor(position, current_price)
+        if breakeven is not None and self._stop_is_tighter(breakeven, position.stop_loss):
+            candidates.append((breakeven, "breakeven"))
+        profit_lock = self._tightening_policy.profit_lock_floor(position, current_price)
+        if profit_lock is not None and self._stop_is_tighter(profit_lock, position.stop_loss):
+            candidates.append((profit_lock, "profit_lock"))
+        if not candidates:
+            return None, None
+        if position.direction == "SHORT":
+            return min(candidates, key=lambda item: item[0])
+        return max(candidates, key=lambda item: item[0])
 
     def _floor_override_reason(
         self,
@@ -848,6 +856,7 @@ class PositionManagementMixin:
         prior_sl: float,
         floor_sl: float,
         gate_reason: str | None = None,
+        floor_kind: str = "breakeven",
     ) -> str:
 
         share = f"{self._tightening_policy.breakeven_progress * 100:g}%"
@@ -858,6 +867,12 @@ class PositionManagementMixin:
         else:
             what = f"the analysis proposed ${requested_sl:,.2f}, which the tightening policy refused"
         suffix = f" ({gate_reason})" if gate_reason else ""
+        if floor_kind == "profit_lock":
+            return (
+                f"{what}; the bot's profit lock moved the stop from ${prior_sl:,.2f} to "
+                f"${floor_sl:,.2f}, protecting a deterministic share of peak profit "
+                f"measured from initial risk{suffix}"
+            )
         if what.endswith("on the losing side of the breakeven floor"):
             return (
                 f"{what}; the bot's breakeven floor clamped it to ${floor_sl:,.2f} "
@@ -996,18 +1011,18 @@ class PositionManagementMixin:
             stop_loss = None
 
         requested_sl = stop_loss
-        floor_sl = self._breakeven_floor(decision_price)
+        floor_sl, floor_kind = self._stop_floor(decision_price)
 
         if floor_sl is not None and (
             requested_sl is None or not self._stop_is_tighter(requested_sl, floor_sl)
         ):
             prior_sl = self.current_position.stop_loss
             self._last_floor_override = self._floor_override_reason(
-                requested_sl, prior_sl, floor_sl
+                requested_sl, prior_sl, floor_sl, floor_kind=floor_kind or "breakeven"
             )
             self.logger.info(
-                "Breakeven floor: SL %s → %s",
-                f"{prior_sl:,.2f}", f"{floor_sl:,.2f}",
+                "Automatic stop floor (%s): SL %s → %s",
+                floor_kind, f"{prior_sl:,.2f}", f"{floor_sl:,.2f}",
             )
             new_sl = floor_sl
             updated = True
@@ -1075,7 +1090,8 @@ class PositionManagementMixin:
                         self.logger.warning("Failed to store sl_tightening blocked event", exc_info=True)
                     if floor_sl is not None:
                         self._last_floor_override = self._floor_override_reason(
-                            requested_sl, old_sl, floor_sl, evaluation.reason
+                            requested_sl, old_sl, floor_sl, evaluation.reason,
+                            floor_kind=floor_kind or "breakeven",
                         )
                         new_sl = floor_sl
                         updated = True

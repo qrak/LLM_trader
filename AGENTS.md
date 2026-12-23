@@ -61,7 +61,7 @@ Invariant: every service is constructed in the composition layer and injected th
 5. `executor_api` forward when `[executor_api] enabled = true`; with `enabled = false` the bot is in paper mode and books its own simulated exits.
 6. `PersistenceManager`: SQLite-only append to `trade_history.db`, no JSON fallback.
 7. Frictions drain into `store_blocked_trade` for brain learning.
-8. `ExitMonitor` soft at candle close, hard at the configured `stop_loss_check_interval`/`take_profit_check_interval` (template default `15m`); `PositionStatusMonitor.check_reference_exits()` runs on `reference_exit_check_seconds` against the real market and reschedules dynamically.
+8. `ExitMonitor` soft at candle close, hard at the configured `stop_loss_check_interval`/`take_profit_check_interval` (template default `1m`); `PositionStatusMonitor.check_reference_exits()` runs on `reference_exit_check_seconds` against the real market and reschedules dynamically.
 9. `TradingBrainService.update_from_closed_trade()`: vector memory → reflection when the interval is reached (best-practice → anti-pattern → AI-mistake, sequentially).
 
 Per cycle, the market's own `ModelManager.usage_snapshot()` is read before and after the LLM work and the delta is appended to the market's `trading/metrics/cycles.jsonl`; the shared `CostStorage` (`data/trading/api_costs.json`) books every call once for all markets (`inference_cost_usd`, `prompt_tokens`, `completion_tokens`, `cache_read_tokens`, `cache_write_tokens`). The last 20 measured costs feed the offline EV diagnostic; the prompt shows only the fee. Cache counters are measurement and change no decision.
@@ -156,7 +156,7 @@ Setup, start and test commands live in `README.md`; lint and type-check commands
 Safety:
 
 - Execution mode is a config fact: with `[executor_api] enabled = true` intents are forwarded to the executor on the venue; with `enabled = false` the bot is in paper mode and books its own simulated exits. Check the value before describing the mode.
-- Hard SL/TP exits run at the configured `stop_loss_check_interval`/`take_profit_check_interval` (template default `15m`), soft exits at candle close.
+- Hard SL/TP exits run at the configured `stop_loss_check_interval`/`take_profit_check_interval` (template default `1m`), soft exits at candle close.
 - Max position 10% of the shared paper account; one account per exchange + market type (spot/futures) + sandbox, each starting with $10,000 simulated capital at a 0.075% fee and 0.05% per-side slippage model.
 - Fail closed when governance or risk validation cannot decide safely.
 

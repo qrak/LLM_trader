@@ -1114,6 +1114,19 @@ class Config:
         )
 
     @property
+    def SL_PROFIT_LOCK_ENABLED(self) -> bool:
+        raw = self.get_config("risk_management", "sl_profit_lock_enabled", True)
+        if isinstance(raw, bool):
+            return raw
+        if isinstance(raw, str):
+            lowered = raw.strip().lower()
+            if lowered in ("true", "yes", "on", "1"):
+                return True
+            if lowered in ("false", "no", "off", "0"):
+                return False
+        raise ValueError("[risk_management] sl_profit_lock_enabled must be a boolean")
+
+    @property
     def STOP_LOSS_TYPE(self) -> str:
 
         return self._normalize_exit_type(self.get_config("risk_management", "stop_loss_type", "soft"), "stop_loss_type")

@@ -43,7 +43,7 @@ NARRATIVE_ANCHORS = {
         "5) ACTION & NEXT CHECK: same signal as analysis.signal, the reason, and the "
         "ONE level that would change it (for flat HOLD: one close-trigger, the nearer range "
         "boundary, written 'at or below' for the lower edge or 'at or above' for the upper "
-        "edge so equality confirms; the opposite edge in words only)"
+        "edge so equality confirms; omit the opposite price and any second trigger)"
     ),
     "high": (
         "13) EXECUTION NOTE: specific entry conditions, SL/TP placement logic or "
@@ -263,7 +263,7 @@ def test_prompt_metadata_is_backend_only():
 
     manager = make_manager()
     assert manager.build_prompt_metadata() == {
-        "prompt_version": "trading-analysis-prompt-v2.59",
+        "prompt_version": "trading-analysis-prompt-v2.62",
         "response_contract_version": "trading-analysis-response-v1",
         "prompt_variant": "decision-gated",
         "model_verbosity": "high",
@@ -272,6 +272,14 @@ def test_prompt_metadata_is_backend_only():
         manager.build_system_prompt(),
         ["Prompt Metadata", "trading-analysis-prompt-v1.6", "trading-analysis-response-v1"],
     )
+
+
+def test_scenarios_are_fresh_and_social_is_about_direction():
+    prompt = render(make_manager())
+    assert "NEW entries at this cycle's live price" in prompt
+    assert "never copy its fill, SL or TP" in prompt
+    assert "green candle incoming" in prompt
+    assert "time to break resistance" in prompt
 
 
 def test_close_trigger_is_inclusive_at_the_boundary():
@@ -400,7 +408,7 @@ def test_system_prompt_renders_mandated_sections():
         ("- UPDATE sparingly: tighten SL only after the hybrid tightening policy "
         "threshold is met; TP/thesis updates require a material structure change "
         "confirmed by closed candles. Not on intra-candle wicks."),
-        ("- BIAS TO ACTION: a setup that clears the gates on the latest closed candle must be taken THIS cycle. Do not skip a valid setup to wait for more confirmation."),
+        ("- BIAS TO ACTION: while flat, a setup that clears the gates on the latest closed candle must be taken THIS cycle. Do not skip a valid setup to wait for more confirmation."),
     ])
     assert_absent(prompt, [
         "ADAPT: if win rate is low",
@@ -788,8 +796,7 @@ def test_decision_rules_render_one_line_per_rule():
         "POSITION SIZING:",
         ("- Max position: the ACTIVE RISK PROFILE cap (AGGRESSIVE 10% / NEUTRAL 8% / CONSERVATIVE 5% — see "
          "ACTIVE RISK PROFILE section). If no profile is shown, fall back to 0.10 (10%). It is a ceiling, not the "
-         "size: choose position_size anywhere from 0 up to it, and the bot clips anything larger and records the "
-         "clip for the Brain."),
+         "size: BUY/SELL require 0 < position_size <= active cap; use HOLD for zero. The global limit rejects oversize entries; a lower profile cap clips them."),
         "- MIXED_REDUCTION_PERCENT = 20",
         "- DIVERGENT_REDUCTION_PERCENT = 35",
         "- MIN_POSITION_SIZE = 0.020",
@@ -831,7 +838,7 @@ def test_stop_loss_rule_puts_the_stop_beyond_structure_with_the_profile_multiple
         ("The ACTIVE RISK PROFILE ATR multiple (AGGRESSIVE 1.5x / NEUTRAL 2x / CONSERVATIVE 2.5x) "
          "sets the fallback distance when no such level exists, capped at 10% of entry."),
         "quote that level's printed ATR distance from the ladder; do not compute your own",
-        "The 1x ATR SL floor rows of the ladder give the closest allowed SL price",
+        "The 1x ATR SL floor rows show volatility only; use max(1 ATR, 1% of entry) as the minimum stop distance",
     ])
     assert_absent(rules, [
         "is the NORM", "Never tighten SL below the profile multiple",
@@ -846,8 +853,8 @@ def test_one_take_profit_rule_owns_boundary_fades_and_nearest_levels():
         ("A mean-reversion entry at a range boundary (within 0.5× ATR of the Donchian high or low; RANGING, or "
          "TRANSITIONAL (b)/(c) at a boundary) targets the opposite boundary of that range in both analysis and ev_scenarios."),
         "Any other entry, and its LONG/SHORT ev_scenarios (including HOLD diagnostics), uses the nearest qualifying ladder row on the target side: above live for LONG, below live for SHORT, regardless of the row's support/resistance label.",
-        "Qualifying rows are retested support/resistance, classic or Fibonacci pivot rows, Donchian high/low rows, and window high/low rows; SMA, VWAP, TWAP, Bollinger, Keltner, Parabolic SAR, Chandelier, Ichimoku and 1x ATR SL floor rows are not qualifying.",
-        "Never skip the nearest qualifying row (including one inside 1% of entry) to target a farther range boundary, Donchian/window high/low or deeper pivot; if that row fails the R/R floor, reject that side.",
+        "Qualifying rows are retested support/resistance, classic or Fibonacci S/R pivots (central P alone is context only), Donchian high/low rows, and window high/low rows; SMA, VWAP, TWAP, Bollinger, Keltner, Parabolic SAR, Chandelier, Ichimoku and 1x ATR SL floor rows are not qualifying.",
+        "Outside these exceptions never skip a qualifying row, even inside 1%",
         "TP per the boundary-fade rule in Decision Rules",
     ])
     assert_absent(prompt, ["TP at the opposite boundary"])
@@ -1157,8 +1164,8 @@ def test_response_template_tables_and_hold_semantics():
         "## Response Format",
         NARRATIVE_MATRIX["high"]["header"],
         "Narrative (plain-text only):",
-        "There is no payoff gate to clear",
-        "measure the nearer level as the TP rule requires and name the further one only as a waypoint",
+        "Any active entry R/R floor is mandatory; EV and break-even probability are diagnostic only",
+        "apply the same TP rule including its exceptions",
         "quote ages exactly as the supplied lines state them",
         '("closed N hours ago", "closed N days ago", the UTC timestamp); never round an age up, '
         'and never shorten a supplied age to a vaguer one.',
@@ -1715,7 +1722,7 @@ def test_analysis_steps_matrix(symbol, config_overrides, kwargs, expected, forbi
     assert "including a stall at resistance" in steps
     assert "Give exactly one thesis invalidation trigger" in steps
     assert "name ONE reassessment level" in steps
-    assert "never as a second close-trigger" in steps
+    assert "never add a second close-trigger" in steps
     assert "do not quote EV or break-even probabilities" in steps
     rules = manager.build_system_prompt()
     assert "only if Step 1 classifies the regime as TRENDING" in rules
@@ -1836,7 +1843,7 @@ def test_one_reasoning_flow_reaches_every_data_section():
     assert "CONFLUENCE COUNT: a confluence is one independent indicator family" in rules
     assert 'write "365D MACRO CONFLICT: [direction]" in analysis.reasoning' in rules
     assert "line 11" not in rules
-    for slot in ("(1) regime", "(5) history", "(6) bull vs bear verdict", "(7) payoff and trading costs"):
+    for slot in ("(1) regime", "(5) history", "(6) setup", "(8) gates", "(9) bull vs bear verdict", "(7) payoff and trading costs"):
         assert slot in template
 
 

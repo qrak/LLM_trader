@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-23 — Prompt v2.62
+
+- EV scenarios describe new entries at live, not existing fills. Social evidence uses explicit message IDs and distinguishes direction from credibility. Missing Choppiness cannot grant the breakout TP cap.
+- Social output contract names the exact keys `outlook` and `evidence`, forbids alternative keys and plain-string values, and shows the empty-evidence object explicitly. The offline quiz reports `social_schema` violations without aborting the remaining checks.
+
+## 2026-12-23 — Profit lock, time decay and adaptive TP cap
+
+- **Profit lock:** `StopLossTighteningPolicy.profit_lock_floor()` protects peak unrealized profit in initial-risk multiples — 0.75R moves the stop to the cost-aware breakeven, 1R protects 25%, 1.5R 40%, 2R 60%, 3R 70%. `TradingStrategy._update_live_metrics()` enforces it on every paper hard-exit and live-reference check, records an UPDATE intent and forwards a live executor UPDATE; stops never widen. `[risk_management] sl_profit_lock_enabled` (default true) disables it explicitly.
+- **Time decay:** counter-trend positions review at 3 candles, become stale after 6 with no new profit extreme for 3, must justify holding at 9, and are closed at 12 unless the trend flipped in their favor (ADX >= 25) with profit already locked. `Position.max_profit_at` persists the last profit extreme; `PositionTimeDecayPolicy` is shared by prompt context and the deterministic close path.
+- **Adaptive TP:** `TakeProfitPolicy` caps model-proposed TP at entry ATR: 1.5 ATR counter-trend MEDIUM/LOW, 2 ATR counter-trend HIGH, 2 ATR range, 3 ATR trend continuation, 4 ATR aligned breakout. A clipped target records `tp_regime_cap` friction and re-checks R/R instead of widening TP. Fallback profile TP levels are not re-capped.
+- **Monitoring:** the shipped template polls hard SL/TP every 1 minute instead of 15 minutes. Prompt version moves to `trading-analysis-prompt-v2.61`.
+- Verification: full suite 3887 passed, 2 skipped; ruff, config contract, comment, line-length, AGENTS, loose-helper and dead-symbol gates clean. Python/runtime changes require a bot restart to take effect.
+
+
+## 2026-12-23 — Prompt v2.60
+
+- Central pivot P alone is context. A closed trend breakout with leading DI and rising volume targets the first structural level. Nearest rows show gross distance less both fees.
+- Normalize stops before testing R/R, separate open management from entries and align nine analysis slots. The entry guard rejects explicit nonpositive sizes.
+
 ## 2026-12-23 — Windows fresh-install timezone validation
 
 - **Installer fix:** fresh Windows installs use a uv-managed CPython without IANA timezone data until dependencies are installed, so validating the default `Europe/Warsaw` timezone before installing `tzdata` failed the run. When installer `ZoneInfo` data is unavailable, validation is deferred until after dependency installation and runs with the new venv interpreter; configuration is written only after validation succeeds.

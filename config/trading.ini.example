@@ -65,8 +65,8 @@ take_profit_type = hard
 # How often "hard" mode polls the price for an exit. Format: number + s/m/h/d/w
 # (5s, 30s, 15m, 1h, 4h); must not exceed the timeframe; the shortest is 5s.
 # Unused in "soft" mode.
-stop_loss_check_interval = 15m
-take_profit_check_interval = 15m
+stop_loss_check_interval = 1m
+take_profit_check_interval = 1m
 # Anti-wick guard: how long the level must stay breached before the exit fires
 # (seconds; 0 = fire on the first breach). A 10 s poll with 60 s here ignores a
 # 10 s spike but closes a real break one minute later.
@@ -114,6 +114,10 @@ sl_tightening_min_samples = 10         # min paired samples before brain overrid
 # the floor itself, so no learned threshold can veto it. 0.5 is about 1R only when the target sits
 # roughly 2R from the entry.
 sl_breakeven_progress = 0.50
+# Deterministic profit lock: the bot protects part of peak unrealized profit as it grows in
+# initial-risk multiples (0.75R -> breakeven after costs, 1R -> 25%, 1.5R -> 40%, 2R -> 60%,
+# 3R -> 70%). The stop is never widened back. Set false only when deliberately disabling it.
+sl_profit_lock_enabled = true
 
 # === Executor API ===
 # Forward trading decisions to the separate llm_trader_executor service

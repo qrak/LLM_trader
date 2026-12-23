@@ -15,6 +15,8 @@ class PriceLevelLadderFormatter:
     NEXT_CANDLE = "next-candle pivot"
     NON_LEVEL_PREFIXES = (
         "1x ATR SL floor",
+        "classic pivot P ",
+        "Fibonacci pivot P ",
         "SMA",
         "VWAP",
         "TWAP",
@@ -29,7 +31,7 @@ class PriceLevelLadderFormatter:
 
         self.format_utils = format_utils
 
-    def format_ladder(self, context: Any, timeframe: str) -> str:
+    def format_ladder(self, context: Any, timeframe: str, fee: float | None = None) -> str:
 
         price = self._positive(context.current_price)
         td = context.technical_data or {}
@@ -55,6 +57,9 @@ class PriceLevelLadderFormatter:
                 marker = " [nearest qualifying below live]"
             elif above is not None and value == above[0]:
                 marker = " [nearest qualifying above live]"
+            if fee is not None and price is not None and marker:
+                margin = (abs(value - price) / price - 2 * fee) * 100
+                marker = f" | move minus round-trip fee {margin:+.4f} pp{marker}"
             lines.append(f"{key} | {'; '.join(rows)}{self._distance(value, price, atr)}{marker}")
         if not live_written:
             lines.append(f">>> live price {self.format_utils.fmt_price(price, grouping=False)} <<<")
@@ -88,6 +93,7 @@ class PriceLevelLadderFormatter:
         timeframe: str,
         price: float,
         grouped: dict[str, tuple[float, list[str]]] | None = None,
+        structural: bool = False,
     ) -> tuple[tuple[float, list[str]] | None, tuple[float, list[str]] | None]:
 
         levels = grouped if grouped is not None else self.grouped_levels(context, timeframe)
@@ -95,6 +101,8 @@ class PriceLevelLadderFormatter:
         above: list[tuple[float, list[str]]] = []
         for value, sources in levels.values():
             qualifying = [source for source in sources if not source.startswith(self.NON_LEVEL_PREFIXES)]
+            if structural:
+                qualifying = [x for x in qualifying if not x.startswith(("classic pivot", "Fibonacci pivot"))]
             if not qualifying:
                 continue
             if value < price:
@@ -154,9 +162,9 @@ class PriceLevelLadderFormatter:
             donchian_rows.append((donchian_low, f"Donchian low ({level} {tf} candles)"))
         levels[:0] = donchian_rows
         if price is not None and atr is not None:
-            levels.append((price + atr, "1x ATR SL floor for SHORT (closest allowed SHORT stop)"))
+            levels.append((price + atr, "1x ATR SL floor for SHORT"))
             if price - atr > 0:
-                levels.append((price - atr, "1x ATR SL floor for LONG (closest allowed LONG stop)"))
+                levels.append((price - atr, "1x ATR SL floor for LONG"))
         for period, data in (context.market_metrics or {}).items():
             metrics = (data or {}).get("metrics") or {}
             label = str(metrics.get("period") or period)

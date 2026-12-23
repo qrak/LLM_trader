@@ -42,8 +42,8 @@ class MaxPositionSizeGuard:
         if not math.isfinite(requested_size) or requested_size <= 0:
             return GuardResult(
                 guard_name=self.name,
-                passed=True,
-                reason="Invalid position_size provided; RiskManager fallback sizing will apply",
+                passed=False,
+                reason="Entry position_size must be positive and finite",
                 metadata={"max_size": max_size, "requested": requested},
             )
 

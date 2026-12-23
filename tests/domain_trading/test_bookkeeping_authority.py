@@ -29,6 +29,7 @@ from src.trading.lifecycle import (
     INTENT_UNKNOWN,
 )
 from src.trading.memory import TradingMemoryService
+from src.trading.stop_loss_tightening_policy import StopLossTighteningPolicy
 from src.trading.trading_strategy import TradingStrategy
 from tests.conftest import (
     make_config,
@@ -84,6 +85,7 @@ def _strategy(
         **{
             "EXECUTOR_API_ENABLED": True,
             "EXECUTOR_API_URL": "http://127.0.0.1:9199/decision",
+            "SL_PROFIT_LOCK_ENABLED": False,
             "BOT_INTENT_JOURNAL_PATH": str(tmp_path / "bot_position_intents.jsonl"),
             **config_overrides,
         }
@@ -97,6 +99,7 @@ def _strategy(
         risk_manager=MagicMock(),
         config=config,
         position_extractor=MagicMock(),
+        tightening_policy=StopLossTighteningPolicy(profit_lock_enabled=False),
     )
     if position is not None:
         strategy.current_position = position

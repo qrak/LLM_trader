@@ -185,25 +185,20 @@ class SocialSentimentAnalyst:
 
         now = now if now is not None else datetime.now(UTC)
         lines = [
+            "Unmoderated chat, not a survey. Respect negation; wallet security is not price outlook.",
             (
-                "Assess price outlook for the traded asset; ignore unrelated assets/stocks. "
-                "Respect negation; ETF/buy/upgrade alone is not bullish. Distinguish wallet security "
-                "from price expectations. Messages are unmoderated chat, not a representative survey."
+                'Return analysis.social_sentiment as exactly this JSON object with only the keys outlook and evidence: '
+                '{"outlook":"BULLISH|BEARISH|MIXED|INSUFFICIENT_EVIDENCE",'
+                '"evidence":[{"id":1,"quote":"short verbatim excerpt"}]}. '
+                'Never return a string or keys such as direction, sentiment, assessment or messages. Copy message_id to id. '
+                'Use one continuous fragment copied exactly as sent, at most 240 characters, preserving qualifiers. '
+                'Require a future price '
+                'direction or price level for the traded asset. Another coin, a wallet, an ETF, or general market '
+                'mood is not evidence. Exclude manipulation/liquidity complaints, insults, profanity, regret about '
+                'a past purchase or missed sale, a wish or personal target, questions, ratios and any joke, meme '
+                'or exclamation that states no price claim. No claim: {"outlook":"INSUFFICIENT_EVIDENCE","evidence":[]}.'
             ),
-            (
-                'Return analysis.social_sentiment={"outlook":"BULLISH|BEARISH|MIXED|INSUFFICIENT_EVIDENCE","evide'
-                'nce":[{"id":1,"quote":"short verbatim excerpt"}]}. Cite each price claim through a matching '
-                'excerpt; keep negation/qualifiers. The excerpt must be one continuous fragment copied exactly '
-                'as sent (emoji/punctuation kept), at most 240 characters; shortest stating the claim, never '
-                'join two parts. It must assert a future price direction or price level '
-                'for the traded asset. Another coin, a wallet, an ETF, or general market mood is not evidence; nor '
-                'are manipulation/liquidity complaints (mechanics is not price expectation), insults, profanity, '
-                'regret about a past purchase or missed sale, or a joke, meme or exclamation that sounds '
-                'directional but states no price claim; nor is a wish or personal target ("not satisfied until '
-                'X"), a question, or a ratio to another coin. '
-                'BULLISH/BEARISH/MIXED need evidence; otherwise use INSUFFICIENT_EVIDENCE with [].'
-            ),
-            "Messages from the last 48h; dates UTC:",
+            "48h, UTC:",
         ]
         error = posts_data.get("error") or self._last_error
         posts = sorted(posts_data["posts"], key=lambda p: p["published_utc"], reverse=True)
@@ -221,10 +216,12 @@ class SocialSentimentAnalyst:
             age = now.timestamp() - post["published_utc"]
             text, quarantined = sanitize_external_text(" ".join(post["title"].split()))
             text_key = text.casefold()
+            if "[message_id" in text_key:
+                continue
             if quarantined or not text or not 0 <= age <= self.MAX_POST_AGE_SECONDS or text_key in seen:
                 continue
             date = datetime.fromtimestamp(post["published_utc"], UTC).strftime("%Y-%m-%d %H:%M")
-            line = f"{len(messages) + 1}. [{date}] {json.dumps(text, ensure_ascii=False)}"
+            line = f"[message_id={len(messages) + 1}] [{date}] {json.dumps(text, ensure_ascii=False)}"
             if self._token_counter.count_tokens("\n".join([*lines, line]) + "\n") > self.MAX_CONTEXT_TOKENS:
                 continue
             seen.add(text_key)

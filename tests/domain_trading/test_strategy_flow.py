@@ -185,6 +185,7 @@ def _risk(**overrides: Any) -> RiskAssessment:
 def _isolated_config(**overrides: Any) -> Any:
 
     values: dict[str, Any] = {
+        "SL_PROFIT_LOCK_ENABLED": False,
         "BOT_INTENT_JOURNAL_PATH": str(
             Path(tempfile.mkdtemp()) / "bot_position_intents.jsonl"
         )
@@ -224,7 +225,7 @@ def _strategy(
         config=config if config is not None else _isolated_config(),
         position_extractor=extractor if extractor is not None else PositionExtractor(),
         conditions_extractor=MarketConditionsExtractor(logger),
-        tightening_policy=policy,
+        tightening_policy=policy if policy is not None else StopLossTighteningPolicy(profit_lock_enabled=False),
     )
     return strategy, logger, persistence, brain, statistics
 
@@ -1739,6 +1740,7 @@ class TestCheckPosition:
             position=position,
             config=make_config(
                 EXECUTOR_API_ENABLED=False,
+                SL_PROFIT_LOCK_ENABLED=False,
                 BOT_INTENT_JOURNAL_PATH=str(tmp_path / "bot_position_intents.jsonl"),
             ),
         )

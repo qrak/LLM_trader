@@ -62,6 +62,7 @@ class PositionStatusMonitor:
         reference_take_profit_price: Callable[[], Awaitable[float | None]] | None = None,
         latest_market_print: Callable[[], "MarketPrint | None"] | None = None,
         on_position_closed: Callable[[], Awaitable[None]] | None = None,
+        forward_local_update: Callable[[], Awaitable[Any]] | None = None,
     ) -> None:
         self.logger = logger
         self.config = config
@@ -85,6 +86,7 @@ class PositionStatusMonitor:
         self.reference_take_profit_price = reference_take_profit_price
         self.latest_market_print = latest_market_print
         self.on_position_closed = on_position_closed
+        self.forward_local_update = forward_local_update
         self._task: asyncio.Task | None = None
         self._position_close_lock = asyncio.Lock()
         self._last_reconcile_at: datetime | None = None
@@ -336,6 +338,12 @@ class PositionStatusMonitor:
         except Exception as e:  # noqa: BLE001
             self.logger.error("Real-market exit check failed: %s", e)
             return
+
+        if self.forward_local_update is not None:
+            try:
+                await self.forward_local_update()
+            except Exception as e:  # noqa: BLE001
+                self.logger.error("Forwarding the real-market stop update failed: %s", e)
 
         request = self._take_local_exit_request()
         if request is None:

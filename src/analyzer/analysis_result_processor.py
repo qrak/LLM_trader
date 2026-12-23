@@ -159,9 +159,16 @@ class AnalysisResultProcessor:
 
     def _extract_ev_scenarios(self, parsed_response: dict[str, Any]) -> None:
 
-        if "ev_scenarios" not in parsed_response:
+        if "ev_scenarios" not in parsed_response or parsed_response["ev_scenarios"] == []:
             return
         scenarios = self._ev_scenario_extractor.extract(parsed_response)
+        live = getattr(self.context, "current_price", None)
+        if isinstance(live, (int, float)) and math.isfinite(live) and live > 0:
+            fresh = [s for s in scenarios if math.isclose(s.entry_price, live, rel_tol=1e-4)]
+            if len(fresh) != len(scenarios):
+                self.logger.warning("EV entry differs from live %s; discarded %d side(s)", live,
+                                    len(scenarios) - len(fresh))
+            scenarios = fresh
         parsed_response["ev_scenarios"] = [
             {
                 "side": scenario.side,

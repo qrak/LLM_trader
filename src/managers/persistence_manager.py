@@ -115,6 +115,7 @@ class PersistenceManager:
                 "take_profit_check_interval_at_entry": position.take_profit_check_interval_at_entry,
                 "max_drawdown_pct": position.max_drawdown_pct,
                 "max_profit_pct": position.max_profit_pct,
+                "max_profit_at": position.max_profit_at.isoformat() if position.max_profit_at else None,
                 "regime_profile": position.regime_profile,
                 "paper": position.paper,
             }
@@ -190,6 +191,10 @@ class PersistenceManager:
                     take_profit_check_interval_at_entry=data.get("take_profit_check_interval_at_entry", "unknown"),
                     max_drawdown_pct=data.get("max_drawdown_pct", 0.0),
                     max_profit_pct=data.get("max_profit_pct", 0.0),
+                    max_profit_at=(
+                        self._ensure_utc(datetime.fromisoformat(data["max_profit_at"]))
+                        if data.get("max_profit_at") else None
+                    ),
                     regime_profile=data.get("regime_profile", "NEUTRAL"),
                     paper=data.get("paper") is True,
                 )
@@ -248,7 +253,7 @@ class PersistenceManager:
             "market_sentiment_at_entry", "order_book_bias_at_entry",
             "stop_loss_type_at_entry", "stop_loss_check_interval_at_entry",
             "take_profit_type_at_entry", "take_profit_check_interval_at_entry",
-            "max_drawdown_pct", "max_profit_pct", "entry_execution_quality", "regime_profile", "paper",
+            "max_drawdown_pct", "max_profit_pct", "max_profit_at", "entry_execution_quality", "regime_profile", "paper",
         }]
         if unknown_keys:
             warnings.append(

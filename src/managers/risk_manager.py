@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 from src.indicators.price.risk_reward import risk_reward_ratio_numba
 from src.logger.logger import Logger
 from src.trading.regime_risk_profile import RegimeRiskProfileSelector
+from src.trading.take_profit_policy import TakeProfitPolicy
 
 if TYPE_CHECKING:
     from src.config.loader import Config
@@ -17,6 +18,7 @@ class RiskManager:
         self.config = config
         self._last_frictions: list[dict[str, Any]] = []
         self.regime_profile_selector = RegimeRiskProfileSelector()
+        self.take_profit_policy = TakeProfitPolicy()
 
     def validate_signal(self, signal: str) -> bool:
 
@@ -139,7 +141,9 @@ class RiskManager:
             final_sl = dynamic_sl
             self.logger.info("Using dynamic SL (2x ATR): $%s", f"{final_sl:,.2f}")
 
+        used_ai_tp = False
         if take_profit and take_profit > 0:
+            used_ai_tp = True
             final_tp = take_profit
             self.logger.debug("Using AI-provided TP: $%s", f"{final_tp:,.2f}")
         else:
@@ -224,6 +228,7 @@ class RiskManager:
                     "detail": f"TP ${final_tp:,.2f} was below/at entry ${current_price:,.2f}, using dynamic",
                 })
                 final_tp = dynamic_tp
+                used_ai_tp = False
         else:
             if final_sl <= current_price:
                 self.logger.warning("Invalid SL for SHORT (%s <= %s), using dynamic", final_sl, current_price)
@@ -249,6 +254,39 @@ class RiskManager:
                     "detail": f"TP ${final_tp:,.2f} was above/at entry ${current_price:,.2f}, using dynamic",
                 })
                 final_tp = dynamic_tp
+                used_ai_tp = False
+
+        tp_cap = self.take_profit_policy.cap(direction, confidence, market_conditions, current_price)
+        if tp_cap is not None and used_ai_tp:
+            limit = tp_cap.limit_price(direction, current_price)
+            capped_tp = min(final_tp, limit) if direction == "LONG" else max(final_tp, limit)
+            if capped_tp != final_tp:
+                original_distance = abs(final_tp - current_price) / current_price
+                capped_distance = abs(capped_tp - current_price) / current_price
+                self.logger.warning(
+                    "TP %.2f%% exceeds %s cap %.2f ATR (%.2f%%) — clipping to %.2f%%",
+                    original_distance * 100, tp_cap.category, tp_cap.atr_multiple,
+                    tp_cap.max_distance_fraction * 100, capped_distance * 100,
+                )
+                self._last_frictions.append({
+                    "guard_type": "tp_regime_cap",
+                    "direction": direction,
+                    "category": tp_cap.category,
+                    "atr_multiple": tp_cap.atr_multiple,
+                    "atr_percentage": tp_cap.atr_percentage,
+                    "suggested_tp": final_tp,
+                    "suggested_tp_pct": original_distance,
+                    "corrected_tp": capped_tp,
+                    "corrected_tp_pct": capped_distance,
+                    "current_price": current_price,
+                    "volatility_level": volatility_level,
+                    "detail": (
+                        f"TP {original_distance * 100:.2f}% exceeded {tp_cap.category} cap "
+                        f"{tp_cap.atr_multiple:g} ATR ({tp_cap.max_distance_fraction * 100:.2f}%) "
+                        f"and was clipped to {capped_distance * 100:.2f}%"
+                    ),
+                })
+                final_tp = capped_tp
 
         profile_cap = self.regime_profile_selector.get_position_size_cap(profile)
         final_size_pct = self._resolve_position_size_pct(position_size, confidence, profile_cap)

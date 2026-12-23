@@ -11,6 +11,13 @@ from .data_models import Position
 MIN_STOP_BUFFER_ATR = 0.5
 MIN_STOP_BUFFER_PCT = 0.005
 MIN_STOP_BUFFER_TP_SHARE = 0.5
+PROFIT_LOCK_TIERS = (
+    (3.0, 0.70),
+    (2.0, 0.60),
+    (1.5, 0.40),
+    (1.0, 0.25),
+    (0.75, 0.0),
+)
 
 
 @dataclass(slots=True)
@@ -39,6 +46,7 @@ class StopLossTighteningPolicy:
         ceiling: float = 0.40,
         min_brain_samples: int = 10,
         breakeven_progress: float = 0.0,
+        profit_lock_enabled: bool = True,
         fee_percent: float = 0.0,
         slippage_percent: float = 0.0,
     ) -> None:
@@ -51,6 +59,7 @@ class StopLossTighteningPolicy:
         self._ceiling = ceiling
         self._min_brain_samples = min_brain_samples
         self._breakeven = breakeven_progress
+        self._profit_lock_enabled = profit_lock_enabled
         self._fee_percent = fee_percent
         self._slippage_percent = slippage_percent
 
@@ -66,6 +75,7 @@ class StopLossTighteningPolicy:
             ceiling=config.SL_TIGHTENING_CEILING,
             min_brain_samples=config.SL_TIGHTENING_MIN_SAMPLES,
             breakeven_progress=config.SL_BREAKEVEN_PROGRESS,
+            profit_lock_enabled=config.SL_PROFIT_LOCK_ENABLED,
             fee_percent=config.TRANSACTION_FEE_PERCENT,
             slippage_percent=config.SLIPPAGE_PERCENT,
         )
@@ -74,6 +84,11 @@ class StopLossTighteningPolicy:
     def breakeven_progress(self) -> float:
 
         return self._breakeven
+
+    @property
+    def profit_lock_enabled(self) -> bool:
+
+        return self._profit_lock_enabled
 
     def get_base_threshold(self, tf_minutes: int) -> float:
 
@@ -125,6 +140,82 @@ class StopLossTighteningPolicy:
             denominator = quantity * (1.0 - fee_rate) * (1.0 - slippage)
             price = (notional + entry_fee) / denominator if denominator > 0 else position.entry_price
         return price if math.isfinite(price) and price > 0 else position.entry_price
+
+    @staticmethod
+    def _initial_risk_fraction(position: Position) -> float | None:
+        risk = position.sl_distance_pct
+        if isinstance(risk, (int, float)) and not isinstance(risk, bool) and math.isfinite(risk) and risk > 0:
+            return float(risk)
+        entry = position.entry_price
+        stop = position.stop_loss
+        if not math.isfinite(entry) or entry <= 0 or not math.isfinite(stop) or stop <= 0:
+            return None
+        if position.direction == "LONG" and stop < entry:
+            return (entry - stop) / entry
+        if position.direction == "SHORT" and stop > entry:
+            return (stop - entry) / entry
+        return None
+
+    def profit_lock_floor(
+        self,
+        position: Position,
+        current_price: float | None,
+        *,
+        allow_breached: bool = False,
+    ) -> float | None:
+        if not self._profit_lock_enabled or not current_price or current_price <= 0:
+            return None
+        if not math.isfinite(current_price) or position.direction not in ("LONG", "SHORT"):
+            return None
+        if not math.isfinite(position.entry_price) or position.entry_price <= 0:
+            return None
+        risk_fraction = self._initial_risk_fraction(position)
+        if risk_fraction is None:
+            return None
+        peak_pct = position.max_profit_pct
+        if (
+            not isinstance(peak_pct, (int, float))
+            or isinstance(peak_pct, bool)
+            or not math.isfinite(peak_pct)
+        ):
+            peak_pct = 0.0
+        current_pct = position.calculate_pnl(current_price)
+        if isinstance(current_pct, (int, float)) and math.isfinite(current_pct):
+            peak_pct = max(peak_pct, current_pct)
+        if peak_pct <= 0:
+            return None
+        r_multiple = peak_pct / (risk_fraction * 100.0)
+        tier = next((fraction for multiple, fraction in PROFIT_LOCK_TIERS if r_multiple >= multiple), None)
+        if tier is None or not math.isfinite(tier):
+            return None
+        breakeven = self.breakeven_price(position)
+        if not math.isfinite(breakeven):
+            return None
+        if tier == 0.0:
+            floor = breakeven
+        else:
+            move = tier * peak_pct / 100.0 * position.entry_price
+            floor = breakeven - move if position.direction == "SHORT" else breakeven + move
+        if not math.isfinite(floor) or floor <= 0:
+            return None
+        if not allow_breached:
+            if position.direction == "SHORT" and floor <= current_price:
+                return None
+            if position.direction == "LONG" and floor >= current_price:
+                return None
+        return floor
+
+    @classmethod
+    def profit_lock_rule_text(cls) -> str:
+        tiers = ", ".join(
+            f"{multiple:g}R -> {'breakeven after costs' if fraction == 0.0 else f'{fraction:.0%} of peak profit'}"
+            for multiple, fraction in reversed(PROFIT_LOCK_TIERS)
+        )
+        return (
+            "PROFIT LOCK (deterministic, enforced by the bot): the stop tightens automatically as peak unrealized "
+            f"profit grows in initial-risk multiples: {tiers}. The level is never widened back. "
+            "The model may tighten more only through the normal tightening gate; it cannot undo this floor."
+        )
 
     @staticmethod
     def entry_buffer(position: Position) -> float:
