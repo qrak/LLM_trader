@@ -3,15 +3,20 @@
 import json
 import re
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Any
 
+import numpy as np
 import pytest
 
+from src.analyzer.analysis_context import AnalysisContext
+from src.analyzer.formatters import OhlcvTableFormatter, truncate_ohlcv_section
 from src.analyzer.prompts.template_manager import TemplateManager
 from src.utils.format_utils import FormatUtils
 from src.utils.timeframe_validator import TimeframeValidator
 from src.utils.token_counter import TokenCounter
 from tests.conftest import make_config, null_logger
+from tests.domain_brain.test_prompt_contracts import make_builder
 
 SYMBOL = "BTC/USDT"
 
@@ -121,8 +126,8 @@ NARRATIVE_MATRIX = {
             "first, then interpretation."
         ),
         "present": [
-            ("1) MARKET STRUCTURE: trend regime, structure integrity (HH/HL or LH/LL), "
-            "and directional bias"),
+            ("1) MARKET STRUCTURE: trend regime, 5-bar swing structure from ### Detected Patterns "
+            "(HH/HL or LH/LL; not analysis.structure/local_structure), and directional bias"),
             ("2) TIMEFRAME ALIGNMENT: short vs long-term agreement or divergence and "
             "signal implication"),
             "3) MOMENTUM: RSI, MACD, Stochastic values and momentum direction",
@@ -200,7 +205,6 @@ SNAPSHOT_KEYS = {
     "key_levels",
     "trend",
     "risk_reward_ratio",
-    "social_sentiment",
     "symbol",
     "order_type",
     "quantity",
@@ -263,7 +267,7 @@ def test_prompt_metadata_is_backend_only():
 
     manager = make_manager()
     assert manager.build_prompt_metadata() == {
-        "prompt_version": "trading-analysis-prompt-v2.64",
+        "prompt_version": "trading-analysis-prompt-v2.67",
         "response_contract_version": "trading-analysis-response-v1",
         "prompt_variant": "decision-gated",
         "model_verbosity": "high",
@@ -274,15 +278,10 @@ def test_prompt_metadata_is_backend_only():
     )
 
 
-def test_scenarios_are_fresh_and_social_is_about_direction():
+def test_scenarios_are_fresh_and_use_the_analysis_price():
     prompt = render(make_manager())
     assert "NEW entries at this cycle's live price" in prompt
     assert "never copy its fill, SL or TP" in prompt
-    assert "null when no eligible messages" in prompt
-    assert "Classify each message independently" not in prompt
-    assert "green candle incoming" in prompt
-    assert "Conditional and uncertain forecasts count" in prompt
-    assert "time to break resistance" in prompt
     assert "use only Price at analysis" in prompt
     assert "copy its printed value exactly" in prompt
 
@@ -1510,12 +1509,55 @@ def test_execution_contract_and_grounding_guidance_are_unambiguous():
 def test_structure_and_history_claims_name_their_scale_and_order():
     manager = make_manager()
     response = manager.build_response_template()
+    assert "analysis.structure: MUST equal the exact local_structure label printed in ## Computed This Cycle" in response
+    assert "Do not recompute it from candles or from ## Raw OHLCV" in response
+    assert "do not substitute the 5-bar pivot label from ### Detected Patterns" in response
+    assert "last 5 closed <PRIMARY_TIMEFRAME> candles" in response
+    assert "strict one-tick comparison, no tolerance" in response
+    assert "HIGHER_LOWS only if every consecutive low strictly rises" in response
+    assert "LOWER_HIGHS only if every consecutive high strictly falls" in response
+    assert "equality breaks strictness" in response
+    assert "both rules or neither -> MIXED" in response
+    assert "fewer than 2 usable rows -> UNCLEAR" in response
     assert "5-bar pivots over the bot's full loaded" in response
-    assert "longer than the rows printed here" in response
+    assert "keep local candle structure separate from confirmed 5-bar structure" in response
+    assert "structure_check compares your analysis.structure with that 5-bar pivot read and never changes your signal" in response
+    assert "quote the printed local_structure label and the exact lows/highs comparison lines" in response
+    assert 'Never write "sequence BROKEN"' in response
+    assert "while still outputting HIGHER_LOWS" in response
+    assert "5-bar Swing Structure (### Detected Patterns detector, not analysis.structure)" in manager.build_analysis_steps()
+    assert "Keep the local structure read separate from the confirmed 5-bar structure in ### Detected Patterns" in response
+    assert '"structure": "<copy local_structure from ## Computed This Cycle>"' in response
+    assert_absent(response, ['"structure": "HIGHER_LOWS"'])
     assert "never sort such a sequence by value" in response
+    assert "not a new JSON field" in response
     assert "a discarded lesson is not evidence" in manager.build_analysis_steps()
     assert "Apply a lesson only when every declared condition is met: a partial match is not a match" in manager.build_analysis_steps()
     assert "even as a warning or a reason to cut size" in manager.build_analysis_steps()
+
+
+def test_built_prompt_prints_computed_local_structure_and_keeps_it_after_truncation():
+    builder = make_builder(make_config(), timeframe="4h")
+    builder.ohlcv_formatter = OhlcvTableFormatter(FormatUtils())
+    start = datetime(2026, 12, 24, 11, tzinfo=UTC)
+    lows = [459.80, 462.00, 463.40, 461.50, 465.00]
+    highs = [462.00, 464.00, 465.00, 463.00, 466.00]
+    rows = []
+    for index, (low, high) in enumerate(zip(lows, highs)):
+        stamp = int((start.timestamp() + index * 3600) * 1000)
+        mid = (low + high) / 2
+        rows.append([stamp, mid, high, low, mid, 100.0])
+    context = AnalysisContext(symbol=SYMBOL, ohlcv_candles=np.array(rows, dtype=float))
+
+    prompt = builder.build_prompt(context, pattern_quality=80)
+
+    assert "## Computed This Cycle\n- pattern_quality: 80" in prompt
+    assert "- local_structure: MIXED (4h, last 5 closed candles, oldest first, UTC, strict one-tick comparison" in prompt
+    assert "lows: 459.80 (12-24 11:00) < 462.00 (12-24 12:00) < 463.40 (12-24 13:00) > 461.50 (12-24 14:00) < 465.00 (12-24 15:00) -> NOT strictly rising" in prompt
+    assert "highs: 462.00 (12-24 11:00) < 464.00 (12-24 12:00) < 465.00 (12-24 13:00) > 463.00 (12-24 14:00) < 466.00 (12-24 15:00) -> NOT strictly falling" in prompt
+    truncated = truncate_ohlcv_section(prompt)
+    assert "### 4h OHLCV" not in truncated
+    assert "- local_structure: MIXED" in truncated
 
 
 def test_empty_optional_contexts_are_not_injected():
@@ -1840,7 +1882,7 @@ def test_one_reasoning_flow_reaches_every_data_section():
     for section in (
         "## Raw OHLCV", "### Last Closed Candle", "### Regime Inputs", "### Price Level Ladder",
         "### Windows", "### Indicators", "### Higher Timeframe", "### Detected Patterns",
-        "## Market Overview", "Social sentiment", "EXTERNAL MARKET CONTEXT", "live order book",
+        "## Market Overview", "EXTERNAL MARKET CONTEXT", "live order book",
         "## Trading Brain", "Trade Journal", "PREVIOUS ANALYSIS CONTEXT", "## TRADING COSTS",
         "## PAYOFF TABLE", "Decision Rules",
     ):

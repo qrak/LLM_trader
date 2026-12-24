@@ -144,7 +144,6 @@ class AnalysisEngine:
         self,
         provider: str | None = None,
         model: str | None = None,
-        additional_context: str | None = None,
         previous_response: str | None = None,
         previous_indicators: dict[str, Any] | None = None,
         position_context: str | None = None,
@@ -220,7 +219,7 @@ class AnalysisEngine:
             chart_task = asyncio.create_task(self._render_chart_for_humans())
             try:
                 analysis_result = await self._generate_ai_analysis(
-                    provider, model, additional_context, previous_response,
+                    provider, model, previous_response,
                     previous_indicators, position_context,
                     brain_context, last_analysis_time, dynamic_thresholds,
                     ev_inputs=ev_inputs,
@@ -434,7 +433,6 @@ class AnalysisEngine:
         self,
         provider: str | None,
         model: str | None,
-        additional_context: str | None = None,
         previous_response: str | None = None,
         previous_indicators: dict[str, Any] | None = None,
         position_context: str | None = None,
@@ -466,7 +464,6 @@ class AnalysisEngine:
         )
         prompt = self.prompt_builder.build_prompt(
             context=self.context,
-            additional_context=additional_context,
             previous_indicators=previous_indicators,
             position_context=position_context,
             ev_inputs=ev_inputs,

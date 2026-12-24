@@ -16,6 +16,7 @@ EXIT_SIGNALS = frozenset({"CLOSE", "CLOSE_LONG", "CLOSE_SHORT"})
 
 FILL_DIVERGENCE_MARKER = "EXIT FILL DIVERGENCE"
 PHANTOM_CLOSE_MARKER = "PHANTOM ROLLBACK"
+TRADE_POLICY_VERSION = "v1"
 
 FILL_VERIFICATION_DIVERGENT = "divergent"
 FILL_VERIFICATION_VERIFIED = "verified"
@@ -172,7 +173,6 @@ class MarketConditions(SerializableMixin):
     chandelier_long: float = 0.0
     pfe: float = 0.0
     supertrend_direction: str = "NEUTRAL"
-    social_sentiment: str = ""
     portfolio_pnl_pct: float = 0.0
 
 
@@ -216,6 +216,19 @@ class Position(SerializableMixin):
     max_profit_at: datetime | None = None
     regime_profile: str = "NEUTRAL"
     paper: bool = False
+    policy_version: str = "unknown"
+    entry_source: str = "unknown"
+    sl_source: str = "unknown"
+    tp_source: str = "unknown"
+    exit_source: str = "unknown"
+    exit_reason: str | None = None
+    model_stop_loss: float | None = None
+    model_take_profit: float | None = None
+    initial_stop_loss: float | None = None
+    initial_take_profit: float | None = None
+    tp_cap: dict[str, Any] | None = None
+    profit_lock_events: list[dict[str, Any]] = field(default_factory=list)
+    shadow_rule_id: str | None = None
 
     def calculate_pnl(self, current_price: float) -> float:
 
@@ -229,6 +242,38 @@ class Position(SerializableMixin):
         notional = abs(self.size) * self.entry_price
         return paper_pnl_after_fees(pnl_pct, pnl_pct / 100 * notional, notional,
                                     recorded_fees(self.entry_fee, exit_fee))[0]
+
+    @staticmethod
+    def _known_fee(value: Any) -> float | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        fee = float(value)
+        if not math.isfinite(fee) or fee < 0:
+            return None
+        return fee
+
+    def realized_pnl(self, exit_price: float, exit_fee: float | None = None) -> dict[str, Any]:
+        gross_pct = self.calculate_pnl(exit_price)
+        notional = abs(self.size) * self.entry_price
+        gross_quote = gross_pct / 100.0 * notional
+        entry_fee = self._known_fee(self.entry_fee)
+        exit_fee = self._known_fee(exit_fee)
+        net_quote = gross_quote - (entry_fee or 0.0) - (exit_fee or 0.0)
+        net_pct = net_quote / notional * 100.0 if notional > 0 else gross_pct
+        details: dict[str, Any] = {
+            "pnl_gross_pct": gross_pct,
+            "pnl_net_pct": net_pct,
+            "pnl_net_quote": net_quote,
+            "pnl_costs_complete": entry_fee is not None and exit_fee is not None,
+        }
+        quote = self.symbol.rsplit("/", 1)[-1].strip().upper() if "/" in self.symbol else ""
+        if quote:
+            details["pnl_currency"] = quote
+        if entry_fee is not None:
+            details["pnl_entry_fee"] = entry_fee
+        if exit_fee is not None:
+            details["pnl_exit_fee"] = exit_fee
+        return details
 
     def update_metrics(self, current_price: float) -> None:
 
@@ -358,6 +403,11 @@ class RiskAssessment(SerializableMixin):
     rr_ratio: float
     volatility_level: str
     regime_profile: str = "NEUTRAL"
+    model_stop_loss: float | None = None
+    model_take_profit: float | None = None
+    sl_source: str = "unknown"
+    tp_source: str = "unknown"
+    tp_cap: dict[str, Any] | None = None
 
 
 @dataclass(slots=True)

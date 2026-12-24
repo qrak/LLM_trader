@@ -1,6 +1,6 @@
 
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from typing import ClassVar
 
 import numpy as np
@@ -229,3 +229,112 @@ def test_ohlcv_table_skips_invalid_timestamps(formatter):
     rows[1:, 0] = [float("nan"), float("inf"), 1e30]
     assert "last 1 closed candles" in formatter.format_table(rows, "4h")
     assert formatter.format_table(rows[1:], "4h") == ""
+
+
+def structure_candles(lows, highs, step_hours: int = 1) -> np.ndarray:
+    start = datetime(2026, 12, 24, 11, tzinfo=UTC)
+    rows = []
+    for index, (low, high) in enumerate(zip(lows, highs)):
+        stamp = int((start + timedelta(hours=step_hours * index)).timestamp() * 1000)
+        mid = (low + high) / 2
+        rows.append([stamp, mid, high, low, mid, 100.0])
+    return np.array(rows, dtype=float)
+
+
+def test_local_structure_higher_lows_requires_every_low_strictly_rising(formatter):
+    data = structure_candles([10.0, 11.0, 12.0, 13.0, 14.0], [20.0, 21.0, 22.0, 23.0, 24.0])
+
+    block = formatter.format_local_structure(data, "4h")
+
+    assert block.startswith("- local_structure: HIGHER_LOWS (4h, last 5 closed candles, oldest first")
+    assert "oldest first, UTC, strict one-tick comparison" in block
+    assert "lows: 10.00 (12-24 11:00) < 11.00 (12-24 12:00) < 12.00 (12-24 13:00) < 13.00 (12-24 14:00) < 14.00 (12-24 15:00) -> strictly rising" in block
+    assert "highs: 20.00 (12-24 11:00) < 21.00 (12-24 12:00) < 22.00 (12-24 13:00) < 23.00 (12-24 14:00) < 24.00 (12-24 15:00) -> NOT strictly falling" in block
+
+
+def test_local_structure_lower_highs_requires_every_high_strictly_falling(formatter):
+    data = structure_candles([10.0, 9.0, 8.0, 7.0, 6.0], [20.0, 19.0, 18.0, 17.0, 16.0])
+
+    block = formatter.format_local_structure(data, "1h")
+
+    assert block.startswith("- local_structure: LOWER_HIGHS (1h, last 5 closed candles")
+    assert "lows: " in block and "-> NOT strictly rising" in block
+    assert "highs: 20.00 (12-24 11:00) > 19.00 (12-24 12:00) > 18.00 (12-24 13:00) > 17.00 (12-24 14:00) > 16.00 (12-24 15:00) -> strictly falling" in block
+
+
+def test_local_structure_is_mixed_when_both_rules_hold(formatter):
+    data = structure_candles([10.0, 11.0, 12.0, 13.0, 14.0], [20.0, 19.0, 18.0, 17.0, 16.0])
+
+    block = formatter.format_local_structure(data, "4h")
+
+    assert block.startswith("- local_structure: MIXED")
+    assert "-> strictly rising" in block
+    assert "-> strictly falling" in block
+
+
+def test_local_structure_is_mixed_when_neither_rule_holds(formatter):
+    data = structure_candles([10.0, 12.0, 11.0, 13.0, 12.0], [20.0, 19.0, 21.0, 18.0, 19.0])
+
+    block = formatter.format_local_structure(data, "4h")
+
+    assert block.startswith("- local_structure: MIXED")
+    assert "-> NOT strictly rising" in block
+    assert "-> NOT strictly falling" in block
+
+
+def test_local_structure_equality_breaks_strictness(formatter):
+    data = structure_candles([10.0, 11.0, 11.0, 12.0, 13.0], [20.0, 21.0, 22.0, 23.0, 24.0])
+
+    block = formatter.format_local_structure(data, "4h")
+
+    assert block.startswith("- local_structure: MIXED")
+    assert "lows: 10.00 (12-24 11:00) < 11.00 (12-24 12:00) = 11.00 (12-24 13:00)" in block
+    assert "-> NOT strictly rising" in block
+
+
+def test_local_structure_bnb_1600_lows_are_mixed(formatter):
+    data = structure_candles(
+        [459.80, 462.00, 463.40, 461.50, 465.00],
+        [462.00, 464.00, 465.00, 463.00, 466.00],
+    )
+
+    block = formatter.format_local_structure(data, "1h")
+
+    assert block.startswith("- local_structure: MIXED (1h, last 5 closed candles")
+    assert "lows: 459.80 (12-24 11:00) < 462.00 (12-24 12:00) < 463.40 (12-24 13:00) > 461.50 (12-24 14:00) < 465.00 (12-24 15:00) -> NOT strictly rising" in block
+
+
+def test_local_structure_btc_1700_lows_are_mixed(formatter):
+    data = structure_candles(
+        [48181.81, 48419.50, 48114.48, 48976.21, 49320.99],
+        [48500.00, 48600.00, 48400.00, 49000.00, 49400.00],
+    )
+
+    block = formatter.format_local_structure(data, "1h")
+
+    assert block.startswith("- local_structure: MIXED")
+    assert "lows: 48181.81 (12-24 11:00) < 48419.50 (12-24 12:00) > 48114.48 (12-24 13:00) < 48976.21 (12-24 14:00) < 49320.99 (12-24 15:00) -> NOT strictly rising" in block
+
+
+@pytest.mark.parametrize("data", [
+    None,
+    np.empty((0, 6)),
+    structure_candles([10.0], [20.0]),
+    structure_candles([np.nan, np.nan, np.nan, 10.0], [np.nan, np.nan, np.nan, 20.0]),
+])
+def test_local_structure_is_unclear_without_two_usable_rows(formatter, data):
+    assert formatter.format_local_structure(data, "4h") == (
+        "- local_structure: UNCLEAR (insufficient closed-candle data)"
+    )
+
+
+def test_local_structure_prints_low_prices_exactly_without_grouping(formatter):
+    data = structure_candles(
+        [0.04709, 0.04742, 0.04751],
+        [0.04800, 0.04810, 0.04820],
+    )
+
+    block = formatter.format_local_structure(data, "1h")
+
+    assert block.startswith("- local_structure: HIGHER_LOWS")
+    assert "lows: 0.04709 (12-24 11:00) < 0.04742 (12-24 12:00) < 0.04751 (12-24 13:00) -> strictly rising" in block

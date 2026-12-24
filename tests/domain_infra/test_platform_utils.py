@@ -722,3 +722,39 @@ def test_price_formatter_can_sign_moves():
     assert FormatUtils.fmt_price(0.00007, signed=True) == "+0.00007"
     assert FormatUtils.fmt_price(-0.00007, signed=True) == "-0.00007"
     assert FormatUtils.fmt_price(47120.86, grouping=False) == "47120.86"
+
+
+async def test_analyzer_provisioning_injects_format_utils_into_the_pattern_engine(monkeypatch):
+    root = object.__new__(CompositionRoot)
+    root.config = make_config(DATA_DIR="data", TIMEFRAME="1h", CRYPTO_PAIR="BTC/USDC")
+    root.logger = MagicMock()
+    root._build_decision_gate = MagicMock(return_value=None)
+    format_utils = FormatUtils()
+    utils = {
+        "format_utils": format_utils,
+        "token_counter": MagicMock(),
+        "timeframe_validator": TimeframeValidator,
+        "parser": MagicMock(),
+    }
+    created = []
+    real_engine = provisioners.IndicatorPatternEngine
+
+    def capture_engine(*args, **kwargs):
+        engine = real_engine(*args, **kwargs)
+        created.append(engine)
+        return engine
+
+    monkeypatch.setattr(provisioners, "IndicatorPatternEngine", capture_engine)
+    for name in ("PatternAnalyzer", "AnalysisEngine", "ChartGenerator", "MarketDataCollector", "MicrostructureSnapshotStore"):
+        monkeypatch.setattr(provisioners, name, MagicMock())
+
+    await root._provision_analyzer_layer(
+        root.config,
+        {"session": MagicMock()},
+        {"market": MagicMock(), "alternative_me": MagicMock()},
+        utils,
+        MagicMock(),
+        {"manager": MagicMock()},
+    )
+
+    assert created and created[0].format_utils is format_utils

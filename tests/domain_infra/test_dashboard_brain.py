@@ -892,7 +892,7 @@ async def test_get_active_rules_separates_eligible_limit_budget_and_served(tmp_p
     assert budgeted[0]["prompt_included"] is False
 
 
-async def test_get_active_rules_ignores_missing_current_adx_like_the_prompt_builder(tmp_path):
+async def test_get_active_rules_suppresses_missing_current_adx_like_the_prompt_builder(tmp_path):
     vector_memory = MagicMock()
     vector_memory.get_active_rules.return_value = [
         {
@@ -916,10 +916,10 @@ async def test_get_active_rules_ignores_missing_current_adx_like_the_prompt_buil
 
     rules = await router.get_active_rules()
 
-    assert rules[0]["scope_matches_now"] is True
-    assert rules[0]["prompt_eligible"] is True
-    assert rules[0]["prompt_included"] is True
-    assert rules[0]["prompt_exclusion"] is None
+    assert rules[0]["scope_matches_now"] is False
+    assert rules[0]["prompt_eligible"] is False
+    assert rules[0]["prompt_included"] is False
+    assert rules[0]["prompt_exclusion"] == "scope"
 
 
 async def test_get_active_rules_does_not_claim_inclusion_before_any_prompt_build(tmp_path):

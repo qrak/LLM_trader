@@ -17,5 +17,5 @@ Root [`AGENTS.md`](../AGENTS.md) §13 is canonical. The contracts below cover `s
 - `dashboard/` keeps DOM refs in sync, bumps `?v=`, reconnects the WS, and treats `/admin` as the settings desk (loopback/WireGuard config/keys, public docs).
 - `trading/statistics_calculator.py` rejects `entry_price <= 0`.
 - `utils/` `SerializableMixin` converts `datetime` fields (including `datetime | None`), parses ISO strings via `_convert_value`, and `to_dict()` serializes every runtime `datetime` through `_dataclass_dict_factory`; a bad ISO string raises `ValueError` naming the field type.
-- `composition/` `ProvisioningMixin` is mixed into `CompositionRoot`; each `_provision_*` stage builds one slice, and the remaining collaborators (`CostStorage`, `SocialSentimentAnalyst`, `ExecutorHandler`, `MarketRegistry`) are constructed in `start.py` at the composition root.
+- `composition/` `ProvisioningMixin` is mixed into `CompositionRoot`; each `_provision_*` stage builds one slice, and the remaining collaborators (`CostStorage`, `ExecutorHandler`, `MarketRegistry`) are constructed in `start.py` at the composition root.
 - `mcp_tools/` `TradeHistoryReader` opens its own connection per query with `mode=ro` and `PRAGMA query_only`, so a write fails inside SQLite instead of being trusted to the caller.

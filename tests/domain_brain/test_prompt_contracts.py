@@ -120,6 +120,7 @@ def make_builder(config, timeframe: str = "1h") -> PromptBuilder:
     market_formatter.format_microstructure_snapshot_notice.return_value = ""
     ohlcv_formatter = MagicMock()
     ohlcv_formatter.format_section.return_value = ""
+    ohlcv_formatter.format_local_structure.return_value = ""
     technical_formatter = MagicMock()
     technical_formatter.format_technical_analysis.return_value = ""
     technical_formatter.format_detected_patterns.return_value = ""

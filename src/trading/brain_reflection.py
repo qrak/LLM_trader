@@ -7,7 +7,7 @@ from typing import Any
 from src.logger.logger import Logger
 
 from .brain_exit_profiles import ExitProfileResolver
-from .brain_patterns import TradePatternAnalyzer
+from .brain_patterns import TradePatternAnalyzer, normalized_rule_condition
 from .vector_memory import VectorMemoryService
 
 
@@ -95,11 +95,18 @@ class BrainReflectionEngine:
             }
 
             def build_win_key(meta: dict[str, Any]) -> str:
-                regime = meta.get("market_regime", "NEUTRAL")
-                direction = meta.get("direction", "UNKNOWN")
+                regime = normalized_rule_condition(meta.get("market_regime"))
+                direction = normalized_rule_condition(meta.get("direction"))
                 adx_label = self.analyzer.adx_bucket_for_meta(meta)
+                if (
+                    direction not in ("LONG", "SHORT")
+                    or not regime
+                    or regime == "UNKNOWN"
+                    or not adx_label
+                ):
+                    return ""
                 return "|".join([
-                    self.exit_profiles.safe_key_part(direction).upper(),
+                    direction,
                     self.exit_profiles.safe_key_part(regime).upper(),
                     adx_label,
                     self.exit_profiles.build_exit_profile_key(meta),
@@ -107,7 +114,9 @@ class BrainReflectionEngine:
 
             groups: dict[str, list[dict[str, Any]]] = {}
             for meta in closed_metas:
-                groups.setdefault(build_win_key(meta), []).append(meta)
+                key = build_win_key(meta)
+                if key:
+                    groups.setdefault(key, []).append(meta)
             total_wins = len(win_metas)
             total_losses = closed_count - total_wins
             evaluations: list[dict[str, Any]] = []
@@ -208,8 +217,8 @@ class BrainReflectionEngine:
                         )
                     continue
                 sample_meta = group_metas[0]
-                direction = sample_meta.get("direction", "UNKNOWN")
-                regime = sample_meta.get("market_regime", "NEUTRAL")
+                direction = normalized_rule_condition(sample_meta.get("direction"))
+                regime = normalized_rule_condition(sample_meta.get("market_regime"))
                 adx_bucket = self.analyzer.adx_bucket_for_meta(sample_meta)
                 adx_level = self.analyzer.adx_level_from_bucket(adx_bucket)
                 exit_profile = metrics["dominant_exit_profile"]
@@ -246,6 +255,7 @@ class BrainReflectionEngine:
                         direction=direction,
                         regime=regime,
                         adx_bucket=adx_bucket,
+                        exit_profile_key=self.exit_profiles.build_exit_profile_key(sample_meta),
                         evidence_method=self.analyzer.EVIDENCE_METHOD,
                         evidence_baseline_win_rate=round(rest_win_rate * 100, 1),
                         evidence_p_value=p_value,
@@ -273,16 +283,28 @@ class BrainReflectionEngine:
                 return
 
             def build_loss_key(meta: dict[str, Any]) -> str:
-                direction = meta.get("direction", "UNKNOWN")
-                regime = meta.get("market_regime", "NEUTRAL")
+                direction = normalized_rule_condition(meta.get("direction"))
+                regime = normalized_rule_condition(meta.get("market_regime"))
+                if (
+                    direction not in ("LONG", "SHORT")
+                    or not regime
+                    or regime == "UNKNOWN"
+                ):
+                    return ""
                 return "|".join([
-                    self.exit_profiles.safe_key_part(direction).upper(),
+                    direction,
                     self.exit_profiles.safe_key_part(regime).upper(),
                 ])
 
-            pattern_counts = Counter(build_loss_key(meta) for meta in loss_metas)
+            pattern_counts = Counter(
+                key for key in (build_loss_key(meta) for meta in loss_metas) if key
+            )
             if not pattern_counts:
                 return
+            active_rule_ids = {
+                str(rule.get("rule_id") or "")
+                for rule in self.vector_memory.get_active_rules(n_results=None)
+            }
             baseline_win_rate, closed_count = self._closed_win_rate(all_metas)
             for pattern_key, loss_count in pattern_counts.most_common():
                 if loss_count < self.LOSS_PATTERN_MIN_LOSSES:
@@ -326,8 +348,8 @@ class BrainReflectionEngine:
                 failure_reason = self.analyzer.derive_failure_reason(metrics)
                 recommended_adjustment = self.analyzer.derive_recommended_adjustment(metrics)
                 sample_meta = group_metas[0] if group_metas else {}
-                direction = sample_meta.get("direction", "UNKNOWN")
-                regime = sample_meta.get("market_regime", "NEUTRAL")
+                direction = normalized_rule_condition(sample_meta.get("direction"))
+                regime = normalized_rule_condition(sample_meta.get("market_regime"))
                 close_reason = metrics["dominant_close_reason"]
                 exit_profile = metrics["dominant_exit_profile"]
                 type_label = "⚠️ AVOID" if rule_type == "anti_pattern" else "⚡ IMPROVE"
@@ -340,7 +362,7 @@ class BrainReflectionEngine:
                     rule_text += f", avg surprise: {avg_surprise:.2f}"
                 rule_text += f"). Exit profile: {exit_profile}."
                 rule_id = f"rule_{rule_type}_{self.exit_profiles.sanitize_rule_key(pattern_key)}"
-                self.vector_memory.store_semantic_rule(
+                stored = self.vector_memory.store_semantic_rule(
                     rule_id=rule_id,
                     rule_text=rule_text,
                     metadata=self.analyzer.build_rule_metadata(
@@ -355,6 +377,19 @@ class BrainReflectionEngine:
                         baseline_win_rate=round(baseline_win_rate * 100, 1),
                     ),
                 )
+                other_type = "corrective" if rule_type == "anti_pattern" else "anti_pattern"
+                other_id = f"rule_{other_type}_{self.exit_profiles.sanitize_rule_key(pattern_key)}"
+                if (
+                    stored
+                    and other_id in active_rule_ids
+                    and self.vector_memory.deactivate_semantic_rule(
+                        other_id, f"auto: superseded by {rule_id}"
+                    )
+                ):
+                    active_rule_ids.discard(other_id)
+                    self.logger.info(
+                        "Retired superseded loss rule %s after storing %s", other_id, rule_id
+                    )
                 self.logger.info(
                     "Loss reflection complete: stored %s rule '%s'", rule_type, rule_id
                 )
@@ -375,7 +410,11 @@ class BrainReflectionEngine:
 
             def build_mistake_key(meta: dict[str, Any]) -> str:
                 mistake_type = self.analyzer.classify_ai_mistake(meta)
-                confidence = meta.get("entry_confidence") or meta.get("confidence") or "UNKNOWN"
+                confidence = normalized_rule_condition(
+                    meta.get("entry_confidence") or meta.get("confidence")
+                )
+                if not mistake_type or confidence not in ("HIGH", "MEDIUM", "LOW"):
+                    return ""
                 return "|".join([
                     self.exit_profiles.safe_key_part(mistake_type).upper(),
                     self.exit_profiles.safe_key_part(confidence).upper(),
@@ -392,7 +431,9 @@ class BrainReflectionEngine:
             complement_loss_rate = (
                 sum(1 for meta in complement_metas if meta.get("outcome") == "LOSS") / len(complement_metas)
             )
-            pattern_counts = Counter(build_mistake_key(meta) for meta in mistake_metas)
+            pattern_counts = Counter(
+                key for key in (build_mistake_key(meta) for meta in mistake_metas) if key
+            )
             for pattern_key, mistake_count in pattern_counts.most_common():
                 if mistake_count < self.AI_MISTAKE_MIN_SAMPLES:
                     self.logger.debug(
@@ -418,7 +459,9 @@ class BrainReflectionEngine:
                     continue
                 sample_meta = matched_mistakes[0]
                 mistake_type = self.analyzer.classify_ai_mistake(sample_meta)
-                confidence = sample_meta.get("entry_confidence") or sample_meta.get("confidence") or "UNKNOWN"
+                confidence = normalized_rule_condition(
+                    sample_meta.get("entry_confidence") or sample_meta.get("confidence")
+                )
                 surprise_values = [
                     float(m.get("surprise_ratio", 1.0))
                     for m in matched_mistakes

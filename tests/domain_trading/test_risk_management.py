@@ -755,13 +755,43 @@ def test_extreme_distances_are_guarded_into_a_finite_rr() -> None:
     assert [item["guard_type"] for item in drain_frictions(manager)] == [
         "sl_distance_min",
         "tp_distance_max",
-        "tp_regime_cap",
     ]
     assert assessment.stop_loss == pytest.approx(99.0)
     assert assessment.take_profit == pytest.approx(101.0)
     assert math.isfinite(assessment.rr_ratio)
     assert assessment.rr_ratio == pytest.approx(1.0)
     assert assessment.rr_ratio >= 0
+
+
+def test_tp_regime_cap_is_an_adjustment_not_a_blocked_friction() -> None:
+    manager = risk_service()
+    assessment = entry_parameters(
+        manager,
+        stop_loss=99.99,
+        take_profit=200.0,
+        market_conditions=MarketConditions(atr=0.5, atr_percentage=0.5),
+    )
+
+    assert assessment.tp_cap is not None
+    assert assessment.take_profit < 200.0
+    assert "tp_regime_cap" not in [item["guard_type"] for item in drain_frictions(manager)]
+
+
+async def test_entry_with_tp_regime_cap_does_not_store_a_blocked_trade() -> None:
+    strategy = make_strategy(
+        stop_loss=99.99, take_profit=200.0, rr_borderline_min=1.0, min_rr_entry=1.0,
+    )
+
+    decision = await strategy._open_new_position(
+        signal="BUY", confidence="HIGH", stop_loss=99.99, take_profit=200.0,
+        position_size=NEUTRAL_CAP, current_price=PRICE, symbol="BTC/USDC",
+        reasoning="cap test", market_conditions=MarketConditions(atr=0.5, atr_percentage=0.5),
+    )
+
+    assert decision is not None and decision.action == "BUY"
+    assert strategy.current_position is not None
+    assert strategy.current_position.tp_cap is not None
+    assert blocked_calls(strategy, "tp_regime_cap") == []
 
 
 def test_take_profit_and_size_exact_boundaries_are_not_guarded() -> None:

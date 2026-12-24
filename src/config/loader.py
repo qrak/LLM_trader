@@ -767,11 +767,6 @@ class Config:
         return bool(self.get_config("research_team", "enabled", False))
 
     @property
-    def SOCIAL_SENTIMENT_ENABLED(self) -> bool:
-
-        return bool(self.get_config("social_sentiment", "enabled", False))
-
-    @property
     def DECISION_GATE_MODE(self) -> str:
 
         return self._normalize_gate_mode(self.get_config("decisions_gate", "mode", "off"))

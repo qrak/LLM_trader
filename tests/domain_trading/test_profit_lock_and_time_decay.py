@@ -88,11 +88,12 @@ class TestTakeProfitPolicy:
             ),
         )
         frictions = manager.get_and_clear_frictions()
-        cap = [item for item in frictions if item["guard_type"] == "tp_regime_cap"]
-        assert len(cap) == 1
-        assert cap[0]["category"] == "counter-trend MEDIUM/LOW"
-        assert cap[0]["suggested_tp"] == pytest.approx(90.0)
-        assert cap[0]["corrected_tp"] == pytest.approx(97.0)
+        assert [item["guard_type"] for item in frictions] == []
+        cap = risk.tp_cap
+        assert cap is not None
+        assert cap["category"] == "counter-trend MEDIUM/LOW"
+        assert cap["pre_cap_tp"] == pytest.approx(90.0)
+        assert cap["corrected_tp"] == pytest.approx(97.0)
         assert risk.take_profit == pytest.approx(97.0)
         assert risk.tp_distance_pct == pytest.approx(0.03)
         assert risk.rr_ratio == pytest.approx(0.03 / 0.024)
@@ -235,3 +236,18 @@ class TestPositionTimeDecay:
         assert strategy.current_position is None
         saved = strategy.persistence.async_save_trade_decision.await_args_list
         assert any("Position closed: time_decay" in call.args[0].reasoning for call in saved)
+
+    def test_position_context_keeps_the_trend_exception_open(self) -> None:
+        strategy = _strategy()
+        strategy.statistics_service.get_current_capital = MagicMock(return_value=10000.0)
+        strategy.brain_service.get_dynamic_thresholds = MagicMock(return_value={})
+        strategy.current_position = make_position(
+            direction="SHORT", entry_price=100.0, stop_loss=99.0, take_profit=90.0,
+            size=1.0, entry_time=datetime.now(UTC) - timedelta(hours=13),
+            trend_direction_at_entry="BULLISH", max_profit_pct=1.0,
+        )
+        context = strategy.get_position_context(current_price=95.0)
+        decay_lines = [line for line in context.splitlines() if line.startswith("- Time Decay:")]
+        assert len(decay_lines) == 1
+        assert "unless the live trend flipped in favor" in decay_lines[0]
+        assert "the thesis did not become a confirmed trend" not in context

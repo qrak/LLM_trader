@@ -72,19 +72,6 @@ class UnifiedParser:
                 "valid": False,
                 "errors": self._format_validation_errors(error),
             }
-        if "reddit_sentiment" in analysis:
-            return {
-                **validation,
-                "status": "invalid",
-                "valid": False,
-                "errors": [
-                    {
-                        "field": "reddit_sentiment",
-                        "message": "retired field — the contract is analysis.social_sentiment",
-                        "type": "retired_field",
-                    }
-                ],
-            }
         return {**validation, "status": "valid", "valid": True}
 
     @staticmethod

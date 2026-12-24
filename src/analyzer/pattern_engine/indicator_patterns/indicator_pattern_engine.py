@@ -208,9 +208,11 @@ class IndicatorPatternEngine:
                 label, structure = "range", "a high and a low that disagree with the previous pair"
             basis = (
                 f"{PIVOT_WINDOW}-bar pivots over the last {len(closes)} closed candles: "
-                f"last swing high {self._pivot_label(last_high, int(high_pivots[-1]), timestamps)} vs "
+                f"last swing high {self._pivot_label(last_high, int(high_pivots[-1]), timestamps)} "
+                f"{self._compare(float(last_high), float(previous_high))} "
                 f"{self._pivot_label(previous_high, int(high_pivots[-2]), timestamps)}, last swing low "
-                f"{self._pivot_label(last_low, int(low_pivots[-1]), timestamps)} vs "
+                f"{self._pivot_label(last_low, int(low_pivots[-1]), timestamps)} "
+                f"{self._compare(float(last_low), float(previous_low))} "
                 f"{self._pivot_label(previous_low, int(low_pivots[-2]), timestamps)}"
             )
             patterns.append({
@@ -261,7 +263,12 @@ class IndicatorPatternEngine:
 
         if self.format_utils is not None:
             return self.format_utils.fmt_price(float(value), grouping=False)
-        return f"{float(value):.2f}"
+        return FormatUtils.fmt_price(float(value), grouping=False)
+
+    @staticmethod
+    def _compare(last: float, previous: float) -> str:
+
+        return ">" if last > previous else "<" if last < previous else "="
 
     def _detect_rsi_patterns(
         self,

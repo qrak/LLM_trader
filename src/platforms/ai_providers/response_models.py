@@ -115,30 +115,6 @@ class TrendModel(BaseModel):
         return migrated
 
 
-class SocialCitationModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    id: int = Field(strict=True, ge=1)
-    quote: str = Field(min_length=1, max_length=240)
-
-
-class SocialAssessmentModel(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    outlook: Literal["BULLISH", "BEARISH", "MIXED", "INSUFFICIENT_EVIDENCE"]
-    evidence: list[SocialCitationModel]
-
-    @model_validator(mode="after")
-    def validate_evidence(self) -> "SocialAssessmentModel":
-
-        citations = [(citation.id, citation.quote) for citation in self.evidence]
-        if len(citations) != len(set(citations)):
-            raise ValueError("Social evidence citations must be unique")
-        if self.outlook != "INSUFFICIENT_EVIDENCE" and not self.evidence:
-            raise ValueError("Social outlook requires message evidence")
-        return self
-
-
 class TradingAnalysisModel(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -153,7 +129,6 @@ class TradingAnalysisModel(BaseModel):
     key_levels: KeyLevelsModel | None = None
     trend: TrendModel | None = None
     structure: Literal["HIGHER_LOWS", "LOWER_HIGHS", "MIXED", "UNCLEAR"] | None = None
-    social_sentiment: SocialAssessmentModel | None = None
     risk_reward_ratio: float | None = Field(default=None, ge=0)
     symbol: str | None = None
     order_type: str | None = None

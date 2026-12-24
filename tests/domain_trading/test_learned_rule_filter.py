@@ -43,8 +43,18 @@ def test_filter_matches_only_declared_direction_and_scope():
     assert filter_.find_match([rule(rule_type="corrective")], conditions, "LONG") is None
     no_adx = MarketConditions(trend_direction="BULLISH", adx=0.0)
     high_adx_rule = rule(adx_bucket="HIGH_ADX")
-    assert filter_.find_match([high_adx_rule], no_adx, "LONG")["rule_id"] == "rule-1"
+    assert filter_.find_match([high_adx_rule], no_adx, "LONG") is None
+    assert filter_.find_match([rule(adx_bucket=None)], no_adx, "LONG")["rule_id"] == "rule-1"
     assert filter_.find_match([rule(regime="BEARISH")], no_adx, "LONG") is None
+
+
+def test_filter_rejects_unknown_rule_conditions():
+    conditions = MarketConditions(trend_direction="BULLISH", adx=27.0)
+    filter_ = LearnedRuleFilter()
+    assert filter_.find_match([rule(direction="UNKNOWN")], conditions, "LONG") is None
+    assert filter_.find_match([rule(regime="UNKNOWN")], conditions, "LONG") is None
+    unknown_condition = MarketConditions(trend_direction="UNKNOWN", adx=0.0)
+    assert filter_.find_match([rule(regime="UNKNOWN")], unknown_condition, "LONG") is None
 
 
 def test_filter_requires_declared_conditions_and_ai_mistake_is_eligible():

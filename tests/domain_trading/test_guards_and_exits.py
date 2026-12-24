@@ -177,6 +177,11 @@ def guard_strategy(
         entry_price=100.0,
         volatility_level="MEDIUM",
         regime_profile="neutral",
+        model_stop_loss=None,
+        model_take_profit=None,
+        sl_source="unknown",
+        tp_source="unknown",
+        tp_cap=None,
     )
     brain = mock_brain()
     brain.get_dynamic_thresholds.return_value = {"rr_borderline_min": 1.5}

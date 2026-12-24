@@ -392,6 +392,21 @@ def test_repository_round_trip_search_and_ordering(tmp_path):
     assert "llm_analysis" in found[0]
     assert "expected_vs_actual" in found[0]
     assert "rank" in found[0]
+
+
+def test_get_post_mortem_for_trade_returns_the_latest_row_for_that_close(tmp_path):
+    repository = make_repository(tmp_path)
+
+    assert repository.get_post_mortem_for_trade(5) is None
+    repository.insert_post_mortem(**{**POST_MORTEM_PAYLOAD, "trade_id": 5, "verdict": "first"})
+    repository.insert_post_mortem(**{**POST_MORTEM_PAYLOAD, "trade_id": 5, "verdict": "second"})
+
+    row = repository.get_post_mortem_for_trade(5)
+
+    assert row is not None
+    assert row["trade_id"] == 5
+    assert row["verdict"] == "second"
+    assert repository.get_post_mortem_for_trade(6) is None
     assert repository.search_post_mortems("nonexistent_term_xyz") == []
     with pytest.raises(ValueError, match="Invalid search query"):
         repository.search_post_mortems("invalid^^^query!!!")

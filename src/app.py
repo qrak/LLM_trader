@@ -64,9 +64,6 @@ EXCHANGE_WAIT_INITIAL_SECONDS = 30
 EXCHANGE_WAIT_MAX_SECONDS = 300
 REFERENCE_TARGET_MAX_AGE_SECONDS = 60.0
 REFERENCE_TARGET_FUTURE_SKEW_SECONDS = 5.0
-SOCIAL_REFRESH_SECONDS = 1800
-SOCIAL_RETRY_SECONDS = 600
-SOCIAL_FIRST_SAMPLE_TIMEOUT = 180
 PRICE_BROADCAST_INTERVAL_SECONDS = 1.0
 
 ACTIONABLE_RECOMMENDATIONS = frozenset(
@@ -98,7 +95,6 @@ class BotServices:
     statistics_service: TradingStatisticsService
     memory_service: TradingMemoryService
     exit_monitor: ExitMonitor
-    sentiment_analyst: Any = None
     executor_handler: Any = None
     ev_formatter: Any = None
     dashboard_state: "DashboardState | None" = None
@@ -142,7 +138,6 @@ class CryptoTradingBot:
         self.memory_service = services.memory_service
         self.exit_monitor = services.exit_monitor
         self.executor_handler = services.executor_handler
-        self.sentiment_analyst = services.sentiment_analyst
         self.ev_formatter = services.ev_formatter
         self.dashboard_state = services.dashboard_state
 
@@ -161,10 +156,6 @@ class CryptoTradingBot:
         self.current_timeframe: str | None = None
         self.current_exchange: Any | None = None
         self.current_exchange_id: str | None = None
-        self._social_evidence_messages: tuple[str, ...] = ()
-        self._social_posts: dict[str, Any] | None = None
-        self._social_refresh_task: asyncio.Task | None = None
-        self._social_first_sample = asyncio.Event()
         self._market_stream: BinanceTradeStream | None = None
         self._last_price_broadcast_at = 0.0
         self.position_monitor = (
@@ -514,7 +505,6 @@ class CryptoTradingBot:
             timeframe=self.current_timeframe
         )
 
-        self._start_social_refresh()
         await self._start_market_stream()
         check_count = 0
 
@@ -663,20 +653,6 @@ class CryptoTradingBot:
             and snapshot_before != snapshot_after_analysis
         )
 
-        analysis = result.get("analysis")
-        if analysis is not None:
-            raw_social = analysis.get("social_sentiment")
-            analysis["social_sentiment"] = (
-                self.sentiment_analyst.validate_assessment(
-                    raw_social, self._social_evidence_messages
-                ) if self.sentiment_analyst is not None else None
-            )
-            if raw_social is not None and self.sentiment_analyst is not None:
-                reason = self.sentiment_analyst.last_rejection_reason
-                analysis["social_sentiment_check"] = {"accepted": reason is None, "reason": reason}
-            processor = getattr(self.market_analyzer, "result_processor", None)
-            if processor is not None:
-                processor.refresh_response_text(result)
         demo_capital = float(self.config.DEMO_QUOTE_CAPITAL)
         current_capital = self.statistics_service.get_current_capital(demo_capital)
         result["_portfolio_pnl_pct"] = ((current_capital - demo_capital) / demo_capital * 100) if demo_capital > 0 else 0.0
@@ -748,7 +724,7 @@ class CryptoTradingBot:
         paper_close_requested = signal in EXIT_SIGNALS and not self.config.EXECUTOR_API_ENABLED
         paper_exit_reason = (
             self.trading_strategy.take_paper_analysis_exit_reason()
-            if paper_close_requested and not stale_recommendation else None
+            if not stale_recommendation and not self.config.EXECUTOR_API_ENABLED else None
         )
         missing_paper_quote = paper_close_requested and decision_price is None and not stale_recommendation
         if paper_exit_reason:
@@ -1280,17 +1256,6 @@ class CryptoTradingBot:
         if updated:
             await self._publish_news()
 
-    def _start_social_refresh(self) -> None:
-
-        if self.sentiment_analyst is None or not self.config.SOCIAL_SENTIMENT_ENABLED:
-            return
-        task = asyncio.create_task(
-            self._social_refresh_loop(), name="Social-Sentiment-Refresh"
-        )
-        self._social_refresh_task = task
-        self._active_tasks.add(task)
-        task.add_done_callback(self._active_tasks.discard)
-
     async def _start_market_stream(self) -> None:
 
         if self.current_exchange_id != "binance" or self.config.EXCHANGE_SANDBOX:
@@ -1314,7 +1279,7 @@ class CryptoTradingBot:
 
         position = self.trading_strategy.current_position
         if position is not None:
-            position.update_metrics(print_.price)
+            await self.trading_strategy.record_market_print(print_.price)
         traded_at = datetime.fromtimestamp(print_.timestamp_ms / 1000.0, tz=UTC)
         state = self.dashboard_state
         if state is None:
@@ -1356,47 +1321,6 @@ class CryptoTradingBot:
             return
         await state.publish_news()
 
-    async def _social_refresh_loop(self) -> None:
-
-        while self.running:
-            started = time.perf_counter()
-            delay = SOCIAL_RETRY_SECONDS
-            try:
-                data = await self.sentiment_analyst.fetch_posts()
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:  # noqa: BLE001
-                self.logger.warning("Social refresh failed: %s", e)
-            else:
-                posts = data.get("posts") or []
-                if posts:
-                    self._social_posts = data
-                    delay = SOCIAL_REFRESH_SECONDS
-                self.logger.debug(
-                    "Social sample refreshed: %s posts in %.1fs",
-                    len(posts), time.perf_counter() - started,
-                )
-            finally:
-                self._social_first_sample.set()
-            await self._interruptible_sleep(delay, respect_force_analysis=False)
-
-    async def _social_sample(self) -> dict[str, Any]:
-
-        if self._social_posts is not None:
-            return self._social_posts
-        if self._social_refresh_task is None:
-            return await self.sentiment_analyst.fetch_posts()
-        try:
-            await asyncio.wait_for(
-                self._social_first_sample.wait(), timeout=SOCIAL_FIRST_SAMPLE_TIMEOUT
-            )
-        except TimeoutError:
-            self.logger.warning(
-                "No social sample after %ss — sending the section empty",
-                SOCIAL_FIRST_SAMPLE_TIMEOUT,
-            )
-        return self._social_posts or {"posts": []}
-
     async def _build_analysis_context(self, current_price: float | None, current_ticker) -> dict[str, Any]:
 
         position_context = self.trading_strategy.get_position_context(current_price)
@@ -1417,20 +1341,6 @@ class CryptoTradingBot:
         last_analysis_time_str = self._get_formatted_last_analysis_time()
         dynamic_thresholds = self.brain_service.get_dynamic_thresholds()
 
-        additional_context = ""
-        self._social_evidence_messages = ()
-        if (
-            self.config.SOCIAL_SENTIMENT_ENABLED
-            and self.sentiment_analyst is not None
-        ):
-            try:
-                posts_data = await self._social_sample()
-                social_context = self.sentiment_analyst.build_context(posts_data)
-                additional_context += social_context.text
-                self._social_evidence_messages = social_context.messages
-            except Exception as e:  # noqa: BLE001
-                self.logger.warning("Failed to fetch social sentiment: %s", e)
-
         ev_inputs = self._ev_inputs()
         return {
             "previous_response": previous_response,
@@ -1443,7 +1353,6 @@ class CryptoTradingBot:
             "current_ticker": current_ticker,
             "dynamic_thresholds": dynamic_thresholds,
             "ev_inputs": ev_inputs,
-            "additional_context": additional_context,
         }
 
     def _get_formatted_last_analysis_time(self) -> str | None:

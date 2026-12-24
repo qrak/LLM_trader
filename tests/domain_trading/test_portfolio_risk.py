@@ -97,6 +97,37 @@ def test_policy_blocks_loss_streak_during_cooldown_and_allows_after_it():
     assert allowed.passed is True
 
 
+def test_loss_streak_state_reports_active_expired_disabled_and_unreadable():
+    now = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
+    policy = PortfolioRiskPolicy()
+    config = make_config()
+
+    active = policy.loss_streak_state(
+        account_stub(streak=3, latest=now - timedelta(hours=1)), config, now=now,
+    )
+    assert active.available is True and active.active is True
+    assert active.streak == 3 and active.limit == 3
+    assert active.cooldown_expires_at == now + timedelta(hours=3)
+    assert active.reason == "3 consecutive losses; cooldown 4h not elapsed"
+
+    expired = policy.loss_streak_state(
+        account_stub(streak=3, latest=now - timedelta(hours=5)), config, now=now,
+    )
+    assert expired.available is True and expired.active is False
+    assert expired.cooldown_expires_at < now
+
+    disabled = policy.loss_streak_state(
+        account_stub(streak=7, latest=now), make_config(LOSS_STREAK_LIMIT=0), now=now,
+    )
+    assert disabled.available is True and disabled.active is False
+    assert disabled.limit == 0
+
+    unreadable = account_stub()
+    unreadable.consecutive_losses.side_effect = RuntimeError("account broken")
+    failed = policy.loss_streak_state(unreadable, config, now=now)
+    assert failed.available is False and failed.active is False
+
+
 def test_policy_zero_limits_disable_checks_and_account_errors_fail_closed():
     config = make_config(
         MAX_DAILY_LOSS_PCT=0.0,

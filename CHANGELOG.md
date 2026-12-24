@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-12-24 — Prompt v2.67 — computed local candle structure
+
+- **Prompt v2.67:** `PROMPT_VERSION` moves to v2.67; `local_structure` is computed once in code from the last 5 closed primary-frame candles (oldest first, finite OHLC rows, strict one-tick comparison) and printed in `## Computed This Cycle` with the exact lows/highs comparisons and each row's UTC timestamp (`MM-DD HH:MM`). The model must copy that label into `analysis.structure`, never recompute it from candles or substitute the 5-bar pivot label from `### Detected Patterns`; the JSON example no longer hardcodes `HIGHER_LOWS`. `### Detected Patterns` formats swing pivot prices with ungrouped precision through the injected `FormatUtils` and uses explicit `<`/`>`/`=` comparison operators. Structure detection, `structure_check`, the response schema and execution logic are unchanged; analyzer docs, provider-cache docs and tests match.
+
+## 2026-12-24 — Prompt v2.66 — strict structure classification
+
+- **Prompt v2.66:** `PROMPT_VERSION` moves to v2.66; `analysis.structure` now follows a strict one-tick rule (strictly rising consecutive lows for HIGHER_LOWS, strictly falling consecutive highs for LOWER_HIGHS, any equal/turn breaks the sequence, both or neither → MIXED, UNCLEAR only without data), forbids mixing single-candle extremes with confirmed 5-bar pivots, and requires explicit comparisons in narrative/reasoning without a new JSON field, runtime parsing or engine-label copying. Analyzer docs, provider-cache docs and tests match.
+
+## 2026-12-24 — Paper time decay, rule matching/lifecycle and audit
+
+- **Paper time decay:** paper exits store `time_decay` as the close reason in history and post-mortem; the bot consumes the paper-exit reason for every model signal (HOLD/BUY/SELL/CLOSE) so the position monitor reports the close once, and the prompt's position context states force-close conditionally on the trend-flip exception until the analysis verifies it.
+- **Rule matching:** one matcher in `brain_patterns.py` compares declared regime, ADX bucket, exit profile and entry confidence; declared `UNKNOWN` or missing current conditions withhold a rule, `ai_mistake` needs the non-trending premise, and `LearnedRuleFilter` and validation feedback share the contract.
+- **Rule lifecycle and dedup:** validation feedback updates every matching active rule and is idempotent per closed-trade `event_id` (`feedback_event_ids`, last 200); loss-rule classification flips retire the superseded sibling; `scripts/brain_rule_audit.py` audits duplicates and recomputes rules on an isolated read-only copy.
+
+## 2026-12-24 — Attribution, lesson retry and offline evaluation
+
+- **Attribution:** new positions and experiences carry the v1 policy contract (`policy_version`, entry/sl/tp/exit sources, initial and effective levels, `tp_cap`, profit-lock tier events, `shadow_rule_id`), net PnL after known fees with quote currency and `pnl_costs_complete`, plus exit reason and MFE/MAE/realized R. Old positions load as `unknown`/`None`.
+- **Lesson retry:** closed-trade lessons are journaled in the position-intent ledger as `lesson_pending` and later marked `lesson_completed` or `lesson_skipped` (storage failure stays pending); retry on analysis and reconciliation verifies the durable post-mortem row and avoids double counting through `experience_exists`. Duplicate executor exits clear only the matching local position.
+- **Offline evaluation:** `scripts/evaluation_report.py` produces a read-only observational report from experience stores, with the `shadow_rule_id` block as the only counterfactual; it never changes configuration or activates policy.
+
+## 2026-12-24 — Prompt v2.65 — remove the social sentiment feed
+
+- **Removed integration:** deleted the third-party social message adapter, its background refresh and prompt injection, the `[social_sentiment]` config section, the `analysis.social_sentiment` contract, response models, stored condition fields and memory rendering, the untrusted social-context wrapper, its dependency and the public copy that advertised it. No social messages are fetched or sent to the model.
+- **Prompt v2.65:** `PROMPT_VERSION` moves to v2.65; the prompt text and response template no longer carry the social field or social reasoning slot. Analyzer docs, provider-cache docs, tests and config templates match.
+- **Tests and docs:** social-specific tests, fixtures and module rules removed. Verification: full suite 3829 passed, 2 skipped; ruff, config contract, comment policy, line length, AGENTS paths, loose-helper, dead-symbol and hardcoded-timeframe gates clean; pyright 0 errors.
+
 ## 2026-12-23 — Prompt v2.64
 
 - Filter social quotes before combining forecasts, use the preceding analysis record for price comparisons and preserve ladder precision in EV targets.
@@ -315,13 +341,6 @@ Three wording fixes from the ETH/USDT 1h phone cycles of 2026-12-14. No signal, 
 - The TP rule in Decision Rules said "the nearest such level is the target" while the RANGING and TRANSITIONAL (b) regime lines said "TP at the opposite boundary". The Decision Rules sentence now owns both cases — a mean-reversion entry at a range boundary targets the opposite boundary, any other entry takes the nearest resistance/support or Fib level with the TRENDING waypoint exception unchanged — and the regime lines point to it.
 - 08:00: `key_levels.support` carried 1484.12, which the ladder labels "retested resistance" above price, and the 09:00 history rendered it as `S: 1484.12`. KEY LEVELS now says key_levels takes each level's role from its ladder label, never from its side of price; a level crosses sides only when the latest closed row confirms the flip and the reasoning says so, otherwise it is left out.
 - 11:00: the open SHORT was closed for "edge spent" (0.34 ATR to TP, bid-heavy live tape) while the entry's invalidation (a 1h close above 1489.35) had not fired. Step 6 now asks a CLOSE to state the invalidation that fired and quote the closed-candle row that confirms it; nearness to TP or a live order-flow reading alone is not a confirmed invalidation. The Decision Gate text is unchanged.
-- Not changed: the social citation validator (`SentimentAnalyst.validate_assessment`) already rejects an out-of-range id or a quote missing from its message (it discarded the 08:00 assessment); the 09:00 and 12:00 citations audited as "missing ids" were inside 7- and 5-message samples.
-
-## 2026-12-13 — StockTwits fetch goes through curl_cffi Chrome impersonation
-
-- `SocialSentimentAnalyst._get` calls `curl_cffi.requests.get(url, impersonate="chrome")` instead of shelling out to `curl.exe`; `curl_cffi==0.16.3` joins `requirements.txt` (wheels for Windows, Linux x86-64/aarch64, macOS). The probe ran 0.17.1, but 0.17 needs `cffi>=2.1.1` while `ccxt==4.5.94` pins `cffi==2.0.0` (`pip install -r requirements.txt` → `ResolutionImpossible`), so the pin stays on the newest 0.16 release until ccxt moves; a second probe checks 0.16.3 against the next challenge window. `start.py._resolve_curl`, the `curl_path` argument, the hand-set User-Agent and the curl header parser are gone, and so are their two tests.
-- Evidence: a 108-round probe every 15 min (2026-12-12 04:25 → 2026-12-13 06:56) got `403` with `cf-mitigated: challenge` on 19 rounds for `curl.exe` + browser User-Agent (a 4.5 h window 22:25–02:56 plus three single blips), 1 round for curl with `Accept`/`Accept-Language`, and 0 for `curl_cffi` — 108/108, including all 19 rounds curl failed. The bot's own log shows the same window (`HTTP 403 (Cloudflare challenge)` 23:06–23:57 and 02:18–02:48).
-- The real-HTTP tests now run through `curl_cffi` against a local server, so they no longer skip on a host without curl.
 
 ## 2026-12-12 — Previous-cycle history is scoped to the current pair and timeframe
 
@@ -1621,9 +1640,9 @@ perfect retrieval (Context Length Alone Hurts), and literal copying beats recomp
 
 `pytest tests -q` took 300 s on one core, and 190 s of that was five tests sleeping through real
 retry backoff: `DeepSeekClient.retry_on_empty` re-sent a reply without a decision JSON five times
-(1+2+4+8+16 s) because `asyncio.sleep` was never patched, and one StockTwits test waited the real
-5 s `CHALLENGE_RETRY_SECONDS`. `tests/domain_infra/test_ai_providers.py` now zeroes
-`decorators._add_jitter` for the whole module, and the StockTwits test patches its own sleep.
+(1+2+4+8+16 s) because `asyncio.sleep` was never patched, and one test waited a real
+5 s retry delay. `tests/domain_infra/test_ai_providers.py` now zeroes
+`decorators._add_jitter` for the whole module, and that test patches its own sleep.
 The suite runs under `pytest-xdist` (`-n auto` in `pytest.ini`), sized by
 `pytest_xdist_auto_num_workers` in `tests/conftest.py`: half the logical cores, capped at one
 worker per 1.5 GB of free RAM, because every worker imports torch and chromadb and 12 workers
@@ -2041,10 +2060,6 @@ described something other than what they held.
 - **The position rail built by mutation** (`static/modules/position_panel.js`): the current price was
   pushed into the marker list and then found and filtered out again, and the LONG/SHORT arithmetic
   was written twice. Three fixed levels plus one optional marker, and one signed interpolation.
-- **Two Reddit leftovers** (`analyzer/sentiment_analyst.py`, `parsing/unified_parser.py`): a warning
-  for an empty success the single StockTwits stream cannot return, a `Partial fetch:` line that only
-  made sense with several subreddits, and a one-element retired-key list. The retired-key diagnostic
-  itself stays.
 - **The settings desk turned `off` into `false`** (`config/settings_editor.py`): the type was guessed
   from the current value, so `commandcode_reasoning_effort = off` rendered as a checkbox and could
   never be set back to `high` or cleared. That key is now typed as text; a real flag such as
@@ -2201,40 +2216,6 @@ lived in a `title` tooltip, so the rail was unreadable on a phone and wrong at a
   `?v=` bumped on `main.js`, `style.css`, `panels.css`, `position_panel.js` and
   `lifecycle_panel.js`. `pytest tests -q -m "not integration"` → 2874 passed, 1 skipped
   (`test_mcp_history.py`: the optional `mcp` package is not installed).
-
-## 2026-11-18 — Social sentiment reads StockTwits through curl
-
-Reddit closed every anonymous door: `/.rss` answers **404**, `.json` answers **403 Blocked**, the HTML
-rewrites itself to a login redirect, and app creation now needs manual approval. The bot's social
-section had been printing the same four fetch errors every refresh because the source was gone, not
-because the code was broken.
-
-The replacement is **StockTwits**, which needs no key and no account:
-`GET https://api.stocktwits.com/api/2/streams/symbol/BTC.X.json?limit=30` serves the symbol stream,
-with `created_at` in ISO-8601 and HTML entities in the bodies.
-
-- **`src/analyzer/sentiment_analyst.py`**: `SocialSentimentAnalyst` reads one symbol stream derived
-  from `crypto_pair` (`BTC/USDC` → `BTC.X`), maps `messages[].body` and `created_at` to the existing
-  post contract, drops bodies under 20 characters, and deletes the subreddit loop, the 20 s pacing,
-  the organizational-title regex and the whole OAuth client.
-- **Transport**: Cloudflare answers `403 "Just a moment..."` to Python HTTP clients (`aiohttp`,
-  `httpx` and `urllib` alike, measured 2026-11-18) while `curl.exe` answers 200, so the fetch shells
-  out to curl in a worker thread. The binary is resolved once in `start.py` (one error at startup
-  when it is missing), and the response parser reads the **final** header block, so a proxy's
-  `200 Connection established` cannot hide the real status. A 403 is retried once after 5 s, a 429
-  after `Retry-After` (seconds or an HTTP date, capped at 120 s), and the retry budget never sleeps
-  after its last attempt.
-- **Log noise**: a repeated identical failure is logged once at WARNING and then at DEBUG until the
-  error changes; recovery is logged at INFO.
-- **Names and data follow the source**: `analysis.social_sentiment` and
-  `MarketConditions.social_sentiment` replace `reddit_sentiment` / `social_sentiment_reddit`.
-  Nothing is migrated: entries written before this cutover read empty on that axis, a position saved
-  by an older build loads with an empty entry sentiment, and a response that still carries the
-  retired `reddit_sentiment` key is reported as `retired_field` instead of silently passing as valid.
-- **Tests**: the local-server test serves a StockTwits stream through curl and asserts the `limit`
-  parameter, the user agent, the 429 retry, the message contract, the final-header-block parse, the
-  HTTP-date `Retry-After`, the 403 retry budget, the last reported status, the missing-curl error and
-  the retired key's telemetry.
 
 ## 2026-11-18 — The stop reaches the entry on its own
 

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from threading import Event
 from typing import Any, ClassVar
 from unittest.mock import AsyncMock, MagicMock
 
@@ -150,6 +152,7 @@ class TestNoEvidenceMeansNoLesson:
         assert strategy.current_position is None
         post_mortem.analyze_closed_trade.assert_not_awaited()
         strategy.brain_service.update_from_closed_trade.assert_not_called()
+        assert strategy.position_intents().pending_lessons() == {}
         assert _logged(logger, "Lesson skipped: no exit evidence")
 
 
@@ -177,6 +180,7 @@ class TestFailedPostMortemMeansNoLesson:
 
         post_mortem.analyze_closed_trade.assert_awaited_once()
         strategy.brain_service.update_from_closed_trade.assert_not_called()
+        assert strategy.position_intents().pending_lessons() == {}
         assert _logged(logger, "no confirmed post-mortem analysis")
 
     async def test_missing_entry_decision_blocks_the_lesson(self, tmp_path: Path) -> None:
@@ -191,6 +195,7 @@ class TestFailedPostMortemMeansNoLesson:
 
         post_mortem.analyze_closed_trade.assert_not_awaited()
         strategy.brain_service.update_from_closed_trade.assert_not_called()
+        assert strategy.position_intents().pending_lessons() == {}
         assert _logged(logger, "no confirmed post-mortem analysis")
 
     async def test_missing_post_mortem_service_blocks_the_lesson(self, tmp_path: Path) -> None:
@@ -204,6 +209,7 @@ class TestFailedPostMortemMeansNoLesson:
         )
 
         strategy.brain_service.update_from_closed_trade.assert_not_called()
+        assert strategy.position_intents().pending_lessons() == {}
         assert _logged(logger, "no confirmed post-mortem analysis")
 
 
@@ -518,6 +524,7 @@ class TestProvenExitTeachesOnce:
 
         assert post_mortem.analyze_closed_trade.await_count == 2
         assert strategy.brain_service.update_from_closed_trade.call_count == 1
+        assert strategy.position_intents().pending_lessons() == {}
         assert _logged(logger, "already processed")
 
     async def test_a_failed_brain_write_may_be_retried(self, tmp_path: Path) -> None:
@@ -567,6 +574,199 @@ class TestProvenExitTeachesOnce:
         dashboard.mark_brain_rebuild_failed.assert_awaited_once()
         dashboard.mark_brain_rebuild_completed.assert_awaited_once()
         assert _logged(logger, "the experience was not stored")
+
+    async def test_a_failed_lesson_survives_restart_and_retries_on_the_next_analysis(
+        self, tmp_path: Path
+    ) -> None:
+
+        position = _position(entry_execution_quality=verified_market_evidence())
+        strategy, _, _, post_mortem = _strategy(tmp_path, position)
+        strategy.brain_service.update_from_closed_trade.side_effect = RuntimeError("brain down")
+        await strategy.close_position(
+            "take_profit", 84500.0, make_market_conditions(),
+            filled_quantity=0.00554, evidence=proven_exit(),
+        )
+
+        assert strategy._postmortem_lessons == set()
+        pending = strategy.position_intents().pending_lessons()
+        assert list(pending) == ["executor_exit_journal#event-1"]
+        queued = pending["executor_exit_journal#event-1"]
+        assert queued["postmortem_confirmed"] is True
+        assert queued["trade_id"] == 42
+        assert queued["position_id"] == f"{position.symbol}|{position.entry_time.isoformat()}"
+        assert queued["event_id"] == "executor_exit_journal#event-1"
+        assert post_mortem.analyze_closed_trade.call_args.kwargs["trade_id"] == 42
+
+        restarted, _, _, _ = _strategy(tmp_path, None)
+        restarted.brain_service.update_from_closed_trade.side_effect = None
+        restarted.brain_service.update_from_closed_trade.return_value = True
+
+        await restarted.process_analysis({}, "BTC/USDC")
+
+        restarted.brain_service.update_from_closed_trade.assert_called_once()
+        retried = restarted.brain_service.update_from_closed_trade.call_args.kwargs
+        assert retried["retry"] is True
+        assert retried["close_price"] == 84500.0
+        assert retried["position"].entry_time == position.entry_time
+        assert retried["evidence"].event_id == "executor_exit_journal#event-1"
+        assert restarted.position_intents().pending_lessons() == {}
+
+        await restarted.process_analysis({}, "BTC/USDC")
+        assert restarted.brain_service.update_from_closed_trade.call_count == 1
+
+    async def test_an_unconfirmed_pending_lesson_is_skipped_not_learned(self, tmp_path: Path) -> None:
+        position = _position(entry_execution_quality=verified_market_evidence())
+        strategy, _, _, post_mortem = _strategy(tmp_path, None)
+        post_mortem.repository.get_post_mortem_for_trade.return_value = None
+        strategy.position_intents().record_pending_lesson(
+            "executor_exit_journal#event-1",
+            strategy._pending_lesson_payload(
+                position, 84500.0, "take_profit", None, make_market_conditions(),
+                proven_exit(), 42, postmortem_confirmed=False,
+            ),
+        )
+
+        assert await strategy.retry_pending_lessons() == 0
+
+        strategy.brain_service.update_from_closed_trade.assert_not_called()
+        assert strategy.position_intents().pending_lessons() == {}
+        journal = strategy.position_intents().path.read_text(encoding="utf-8")
+        assert '"event_type": "lesson_skipped"' in journal
+        assert '"event_type": "lesson_completed"' not in journal
+
+    async def test_a_postmortem_lookup_error_keeps_pending_and_a_durable_row_recovers_it(
+        self, tmp_path: Path
+    ) -> None:
+        position = _position(entry_execution_quality=verified_market_evidence())
+        strategy, _, _, post_mortem = _strategy(tmp_path, None)
+        lookup = post_mortem.repository.get_post_mortem_for_trade
+        lookup.side_effect = RuntimeError("db locked")
+        strategy.position_intents().record_pending_lesson(
+            "executor_exit_journal#event-1",
+            strategy._pending_lesson_payload(
+                position, 84500.0, "take_profit", None, make_market_conditions(),
+                proven_exit(), 42, postmortem_confirmed=False,
+            ),
+        )
+
+        assert await strategy.retry_pending_lessons() == 0
+        strategy.brain_service.update_from_closed_trade.assert_not_called()
+        assert "executor_exit_journal#event-1" in strategy.position_intents().pending_lessons()
+
+        lookup.side_effect = None
+        lookup.return_value = {"id": 1, "trade_id": 42}
+        strategy.brain_service.update_from_closed_trade.return_value = True
+
+        assert await strategy.retry_pending_lessons() == 1
+        strategy.brain_service.update_from_closed_trade.assert_called_once()
+        assert strategy.position_intents().pending_lessons() == {}
+
+    async def test_an_unverifiable_pending_lesson_is_skipped_not_retried(self, tmp_path: Path) -> None:
+        position = _position(entry_execution_quality=verified_market_evidence())
+        strategy, _, _, _ = _strategy(tmp_path, None)
+        strategy.position_intents().record_pending_lesson(
+            "executor_exit_journal#event-1",
+            strategy._pending_lesson_payload(
+                position, 84500.0, "take_profit", None, make_market_conditions(),
+                proven_exit(price=None), 42, postmortem_confirmed=True,
+            ),
+        )
+
+        assert await strategy.retry_pending_lessons() == 0
+        strategy.brain_service.update_from_closed_trade.assert_not_called()
+        assert strategy.position_intents().pending_lessons() == {}
+
+    async def test_retry_skips_a_lesson_while_its_postmortem_is_still_running(
+        self, tmp_path: Path
+    ) -> None:
+        position = _position(entry_execution_quality=verified_market_evidence())
+        strategy, _, _, post_mortem = _strategy(tmp_path, position)
+        seen: dict[str, Any] = {}
+
+        async def analyze(**_kwargs: Any) -> Any:
+            seen["pending"] = strategy.position_intents().pending_lessons()
+            seen["active"] = set(strategy._postmortem_lessons)
+            seen["retried"] = await strategy.retry_pending_lessons()
+            seen["after_retry"] = strategy.position_intents().pending_lessons()
+            return MagicMock()
+
+        post_mortem.analyze_closed_trade = AsyncMock(side_effect=analyze)
+        await strategy.close_position(
+            "take_profit", 84500.0, make_market_conditions(),
+            filled_quantity=0.00554, evidence=proven_exit(),
+        )
+
+        assert seen["pending"]["executor_exit_journal#event-1"]["postmortem_confirmed"] is False
+        assert seen["active"] == {"executor_exit_journal#event-1"}
+        assert seen["retried"] == 0
+        assert "executor_exit_journal#event-1" in seen["after_retry"]
+        assert strategy._postmortem_lessons == set()
+        assert strategy.brain_service.update_from_closed_trade.call_count == 1
+        assert strategy.position_intents().pending_lessons() == {}
+
+    async def test_retry_does_not_overlap_the_original_brain_write(self, tmp_path: Path) -> None:
+        position = _position(entry_execution_quality=verified_market_evidence())
+        strategy, _, _, _ = _strategy(tmp_path, position)
+        started, release = Event(), Event()
+
+        def blocked_write(**_kwargs: Any) -> bool:
+            started.set()
+            assert release.wait(timeout=5)
+            return True
+
+        strategy.brain_service.update_from_closed_trade.side_effect = blocked_write
+        close = asyncio.create_task(
+            strategy.close_position(
+                "take_profit", 84500.0, make_market_conditions(),
+                filled_quantity=0.00554, evidence=proven_exit(),
+            )
+        )
+        assert await asyncio.to_thread(started.wait, 5)
+
+        assert await strategy.retry_pending_lessons() == 0
+
+        assert strategy.brain_service.update_from_closed_trade.call_count == 1
+        assert "executor_exit_journal#event-1" in strategy.position_intents().pending_lessons()
+
+        release.set()
+        await close
+
+        assert strategy.brain_service.update_from_closed_trade.call_count == 1
+        assert strategy.position_intents().pending_lessons() == {}
+        assert strategy._postmortem_lessons == set()
+
+    async def test_two_concurrent_retries_learn_the_same_lesson_once(self, tmp_path: Path) -> None:
+        position = _position(entry_execution_quality=verified_market_evidence())
+        strategy, _, _, _ = _strategy(tmp_path, None)
+        strategy.position_intents().record_pending_lesson(
+            "executor_exit_journal#event-1",
+            strategy._pending_lesson_payload(
+                position, 84500.0, "take_profit", None, make_market_conditions(),
+                proven_exit(), 42, postmortem_confirmed=True,
+            ),
+        )
+        started, release = Event(), Event()
+        calls: list[dict[str, Any]] = []
+
+        def blocked_retry(**kwargs: Any) -> bool:
+            calls.append(kwargs)
+            started.set()
+            assert release.wait(timeout=5)
+            return True
+
+        strategy.brain_service.update_from_closed_trade.side_effect = blocked_retry
+        first = asyncio.create_task(strategy.retry_pending_lessons())
+        assert await asyncio.to_thread(started.wait, 5)
+
+        assert await strategy.retry_pending_lessons() == 0
+        assert len(calls) == 1
+        assert "executor_exit_journal#event-1" in strategy.position_intents().pending_lessons()
+
+        release.set()
+        assert await first == 1
+        assert len(calls) == 1
+        assert strategy.position_intents().pending_lessons() == {}
+        assert strategy._postmortem_lessons == set()
 
 
 class TestBookedAmountComesFromTheFill:

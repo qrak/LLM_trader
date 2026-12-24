@@ -13,6 +13,7 @@ from src.analyzer.pattern_engine.indicator_patterns.structure_patterns import (
     find_pivots_numba,
     swing_structure_numba,
 )
+from src.utils.format_utils import FormatUtils
 from src.utils.pattern_recency import filter_recent_patterns
 
 
@@ -261,6 +262,58 @@ def test_the_structure_line_states_its_pivot_scale_and_the_pivot_dates():
     assert f"{PIVOT_WINDOW}-bar pivots over the last {len(closes)} closed candles" in structure["description"]
     assert " UTC)" in structure["description"]
     assert structure["details"]["basis"] in structure["description"]
+    assert " vs " not in structure["description"]
+    assert "last swing high " in structure["description"]
+    assert "last swing low " in structure["description"]
+    assert " > " in structure["description"]
+
+
+def test_the_structure_line_compares_pivot_prices_with_explicit_operators():
+    highs, lows, closes = wave(200, slope=0.5)
+    opens = closes - 0.2
+    volume = np.full(len(closes), 1000.0)
+    timestamps = [datetime(2026, 12, 1, 16, 0) + timedelta(hours=4 * i) for i in range(len(closes))]
+    ohlcv = np.column_stack([
+        np.arange(len(closes), dtype=float) * 4 * 3600 * 1000,
+        opens, highs, lows, closes, volume,
+    ])
+
+    patterns = IndicatorPatternEngine(format_utils=FormatUtils()).detect_patterns(
+        {}, ohlcv, None, timestamps
+    )
+
+    structure = next(p for p in patterns["structure"] if p["type"].startswith("structure_"))
+    description = structure["description"]
+    details = structure["details"]
+    high = FormatUtils.fmt_price(details["last_high"], grouping=False)
+    previous_high = FormatUtils.fmt_price(details["previous_high"], grouping=False)
+    low = FormatUtils.fmt_price(details["last_low"], grouping=False)
+    previous_low = FormatUtils.fmt_price(details["previous_low"], grouping=False)
+    assert f"last swing high {high} (" in description
+    assert f") > {previous_high} (" in description
+    assert f"last swing low {low} (" in description
+    assert f") > {previous_low} (" in description
+    assert " vs " not in description
+
+
+def test_detected_patterns_keep_low_price_pivot_precision():
+    scale = 0.0005
+    highs, lows, closes = wave(80, slope=0.5)
+    highs, lows, closes = highs * scale, lows * scale, closes * scale
+    opens = closes - 0.00002
+    volume = np.full(len(closes), 1000.0)
+    timestamps = np.arange(len(closes), dtype=float) * 4 * 3600 * 1000
+    ohlcv = np.column_stack([timestamps, opens, highs, lows, closes, volume])
+
+    patterns = IndicatorPatternEngine(format_utils=FormatUtils()).detect_patterns({}, ohlcv)
+
+    structure = next(p for p in patterns["structure"] if p["type"].startswith("structure_"))
+    details = structure["details"]
+    formatted = FormatUtils.fmt_price(details["last_high"], grouping=False)
+    assert f"last swing high {formatted} " in structure["description"]
+    assert formatted != f"{details['last_high']:.2f}"
+    assert "," not in formatted
+    assert " vs " not in structure["description"]
 
 
 def test_the_structure_line_omits_dates_when_no_timestamps_are_supplied():

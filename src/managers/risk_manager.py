@@ -106,6 +106,11 @@ class RiskManager:
             raise ValueError("capital must be a non-negative finite number")
         direction = entry_direction(signal)
         mc = market_conditions
+        model_sl = float(stop_loss) if stop_loss and stop_loss > 0 else None
+        model_tp = float(take_profit) if take_profit and take_profit > 0 else None
+        sl_source = "model" if model_sl is not None else "policy"
+        tp_source = "model" if model_tp is not None else "policy"
+        tp_cap_info: dict[str, Any] | None = None
 
         atr = mc.atr if mc and mc.atr > 0 else current_price * RegimeRiskProfileSelector.UNMEASURED_ATR_PCT / 100
         atr_pct = mc.atr_percentage if mc and mc.atr_percentage > 0 else (atr / current_price) * 100
@@ -154,6 +159,7 @@ class RiskManager:
 
         if sl_distance_raw > 0.10:
             self.logger.warning("SL distance %s exceeds 10%% max, clamping", f"{sl_distance_raw:.1%}")
+            sl_source = "policy"
             self._last_frictions.append({
                 "guard_type": "sl_distance_max",
                 "direction": direction,
@@ -170,6 +176,7 @@ class RiskManager:
                 final_sl = current_price * 1.10
         elif sl_distance_raw < 0.01:
             self.logger.warning("SL distance %s below 1.0%% min, expanding", f"{sl_distance_raw:.1%}")
+            sl_source = "policy"
             self._last_frictions.append({
                 "guard_type": "sl_distance_min",
                 "direction": direction,
@@ -188,6 +195,7 @@ class RiskManager:
         tp_distance_raw = abs(final_tp - current_price) / current_price
         if tp_distance_raw > 0.50:
             self.logger.warning("TP distance %s exceeds 50%% max, clamping", f"{tp_distance_raw:.1%}")
+            tp_source = "policy"
             self._last_frictions.append({
                 "guard_type": "tp_distance_max",
                 "direction": direction,
@@ -206,6 +214,7 @@ class RiskManager:
         if direction == "LONG":
             if final_sl >= current_price:
                 self.logger.warning("Invalid SL for LONG (%s >= %s), using dynamic", final_sl, current_price)
+                sl_source = "policy"
                 self._last_frictions.append({
                     "guard_type": "sl_below_entry",
                     "direction": direction,
@@ -218,6 +227,7 @@ class RiskManager:
                 final_sl = dynamic_sl
             if final_tp <= current_price:
                 self.logger.warning("Invalid TP for LONG (%s <= %s), using dynamic", final_tp, current_price)
+                tp_source = "policy"
                 self._last_frictions.append({
                     "guard_type": "tp_below_entry",
                     "direction": direction,
@@ -232,6 +242,7 @@ class RiskManager:
         else:
             if final_sl <= current_price:
                 self.logger.warning("Invalid SL for SHORT (%s <= %s), using dynamic", final_sl, current_price)
+                sl_source = "policy"
                 self._last_frictions.append({
                     "guard_type": "sl_below_entry",
                     "direction": direction,
@@ -244,6 +255,7 @@ class RiskManager:
                 final_sl = dynamic_sl
             if final_tp >= current_price:
                 self.logger.warning("Invalid TP for SHORT (%s >= %s), using dynamic", final_tp, current_price)
+                tp_source = "policy"
                 self._last_frictions.append({
                     "guard_type": "tp_below_entry",
                     "direction": direction,
@@ -263,29 +275,22 @@ class RiskManager:
             if capped_tp != final_tp:
                 original_distance = abs(final_tp - current_price) / current_price
                 capped_distance = abs(capped_tp - current_price) / current_price
+                tp_source = "policy"
+                tp_cap_info = {
+                    "category": tp_cap.category,
+                    "atr_multiple": tp_cap.atr_multiple,
+                    "atr_percentage": tp_cap.atr_percentage,
+                    "max_distance_fraction": tp_cap.max_distance_fraction,
+                    "limit_price": limit,
+                    "model_tp": model_tp,
+                    "pre_cap_tp": final_tp,
+                    "corrected_tp": capped_tp,
+                }
                 self.logger.warning(
                     "TP %.2f%% exceeds %s cap %.2f ATR (%.2f%%) — clipping to %.2f%%",
                     original_distance * 100, tp_cap.category, tp_cap.atr_multiple,
                     tp_cap.max_distance_fraction * 100, capped_distance * 100,
                 )
-                self._last_frictions.append({
-                    "guard_type": "tp_regime_cap",
-                    "direction": direction,
-                    "category": tp_cap.category,
-                    "atr_multiple": tp_cap.atr_multiple,
-                    "atr_percentage": tp_cap.atr_percentage,
-                    "suggested_tp": final_tp,
-                    "suggested_tp_pct": original_distance,
-                    "corrected_tp": capped_tp,
-                    "corrected_tp_pct": capped_distance,
-                    "current_price": current_price,
-                    "volatility_level": volatility_level,
-                    "detail": (
-                        f"TP {original_distance * 100:.2f}% exceeded {tp_cap.category} cap "
-                        f"{tp_cap.atr_multiple:g} ATR ({tp_cap.max_distance_fraction * 100:.2f}%) "
-                        f"and was clipped to {capped_distance * 100:.2f}%"
-                    ),
-                })
                 final_tp = capped_tp
 
         profile_cap = self.regime_profile_selector.get_position_size_cap(profile)
@@ -317,6 +322,11 @@ class RiskManager:
             rr_ratio=rr_ratio,
             volatility_level=volatility_level,
             regime_profile=profile.value,
+            model_stop_loss=model_sl,
+            model_take_profit=model_tp,
+            sl_source=sl_source,
+            tp_source=tp_source,
+            tp_cap=tp_cap_info,
         )
 
     def get_and_clear_frictions(self) -> list[dict[str, Any]]:

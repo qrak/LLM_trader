@@ -511,6 +511,39 @@ def test_guard_rejection_feedback_renders_system_block():
     assert "System block: symbol blocked" in feedback
 
 
+def test_blocked_trade_feedback_skips_legacy_account_guard_and_tp_cap():
+    memory = MagicMock()
+    memory.get_recent_blocked_trades.return_value = [
+        {
+            "guard_type": "portfolio_loss_streak", "direction": "LONG",
+            "confidence": "HIGH", "volatility_level": "MEDIUM",
+            "reason": "5 consecutive losses; cooldown 4h not elapsed",
+            "feedback_kind": "guard_rejection",
+        },
+        {
+            "guard_type": "tp_regime_cap", "direction": "SHORT",
+            "confidence": "MEDIUM", "volatility_level": "LOW",
+            "suggested_rr": 1.29, "required_rr": 1.0,
+            "suggested_sl_pct": 0.0107, "suggested_tp_pct": 0.0395,
+            "reasoning_snippet": "TP was clipped, not blocked",
+        },
+        {
+            "guard_type": "rr_minimum", "direction": "SHORT",
+            "confidence": "LOW", "volatility_level": "MEDIUM",
+            "suggested_rr": 0.8, "required_rr": 1.0, "rr_delta": -0.2,
+            "suggested_sl_pct": 0.02, "suggested_tp_pct": 0.016,
+            "reasoning_snippet": "R/R below floor",
+        },
+    ]
+
+    feedback = VectorMemoryService.get_blocked_trade_feedback(memory, n=5, max_age_hours=168)
+
+    assert "Portfolio Loss-Streak Cooldown" not in feedback
+    assert "Tp Regime Cap" not in feedback
+    assert "R/R Minimum Guard (1 recent):" in feedback
+    assert "Your R/R: 0.80 | Required: 1.00 (gap: -0.20)" in feedback
+
+
 def test_service_setup_outage_disables_every_store_and_read():
 
     client = MagicMock()
@@ -552,6 +585,17 @@ def test_store_experience_upserts_one_row_per_trade_id():
     calls = service._collection.upsert.call_args_list
     assert [call.kwargs["ids"] for call in calls] == [["trade-dup"], ["trade-dup"]]
     assert [call.kwargs["metadatas"][0]["outcome"] for call in calls] == ["WIN", "LOSS"]
+
+
+def test_experience_exists_reads_only_the_requested_trade_id():
+    service = make_service()
+    service._collection.get.return_value = {"ids": ["trade-1"], "metadatas": [{}]}
+
+    assert service.experience_exists("trade-1") is True
+    service._collection.get.assert_called_once_with(ids=["trade-1"], include=["metadatas"])
+
+    service._collection.get.return_value = {"ids": [], "metadatas": []}
+    assert service.experience_exists("trade-missing") is False
 
 
 
@@ -1073,11 +1117,17 @@ def test_update_rule_validation_feedback_updates_support_and_contradiction_count
         "ids": ["rule-best", "rule-avoid"],
         "metadatas": [
             {"rule_type": "best_practice", "timestamp": now, "validation_hit_count": 1, "regime": "BULLISH"},
-            {"rule_type": "anti_pattern", "timestamp": now, "contradiction_count": 2, "regime": "BULLISH"},
+            {
+                "rule_type": "anti_pattern",
+                "timestamp": now,
+                "contradiction_count": 2,
+                "direction": "LONG",
+                "regime": "BULLISH",
+            },
         ],
     }
 
-    updated = service.update_rule_validation_feedback({"regime": "BULLISH"}, outcome="WIN")
+    updated = service.update_rule_validation_feedback({"direction": "LONG", "regime": "BULLISH"}, outcome="WIN")
 
     assert updated == 2
     update_kwargs = service._semantic_rules_collection.update.call_args.kwargs
@@ -1115,22 +1165,35 @@ def test_update_rule_validation_feedback_skips_rules_whose_conditions_differ():
     service = make_service()
     service._semantic_rules_collection.count.return_value = 3
     service._semantic_rules_collection.get.return_value = {
-        "ids": ["rule-bullish", "rule-bearish", "rule-unconditional"],
+        "ids": ["rule-bullish", "rule-bearish", "rule-ai"],
         "metadatas": [
-            {"rule_type": "anti_pattern", "regime": "BULLISH", "adx_bucket": "HIGH_ADX"},
-            {"rule_type": "anti_pattern", "regime": "BEARISH"},
+            {
+                "rule_type": "anti_pattern",
+                "direction": "LONG",
+                "regime": "BULLISH",
+                "adx_bucket": "HIGH_ADX",
+            },
+            {"rule_type": "anti_pattern", "direction": "LONG", "regime": "BEARISH"},
             {"rule_type": "ai_mistake", "entry_confidence": "MEDIUM"},
         ],
     }
 
     updated = service.update_rule_validation_feedback(
-        {"regime": "BULLISH", "adx_bucket": "HIGH_ADX", "entry_confidence": "MEDIUM"}, outcome="LOSS"
+        {
+            "direction": "LONG",
+            "regime": "BULLISH",
+            "adx_bucket": "HIGH_ADX",
+            "entry_confidence": "MEDIUM",
+            "adx": 15.0,
+            "choppiness": 55.0,
+        },
+        outcome="LOSS",
     )
 
     assert updated == 2
     assert service._semantic_rules_collection.update.call_args.kwargs["ids"] == [
         "rule-bullish",
-        "rule-unconditional",
+        "rule-ai",
     ]
 
     warning_stats = {
@@ -1227,6 +1290,112 @@ def test_rule_feedback_requires_a_declared_condition_to_be_present():
 
     assert updated == 0
     service._semantic_rules_collection.update.assert_not_called()
+
+
+def test_rule_feedback_updates_every_matching_rule():
+    service = make_service()
+    metadatas = [
+        {"rule_type": "anti_pattern", "direction": "LONG", "regime": "BULLISH"}
+        for _ in range(6)
+    ]
+    service._semantic_rules_collection.count.return_value = len(metadatas)
+    service._semantic_rules_collection.get.return_value = {
+        "ids": [f"rule-{index}" for index in range(len(metadatas))],
+        "metadatas": metadatas,
+    }
+
+    updated = service.update_rule_validation_feedback(
+        {"direction": "LONG", "regime": "BULLISH"}, outcome="LOSS"
+    )
+
+    assert updated == 6
+    assert service._semantic_rules_collection.update.call_args.kwargs["ids"] == [
+        f"rule-{index}" for index in range(len(metadatas))
+    ]
+
+
+def test_ai_mistake_feedback_requires_the_non_trending_premise():
+    service = make_service()
+    service._semantic_rules_collection.count.return_value = 1
+    service._semantic_rules_collection.get.return_value = {
+        "ids": ["rule-ai"],
+        "metadatas": [{"rule_type": "ai_mistake", "entry_confidence": "HIGH"}],
+    }
+    base = {"direction": "LONG", "regime": "BULLISH", "adx_bucket": "HIGH_ADX", "entry_confidence": "HIGH"}
+
+    assert service.update_rule_validation_feedback(
+        {**base, "adx": 30.0, "choppiness": 40.0}, outcome="LOSS"
+    ) == 0
+    assert service.update_rule_validation_feedback(
+        {**base, "adx": 15.0, "choppiness": 40.0}, outcome="LOSS"
+    ) == 1
+
+
+def test_feedback_rejects_unknown_declared_and_current_conditions():
+    service = make_service()
+    service._semantic_rules_collection.count.return_value = 2
+    service._semantic_rules_collection.get.return_value = {
+        "ids": ["rule-unknown-declared", "rule-known"],
+        "metadatas": [
+            {"rule_type": "anti_pattern", "direction": "UNKNOWN", "regime": "BULLISH"},
+            {"rule_type": "anti_pattern", "direction": "LONG", "regime": "BULLISH"},
+        ],
+    }
+
+    assert service.update_rule_validation_feedback(
+        {"direction": "LONG", "regime": "BULLISH"}, outcome="LOSS"
+    ) == 1
+    assert service._semantic_rules_collection.update.call_args.kwargs["ids"] == ["rule-known"]
+
+    assert service.update_rule_validation_feedback(
+        {"direction": "UNKNOWN", "regime": "BULLISH"}, outcome="LOSS"
+    ) == 0
+
+
+def test_feedback_rejects_missing_exit_profile_when_the_rule_declares_one():
+    service = make_service()
+    service._semantic_rules_collection.count.return_value = 1
+    service._semantic_rules_collection.get.return_value = {
+        "ids": ["rule-best"],
+        "metadatas": [
+            {
+                "rule_type": "best_practice",
+                "direction": "LONG",
+                "regime": "BULLISH",
+                "exit_profile_key": "sl_hard_15m|tp_hard_15m",
+            }
+        ],
+    }
+
+    assert service.update_rule_validation_feedback(
+        {"direction": "LONG", "regime": "BULLISH"}, outcome="WIN"
+    ) == 0
+    assert service.update_rule_validation_feedback(
+        {
+            "direction": "LONG",
+            "regime": "BULLISH",
+            "exit_profile_key": "sl_soft_15m|tp_hard_15m",
+        },
+        outcome="WIN",
+    ) == 0
+    assert service.update_rule_validation_feedback(
+        {
+            "direction": "LONG",
+            "regime": "BULLISH",
+            "exit_profile_key": "sl_hard_15m|tp_hard_15m",
+        },
+        outcome="WIN",
+    ) == 1
+
+
+def test_rule_feedback_failure_is_raised_for_retry():
+    service = make_service()
+    service._semantic_rules_collection.count.side_effect = RuntimeError("chroma down")
+
+    with pytest.raises(RuntimeError, match="chroma down"):
+        service.update_rule_validation_feedback({"regime": "BULLISH"}, outcome="WIN")
+
+    service.logger.error.assert_called_once()
 
 
 @pytest.mark.parametrize(

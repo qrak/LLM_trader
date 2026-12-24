@@ -29,6 +29,7 @@ from .executor_reconciliation import (
     LESSON_SKIPPED_NO_POST_MORTEM,
     MAX_LEARNED_EXIT_EVENTS,
     ExecutorReconciliationMixin,
+    ExitEvidence,
     ExitRecords,
     LocalPositionReconciliation,
     PaperExitEvidence,
@@ -126,6 +127,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         self._last_booked_exit: dict[str, Any] | None = None
         self._last_reconciliation: LocalPositionReconciliation | None = None
         self._learned_exit_events: set[str] = set()
+        self._postmortem_lessons: set[str] = set()
 
         self._tf_minutes: int = TimeframeValidator.to_minutes(config.TIMEFRAME)
 
@@ -136,6 +138,10 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
 
         self._last_sl_tightening_evaluation: TighteningEvaluation | None = None
         self._last_floor_override: str | None = None
+        self._metrics_debounce_seconds = 1.0
+        self._metrics_save_task: asyncio.Task[None] | None = None
+        self._metrics_save_identity: str | None = None
+        self._metrics_dirty = False
 
         if self.current_position is not None and self.current_position.paper:
             self._recover_paper_close(self.current_position)
@@ -184,19 +190,93 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             )
             if floor is not None and self._stop_is_tighter(floor, position.stop_loss):
                 old_sl = position.stop_loss
-                self.current_position = replace(position, stop_loss=floor)
+                old_sl_source = position.sl_source
+                events = list(position.profit_lock_events)
+                event = self._profit_lock_event(position, old_sl, floor, position.max_profit_pct)
+                if event is not None:
+                    events.append(event)
+                self.current_position = replace(
+                    position, stop_loss=floor, sl_source="policy", profit_lock_events=events
+                )
                 await self.persistence.async_save_position(self.current_position)
-                await self._record_profit_lock_update(old_sl, floor, current_price)
+                await self._record_profit_lock_update(
+                    old_sl, floor, current_price, old_sl_source, event
+                )
                 return True
             if metrics_changed and persist_metrics:
                 await self.persistence.async_save_position(position)
             return True
+
+    async def record_market_print(self, current_price: float) -> bool:
+
+        if not self._usable_exit_price(current_price):
+            return False
+        async with self._position_lock():
+            position = self.current_position
+            if position is None:
+                return False
+            before = (position.max_drawdown_pct, position.max_profit_pct, position.max_profit_at)
+            position.update_metrics(current_price)
+            changed = before != (
+                position.max_drawdown_pct, position.max_profit_pct, position.max_profit_at
+            )
+            if not changed:
+                return False
+            identity = position_identity(position)
+            self._metrics_dirty = True
+            if (
+                self._metrics_save_task is None
+                or self._metrics_save_task.done()
+                or self._metrics_save_identity != identity
+            ):
+                self._metrics_save_identity = identity
+                self._metrics_save_task = asyncio.create_task(
+                    self._flush_position_metrics(identity)
+                )
+            return True
+
+    async def _flush_position_metrics(self, identity: str) -> None:
+
+        current_task = asyncio.current_task()
+        try:
+            while True:
+                await asyncio.sleep(self._metrics_debounce_seconds)
+                async with self._position_lock():
+                    position = self.current_position
+                    if position is None or position_identity(position) != identity:
+                        if self._metrics_save_task is current_task:
+                            self._metrics_dirty = False
+                            self._metrics_save_task = None
+                            self._metrics_save_identity = None
+                        return
+                    if not self._metrics_dirty:
+                        if self._metrics_save_task is current_task:
+                            self._metrics_save_task = None
+                            self._metrics_save_identity = None
+                        return
+                    try:
+                        await self.persistence.async_save_position(position)
+                    except Exception as e:  # noqa: BLE001
+                        self.logger.warning("Failed to persist position metrics: %s", e)
+                        if self._metrics_save_task is current_task:
+                            self._metrics_dirty = False
+                            self._metrics_save_task = None
+                            self._metrics_save_identity = None
+                        return
+                    self._metrics_dirty = False
+        except asyncio.CancelledError:
+            if self._metrics_save_task is current_task:
+                self._metrics_save_task = None
+                self._metrics_save_identity = None
+            raise
 
     async def _record_profit_lock_update(
         self,
         old_sl: float,
         new_sl: float,
         current_price: float,
+        old_sl_source: str,
+        profit_lock_event: dict[str, Any] | None,
     ) -> None:
 
         position = self.current_position
@@ -231,6 +311,13 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                 "old_take_profit": position.take_profit,
                 "new_stop_loss": new_sl,
                 "new_take_profit": position.take_profit,
+                "old_sl_source": old_sl_source,
+                "old_tp_source": position.tp_source,
+                "new_sl_source": position.sl_source,
+                "new_tp_source": position.tp_source,
+                "profit_lock_event_timestamps": (
+                    [profit_lock_event["timestamp"]] if profit_lock_event else []
+                ),
                 "bot_override": reason.removeprefix("Bot profit lock — "),
             },
             detail=(
@@ -518,6 +605,172 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         return decision
 
     @staticmethod
+    def _lesson_event_id(evidence: Any) -> str:
+        if isinstance(evidence, dict):
+            return str(evidence.get("event_id") or "")
+        return str(getattr(evidence, "event_id", None) or "")
+
+    @staticmethod
+    def _lesson_evidence_payload(evidence: Any) -> dict[str, Any]:
+        if isinstance(evidence, PaperExitEvidence):
+            return {"kind": "paper", "data": evidence.to_dict()}
+        if isinstance(evidence, ExitEvidence):
+            return {"kind": "exit", "data": evidence.to_dict()}
+        if isinstance(evidence, dict):
+            return {"kind": "mapping", "data": dict(evidence)}
+        return {"kind": "none", "data": None}
+
+    @staticmethod
+    def _lesson_evidence_from_payload(payload: dict[str, Any]) -> Any:
+        kind = payload.get("kind")
+        data = payload.get("data")
+        if kind == "paper" and isinstance(data, dict):
+            return PaperExitEvidence(**data)
+        if kind == "exit" and isinstance(data, dict):
+            return ExitEvidence(**data)
+        if kind == "mapping" and isinstance(data, dict):
+            return data
+        return None
+
+    @classmethod
+    def _pending_lesson_payload(
+        cls,
+        position: Position,
+        close_price: float,
+        close_reason: str,
+        entry_decision: TradeDecision | None,
+        market_conditions: MarketConditions,
+        evidence: Any,
+        close_row_id: int,
+        *,
+        postmortem_confirmed: bool,
+    ) -> dict[str, Any]:
+        return {
+            "trade_id": (
+                close_row_id
+                if isinstance(close_row_id, int) and not isinstance(close_row_id, bool)
+                else None
+            ),
+            "position_id": position_identity(position),
+            "event_id": cls._lesson_event_id(evidence),
+            "position": position.to_dict(),
+            "close_price": close_price,
+            "close_reason": close_reason,
+            "entry_decision": (
+                {
+                    "action": str(entry_decision.action),
+                    "confidence": str(entry_decision.confidence),
+                    "reasoning": str(entry_decision.reasoning),
+                }
+                if entry_decision is not None
+                else None
+            ),
+            "market_conditions": market_conditions.to_dict(),
+            "evidence": cls._lesson_evidence_payload(evidence),
+            "postmortem_confirmed": postmortem_confirmed,
+        }
+
+    @classmethod
+    def _pending_lesson_kwargs(cls, payload: dict[str, Any]) -> dict[str, Any]:
+        position = Position.from_dict(payload["position"])
+        entry_decision = payload.get("entry_decision")
+        return {
+            "position": position,
+            "close_price": float(payload["close_price"]),
+            "close_reason": str(payload["close_reason"]),
+            "entry_decision": (
+                TradeDecision(
+                    timestamp=datetime.now(UTC),
+                    symbol=position.symbol,
+                    action=str(entry_decision.get("action") or ""),
+                    confidence=str(entry_decision.get("confidence") or ""),
+                    price=position.entry_price,
+                    reasoning=str(entry_decision.get("reasoning") or ""),
+                )
+                if entry_decision is not None
+                else None
+            ),
+            "market_conditions": MarketConditions.from_dict(payload["market_conditions"]),
+            "evidence": cls._lesson_evidence_from_payload(payload.get("evidence") or {}),
+        }
+
+    async def _pending_lesson_postmortem_confirmed(self, payload: dict[str, Any]) -> bool | None:
+        if payload.get("postmortem_confirmed") is True:
+            return True
+        trade_id = payload.get("trade_id")
+        repository = getattr(self.post_mortem_service, "repository", None)
+        lookup = getattr(repository, "get_post_mortem_for_trade", None)
+        if (
+            not isinstance(trade_id, int)
+            or isinstance(trade_id, bool)
+            or trade_id <= 0
+            or lookup is None
+        ):
+            return False
+        try:
+            return bool(await asyncio.to_thread(lookup, trade_id))
+        except Exception as e:  # noqa: BLE001
+            self.logger.warning("Could not verify post-mortem for pending lesson %s: %s", trade_id, e)
+            return None
+
+    async def retry_pending_lessons(self) -> int:
+        learned = 0
+        try:
+            pending = self.position_intents().pending_lessons()
+        except Exception as e:  # noqa: BLE001
+            self.logger.warning("Could not read pending Brain lessons: %s", e)
+            return 0
+        for lesson_id, payload in pending.items():
+            if lesson_id in self._postmortem_lessons:
+                continue
+            self._postmortem_lessons.add(lesson_id)
+            try:
+                confirmed = await self._pending_lesson_postmortem_confirmed(payload)
+                if confirmed is None:
+                    self.logger.warning(
+                        "Keeping pending Brain lesson %s until its post-mortem is readable", lesson_id
+                    )
+                    continue
+                if not confirmed:
+                    self.logger.warning("Skipping unconfirmed pending Brain lesson %s", lesson_id)
+                    self.position_intents().skip_pending_lesson(lesson_id, "post-mortem not confirmed")
+                    continue
+                try:
+                    kwargs = self._pending_lesson_kwargs(payload)
+                except Exception as e:  # noqa: BLE001
+                    self.logger.error("Skipping unreadable pending Brain lesson %s: %s", lesson_id, e)
+                    self.position_intents().skip_pending_lesson(lesson_id, "unreadable payload")
+                    continue
+                learnable, _ = ExitRecords.is_learnable(kwargs["evidence"])
+                if not learnable or not ExitRecords.entry_is_learnable(
+                    kwargs["position"], kwargs["evidence"]
+                ):
+                    self.logger.warning("Skipping unverifiable pending Brain lesson %s", lesson_id)
+                    self.position_intents().skip_pending_lesson(lesson_id, "unverifiable evidence")
+                    continue
+                try:
+                    recorded = await asyncio.to_thread(
+                        self.brain_service.update_from_closed_trade,
+                        **kwargs,
+                        retry=True,
+                    )
+                except Exception as e:  # noqa: BLE001
+                    self.logger.error("Pending Brain lesson %s failed: %s", lesson_id, e)
+                    continue
+                if not recorded:
+                    self.logger.warning("Pending Brain lesson %s was not stored", lesson_id)
+                    continue
+                self.position_intents().mark_lesson_learned(lesson_id)
+                self._learned_exit_events.add(lesson_id)
+                while len(self._learned_exit_events) > MAX_LEARNED_EXIT_EVENTS:
+                    self._learned_exit_events.pop()
+                learned += 1
+                self.logger.info("Retried pending Brain lesson %s", lesson_id)
+            finally:
+                self._postmortem_lessons.discard(lesson_id)
+        return learned
+
+    @staticmethod
     def _booked_quantity(
         position: Position, filled_quantity: float | None
     ) -> tuple[float, str]:
@@ -630,9 +883,35 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         close_row_id = await self._record_trade_decision(decision)
         if paper_close:
             self._confirm_paper_close(closed_position, paper_reason, current_price)
-        booked_event = getattr(evidence, "event_id", None)
-        if booked_event:
-            self.position_intents().mark_event_booked(str(booked_event), position_identity(closed_position))
+        learn_key = self._lesson_event_id(evidence)
+        lesson_ready = bool(
+            learn_key
+            and learnable
+            and entry_decision is not None
+            and self.post_mortem_service is not None
+            and learn_key not in self._learned_exit_events
+        )
+        if lesson_ready:
+            self._postmortem_lessons.add(learn_key)
+            try:
+                self.position_intents().record_pending_lesson(
+                    learn_key,
+                    self._pending_lesson_payload(
+                        closed_position,
+                        current_price,
+                        reason,
+                        entry_decision,
+                        market_conditions,
+                        evidence,
+                        close_row_id,
+                        postmortem_confirmed=False,
+                    ),
+                )
+            except Exception:
+                self._postmortem_lessons.discard(learn_key)
+                raise
+        if learn_key:
+            self.position_intents().mark_event_booked(learn_key, position_identity(closed_position))
 
         post_mortem_result: Any | None = None
         if not learnable:
@@ -675,72 +954,101 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                     LESSON_SKIPPED_NO_POST_MORTEM, closed_position.symbol, reason,
                 )
 
-        try:
-            self.statistics_service.recalculate(self.config.DEMO_QUOTE_CAPITAL)
-        except Exception as e:  # noqa: BLE001
-            self.logger.error("Error recalculating statistics: %s", e)
-        if paper_close:
-            await self.persistence.async_save_position(None, strict=True)
-        else:
-            await self.persistence.async_save_position(None)
-        self.current_position = None
-
-        learn_key = str(getattr(evidence, "event_id", None) or "")
-        if not learnable:
-            self.logger.info(
-                "Brain NOT updated (%s) | %s", closed_position.symbol, reason
-            )
-        elif post_mortem_result is None:
-            self.logger.info(
-                "Brain NOT updated: no confirmed post-mortem | %s %s",
-                closed_position.symbol, reason,
-            )
-        elif learn_key in self._learned_exit_events:
-            self.logger.warning(
-                "%s (%s) | %s", LESSON_SKIPPED_ALREADY_LEARNED, learn_key,
-                closed_position.symbol,
-            )
-        else:
-            self._learned_exit_events.add(learn_key)
-            while len(self._learned_exit_events) > MAX_LEARNED_EXIT_EVENTS:
-                self._learned_exit_events.pop()
-            try:
-                if self.dashboard_state:
-                    await self.dashboard_state.mark_brain_rebuild_started(
-                        f"Learning from closed {closed_position.direction} trade"
-                    )
-                recorded = await asyncio.to_thread(
-                    self.brain_service.update_from_closed_trade,
-                    position=closed_position,
-                    close_price=current_price,
-                    close_reason=reason,
-                    entry_decision=entry_decision,
-                    market_conditions=market_conditions,
-                    evidence=evidence,
+        if lesson_ready:
+            if post_mortem_result is not None:
+                self.position_intents().record_pending_lesson(
+                    learn_key,
+                    self._pending_lesson_payload(
+                        closed_position,
+                        current_price,
+                        reason,
+                        entry_decision,
+                        market_conditions,
+                        evidence,
+                        close_row_id,
+                        postmortem_confirmed=True,
+                    ),
                 )
-            except Exception as e:  # noqa: BLE001
-                self._learned_exit_events.discard(learn_key)
-                self.logger.error("Error updating trading brain: %s", e)
-                if self.dashboard_state:
-                    await self.dashboard_state.mark_brain_rebuild_failed("Brain rebuild failed after trade close")
             else:
-                if not recorded:
-                    self._learned_exit_events.discard(learn_key)
-                    self.logger.warning(
-                        "Brain NOT updated: the experience was not stored | %s %s",
-                        closed_position.symbol, reason,
+                self.position_intents().skip_pending_lesson(learn_key, "post-mortem not confirmed")
+
+        try:
+            try:
+                self.statistics_service.recalculate(self.config.DEMO_QUOTE_CAPITAL)
+            except Exception as e:  # noqa: BLE001
+                self.logger.error("Error recalculating statistics: %s", e)
+            if paper_close:
+                await self.persistence.async_save_position(None, strict=True)
+            else:
+                await self.persistence.async_save_position(None)
+            self.current_position = None
+
+            if not learnable:
+                self.logger.info(
+                    "Brain NOT updated (%s) | %s", closed_position.symbol, reason
+                )
+            elif post_mortem_result is None:
+                self.logger.info(
+                    "Brain NOT updated: no confirmed post-mortem | %s %s",
+                    closed_position.symbol, reason,
+                )
+            elif learn_key in self._learned_exit_events:
+                self.logger.warning(
+                    "%s (%s) | %s", LESSON_SKIPPED_ALREADY_LEARNED, learn_key,
+                    closed_position.symbol,
+                )
+            else:
+                self._learned_exit_events.add(learn_key)
+                while len(self._learned_exit_events) > MAX_LEARNED_EXIT_EVENTS:
+                    self._learned_exit_events.pop()
+                try:
+                    if self.dashboard_state:
+                        await self.dashboard_state.mark_brain_rebuild_started(
+                            f"Learning from closed {closed_position.direction} trade"
+                        )
+                    recorded = await asyncio.to_thread(
+                        self.brain_service.update_from_closed_trade,
+                        position=closed_position,
+                        close_price=current_price,
+                        close_reason=reason,
+                        entry_decision=entry_decision,
+                        market_conditions=market_conditions,
+                        evidence=evidence,
                     )
+                except Exception as e:  # noqa: BLE001
+                    self._learned_exit_events.discard(learn_key)
+                    self.logger.error("Error updating trading brain: %s", e)
                     if self.dashboard_state:
                         await self.dashboard_state.mark_brain_rebuild_failed(
-                            "Brain rebuild failed: the experience was not stored"
+                            "Brain rebuild failed after trade close"
                         )
-                elif self.dashboard_state:
-                    await self.dashboard_state.mark_brain_rebuild_completed("Brain state rebuilt from closed trade")
+                else:
+                    if not recorded:
+                        self._learned_exit_events.discard(learn_key)
+                        self.logger.warning(
+                            "Brain NOT updated: the experience was not stored | %s %s",
+                            closed_position.symbol, reason,
+                        )
+                        if self.dashboard_state:
+                            await self.dashboard_state.mark_brain_rebuild_failed(
+                                "Brain rebuild failed: the experience was not stored"
+                            )
+                    else:
+                        if learn_key:
+                            self.position_intents().mark_lesson_learned(learn_key)
+                        if self.dashboard_state:
+                            await self.dashboard_state.mark_brain_rebuild_completed(
+                                "Brain state rebuilt from closed trade"
+                            )
+        finally:
+            if lesson_ready:
+                self._postmortem_lessons.discard(learn_key)
 
     async def process_analysis(
         self, analysis_result: dict, symbol: str, market_price: float | None = None
     ) -> TradeDecision | None:
 
+        await self.retry_pending_lessons()
         try:
             analysis = analysis_result.get("analysis") or {}
             current_price = self._conditions.extract_price(analysis_result)
@@ -918,6 +1226,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         capital_header = [
             "## Capital Status",
             f"- Total Capital: ${capital:,.2f} {currency}",
+            *self._loss_streak_guard_lines(),
         ]
         position_header = "## Current Position"
         allocated = (
@@ -987,6 +1296,9 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             f"- Duration: {hours:.1f} hours",
             f"- Confidence: {pos.confidence}",
         ])
+        tp_cap_line = self._tp_cap_context_line(pos)
+        if tp_cap_line:
+            lines.append(tp_cap_line)
         decay = self._time_decay_policy.evaluate(
             pos,
             now=now,
@@ -994,7 +1306,13 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             breakeven_price=self._tightening_policy.breakeven_price(pos),
         )
         lines.append(f"- Position Age: {decay.age_candles:.1f} candles ({hours:.1f} hours)")
-        lines.append(f"- Time Decay: {decay.stage} — {decay.reason}")
+        if decay.force_close:
+            lines.append(
+                "- Time Decay: force_close at the next analysis unless the live trend flipped in "
+                "favor with ADX >= 25 and the stop already locks profit (the bot verifies it then)"
+            )
+        else:
+            lines.append(f"- Time Decay: {decay.stage} — {decay.reason}")
         if current_price is not None and pos.direction in ("LONG", "SHORT"):
             side = 1 if pos.direction == "LONG" else -1
             if has_entry:
@@ -1101,3 +1419,89 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
 
         lines.extend(self._last_action_outcome_lines())
         return "\n".join(lines)
+
+    def _loss_streak_guard_lines(self) -> list[str]:
+
+        lines = ["", "### Account-wide Loss-Streak Guard (shared account, current)"]
+        policy = self.portfolio_risk_policy
+        if policy is None:
+            lines.append(
+                "- State: UNAVAILABLE — portfolio guard is not configured for this deployment."
+            )
+            return lines
+        try:
+            state = policy.loss_streak_state(self.account, self.config)
+        except Exception as e:  # noqa: BLE001
+            self.logger.warning("Could not read current portfolio loss-streak guard: %s", e)
+            lines.append(
+                "- State: UNAVAILABLE — current shared-account guard state could not be read."
+            )
+            return lines
+        if not state.available:
+            lines.append(f"- State: UNAVAILABLE — {state.reason}.")
+        elif state.active:
+            latest = self._format_guard_time(state.latest_closed_at)
+            expiry = self._format_guard_time(state.cooldown_expires_at)
+            lines.append(
+                f"- State: ACTIVE — {state.streak} consecutive losses (limit {state.limit}); "
+                f"latest loss {latest}; cooldown {state.cooldown_hours:g}h ends {expiry}; "
+                "new entries blocked; HOLD/CLOSE/UPDATE allowed."
+            )
+        elif state.limit <= 0 or state.cooldown_hours <= 0:
+            lines.append(
+                "- State: DISABLED — loss-streak guard disabled by config (limit/cooldown 0)."
+            )
+        else:
+            latest = self._format_guard_time(state.latest_closed_at)
+            lines.append(
+                f"- State: CLEAR — {state.streak} consecutive losses (limit {state.limit}); "
+                f"latest closed {latest}; no active cooldown."
+            )
+        lines.append(f"- Checked at: {self._format_guard_time(state.checked_at)}")
+        return lines
+
+    @staticmethod
+    def _format_guard_time(value: datetime | None) -> str:
+
+        if value is None:
+            return "N/A"
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=UTC)
+        return value.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+    @staticmethod
+    def _finite_number(value: Any) -> bool:
+
+        return (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(float(value))
+        )
+
+    def _tp_cap_context_line(self, pos: Position) -> str | None:
+
+        cap = pos.tp_cap
+        if not isinstance(cap, dict) or not cap:
+            return None
+        qualifier = str(cap.get("category") or "policy").replace("_", " ")
+        atr = cap.get("atr_multiple")
+        max_fraction = cap.get("max_distance_fraction")
+        if self._finite_number(atr):
+            qualifier += f" {float(atr):g} ATR"
+        if self._finite_number(max_fraction):
+            qualifier += f" ({float(max_fraction) * 100:.2f}%)"
+        parts = [f"Applied TP Cap (adjustment): {qualifier}"]
+        model_tp = cap.get("model_tp") or pos.model_take_profit
+        final_tp = pos.take_profit
+        if self._finite_number(model_tp) and self._finite_number(final_tp):
+            parts.append(
+                f"model TP ${FormatUtils.fmt_price(float(model_tp))} → "
+                f"TP ${FormatUtils.fmt_price(float(final_tp))}"
+            )
+        elif self._finite_number(final_tp):
+            parts.append(f"TP ${FormatUtils.fmt_price(float(final_tp))}")
+        if self._finite_number(pos.rr_ratio_at_entry):
+            parts.append(f"R/R at entry {float(pos.rr_ratio_at_entry):.2f}")
+        if pos.tp_source:
+            parts.append(f"TP source={pos.tp_source}")
+        return "- " + "; ".join(parts) + "."

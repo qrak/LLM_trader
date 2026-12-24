@@ -1,5 +1,6 @@
 
 
+import math
 from typing import TYPE_CHECKING, Any
 
 from src.logger.logger import Logger
@@ -123,6 +124,8 @@ class TradingBrainService:
         market_conditions: "MarketConditions",
         entry_decision: TradeDecision | None = None,
         evidence: Any | None = None,
+        *,
+        retry: bool = False,
     ) -> bool:
 
         learnable, reason = ExitRecords.is_learnable(evidence)
@@ -138,6 +141,11 @@ class TradingBrainService:
             )
             return False
         self.context_provider.clear_stats_cache()
+        already_stored = retry and self.vector_memory.experience_exists(
+            self.experience_recorder.dedup_id(position)
+        )
+        exit_fee = TradingBrainService._known_exit_fee(position, evidence)
+        pnl_details = position.realized_pnl(close_price, exit_fee)
         recorded = self.experience_recorder.record_closed_trade(
             position=position,
             close_price=close_price,
@@ -145,18 +153,46 @@ class TradingBrainService:
             entry_decision=entry_decision,
             market_conditions=market_conditions,
             timeframe_minutes=self._timeframe_minutes,
-            pnl_pct=(position.calculate_paper_pnl(close_price, evidence.fee)
-                     if isinstance(evidence, PaperExitEvidence) else None),
+            pnl_pct=pnl_details["pnl_net_pct"],
+            pnl_details=pnl_details,
+            evidence=evidence,
         )
         if recorded is None:
             return False
-        self._trade_count += 1
+        if already_stored:
+            if self._trade_count >= self.vector_memory.trade_count:
+                return True
+            self._trade_count = self.vector_memory.trade_count
+        else:
+            self._trade_count += 1
         if self._trade_count % self._reflection_interval == 0:
             self.trigger_reflection()
             self.trigger_loss_reflection()
             self.trigger_ai_mistake_reflection()
             self.retire_contradicted_rules()
         return True
+
+    @staticmethod
+    def _known_exit_fee(position: Position, evidence: Any) -> float | None:
+        if evidence is None:
+            return None
+        if isinstance(evidence, dict):
+            fee = evidence.get("fee")
+            currency = evidence.get("fee_currency")
+        else:
+            fee = getattr(evidence, "fee", None)
+            currency = getattr(evidence, "fee_currency", None)
+        if isinstance(fee, bool) or not isinstance(fee, (int, float)):
+            return None
+        fee = float(fee)
+        if not math.isfinite(fee) or fee < 0:
+            return None
+        if isinstance(evidence, PaperExitEvidence):
+            return fee
+        quote = position.symbol.rsplit("/", 1)[-1].strip().upper() if "/" in position.symbol else ""
+        if not quote or not isinstance(currency, str):
+            return None
+        return fee if currency.strip().upper() == quote else None
 
     def get_context(self, snapshot: MarketSnapshot) -> str:
 

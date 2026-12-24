@@ -251,13 +251,6 @@ class AnalysisResultProcessor:
             parsed_response["current_price"] = self.context.current_price
         return parsed_response
 
-    def refresh_response_text(self, result: dict[str, Any]) -> None:
-
-        analysis = result.get("analysis")
-        narrative = result.get("narrative")
-        if isinstance(analysis, dict) and isinstance(narrative, str):
-            result["raw_response"] = self._render_response_text(result, result.get("raw_response") or "")
-
     @staticmethod
     def _render_response_text(parsed_response: dict[str, Any], cleaned_response: str) -> str:
 

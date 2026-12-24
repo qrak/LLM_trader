@@ -108,7 +108,6 @@ class VectorMemoryContextMixin:
         mfi: float | None = None,
         cmf: float | None = None,
         supertrend_signal: str = "",
-        social_sentiment: str = "",
         portfolio_pnl_pct: float | None = None,
     ) -> str:
 
@@ -169,8 +168,6 @@ class VectorMemoryContextMixin:
             structure_parts.append(f"MFI={mfi:.1f}")
         if cmf is not None:
             structure_parts.append(f"CMF={cmf:+.3f}")
-        if social_sentiment in ("BULLISH", "BEARISH", "MIXED"):
-            structure_parts.append(f"Social={social_sentiment}")
         if portfolio_pnl_pct is not None:
             structure_parts.append(f"PortfolioPnL={portfolio_pnl_pct:+.1f}%")
         structure_str = " | ".join(structure_parts)
@@ -590,10 +587,6 @@ class VectorMemoryContextMixin:
             parts.append("Weekend ⚠️")
 
         self._append_exit_execution(parts, meta)
-
-        social_sent = meta.get("social_sentiment", "")
-        if social_sent and social_sent not in ("NEUTRAL", "NO_DATA"):
-            parts.append(f"Social={social_sent}")
 
         pf_pnl = meta.get("portfolio_pnl_pct")
         if pf_pnl is not None:

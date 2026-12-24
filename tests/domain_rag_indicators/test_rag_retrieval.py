@@ -10,7 +10,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from src.analyzer.sentiment_analyst import SocialSentimentAnalyst
 from src.rag.context_builder import ArticleContent, ContextBuilder
 from src.rag.file_handler import RagFileHandler
 from src.rag.rag_engine import RagEngine
@@ -32,18 +31,6 @@ COIN_PATTERNS = {
     "price_pattern": re.compile(r"\bbtc\s+price\b"),
     "coin_name_pattern": re.compile(r"\bbitcoin\b"),
 }
-
-STREAM_SAMPLE = json.dumps({
-    "messages": [
-        {"body": "Bitcoin breaks $70k resistance &#39;finally&#39;",
-         "created_at": "2026-08-13T12:09:00Z"},
-        {"body": "ETF outflows spark crash fears",
-         "created_at": "2026-08-13T12:08:00Z"},
-        {"body": "Daily discussion thread about the $BTC.X chart",
-         "created_at": "2026-08-13T12:07:00Z"},
-    ],
-})
-
 
 def make_engine(logger: MagicMock | None = None) -> SimpleNamespace:
 
@@ -1155,52 +1142,6 @@ async def test_save_tickers_persists_a_sorted_detached_list():
 
     assert manager.known_tickers == {"BTC", "ETH"}
     assert manager.logger.exception.call_count == 1
-
-
-def test_parse_stream_maps_the_message_contract_and_respects_the_limit():
-    analyst = SocialSentimentAnalyst(logger=null_logger(), token_counter=TokenCounter())
-    posts = analyst._parse_stream(STREAM_SAMPLE, limit=10)
-
-    assert len(posts) == 3
-    assert posts[0] == {
-        "title": "Bitcoin breaks $70k resistance 'finally'",
-        "published_utc": 1786622940,
-    }
-    assert [post["published_utc"] for post in posts] == [1786622940, 1786622880, 1786622820]
-    lengths = [
-        len(analyst._parse_stream(STREAM_SAMPLE, limit=limit)) for limit in (10, 2, 0)
-    ]
-
-    assert lengths == [3, 2, 0]
-
-
-def test_parse_stream_rejects_unusable_payloads_and_short_bodies():
-    analyst = SocialSentimentAnalyst(logger=null_logger(), token_counter=TokenCounter())
-
-    assert analyst._parse_stream("<not json", limit=10) == []
-    assert analyst._parse_stream("", limit=10) == []
-    assert analyst._parse_stream({"messages": []}, limit=10) == []
-    assert analyst._parse_stream({"unexpected": True}, limit=10) == []
-    assert analyst._parse_stream(["not", "a", "dict"], limit=10) == []
-
-    payload = json.loads(STREAM_SAMPLE)
-    payload["messages"][0]["body"] = "$BTC.X 🚀"
-    payload["messages"][1]["body"] = "   "
-
-    assert [post["title"] for post in analyst._parse_stream(payload, limit=10)] == [
-        "Daily discussion thread about the $BTC.X chart",
-    ]
-    undated = analyst._parse_stream({"messages": [{"body": "Bitcoin price outlook for next week"}]}, limit=10)
-    assert undated[0]["published_utc"] == 0
-
-
-def test_parse_timestamp_normalizes_offsets_and_falls_back_to_zero():
-    assert SocialSentimentAnalyst._parse_timestamp("2026-08-13T12:09:00+00:00") == 1786622940
-    assert SocialSentimentAnalyst._parse_timestamp("2026-08-13T12:09:00Z") == 1786622940
-    assert SocialSentimentAnalyst._parse_timestamp("2026-08-13T12:09:00") == 1786622940
-    assert SocialSentimentAnalyst._parse_timestamp("not-a-date") == 0
-    assert SocialSentimentAnalyst._parse_timestamp(None) == 0
-    assert SocialSentimentAnalyst._parse_timestamp("2026-13-45T99:00:00+00:00") == 0
 
 
 def test_the_same_story_from_two_feeds_is_kept_once():

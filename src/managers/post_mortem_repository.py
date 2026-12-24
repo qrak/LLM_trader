@@ -161,6 +161,24 @@ class PostMortemRepository:
             finally:
                 conn.close()
 
+    def get_post_mortem_for_trade(self, trade_id: int) -> dict[str, Any] | None:
+
+        with self._lock:
+            conn = self._get_conn()
+            try:
+                row = conn.execute(
+                    """
+                    SELECT * FROM trade_post_mortem
+                    WHERE trade_id = ?
+                    ORDER BY id DESC
+                    LIMIT 1
+                    """,
+                    (trade_id,),
+                ).fetchone()
+                return dict(row) if row else None
+            finally:
+                conn.close()
+
     @staticmethod
     def _parse_created_at(value: Any) -> datetime | None:
         if not value:

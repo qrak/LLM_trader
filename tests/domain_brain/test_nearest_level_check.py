@@ -222,23 +222,6 @@ def test_processor_records_and_debugs_mismatch_without_changing_decision():
     processor.logger.warning.assert_not_called()
 
 
-def test_refresh_response_text_replaces_stale_social_assessment():
-    processor = AnalysisResultProcessor(
-        MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(),
-    )
-    result = {
-        "analysis": {"signal": "HOLD", "social_sentiment": None},
-        "narrative": "1) MARKET: flat.",
-        "raw_response": "stale raw response",
-    }
-
-    processor.refresh_response_text(result)
-
-    assert result["raw_response"].startswith("1) MARKET: flat.")
-    assert '"social_sentiment": null' in result["raw_response"]
-    assert "stale raw response" not in result["raw_response"]
-
-
 def boundary_context(
     *,
     choppiness: float | None = 50.0,

@@ -103,7 +103,7 @@ the cycle.
 
 ## Reflection engine
 
-`src/trading/brain.py`, `src/trading/post_mortem.py`
+`src/trading/brain.py`, `src/trading/brain_patterns.py`, `src/trading/vector_memory_rules.py`, `scripts/brain_rule_audit.py`
 
 After every *N* closed trades the system synthesises best-practice, anti-pattern and corrective
 rules annotated with a **surprise ratio** — `|realized − expected| / max(|expected|, 0.01)`, where
@@ -120,13 +120,84 @@ A new rule failing the checks is not stored; an active one that stops passing (i
 minimum sample) is re-stored under the same ID with updated text and `evidence_alpha = 0.0`,
 keeping its counters, and is withheld from the prompt until it passes again. Rules stored with
 binomial evidence are withheld until re-tested. The 5% bound covers one reflection family, not
-every test the bot ever ran. At prompt build, candidates that fail the evidence gate or fall
-outside their declared regime/ADX scope are withheld (not rendered as `scope mismatch`), and
-`Brain recall:` logs the served, evidence-withheld and scope-suppressed counts separately.
+every test the bot ever ran. At prompt build, candidates that fail the evidence gate, carry
+declared `UNKNOWN` conditions, are `ai_mistake` rules outside the non-trending premise, or fall
+outside their declared regime/ADX/exit-profile scope are withheld (not rendered as `scope
+mismatch`), and `Brain recall:` logs the served, evidence-withheld and scope-suppressed counts
+separately. A declared ADX bucket without a current ADX counts as a mismatch; rules with no
+declared scope remain eligible.
 `rules_served` counts lines that survive the 3-rule limit and the brain budget; if the request
 budget later drops the rules section, the recorded served IDs are cleared. The dashboard exposes
 `prompt_eligible` separately from `prompt_included`, the latter reflecting the IDs actually served
 in the last prompt, with exclusions `evidence`, `scope`, `limit`, `budget` or `not_served`.
+
+Rule matching, lifecycle and feedback share one contract in `src/trading/brain_patterns.py`: a
+declared `UNKNOWN` condition is rejected, a declared key with a missing or `UNKNOWN` current value
+mismatches, `anti_pattern` requires direction and scope, `ai_mistake` requires declared confidence
+plus the non-trending premise, and best-practice scope includes the recorded exit profile
+(`exit_profile_key`). Validation feedback updates every matching active rule once per closed-trade
+`event_id`, keeping the last 200 ids in `feedback_event_ids`; a repeated event does nothing and a
+storage failure is raised for retry. When a `direction|regime` loss group flips between
+`anti_pattern` and `corrective`, storing the new rule retires the active sibling with
+`auto: superseded by <rule_id>`. `scripts/brain_rule_audit.py` reads a brain store read-only, reports
+duplicate families, recomputes reflections on an isolated copy, prints added/removed/changed rules
+and verifies the source fingerprint stays unchanged.
+
+## Trade attribution and lesson retry
+
+`src/trading/data_models.py`, `src/managers/risk_manager.py`, `src/trading/position_management.py`,
+`src/trading/brain_experience.py`, `src/trading/trading_strategy.py`
+
+Every new position records the v1 attribution contract (`TRADE_POLICY_VERSION = "v1"`):
+`policy_version`, `entry_source`, `sl_source`/`tp_source` (`model` or `policy`),
+`model_stop_loss`/`model_take_profit`, `initial_stop_loss`/`initial_take_profit`, `tp_cap`
+when the model TP was clipped, `profit_lock_events` for tier changes, `exit_source`/`exit_reason`
+and `shadow_rule_id` when a shadow learned rule matched. Persistence round-trips these fields; old
+positions load as `unknown`/`None` (missing data, not zero). RiskManager sources SL/TP and stores
+the cap details; position updates and profit lock update the source and event fields.
+
+Closed-trade experience metadata carries the same contract plus `original_sl`/`original_tp`,
+`effective_sl`/`effective_tp`, `sl_change`, the `tp_cap_*` and `profit_lock_*` keys,
+`mfe_r`/`mae_r`/`realized_r`, `tp_progress_at_peak`, `tp_reached_at_peak`, `pnl_gross_pct`,
+`pnl_net_pct`, `pnl_net_quote`, `pnl_currency`, `pnl_costs_complete`, `pnl_entry_fee` and
+`pnl_exit_fee`; `pnl_pct` equals `pnl_net_pct` in v1 and legacy rows keep only `pnl_pct`.
+`Position.realized_pnl()` uses known entry and exit fees in the quote currency.
+`exit_source` for a live executor-confirmed CLOSE without a local trigger stays `unknown`; paper
+maps `analysis_signal` to `model`, `stop_loss`/`take_profit`/`time_decay` to `policy`, and
+executor-side reasons to `executor`. Live statistics remain gross where unchanged, so they are not
+fully consistent with `pnl_net_*`; paper statistics agree. `profit_lock_events` records tier
+changes only, not every stop move inside a tier.
+
+A closed trade's lesson is journaled before the post-mortem as `lesson_pending` under
+`lesson:<event_id>` and is later marked `lesson_completed` or `lesson_skipped` (a storage failure
+stays pending); `retry_pending_lessons()`
+runs at analysis and reconciliation, verifies the durable post-mortem row by `trade_id`, and retries
+storage with `experience_exists()` so an already stored trade is not counted twice or reflected
+twice. A duplicate executor exit already in the ledger clears only the matching local position and
+preserves a newer position opened meanwhile.
+
+## Offline evaluation report
+
+`scripts/evaluation_report.py`
+
+`python scripts/evaluation_report.py [--root data] [--market <id-prefix|pair>] [--out report.md]
+[--json-out report.json]` reads `data/markets/*/trading/brain_*/chroma.sqlite3` read-only and
+builds an observational report from `trading_experiences` (`trade_*` and `update_*`) and
+`semantic_rules`. It needs no LLM, changes no configuration or runtime data and activates nothing.
+Sections cover overall and per-market performance plus entry quality (MFE/MAE in R), confidence
+calibration, TP quality, policy/update groups, exit categories with MFE capture, repeated error
+patterns, a `shadow_rule_id` hypothetical block and observational recommendations.
+
+The only computable counterfactual is a `shadow_rule_id` block: the blocked result is 0 and the
+unblocked result is the recorded PnL. Validation uses records entered after the rule's
+`created_at`/`timestamp` and only `pnl_net_pct` with `pnl_costs_complete = True` (fewer than five
+later trades is `insufficient_sample`; incomplete costs return `costs_incomplete` or
+`costs_unverified`). A rule without `created_at`/`timestamp` yields `rule_metadata_missing` and a
+recommendation to pause the decision (no autoactivation). Chroma stores booleans as 0/1 and the
+report normalizes them. The report makes no claim about LLM or policy causality, has no post-exit
+price path for other policy alternatives, and has no separate `target_quality` key — only
+`tp_progress_at_peak` and `tp_reached_at_peak`. Legacy records without `policy_version` are
+counted from `pnl_pct` only.
 
 ## Claim validation
 
@@ -377,7 +448,10 @@ profit, 1.5R 40%, 2R 60% and 3R 70%. It only tightens; live executor UPDATEs are
 the position status monitor, while paper checks record the same bot override in history.
 Counter-trend positions carry a time-decay clock in analysis candles: review at 3, stale after 6
 with no new profit extreme for 3, justify at 9, and deterministic CLOSE at 12 unless the trend
-flipped with ADX >= 25 and the stop already locks profit. Model-proposed take profits are capped
+flipped with ADX >= 25 and the stop already locks profit. Paper time-decay exits store `time_decay`
+in history and post-mortem and are reported once through `PositionStatusMonitor.handle_position_closed()`
+for any model signal (HOLD/BUY/SELL/CLOSE); the prompt's position context presents a force-close as
+conditional on the trend-flip exception until the analysis verifies it. Model-proposed take profits are capped
 at the entry ATR multiple for the setup (1.5 ATR counter-trend MEDIUM/LOW, 2 ATR counter-trend
 HIGH or range, 3 ATR trend continuation, 4 ATR aligned breakout); the clipped level is recorded
 as `tp_regime_cap` friction and must still pass the R/R gate.
@@ -446,6 +520,8 @@ whole manual.
 | `src/trading/brain.py` | `TradingBrainService` — context assembly, experience recording, reflection triggers |
 | `src/trading/vector_memory.py` | ChromaDB interface — trade experiences, semantic rules, blocked trades, deterministic condition ranking |
 | `src/trading/vector_memory_rules.py` | `VectorMemoryRulesMixin` — rule lifecycle: decay scoring, evidence ranking, surprise ratio |
+| `scripts/brain_rule_audit.py` | Read-only audit of duplicate semantic rules and reflection recompute on an isolated brain copy |
+| `scripts/evaluation_report.py` | Read-only observational report over experience stores: attribution, exits, confidence, shadow rules |
 | `src/trading/executor_handler.py` | Forwards decisions to the executor over HTTP, JSON file fallback, dead-letter queue |
 | `src/trading/executor_reconciliation.py` | Compares bot state with the executor's, resolves positions and late receipts |
 | `src/analyzer/analysis_engine.py` | Market analysis orchestration — indicators, RAG, LLM call, dashboard chart |

@@ -554,8 +554,7 @@ def test_fenced_json_with_raw_newline_is_parsed_instead_of_its_last_nested_objec
         "```json\n"
         "{\n"
         '  "ev_scenarios": [{"side": "LONG"}],\n'
-        '  "analysis": {"signal": "HOLD", "confidence": 60, "reasoning": "first line\nsecond line"},\n'
-        '  "social_sentiment": {"outlook": "BULLISH", "evidence": []}\n'
+        '  "analysis": {"signal": "HOLD", "confidence": 60, "reasoning": "first line\nsecond line"}\n'
         "}\n"
         "```"
     )

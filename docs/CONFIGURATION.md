@@ -10,7 +10,7 @@ truth for key names and validation — if this page and the loader disagree, the
 |------|----------|
 | `config/trading.ini` | `[general]`, `[risk_management]`, `[executor_api]`, `[demo_trading]`, `[exchanges]`, `[decisions_gate]` |
 | `config/models.ini` | `[ai_providers]`, `[model_config]`, `[prompt_budget]`, `[model_context_windows]` |
-| `config/research.ini` | `[rag]`, `[research_team]`, `[social_sentiment]` |
+| `config/research.ini` | `[rag]`, `[research_team]` |
 | `config/app.ini` | `[dashboard]`, `[directories]`, `[debug]`, `[cooldowns]` |
 
 Each section lives in exactly one file; a section repeated in two files aborts startup naming both.

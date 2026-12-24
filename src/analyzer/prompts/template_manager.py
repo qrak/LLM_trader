@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
 
 class TemplateManager:
-    PROMPT_VERSION = "trading-analysis-prompt-v2.64"
+    PROMPT_VERSION = "trading-analysis-prompt-v2.67"
     RESPONSE_CONTRACT_VERSION = "trading-analysis-response-v1"
     PROMPT_VARIANT = "decision-gated"
     NARRATIVE_TARGET_TOKENS = {  # noqa: RUF012
@@ -48,7 +48,7 @@ class TemplateManager:
     }
     REASONING_SLOTS = (
         "(1) regime: branch and why, (2) structure and levels, (3) indicators and their changes, "
-        "(4) context: macro, news, social, microstructure, (5) history: Brain rules and lessons applied "
+        "(4) context: macro, news, microstructure, (5) history: Brain rules and lessons applied "
         "or discarded, (6) setup, SL, TP and thesis invalidation, (7) payoff and trading costs, (8) gates, "
         "(9) bull vs bear verdict, decision and what to watch next."
     )
@@ -1019,7 +1019,7 @@ class TemplateManager:
                 "Each line must address its section using quantitative data first, then interpretation."
             )
             _narrative_section = (
-                "1) MARKET STRUCTURE: trend regime, structure integrity (HH/HL or LH/LL), and directional bias\n"
+                "1) MARKET STRUCTURE: trend regime, 5-bar swing structure from ### Detected Patterns (HH/HL or LH/LL; not analysis.structure/local_structure), and directional bias\n"
                 "2) TIMEFRAME ALIGNMENT: short vs long-term agreement or divergence and signal implication\n"
                 "3) MOMENTUM: RSI, MACD, Stochastic values and momentum direction\n"
                 "4) TREND & VOLATILITY: ADX strength, Choppiness index, ATR regime quality and sizing context\n"
@@ -1105,10 +1105,9 @@ class TemplateManager:
         "position_size": 0.0,
         "reasoning": "{_reasoning_example}",
         "key_levels": {{"support": [], "resistance": []}},
-        "structure": "HIGHER_LOWS",
+        "structure": "<copy local_structure from ## Computed This Cycle>",
         "trend": {{"direction": "NEUTRAL", "timeframe_alignment": {_alignment_example}}},
         "risk_reward_ratio": null,
-        "social_sentiment": null,
         "symbol": "<SYMBOL>",
         "order_type": null,
         "quantity": 0.0,

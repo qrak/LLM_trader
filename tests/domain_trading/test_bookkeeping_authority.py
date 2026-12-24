@@ -29,6 +29,7 @@ from src.trading.lifecycle import (
     INTENT_UNKNOWN,
 )
 from src.trading.memory import TradingMemoryService
+from src.trading.portfolio_risk import PortfolioRiskPolicy
 from src.trading.stop_loss_tightening_policy import StopLossTighteningPolicy
 from src.trading.trading_strategy import TradingStrategy
 from tests.conftest import (
@@ -710,9 +711,71 @@ class TestIdempotencyAcrossRepeatsAndRestart:
         assert await restarted.book_executor_side_exit(
             restarted.current_position, MarketConditions(), "Executor confirmed flat"
         ) is False
+        assert restarted.current_position is None
+        assert persistence.load_position() is None
 
         closes = [row for row in persistence.load_trade_history() if row["action"].startswith("CLOSE")]
         assert len(closes) == 1
+
+    async def test_an_in_memory_duplicate_does_not_clear_a_position_without_the_ledger(
+        self, tmp_path: Path
+    ) -> None:
+
+        position = _position()
+        exit_path = _journal(tmp_path / "exits.jsonl", [_exit_record()])
+        strategy, _, persistence = _strategy(tmp_path, position, EXECUTOR_EXIT_PATH=str(exit_path))
+        strategy._booked_exit_events.add(ExitRecords.identity(_exit_record(), position_identity(position)))
+
+        assert await strategy.book_executor_side_exit(
+            position, MarketConditions(), "Executor confirmed flat"
+        ) is False
+
+        assert strategy.current_position is position
+        persistence.async_save_position.assert_not_awaited()
+
+    async def test_duplicate_clear_propagates_a_disk_error_and_keeps_the_position(
+        self, tmp_path: Path
+    ) -> None:
+        position = _position()
+        exit_path = _journal(tmp_path / "exits.jsonl", [_exit_record()])
+        strategy, _, persistence = _strategy(tmp_path, position, EXECUTOR_EXIT_PATH=str(exit_path))
+        event_id = ExitRecords.identity(_exit_record(), position_identity(position))
+        scoped = f"{strategy._executor_exit_path()}#{event_id}"
+        strategy.position_intents().mark_event_booked(scoped, position_identity(position))
+        persistence.async_save_position = AsyncMock(side_effect=OSError("disk full"))
+
+        with pytest.raises(OSError):
+            await strategy.book_executor_side_exit(
+                position, MarketConditions(), "Executor confirmed flat"
+            )
+
+        assert strategy.current_position is position
+
+    async def test_a_newer_position_opened_during_duplicate_clear_is_kept(
+        self, tmp_path: Path
+    ) -> None:
+        position = _position()
+        newer = _position(entry_time=ENTRY_TIME + timedelta(minutes=1), entry_price=82000.0)
+        exit_path = _journal(tmp_path / "exits.jsonl", [_exit_record()])
+        strategy, _, persistence = _strategy(tmp_path, position, EXECUTOR_EXIT_PATH=str(exit_path))
+        event_id = ExitRecords.identity(_exit_record(), position_identity(position))
+        scoped = f"{strategy._executor_exit_path()}#{event_id}"
+        strategy.position_intents().mark_event_booked(scoped, position_identity(position))
+        saved: list[Position | None] = []
+
+        async def save(value: Position | None, **_kwargs: Any) -> None:
+            saved.append(value)
+            if value is None:
+                strategy.current_position = newer
+
+        persistence.async_save_position = save
+
+        assert await strategy.book_executor_side_exit(
+            position, MarketConditions(), "Executor confirmed flat"
+        ) is False
+
+        assert saved == [None, newer]
+        assert strategy.current_position is newer
 
 
 class TestPendingExitReportSurvivesRestart:
@@ -1984,3 +2047,105 @@ class TestBoundedHistoryExport:
 
         assert len(complete) == 5
         assert [row["price"] for row in bounded] == [80003.0, 80004.0]
+
+
+class TestMarketPrintMetricPersistence:
+    async def test_new_excursion_is_persisted_and_survives_reload(self, tmp_path: Path) -> None:
+        persistence = PersistenceManager(null_logger(), str(tmp_path / "data"))
+        position = _position()
+        strategy, _, _ = _strategy(tmp_path, position, persistence=persistence)
+        strategy._metrics_debounce_seconds = 0.01
+
+        assert await strategy.record_market_print(84000.0) is True
+        await asyncio.sleep(0.05)
+        loaded = PersistenceManager(null_logger(), str(tmp_path / "data")).load_position()
+
+        assert loaded is not None
+        assert loaded.max_profit_pct == pytest.approx(position.max_profit_pct)
+        assert loaded.max_profit_pct > 0
+
+        assert await strategy.record_market_print(84000.0) is False
+        assert await strategy.record_market_print(79000.0) is True
+        await asyncio.sleep(0.05)
+        loaded = PersistenceManager(null_logger(), str(tmp_path / "data")).load_position()
+        assert loaded is not None
+        assert loaded.max_drawdown_pct == pytest.approx(position.max_drawdown_pct)
+        assert loaded.max_drawdown_pct < 0
+
+    async def test_closed_position_before_flush_is_not_persisted(self, tmp_path: Path) -> None:
+        persistence = PersistenceManager(null_logger(), str(tmp_path / "data"))
+        strategy, _, _ = _strategy(tmp_path, _position(), persistence=persistence)
+        strategy._metrics_debounce_seconds = 0.01
+
+        assert await strategy.record_market_print(84000.0) is True
+        strategy.current_position = None
+        await asyncio.sleep(0.05)
+
+        assert not persistence.positions_file.exists()
+
+    async def test_pending_flush_does_not_drop_a_new_position_extreme(self, tmp_path: Path) -> None:
+        persistence = PersistenceManager(null_logger(), str(tmp_path / "data"))
+        strategy, _, _ = _strategy(tmp_path, _position(), persistence=persistence)
+        strategy._metrics_debounce_seconds = 0.05
+
+        assert await strategy.record_market_print(84000.0) is True
+        replacement = _position(
+            symbol="ETH/USDT", entry_price=100.0, stop_loss=95.0, take_profit=110.0, size=1.0,
+        )
+        strategy.current_position = replacement
+        assert await strategy.record_market_print(101.0) is True
+        await asyncio.sleep(0.2)
+
+        loaded = PersistenceManager(null_logger(), str(tmp_path / "data")).load_position()
+        assert loaded is not None and loaded.symbol == "ETH/USDT"
+        assert loaded.max_profit_pct == pytest.approx(replacement.max_profit_pct)
+        assert loaded.max_profit_pct > 0
+
+
+class TestAccountGuardAndCapContext:
+    def test_current_loss_streak_guard_is_rendered_and_expires(self, tmp_path: Path) -> None:
+        strategy, _, _ = _strategy(
+            tmp_path, LOSS_STREAK_LIMIT=3, LOSS_STREAK_COOLDOWN_HOURS=4,
+        )
+        account = MagicMock()
+        account.get_allocated_capital.return_value = 0.0
+        account.consecutive_losses.return_value = 5
+        account.latest_closed_trade_time.return_value = (
+            datetime.now(timezone.utc) - timedelta(hours=1)
+        )
+        strategy.account = account
+        strategy.portfolio_risk_policy = PortfolioRiskPolicy()
+
+        context = strategy.get_position_context()
+
+        assert "### Account-wide Loss-Streak Guard (shared account, current)" in context
+        assert "State: ACTIVE — 5 consecutive losses (limit 3)" in context
+        assert "new entries blocked; HOLD/CLOSE/UPDATE allowed" in context
+        assert "latest loss" in context
+
+        account.latest_closed_trade_time.return_value = (
+            datetime.now(timezone.utc) - timedelta(hours=5)
+        )
+        context = strategy.get_position_context()
+        assert "State: CLEAR — 5 consecutive losses (limit 3)" in context
+        assert "no active cooldown" in context
+
+    def test_applied_tp_cap_is_visible_without_blocked_feedback(self, tmp_path: Path) -> None:
+        position = _position(
+            direction="SHORT", entry_price=0.05011493, stop_loss=0.05065,
+            take_profit=0.0494228, model_take_profit=0.04816, tp_source="policy",
+            rr_ratio_at_entry=1.2935,
+            tp_cap={
+                "category": "counter_trend", "atr_multiple": 1.5,
+                "max_distance_fraction": 0.0143, "model_tp": 0.04816,
+                "corrected_tp": 0.0494228,
+            },
+        )
+        strategy, _, _ = _strategy(tmp_path, position)
+
+        context = strategy.get_position_context()
+
+        assert "Applied TP Cap (adjustment): counter trend 1.5 ATR (1.43%)" in context
+        assert "model TP $0.04816 → TP $0.04942" in context
+        assert "R/R at entry 1.29" in context
+        assert "BLOCKED" not in context

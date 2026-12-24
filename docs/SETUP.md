@@ -19,11 +19,6 @@ macOS 15 Apple Silicon and macOS 15 Intel. It installs without a browser, checks
 settings, proves that `torch` was not pulled in and runs the installer tests. Treat the ARM64/macOS rows as
 verified only once that workflow is green on the pushed commit.
 
-The experimental StockTwits sentiment source (disabled in the template; set `[social_sentiment] enabled = true` to opt in) fetches through `curl_cffi` with Chrome
-impersonation, because Cloudflare answers plain curl and Python TLS stacks with `403 "Just a moment..."` at times.
-It is an ordinary `requirements.txt` package with wheels for Windows, Linux (x86-64 and aarch64) and macOS; no
-system binary is needed.
-
 ## Quick start
 
 ```bash
@@ -122,6 +117,8 @@ analysis appears.
 | `scripts/query_trade_history.py` | CLI utility to inspect the SQLite trade history |
 | `scripts/cost_report.py` | Gross vs net P&L after recorded LLM inference cost |
 | `scripts/results_report.py` | Full ledger + inference cost + buy-and-hold benchmark (source of the README Results section) |
+| `scripts/brain_rule_audit.py` | Read-only duplicate-rule audit and reflection recompute on an isolated brain copy |
+| `scripts/evaluation_report.py` | Read-only observational report over stored experiences (attribution, exits, confidence, shadow rules) |
 
 Each launcher calls `python -m installer --sync-runtime` (or `--skip-deps` for its skip-install flag). The shared
 code in `installer/runtime.py` checks `requirements.txt` and `constraints.txt`; a mismatch or failed check rebuilds with pip using

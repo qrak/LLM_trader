@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from src.config.loader import Config
 
 from .data_models import (
+    TRADE_POLICY_VERSION,
     MarketConditions,
     Position,
     RiskAssessment,
@@ -37,6 +38,7 @@ from .lifecycle import (
 )
 from .order_lifecycle import OrderIntent, OrderLifecycle
 from .rr_policy import format_rr_floor, resolve_entry_rr_floor
+from .stop_loss_tightening_policy import PROFIT_LOCK_TIERS
 
 
 class PositionManagementMixin:
@@ -205,6 +207,8 @@ class PositionManagementMixin:
 
         old_sl = self.current_position.stop_loss
         old_tp = self.current_position.take_profit
+        old_sl_source = self.current_position.sl_source
+        old_tp_source = self.current_position.tp_source
 
         if executor_pos_state is False:
             self.logger.warning(
@@ -239,6 +243,11 @@ class PositionManagementMixin:
         self._last_floor_override = None
         policy_price = market_price if market_price and market_price > 0 else current_price
         decision_price = market_price if market_price and market_price > 0 else None
+        old_profit_lock_stamps = {
+            event.get("timestamp")
+            for event in self.current_position.profit_lock_events
+            if isinstance(event, dict)
+        }
         updated = await self._update_position_parameters(
             stop_loss, take_profit, policy_price, decision_price
         )
@@ -288,7 +297,20 @@ class PositionManagementMixin:
                 "old_take_profit": old_tp,
                 "new_stop_loss": self.current_position.stop_loss,
                 "new_take_profit": self.current_position.take_profit,
+                "old_sl_source": old_sl_source,
+                "old_tp_source": old_tp_source,
+                "new_sl_source": self.current_position.sl_source,
+                "new_tp_source": self.current_position.tp_source,
             }
+            added_profit_lock_stamps = [
+                event["timestamp"]
+                for event in self.current_position.profit_lock_events
+                if isinstance(event, dict)
+                and isinstance(event.get("timestamp"), str)
+                and event["timestamp"] not in old_profit_lock_stamps
+            ]
+            if added_profit_lock_stamps:
+                intent_payload["profit_lock_event_timestamps"] = added_profit_lock_stamps
             if floor_override:
                 intent_payload["bot_override"] = floor_override
             self.register_position_intent(
@@ -551,6 +573,7 @@ class PositionManagementMixin:
                         f"{portfolio_result.reason}"
                     ),
                 )
+        shadow_rule_id: str | None = None
         if self.learned_rule_filter is not None and self.config is not None:
             enforcement = str(self.config.LEARNED_RULE_ENFORCEMENT).lower()
             if enforcement in ("shadow", "active"):
@@ -568,6 +591,7 @@ class PositionManagementMixin:
                     rule_text = str(matched_rule.get("text") or meta.get("recommended_adjustment") or "")
                     reason = f"Learned rule {rule_id}: {rule_text[:300]}"
                     if enforcement == "shadow":
+                        shadow_rule_id = str(rule_id) if rule_id is not None else None
                         self.logger.warning("Learned rule shadow: would block %s: %s", direction, reason)
                     else:
                         self.risk_manager.get_and_clear_frictions()
@@ -714,6 +738,16 @@ class PositionManagementMixin:
             max_profit_pct=0.0,
             regime_profile=risk.regime_profile,
             paper=paper_mode,
+            policy_version=TRADE_POLICY_VERSION,
+            entry_source="model",
+            sl_source=risk.sl_source,
+            tp_source=risk.tp_source,
+            model_stop_loss=risk.model_stop_loss,
+            model_take_profit=risk.model_take_profit,
+            initial_stop_loss=risk.stop_loss,
+            initial_take_profit=risk.take_profit,
+            tp_cap=risk.tp_cap,
+            shadow_rule_id=shadow_rule_id,
         )
 
         await self.persistence.async_save_position(self.current_position)
@@ -853,6 +887,43 @@ class PositionManagementMixin:
             return min(candidates, key=lambda item: item[0])
         return max(candidates, key=lambda item: item[0])
 
+    @staticmethod
+    def _profit_lock_event(
+        position: Position,
+        old_sl: float,
+        new_sl: float,
+        peak_profit_pct: float,
+    ) -> dict[str, Any] | None:
+        risk_fraction = position.sl_distance_pct
+        if isinstance(risk_fraction, bool) or not isinstance(risk_fraction, (int, float)):
+            return None
+        if not math.isfinite(risk_fraction) or risk_fraction <= 0:
+            return None
+        if isinstance(peak_profit_pct, bool) or not isinstance(peak_profit_pct, (int, float)):
+            return None
+        if not math.isfinite(peak_profit_pct) or peak_profit_pct <= 0:
+            return None
+        r_multiple = peak_profit_pct / (float(risk_fraction) * 100.0)
+        tier = next(
+            ((multiple, fraction) for multiple, fraction in PROFIT_LOCK_TIERS if r_multiple >= multiple),
+            None,
+        )
+        if tier is None:
+            return None
+        previous = position.profit_lock_events[-1] if position.profit_lock_events else None
+        if isinstance(previous, dict) and previous.get("tier") == tier[0]:
+            return None
+        return {
+            "timestamp": datetime.now(UTC).isoformat(),
+            "old_sl": old_sl,
+            "new_sl": new_sl,
+            "sl_change": new_sl - old_sl,
+            "tier": tier[0],
+            "fraction": tier[1],
+            "r_multiple": r_multiple,
+            "peak_profit_pct": peak_profit_pct,
+        }
+
     def _floor_override_reason(
         self,
         requested_sl: float | None,
@@ -931,6 +1002,16 @@ class PositionManagementMixin:
                 position,
                 stop_loss=previous[0],
                 take_profit=previous[1],
+                sl_source=(
+                    payload.get("old_sl_source")
+                    if isinstance(payload.get("old_sl_source"), str)
+                    else position.sl_source
+                ),
+                tp_source=(
+                    payload.get("old_tp_source")
+                    if isinstance(payload.get("old_tp_source"), str)
+                    else position.tp_source
+                ),
             )
             await self.persistence.async_save_position(self.current_position)
             self._last_floor_override = None
@@ -950,9 +1031,18 @@ class PositionManagementMixin:
         if not self.current_position:
             return False
 
+        position = self.current_position
         updated = False
-        new_sl = self.current_position.stop_loss
-        new_tp = self.current_position.take_profit
+        new_sl = position.stop_loss
+        new_tp = position.take_profit
+        new_sl_source = position.sl_source
+        new_tp_source = position.tp_source
+        profit_lock_events = list(position.profit_lock_events)
+        peak_profit_pct = position.max_profit_pct
+        if decision_price and decision_price > 0:
+            current_pct = position.calculate_pnl(decision_price)
+            if math.isfinite(current_pct) and current_pct > peak_profit_pct:
+                peak_profit_pct = current_pct
 
         direction = self.current_position.direction
         entry_price = self.current_position.entry_price
@@ -1028,6 +1118,11 @@ class PositionManagementMixin:
                 floor_kind, f"{prior_sl:,.2f}", f"{floor_sl:,.2f}",
             )
             new_sl = floor_sl
+            new_sl_source = "policy"
+            if floor_kind == "profit_lock":
+                event = self._profit_lock_event(position, prior_sl, floor_sl, peak_profit_pct)
+                if event is not None:
+                    profit_lock_events.append(event)
             updated = True
         elif stop_loss and stop_loss != self.current_position.stop_loss:
             old_sl = self.current_position.stop_loss
@@ -1097,9 +1192,15 @@ class PositionManagementMixin:
                             floor_kind=floor_kind or "breakeven",
                         )
                         new_sl = floor_sl
+                        new_sl_source = "policy"
+                        if floor_kind == "profit_lock":
+                            event = self._profit_lock_event(position, old_sl, floor_sl, peak_profit_pct)
+                            if event is not None:
+                                profit_lock_events.append(event)
                         updated = True
                 else:
                     new_sl = stop_loss
+                    new_sl_source = "model"
                     self._last_sl_tightening_evaluation = evaluation
                     updated = True
             else:
@@ -1172,10 +1273,12 @@ class PositionManagementMixin:
                             "Updated Stop Loss: $%s", FormatUtils.fmt_price(stop_loss),
                         )
                     new_sl = stop_loss
+                    new_sl_source = "model"
                     updated = True
 
         if take_profit and take_profit != self.current_position.take_profit:
             new_tp = take_profit
+            new_tp_source = "model"
             self.logger.info("Updated Take Profit: $%s", FormatUtils.fmt_price(take_profit))
             updated = True
 
@@ -1184,6 +1287,9 @@ class PositionManagementMixin:
                 self.current_position,
                 stop_loss=new_sl,
                 take_profit=new_tp,
+                sl_source=new_sl_source,
+                tp_source=new_tp_source,
+                profit_lock_events=profit_lock_events,
             )
             await self.persistence.async_save_position(self.current_position)
 

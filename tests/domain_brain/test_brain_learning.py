@@ -592,8 +592,12 @@ def test_update_from_closed_trade_stores_exit_profile_and_entry_snapshot():
             "regime": "BULLISH",
             "adx_bucket": None,
             "entry_confidence": "HIGH",
+            "adx": 0.0,
+            "choppiness": 50.0,
+            "exit_profile_key": "sl_hard_15m|tp_soft_4h",
         },
         "outcome": "WIN",
+        "event_id": "trade_2026-09-17T00:00:00+00:00",
     }
     assert brain.vector_memory.store_semantic_rule.called is False
 
@@ -901,7 +905,7 @@ def test_reflection_engine_swallows_storage_errors_and_corrupted_metadata():
 
     brain.logger.debug.reset_mock()
     brain.vector_memory.get_trade_metadatas.return_value = (
-        [{"outcome": "WIN", "pnl_pct": "not-a-number"}] * 10 + other_regime_losses(10)
+        [dict(WIN_META, pnl_pct="not-a-number")] * 10 + other_regime_losses(10)
     )
 
     brain.trigger_reflection()
@@ -1495,6 +1499,81 @@ def test_three_wins_retire_the_anti_pattern_they_contradicted(tmp_path):
     assert engine.retire_contradicted_rules() == []
 
 
+def test_feedback_event_id_is_applied_once_per_rule(tmp_path):
+    logger = MagicMock()
+    embedding = MagicMock()
+    embedding.encode.return_value = np.array([1.0, 0.0, 0.0])
+    client = memory_client()
+    memory = VectorMemoryService(logger, client, timeframe_minutes=240)
+    assert memory.store_semantic_rule(
+        rule_id="rule_long_bullish",
+        rule_text="⚠️ AVOID: LONG trades in BULLISH market.",
+        metadata={"rule_type": "anti_pattern", "source_pattern": "LONG|BULLISH", "support_count": 2},
+    )
+    conditions = {"direction": "LONG", "regime": "BULLISH"}
+
+    assert memory.update_rule_validation_feedback(conditions, outcome="WIN", event_id="trade-1") == 1
+    assert memory.update_rule_validation_feedback(conditions, outcome="WIN", event_id="trade-1") == 0
+    metadata = memory._semantic_rules_collection.get(ids=["rule_long_bullish"])["metadatas"][0]
+    assert metadata["contradiction_count"] == 1
+    assert metadata["feedback_event_ids"] == '["trade-1"]'
+
+    assert memory.update_rule_validation_feedback(conditions, outcome="WIN", event_id="trade-2") == 1
+    metadata = memory._semantic_rules_collection.get(ids=["rule_long_bullish"])["metadatas"][0]
+    assert metadata["contradiction_count"] == 2
+    assert metadata["feedback_event_ids"] == '["trade-1", "trade-2"]'
+
+    assert memory.store_semantic_rule(
+        rule_id="rule_long_bullish",
+        rule_text="⚠️ AVOID: refreshed LONG trades in BULLISH market.",
+        metadata={"rule_type": "anti_pattern", "source_pattern": "LONG|BULLISH", "support_count": 2},
+    )
+    assert memory.update_rule_validation_feedback(conditions, outcome="WIN", event_id="trade-1") == 0
+    refreshed = memory._semantic_rules_collection.get(ids=["rule_long_bullish"])["metadatas"][0]
+    assert refreshed["contradiction_count"] == 2
+    assert refreshed["feedback_event_ids"] == '["trade-1", "trade-2"]'
+
+    broken = dict(refreshed, feedback_event_ids="{broken")
+    memory._semantic_rules_collection.update(ids=["rule_long_bullish"], metadatas=[broken])
+    assert memory.update_rule_validation_feedback(conditions, outcome="WIN", event_id="trade-3") == 1
+    repaired = memory._semantic_rules_collection.get(ids=["rule_long_bullish"])["metadatas"][0]
+    assert repaired["feedback_event_ids"] == '["trade-3"]'
+
+
+def test_loss_rule_classification_flip_retires_the_superseded_sibling(tmp_path):
+    logger = MagicMock()
+    embedding = MagicMock()
+    embedding.encode.return_value = np.array([1.0, 0.0, 0.0])
+    client = memory_client()
+    memory = VectorMemoryService(logger, client, timeframe_minutes=240)
+    assert memory.store_semantic_rule(
+        rule_id="rule_corrective_long_neutral",
+        rule_text="⚡ IMPROVE: LONG trades in NEUTRAL market.",
+        metadata={"rule_type": "corrective", "source_pattern": "LONG|NEUTRAL", "support_count": 2},
+    )
+    engine = BrainReflectionEngine(
+        logger=logger,
+        vector_memory=memory,
+        analyzer=TradePatternAnalyzer(ExitProfileResolver(ExitExecutionContext())),
+        exit_profiles=ExitProfileResolver(ExitExecutionContext()),
+    )
+    memory.get_trade_metadatas = MagicMock(return_value=(
+        [dict(LOSS_META)] * 5
+        + [dict(WIN_META, direction="SHORT", market_regime="BEARISH")] * 5
+    ))
+
+    engine.trigger_loss_reflection()
+
+    assert [rule["rule_id"] for rule in memory.get_active_rules(n_results=10)] == [
+        "rule_anti_pattern_long_neutral"
+    ]
+    superseded = memory._semantic_rules_collection.get(ids=["rule_corrective_long_neutral"])
+    assert superseded["metadatas"][0]["active"] is False
+    assert superseded["metadatas"][0]["deactivation_reason"] == (
+        "auto: superseded by rule_anti_pattern_long_neutral"
+    )
+
+
 @pytest.mark.parametrize(
     ("rows", "expected_present", "expected_absent"),
     [
@@ -1945,7 +2024,13 @@ def test_a_rule_that_stops_passing_its_evidence_is_withheld_and_can_recover(tmp_
     assert "5 wins, 0 losses" in first["text"]
     created_at = first["metadata"]["created_at"]
     assert memory.update_rule_validation_feedback(
-        {"direction": "LONG", "regime": "BULLISH", "adx_bucket": "HIGH_ADX"}, "LOSS"
+        {
+            "direction": "LONG",
+            "regime": "BULLISH",
+            "adx_bucket": "HIGH_ADX",
+            "exit_profile_key": "sl_unknown_unknown|tp_unknown_unknown",
+        },
+        "LOSS",
     ) == 1
 
     metas = [dict(WIN_META)] * 5 + [dict(LOSS_META, market_regime="BULLISH", adx_at_entry=30)] + rest_wins + [
@@ -2130,10 +2215,26 @@ def test_request_budget_updates_the_recorded_served_rules_and_logs_the_correctio
                 **SUPPORTED_RULE_EVIDENCE,
             },
             MarketSnapshot(adx=0, trend_direction="BEARISH"),
+            False,
+            0,
+            1,
+            id="missing-current-adx-is-suppressed",
+        ),
+        pytest.param(
+            {"rule_type": "ai_mistake", "entry_confidence": "HIGH"},
+            MarketSnapshot(adx=40, trend_direction="NEUTRAL", choppiness=40),
             True,
             0,
             0,
-            id="missing-current-adx-does-not-reject",
+            id="ai-mistake-without-trend-in-non-trending-regime",
+        ),
+        pytest.param(
+            {"rule_type": "ai_mistake", "entry_confidence": "HIGH"},
+            MarketSnapshot(adx=40, trend_direction="BULLISH", choppiness=40),
+            False,
+            0,
+            1,
+            id="ai-mistake-without-trend-suppressed-in-trend",
         ),
         pytest.param(
             {"rule_type": "best_practice", "evidence_p_value": 0.2, "evidence_alpha": 0.05},
@@ -2222,6 +2323,38 @@ def test_candidate_window_backfills_three_supported_rules_after_suppression():
     message, *arguments = brain.logger.info.call_args.args
     assert message.startswith("Brain recall: trades=")
     assert arguments[:6] == [5, 5, 3, 3, 0, 1]
+
+
+@pytest.mark.parametrize(
+    ("rule_exit_profile", "included"),
+    [
+        pytest.param("sl_hard_15m|tp_hard_15m", True, id="matching-exit-profile"),
+        pytest.param("sl_soft_15m|tp_hard_15m", False, id="other-exit-profile"),
+    ],
+)
+def test_prompt_rule_scope_compares_best_practice_exit_profile(rule_exit_profile, included):
+    brain = learning_brain(trade_count=5, exit_execution_context=HARD_15M)
+    brain.vector_memory.semantic_rule_count = 1
+    brain.vector_memory.get_active_rules.return_value = [
+        {
+            "rule_id": "rule-best",
+            "metadata": {
+                "rule_type": "best_practice",
+                "direction": "LONG",
+                "regime": "BEARISH",
+                "adx_bucket": "HIGH_ADX",
+                "exit_profile_key": rule_exit_profile,
+                **SUPPORTED_RULE_EVIDENCE,
+            },
+            "text": "Rule text marker",
+        }
+    ]
+
+    context = brain.get_context(MarketSnapshot(adx=40, trend_direction="BEARISH"))
+
+    assert ("Rule text marker" in context) is included
+    message, *arguments = brain.logger.info.call_args.args
+    assert arguments[:6] == [5, 1, int(included), int(included), 0, int(not included)]
 
 
 def test_critical_feedback_survives_unicode_and_token_budget_truncation():
@@ -2937,6 +3070,58 @@ def test_a_closed_trade_whose_experience_was_not_stored_learns_nothing():
 
     assert learned is False
     brain.vector_memory.update_rule_validation_feedback.assert_not_called()
+
+
+def test_a_retry_of_a_stored_experience_does_not_double_count_or_reflect():
+    brain = learning_brain(trade_count=4)
+    brain.vector_memory.experience_exists.return_value = True
+    brain.trigger_reflection = MagicMock()
+    brain.trigger_loss_reflection = MagicMock()
+    brain.trigger_ai_mistake_reflection = MagicMock()
+    brain.retire_contradicted_rules = MagicMock()
+
+    learned = brain.update_from_closed_trade(
+        position=make_position(),
+        close_price=52000.0,
+        close_reason="take_profit",
+        market_conditions=make_market_conditions(adx=30.0, trend_direction="BULLISH"),
+        evidence=proven_exit(),
+        retry=True,
+    )
+
+    assert learned is True
+    assert brain._trade_count == 4
+    brain.vector_memory.store_experience.assert_called_once()
+    brain.trigger_reflection.assert_not_called()
+    brain.trigger_loss_reflection.assert_not_called()
+    brain.trigger_ai_mistake_reflection.assert_not_called()
+    brain.retire_contradicted_rules.assert_not_called()
+
+
+def test_a_retry_counts_a_stored_lesson_whose_feedback_failed_first():
+    brain = learning_brain(trade_count=4)
+    brain.vector_memory.trade_count = 5
+    brain.vector_memory.experience_exists.return_value = True
+    brain.trigger_reflection = MagicMock()
+    brain.trigger_loss_reflection = MagicMock()
+    brain.trigger_ai_mistake_reflection = MagicMock()
+    brain.retire_contradicted_rules = MagicMock()
+
+    learned = brain.update_from_closed_trade(
+        position=make_position(),
+        close_price=52000.0,
+        close_reason="take_profit",
+        market_conditions=make_market_conditions(adx=30.0, trend_direction="BULLISH"),
+        evidence=proven_exit(),
+        retry=True,
+    )
+
+    assert learned is True
+    assert brain._trade_count == 5
+    brain.trigger_reflection.assert_called_once()
+    brain.trigger_loss_reflection.assert_called_once()
+    brain.trigger_ai_mistake_reflection.assert_called_once()
+    brain.retire_contradicted_rules.assert_called_once()
 
 
 def test_apply_insights_says_exit_profile_labels_are_not_the_live_mechanism():

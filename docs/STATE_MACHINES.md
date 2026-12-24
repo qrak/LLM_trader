@@ -152,7 +152,16 @@ Supporting classifications that are **not** position states:
   decide whether a closed trade may become a lesson or a statistic. Different machine; see
   `src/trading/data_models.py`.
 - Semantic-rule freshness (`fresh`, `maturing`, `stale`, `legacy`) is derived from age and
-  evidence in `src/trading/vector_memory_rules.py`; rules are never deleted by age.
+  evidence in `src/trading/vector_memory_rules.py`; rules are never deleted by age and are
+  deactivated (`active: false`) with a reason, including `auto: superseded by <rule_id>` when a
+  loss group flips between `anti_pattern` and `corrective`. Validation feedback is deduplicated
+  per closed trade through each rule's `feedback_event_ids` list (last 200); the read-only audit
+  and isolated recompute live in `scripts/brain_rule_audit.py`.
+- Lesson delivery is journaled in the position-intent ledger under `lesson:<event_id>` as
+  `lesson_pending`, then `lesson_completed` or `lesson_skipped` (for example post-mortem not
+  confirmed, unreadable payload or unverifiable evidence). Pending lessons retry on analysis and
+  reconciliation while their post-mortem is not in flight; this is a delivery state, not a position
+  state.
 - Dashboard websocket (`connected`, `reconnecting`, `disconnected`) is UI-only.
 - Shutdown/reload is two process flags in `src/utils/graceful_shutdown_manager.py`
   (`is_shutting_down`, `reload_requested` properties), not a trading state.

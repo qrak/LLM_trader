@@ -430,7 +430,9 @@ def adx_bucket_for_value(adx: Any) -> str:
     try:
         value = float(adx)
     except (TypeError, ValueError):
-        value = 0.0
+        return ""
+    if not math.isfinite(value) or value <= 0:
+        return ""
     if value >= 25:
         return "HIGH_ADX"
     if value < 20:
@@ -455,17 +457,77 @@ def is_non_trending_regime_values(regime: Any, adx: Any, choppiness: Any) -> boo
     )
 
 
-def rule_scope_matches(meta: dict[str, Any], trend_direction: str, adx_bucket: str) -> bool | None:
+def normalized_rule_condition(value: Any) -> str:
 
-    declared_regime = str(meta.get("regime") or "").upper()
-    declared_bucket = str(meta.get("adx_bucket") or "").upper()
-    if not declared_regime and not declared_bucket:
+    return str(value or "").strip().upper()
+
+
+def rule_condition_matches(meta: dict[str, Any], key: str, current: Any) -> bool | None:
+
+    declared = normalized_rule_condition(meta.get(key))
+    if not declared:
         return None
-    current_regime = str(trend_direction or "").upper()
-    current_bucket = str(adx_bucket or "").upper()
-    if declared_regime and current_regime and declared_regime != current_regime:
+    if declared == "UNKNOWN":
         return False
-    return not (declared_bucket and current_bucket and declared_bucket != current_bucket)
+    current_value = normalized_rule_condition(current)
+    if not current_value or current_value == "UNKNOWN":
+        return False
+    return declared == current_value
+
+
+def rule_conditions_known(meta: dict[str, Any]) -> bool:
+
+    return all(
+        normalized_rule_condition(meta.get(key)) != "UNKNOWN"
+        for key in ("direction", "regime", "adx_bucket", "entry_confidence", "exit_profile_key")
+    )
+
+
+def rule_scope_matches(
+    meta: dict[str, Any],
+    trend_direction: str,
+    adx_bucket: str,
+    exit_profile_key: str | None = None,
+) -> bool | None:
+
+    matches = [
+        rule_condition_matches(meta, "regime", trend_direction),
+        rule_condition_matches(meta, "adx_bucket", adx_bucket),
+    ]
+    if exit_profile_key is not None:
+        matches.append(rule_condition_matches(meta, "exit_profile_key", exit_profile_key))
+    if any(match is False for match in matches):
+        return False
+    if any(match is True for match in matches):
+        return True
+    return None
+
+
+def rule_matches_trade_conditions(
+    meta: dict[str, Any],
+    *,
+    direction: Any,
+    regime: Any,
+    adx_bucket: Any,
+    entry_confidence: Any,
+    adx: Any = 0.0,
+    choppiness: Any = None,
+    exit_profile_key: str | None = None,
+) -> bool:
+
+    rule_type = str(meta.get("rule_type") or "best_practice")
+    direction_match = rule_condition_matches(meta, "direction", direction)
+    scope_match = rule_scope_matches(meta, regime, adx_bucket, exit_profile_key)
+    if rule_type == "anti_pattern":
+        return direction_match is True and scope_match is True
+    if direction_match is False or scope_match is False:
+        return False
+    confidence_match = rule_condition_matches(meta, "entry_confidence", entry_confidence)
+    if rule_type == "ai_mistake":
+        if confidence_match is not True:
+            return False
+        return is_non_trending_regime_values(regime, adx, choppiness)
+    return confidence_match is not False
 
 
 def rule_evidence_supported(meta: dict[str, Any]) -> bool:

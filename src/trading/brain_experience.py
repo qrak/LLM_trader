@@ -1,5 +1,6 @@
 
 
+import math
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -21,6 +22,13 @@ from .data_models import (
 from .stop_loss_tightening_policy import TighteningEvaluation
 from .vector_memory import VectorMemoryService
 
+PAPER_EXIT_REASON_SOURCES = {
+    "analysis_signal": "model",
+    "stop_loss": "policy",
+    "take_profit": "policy",
+    "time_decay": "policy",
+}
+
 
 class BrainExperienceRecorder:
     def __init__(
@@ -35,6 +43,11 @@ class BrainExperienceRecorder:
         self.vector_memory = vector_memory
         self.pattern_analyzer = pattern_analyzer
         self.default_exit_execution_context = default_exit_execution_context
+
+    @staticmethod
+    def dedup_id(position: Position) -> str:
+
+        return f"trade_{position.entry_time.isoformat()}"
 
     @staticmethod
     def _timeframe_bucket(tf_minutes: int | None) -> str:
@@ -74,14 +87,20 @@ class BrainExperienceRecorder:
         entry_decision: TradeDecision | None = None,
         timeframe_minutes: int | None = None,
         pnl_pct: float | None = None,
+        pnl_details: dict[str, Any] | None = None,
+        evidence: Any | None = None,
     ) -> float | None:
 
-        if pnl_pct is None:
-            pnl_pct = position.calculate_pnl(close_price)
-        is_win = pnl_pct > 0
+        if pnl_details is None:
+            pnl_details = position.realized_pnl(close_price)
+        if pnl_pct is not None:
+            net_pnl = float(pnl_pct)
+        else:
+            net_pnl = float(pnl_details["pnl_net_pct"])
+        is_win = net_pnl > 0
         expected_pnl_pct = position.tp_distance_pct * 100
         surprise_ratio = round(
-            abs(pnl_pct - expected_pnl_pct) / max(abs(expected_pnl_pct), 0.01), 4
+            abs(net_pnl - expected_pnl_pct) / max(abs(expected_pnl_pct), 0.01), 4
         )
         conditions = market_conditions
         exit_execution_context = build_exit_execution_context_from_position(position).with_defaults(
@@ -93,7 +112,7 @@ class BrainExperienceRecorder:
         condition_str = build_context_string_from_classified_values(
             MarketSnapshot.from_conditions(conditions, exit_execution_context)
         )
-        trade_id = f"trade_{position.entry_time.isoformat()}"
+        trade_id = self.dedup_id(position)
         position_id = f"{position.symbol}|{position.entry_time.isoformat()}"
         entry_price = position.entry_price
         vwap_distance_pct = (
@@ -108,7 +127,7 @@ class BrainExperienceRecorder:
             trade_id=trade_id,
             market_context=condition_str,
             outcome="WIN" if is_win else "LOSS",
-            pnl_pct=pnl_pct,
+            pnl_pct=net_pnl,
             direction=position.direction,
             confidence=entry_confidence,
             reasoning=reasoning,
@@ -153,7 +172,6 @@ class BrainExperienceRecorder:
                 "chandelier_long": conditions.chandelier_long,
                 "pfe_at_entry": conditions.pfe,
                 "supertrend_signal": conditions.supertrend_direction,
-                "social_sentiment": conditions.social_sentiment,
                 "portfolio_pnl_pct": conditions.portfolio_pnl_pct,
                 "regime_profile": position.regime_profile,
                 "position_entry_timestamp": position.entry_time.isoformat(),
@@ -161,6 +179,7 @@ class BrainExperienceRecorder:
                 "position_id": position_id,
                 **exit_execution_context.to_dict(),
                 **self.pattern_analyzer.extract_factor_scores(position.confluence_factors),
+                **self._attribution_metadata(position, close_reason, evidence, pnl_details),
             }
         )
         if not stored:
@@ -180,16 +199,140 @@ class BrainExperienceRecorder:
                 "regime": conditions.trend_direction,
                 "adx_bucket": adx_bucket,
                 "entry_confidence": entry_confidence,
+                "adx": position.adx_at_entry,
+                "choppiness": conditions.choppiness,
+                "exit_profile_key": self.pattern_analyzer.exit_profiles.build_exit_profile_key(
+                    exit_execution_context.to_dict()
+                ),
             },
             outcome="WIN" if is_win else "LOSS",
+            event_id=trade_id,
         )
         self.logger.info(
             "Updated brain from %s trade (%s, P&L: %s%%)",
             position.direction,
             close_reason,
-            f"{pnl_pct:+.2f}",
+            f"{net_pnl:+.2f}",
         )
-        return pnl_pct
+        return net_pnl
+
+    @staticmethod
+    def _evidence_source(evidence: Any) -> str:
+        if isinstance(evidence, dict):
+            raw = evidence.get("source")
+        else:
+            raw = getattr(evidence, "source", None)
+        return str(raw) if raw is not None else ""
+
+    @classmethod
+    def _exit_source(cls, position: Position, evidence: Any, close_reason: str) -> str:
+        explicit = str(position.exit_source or "").strip().lower()
+        if explicit and explicit != "unknown":
+            return explicit
+        reason = str(close_reason or "").strip()
+        if cls._evidence_source(evidence) == "paper_simulation":
+            return PAPER_EXIT_REASON_SOURCES.get(reason.lower(), "unknown")
+        if reason.startswith(("Executor confirmed flat", "CLOSE signal")):
+            return "executor"
+        if "exit trigger:" in reason:
+            return "policy"
+        return "unknown"
+
+    @classmethod
+    def _attribution_metadata(
+        cls,
+        position: Position,
+        close_reason: str,
+        evidence: Any,
+        pnl_details: dict[str, Any],
+    ) -> dict[str, Any]:
+        meta: dict[str, Any] = {
+            "policy_version": position.policy_version,
+            "entry_source": position.entry_source,
+            "sl_source": position.sl_source,
+            "tp_source": position.tp_source,
+            "exit_source": cls._exit_source(position, evidence, close_reason),
+            "exit_reason": position.exit_reason or close_reason,
+            "effective_sl": position.stop_loss,
+            "effective_tp": position.take_profit,
+        }
+        if position.shadow_rule_id:
+            meta["shadow_rule_id"] = position.shadow_rule_id
+        if position.initial_stop_loss is not None:
+            meta["original_sl"] = position.initial_stop_loss
+            meta["sl_change"] = position.stop_loss - position.initial_stop_loss
+        if position.initial_take_profit is not None:
+            meta["original_tp"] = position.initial_take_profit
+        cap = position.tp_cap if isinstance(position.tp_cap, dict) else None
+        if cap:
+            for source_key, meta_key in (
+                ("category", "tp_cap_category"),
+                ("atr_multiple", "tp_cap_atr_multiple"),
+                ("max_distance_fraction", "tp_cap_max_distance_fraction"),
+                ("limit_price", "tp_cap_limit_price"),
+                ("model_tp", "tp_cap_model_tp"),
+                ("corrected_tp", "tp_cap_effective_tp"),
+            ):
+                value = cap.get(source_key)
+                if value is not None:
+                    meta[meta_key] = value
+        events = [event for event in position.profit_lock_events if isinstance(event, dict)]
+        if events:
+            latest = events[-1]
+            for source_key, meta_key in (
+                ("tier", "profit_lock_tier"),
+                ("fraction", "profit_lock_fraction"),
+                ("old_sl", "profit_lock_sl_from"),
+                ("new_sl", "profit_lock_sl_to"),
+                ("sl_change", "profit_lock_sl_change"),
+                ("r_multiple", "profit_lock_r_multiple"),
+                ("peak_profit_pct", "profit_lock_peak_profit_pct"),
+            ):
+                value = latest.get(source_key)
+                if value is not None:
+                    meta[meta_key] = value
+            meta["profit_lock_count"] = len(events)
+        risk_fraction = position.sl_distance_pct
+        risk_pct = None
+        if (
+            isinstance(risk_fraction, (int, float))
+            and not isinstance(risk_fraction, bool)
+            and math.isfinite(risk_fraction)
+            and risk_fraction > 0
+        ):
+            risk_pct = float(risk_fraction) * 100.0
+        net_pct = pnl_details.get("pnl_net_pct")
+        if risk_pct is not None:
+            if position.max_profit_pct > 0:
+                meta["mfe_r"] = position.max_profit_pct / risk_pct
+            if position.max_drawdown_pct < 0:
+                meta["mae_r"] = position.max_drawdown_pct / risk_pct
+            if isinstance(net_pct, (int, float)) and not isinstance(net_pct, bool) and math.isfinite(net_pct):
+                meta["realized_r"] = net_pct / risk_pct
+        tp_fraction = position.tp_distance_pct
+        if (
+            position.max_profit_pct > 0
+            and isinstance(tp_fraction, (int, float))
+            and not isinstance(tp_fraction, bool)
+            and math.isfinite(tp_fraction)
+            and tp_fraction > 0
+        ):
+            tp_pct = float(tp_fraction) * 100.0
+            meta["tp_progress_at_peak"] = position.max_profit_pct / tp_pct
+            meta["tp_reached_at_peak"] = position.max_profit_pct >= tp_pct
+        for key in (
+            "pnl_gross_pct",
+            "pnl_net_pct",
+            "pnl_net_quote",
+            "pnl_currency",
+            "pnl_costs_complete",
+            "pnl_entry_fee",
+            "pnl_exit_fee",
+        ):
+            value = pnl_details.get(key)
+            if value is not None:
+                meta[key] = value
+        return meta
 
     def track_position_update(
         self,
@@ -223,7 +366,7 @@ class BrainExperienceRecorder:
         update_id = f"update_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S_%f')}_{uuid4().hex[:8]}"
         reasoning_str = f"Moved {action_type}: SL {old_sl:.2f}→{new_sl:.2f}, TP {old_tp:.2f}→{new_tp:.2f}"
         position_entry_timestamp = position.entry_time.isoformat()
-        position_entry_trade_id = f"trade_{position_entry_timestamp}"
+        position_entry_trade_id = self.dedup_id(position)
         position_id = f"{position.symbol}|{position_entry_timestamp}"
         entry_price = position.entry_price
         old_sl_dist = abs(old_sl - entry_price) / entry_price if entry_price else 0.0
@@ -271,4 +414,3 @@ class BrainExperienceRecorder:
             }
         )
         self.logger.debug("Tracked position update: %s at %s%% PnL", action_type, f"{current_pnl_pct:+.1f}")
-

@@ -12,7 +12,12 @@ from src.utils.indicator_classifier import (
 from src.utils.prompt_budget import PromptBudgetPolicy
 
 from .brain_exit_profiles import ExitProfileResolver
-from .brain_patterns import rule_evidence_supported, rule_scope_matches
+from .brain_patterns import (
+    is_non_trending_regime_values,
+    rule_conditions_known,
+    rule_evidence_supported,
+    rule_scope_matches,
+)
 from .data_models import MarketSnapshot
 from .prompt_safety import PromptTextSanitizer
 from .regime_risk_profile import RegimeRiskProfileSelector
@@ -156,20 +161,30 @@ class BrainContextProvider:
         rules_evidence_withheld = 0
         rules_scope_suppressed = 0
         semantic_rules = self.vector_memory.get_active_rules(n_results=None)
-        eligible_rules: list[tuple[dict[str, Any], bool]] = []
-        rendered_entries: list[tuple[dict[str, Any], bool, str]] = []
+        eligible_rules: list[tuple[dict[str, Any], bool | None]] = []
+        rendered_entries: list[tuple[dict[str, Any], bool | None, str]] = []
         if semantic_rules:
             for rule in semantic_rules:
                 meta = rule.get("metadata") or {}
                 if not rule_evidence_supported(meta):
                     rules_evidence_withheld += 1
                     continue
+                if not rule_conditions_known(meta):
+                    rules_scope_suppressed += 1
+                    continue
+                if str(meta.get("rule_type") or "best_practice") == "ai_mistake" and (
+                    not is_non_trending_regime_values(
+                        snapshot.trend_direction, snapshot.adx, snapshot.choppiness
+                    )
+                ):
+                    rules_scope_suppressed += 1
+                    continue
                 scope_matches = self._rule_scope_matches(meta, snapshot)
                 if scope_matches is False:
                     rules_scope_suppressed += 1
                     continue
                 eligible_rules.append((rule, scope_matches))
-            eligible_rules.sort(key=lambda item: not item[1])
+            eligible_rules.sort(key=lambda item: item[1] is not True)
         chosen_rules = eligible_rules[:self.RULE_PROMPT_LIMIT]
         if chosen_rules:
             begin = len(lines)
@@ -283,11 +298,21 @@ class BrainContextProvider:
             return ""
         return self.pattern_analyzer.adx_bucket_for_meta({"adx_at_entry": adx})
 
-    def _rule_scope_matches(self, meta: dict[str, Any], snapshot: MarketSnapshot) -> bool:
+    def _current_exit_profile_key(self, snapshot: MarketSnapshot) -> str:
+
+        context = snapshot.exit_execution_context or self.exit_profiles.default_exit_execution_context
+        return self.exit_profiles.build_exit_profile_key(context.to_dict())
+
+    def _rule_scope_matches(
+        self, meta: dict[str, Any], snapshot: MarketSnapshot
+    ) -> bool | None:
 
         return rule_scope_matches(
-            meta, snapshot.trend_direction, self._current_adx_bucket(snapshot)
-        ) is not False
+            meta,
+            snapshot.trend_direction,
+            self._current_adx_bucket(snapshot),
+            self._current_exit_profile_key(snapshot),
+        )
 
     def _build_trade_journal_context(self, snapshot: MarketSnapshot | None = None) -> str:
 

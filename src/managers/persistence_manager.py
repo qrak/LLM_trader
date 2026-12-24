@@ -118,6 +118,19 @@ class PersistenceManager:
                 "max_profit_at": position.max_profit_at.isoformat() if position.max_profit_at else None,
                 "regime_profile": position.regime_profile,
                 "paper": position.paper,
+                "policy_version": position.policy_version,
+                "entry_source": position.entry_source,
+                "sl_source": position.sl_source,
+                "tp_source": position.tp_source,
+                "exit_source": position.exit_source,
+                "exit_reason": position.exit_reason,
+                "model_stop_loss": position.model_stop_loss,
+                "model_take_profit": position.model_take_profit,
+                "initial_stop_loss": position.initial_stop_loss,
+                "initial_take_profit": position.initial_take_profit,
+                "tp_cap": position.tp_cap,
+                "profit_lock_events": position.profit_lock_events,
+                "shadow_rule_id": position.shadow_rule_id,
             }
 
             data = serialize_for_json(data)
@@ -197,6 +210,23 @@ class PersistenceManager:
                     ),
                     regime_profile=data.get("regime_profile", "NEUTRAL"),
                     paper=data.get("paper") is True,
+                    policy_version=data.get("policy_version", "unknown"),
+                    entry_source=data.get("entry_source", "unknown"),
+                    sl_source=data.get("sl_source", "unknown"),
+                    tp_source=data.get("tp_source", "unknown"),
+                    exit_source=data.get("exit_source", "unknown"),
+                    exit_reason=data.get("exit_reason"),
+                    model_stop_loss=data.get("model_stop_loss"),
+                    model_take_profit=data.get("model_take_profit"),
+                    initial_stop_loss=data.get("initial_stop_loss"),
+                    initial_take_profit=data.get("initial_take_profit"),
+                    tp_cap=data.get("tp_cap") if isinstance(data.get("tp_cap"), dict) else None,
+                    profit_lock_events=(
+                        [event for event in data["profit_lock_events"] if isinstance(event, dict)]
+                        if isinstance(data.get("profit_lock_events"), list)
+                        else []
+                    ),
+                    shadow_rule_id=data.get("shadow_rule_id"),
                 )
 
                 self._position_cache = position
@@ -254,6 +284,9 @@ class PersistenceManager:
             "stop_loss_type_at_entry", "stop_loss_check_interval_at_entry",
             "take_profit_type_at_entry", "take_profit_check_interval_at_entry",
             "max_drawdown_pct", "max_profit_pct", "max_profit_at", "entry_execution_quality", "regime_profile", "paper",
+            "policy_version", "entry_source", "sl_source", "tp_source", "exit_source",
+            "exit_reason", "model_stop_loss", "model_take_profit", "initial_stop_loss",
+            "initial_take_profit", "tp_cap", "profit_lock_events", "shadow_rule_id",
         }]
         if unknown_keys:
             warnings.append(

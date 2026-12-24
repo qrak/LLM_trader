@@ -70,7 +70,6 @@ class SettingsEditor:
         "dashboard": "Dashboard",
         "exchanges": "Exchanges",
         "research_team": "Research team",
-        "social_sentiment": "Social sentiment",
         "rag": "News and RAG",
         "prompt_budget": "Prompt budget",
         "model_context_windows": "Model context windows",

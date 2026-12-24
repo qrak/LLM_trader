@@ -216,7 +216,6 @@ class VectorMemoryService(
                 mfi=meta.get("mfi_at_entry"),
                 cmf=meta.get("cmf_at_entry"),
                 supertrend_signal=meta.get("supertrend_signal", ""),
-                social_sentiment=meta.get("social_sentiment", ""),
                 portfolio_pnl_pct=meta.get("portfolio_pnl_pct"),
                 exit_execution_context=build_exit_execution_context(
                     stop_loss_type=meta.get("stop_loss_type"),
@@ -262,6 +261,20 @@ class VectorMemoryService(
         except Exception as e:  # noqa: BLE001
             self.logger.error("Failed to store experience: %s", e)
             return False
+
+    def experience_exists(self, trade_id: str) -> bool:
+
+        if not self._ensure_initialized():
+            return False
+        collection = self._collection
+        if collection is None:
+            return False
+        try:
+            stored = collection.get(ids=[trade_id], include=["metadatas"])
+        except Exception as e:  # noqa: BLE001
+            self.logger.error("Failed to read experience %s: %s", trade_id, e)
+            return False
+        return bool(stored and stored.get("ids"))
 
     def store_blocked_trade(
         self,
@@ -462,6 +475,10 @@ class VectorMemoryService(
     ) -> str:
 
         blocked = self.get_recent_blocked_trades(n=n, max_age_hours=max_age_hours)
+        blocked = [
+            b for b in blocked
+            if b.get("guard_type") not in {"portfolio_loss_streak", "tp_regime_cap"}
+        ]
         if not blocked:
             return ""
 

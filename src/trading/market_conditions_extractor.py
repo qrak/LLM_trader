@@ -140,8 +140,6 @@ class MarketConditionsExtractor:
             conditions["order_book_bias"] = classify_order_book_bias(microstructure_data)
             conditions["is_weekend"] = datetime.now(UTC).weekday() >= 5
 
-            social_assessment = analysis.get("social_sentiment")
-            conditions["social_sentiment"] = social_assessment["outlook"] if social_assessment else ""
             conditions["portfolio_pnl_pct"] = float(result.get("_portfolio_pnl_pct", 0.0))
         except Exception as e:  # noqa: BLE001
             self.logger.warning("Could not extract market conditions: %s", e)
@@ -171,7 +169,6 @@ class MarketConditionsExtractor:
             chandelier_long=float(conditions.get("chandelier_long", 0.0)),
             pfe=float(conditions.get("pfe", 0.0)),
             supertrend_direction=str(conditions.get("supertrend_direction", "NEUTRAL")),
-            social_sentiment=conditions.get("social_sentiment", ""),
             portfolio_pnl_pct=conditions.get("portfolio_pnl_pct", 0.0),
         )
 
@@ -197,4 +194,3 @@ class MarketConditionsExtractor:
     def build_conditions_from_position(position: Position) -> MarketConditions:
 
         return position.conditions_at_entry
-

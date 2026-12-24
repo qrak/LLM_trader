@@ -1,8 +1,11 @@
 
 
+import json
 import math
 from datetime import UTC, datetime
 from typing import Any
+
+from .brain_patterns import rule_matches_trade_conditions
 
 _LOG2: float = math.log(2)
 _LOG1P_FULL_SAMPLE: float = math.log1p(20)
@@ -33,6 +36,7 @@ class VectorMemoryRulesMixin:
         "contradiction_count",
         "last_validated_at",
         "last_contradicted_at",
+        "feedback_event_ids",
     )
 
     @staticmethod
@@ -381,25 +385,41 @@ class VectorMemoryRulesMixin:
         recall = getattr(self, "_rule_prompt_recall", None)
         return recall if isinstance(recall, dict) else None
 
-    RULE_CONDITION_KEYS = ("direction", "regime", "adx_bucket", "entry_confidence")
+    FEEDBACK_EVENT_HISTORY_LIMIT = 200
 
-    @classmethod
-    def _matches_conditions(cls, metadata: dict[str, Any], conditions: dict[str, Any]) -> bool:
+    @staticmethod
+    def _matches_conditions(metadata: dict[str, Any], conditions: dict[str, Any]) -> bool:
 
-        for key in cls.RULE_CONDITION_KEYS:
-            declared = metadata.get(key)
-            if not declared:
-                continue
-            current = conditions.get(key)
-            if not current or str(declared).upper() != str(current).upper():
-                return False
-        return True
+        return rule_matches_trade_conditions(
+            metadata,
+            direction=conditions.get("direction"),
+            regime=conditions.get("regime"),
+            adx_bucket=conditions.get("adx_bucket"),
+            entry_confidence=conditions.get("entry_confidence"),
+            adx=conditions.get("adx", 0.0),
+            choppiness=conditions.get("choppiness"),
+            exit_profile_key=conditions.get("exit_profile_key") or "",
+        )
+
+    @staticmethod
+    def _feedback_event_ids(metadata: dict[str, Any]) -> list[str]:
+
+        raw = metadata.get("feedback_event_ids")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except (TypeError, ValueError):
+                return []
+        if not isinstance(raw, list):
+            return []
+        return [str(item) for item in raw if str(item)]
 
     def update_rule_validation_feedback(
         self,
         conditions: dict[str, Any],
         outcome: str,
-        n_results: int = 5,
+        n_results: int | None = None,
+        event_id: str | None = None,
     ) -> int:
 
         if not self._ensure_initialized():
@@ -416,14 +436,23 @@ class VectorMemoryRulesMixin:
             updated_ids: list[str] = []
             updated_metadatas: list[dict[str, Any]] = []
             normalized_outcome = str(outcome).upper()
+            event_key = str(event_id or "").strip()
             for rule_id, stored_metadata in zip(stored_ids, stored_metadatas):
-                if len(updated_ids) >= n_results:
+                if n_results is not None and len(updated_ids) >= n_results:
                     break
                 if not isinstance(stored_metadata, dict):
                     continue
                 metadata = self._metadata_with_rule_defaults(stored_metadata)
                 if not self._matches_conditions(metadata, conditions):
                     continue
+                if event_key:
+                    applied_events = self._feedback_event_ids(metadata)
+                    if event_key in applied_events:
+                        continue
+                    applied_events.append(event_key)
+                    metadata["feedback_event_ids"] = json.dumps(
+                        applied_events[-self.FEEDBACK_EVENT_HISTORY_LIMIT:]
+                    )
                 rule_type = metadata.get("rule_type", "best_practice")
                 supports_rule = normalized_outcome == "WIN"
                 if self._warns_about_a_losing_pattern(rule_type):
@@ -447,6 +476,6 @@ class VectorMemoryRulesMixin:
                 metadatas=updated_metadatas,
             )
             return len(updated_ids)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             self.logger.error("Failed to update rule validation feedback: %s", e)
-            return 0
+            raise

@@ -14,30 +14,6 @@
 [research_team]
 enabled = false
 
-# === Social Sentiment (StockTwits) - EXPERIMENTAL ===
-# Experimental: evaluate offline before enabling for live decisions.
-# Fetches the latest messages for the traded pair (BTC/USDC -> BTC.X) from the
-# public StockTwits symbol stream (api.stocktwits.com). No API key and no account:
-# one refresh every 30 minutes after a success and every 10 minutes after a failure,
-# with at most two request attempts, a 403 retried once after 5 s, a 429 after
-# Retry-After capped at 120 s, and a repeated identical failure is logged once
-# instead of every cycle. A 403 that carries cf-mitigated: challenge is logged as a
-# Cloudflare challenge. The request runs through curl_cffi with Chrome impersonation
-# (a requirements.txt package, no system binary). Reddit was the previous source and is
-# gone: since 2026-11-13 it answers 404 (RSS), 403 (JSON) and a login redirect (HTML)
-# to every anonymous client, and API access now needs manual approval.
-# A background task refreshes the sample and the cycle only reads the last one; the
-# first cycle after a start can wait for it up to 180 s. A sample whose newest message
-# is older than 2 h is suppressed and the model is told to return null, so an outage
-# never presents an old sample as current.
-# Up to 15 distinct messages from the last 48h fit in a 625-token
-# context budget. The trading LLM assesses outlook with cited messages in its
-# existing response. No keyword sentiment score, extra LLM request or vector index.
-# (these limits are hardcoded in the analyst, not config keys)
-# (EXPERIMENTAL: this template ships it disabled so the first run makes no StockTwits requests)
-[social_sentiment]
-enabled = false
-
 # === RAG / News ===
 [rag]
 # How often the RAG layer rebuilds news + market knowledge, how long the CoinGecko catalog stays

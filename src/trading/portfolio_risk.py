@@ -1,9 +1,23 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .guards import GuardResult
+
+
+@dataclass(frozen=True, slots=True)
+class LossStreakState:
+    available: bool
+    active: bool
+    streak: int
+    limit: int
+    cooldown_hours: float
+    latest_closed_at: datetime | None
+    cooldown_expires_at: datetime | None
+    checked_at: datetime
+    reason: str
 
 
 class PortfolioRiskPolicy:
@@ -24,14 +38,10 @@ class PortfolioRiskPolicy:
             capital = float(account.get_current_capital())
             positions = account.open_positions()
             daily_pnl = float(account.daily_realized_pnl(checked_at))
-            streak = int(account.consecutive_losses())
-            latest_loss_time = account.latest_closed_trade_time()
             max_daily_loss = float(config.MAX_DAILY_LOSS_PCT)
             max_exposure = float(config.MAX_PORTFOLIO_EXPOSURE_PCT)
             max_open = int(config.MAX_OPEN_POSITIONS)
             max_same_direction = int(config.MAX_SAME_DIRECTION_POSITIONS)
-            loss_streak_limit = int(config.LOSS_STREAK_LIMIT)
-            cooldown_hours = float(config.LOSS_STREAK_COOLDOWN_HOURS)
         except Exception:  # noqa: BLE001
             return self._block(
                 "portfolio_unavailable", "Shared account state could not be read", checked_at,
@@ -47,20 +57,16 @@ class PortfolioRiskPolicy:
                     {"daily_pnl_quote": daily_pnl, "limit": max_daily_loss},
                 )
 
-        if (
-            loss_streak_limit > 0
-            and cooldown_hours > 0
-            and streak >= loss_streak_limit
-            and latest_loss_time is not None
-        ):
-            elapsed_hours = (checked_at - latest_loss_time).total_seconds() / 3600.0
-            if elapsed_hours < cooldown_hours:
-                return self._block(
-                    "portfolio_loss_streak",
-                    f"{streak} consecutive losses; cooldown {cooldown_hours:g}h not elapsed",
-                    checked_at,
-                    {"loss_streak": streak, "limit": loss_streak_limit},
-                )
+        loss_streak = self.loss_streak_state(account, config, checked_at)
+        if not loss_streak.available:
+            return self._block("portfolio_unavailable", loss_streak.reason, checked_at)
+        if loss_streak.active:
+            return self._block(
+                "portfolio_loss_streak",
+                loss_streak.reason,
+                checked_at,
+                {"loss_streak": loss_streak.streak, "limit": loss_streak.limit},
+            )
 
         if max_open > 0 and len(positions) >= max_open:
             return self._block(
@@ -96,6 +102,53 @@ class PortfolioRiskPolicy:
                 )
 
         return GuardResult(guard_name="portfolio_risk", passed=True, checked_at=checked_at)
+
+    def loss_streak_state(
+        self,
+        account: Any,
+        config: Any,
+        now: datetime | None = None,
+    ) -> LossStreakState:
+        checked_at = self._as_utc(now or datetime.now(UTC))
+        if account is None:
+            return LossStreakState(
+                False, False, 0, 0, 0.0, None, None, checked_at,
+                "Shared account is not available",
+            )
+        try:
+            streak = int(account.consecutive_losses())
+            latest_closed = account.latest_closed_trade_time()
+            limit = int(config.LOSS_STREAK_LIMIT)
+            cooldown = float(config.LOSS_STREAK_COOLDOWN_HOURS)
+        except Exception:  # noqa: BLE001
+            return LossStreakState(
+                False, False, 0, 0, 0.0, None, None, checked_at,
+                "Shared account state could not be read",
+            )
+        latest = self._as_utc(latest_closed) if latest_closed is not None else None
+        if limit <= 0 or cooldown <= 0:
+            return LossStreakState(
+                True, False, max(streak, 0), max(limit, 0), max(cooldown, 0.0), latest,
+                None, checked_at, "Loss-streak guard is disabled by config",
+            )
+        expires = latest + timedelta(hours=cooldown) if latest is not None else None
+        if streak >= limit and latest is not None and expires is not None and checked_at < expires:
+            return LossStreakState(
+                True, True, streak, limit, cooldown, latest, expires, checked_at,
+                f"{streak} consecutive losses; cooldown {cooldown:g}h not elapsed",
+            )
+        reason = (
+            "Cooldown elapsed"
+            if expires is not None and streak >= limit and checked_at >= expires
+            else "No active loss-streak cooldown"
+        )
+        return LossStreakState(
+            True, False, streak, limit, cooldown, latest, expires, checked_at, reason,
+        )
+
+    @staticmethod
+    def _as_utc(value: datetime) -> datetime:
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
     @staticmethod
     def _block(

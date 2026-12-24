@@ -24,7 +24,6 @@ from rich.progress import (
     TimeRemainingColumn,
 )
 
-from src.analyzer.sentiment_analyst import SocialSentimentAnalyst
 from src.app import BotServices, CryptoTradingBot
 from src.composition.provisioners import ProvisioningMixin
 from src.composition.startup_support import (
@@ -261,11 +260,6 @@ class CompositionRoot(ProvisioningMixin):
                     spec=spec,
                     market_id=market_id,
                     notifier=notifiers["notifier"].with_config(config),
-                    sentiment_analyst=SocialSentimentAnalyst(
-                        logger=self.logger,
-                        token_counter=market["utils"]["token_counter"],
-                        pair=config.CRYPTO_PAIR,
-                    ),
                     executor_handler=ExecutorHandler(
                         persistence=market["trading"]["persistence"],
                         config=config,
@@ -455,7 +449,6 @@ class CompositionRoot(ProvisioningMixin):
                 statistics_service=trading["statistics_service"],
                 memory_service=trading["memory_service"],
                 exit_monitor=trading["exit_monitor"],
-                sentiment_analyst=market["sentiment_analyst"],
                 executor_handler=market["executor_handler"],
                 ev_formatter=market["analyzer"]["ev_formatter"],
                 dashboard_state=market.get("dashboard_state"),

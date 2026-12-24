@@ -19,7 +19,6 @@ from ..formatters import (
 from ..market_metrics_calculator import MarketMetricsCalculator
 from .template_manager import TemplateManager
 from .untrusted_context import (
-    SOCIAL_CONTEXT_HEADER,
     make_nonce,
     sanitize_external_text,
     wrap_untrusted,
@@ -88,7 +87,6 @@ class PromptBuilder:
     def build_prompt(
         self,
         context: AnalysisContext,
-        additional_context: str | None = None,
         previous_indicators: dict | None = None,
         position_context: str | None = None,
         *,
@@ -102,7 +100,7 @@ class PromptBuilder:
         return self.assemble({
             "trading_context": self.build_trading_context(context),
             "ohlcv": self.ohlcv_formatter.format_section(context, self.timeframe),
-            "external": self.build_external_context(additional_context),
+            "external": self.build_external_context(),
             "history": history,
             "account": self.build_account_section(position_context, ev_inputs),
             "market_state": self.build_market_state(context),
@@ -141,18 +139,13 @@ class PromptBuilder:
                 f'- timeframe_alignment: "{timeframe_alignment}"' if timeframe_alignment
                 else "- timeframe_alignment: null (the readings are unavailable this cycle; do not guess)"
             )
+        ohlcv = getattr(self.context, "ohlcv_candles", None) if self.context is not None else None
+        lines.append(self.ohlcv_formatter.format_local_structure(ohlcv, self.timeframe))
         return "\n".join(lines)
 
-    def build_external_context(self, additional_context: str | None) -> str:
+    def build_external_context(self) -> str:
 
         sections = []
-        if additional_context:
-            clean_context, quarantined = sanitize_external_text(additional_context)
-            if quarantined and self.logger is not None:
-                self.logger.warning(
-                    "Quarantined %d instruction-like line(s) in external context", quarantined
-                )
-            sections.append(wrap_untrusted(clean_context, make_nonce(), header=SOCIAL_CONTEXT_HEADER))
         if self.custom_instructions:
             custom_context = "\n".join(self.custom_instructions)
             clean_context, quarantined = sanitize_external_text(

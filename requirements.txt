@@ -56,10 +56,6 @@ feedparser==6.0.14
 trafilatura==2.1.0
 beautifulsoup4~=4.15.0
 httpx~=0.28.1
-# StockTwits sits behind a Cloudflare challenge that answers plain curl and every Python TLS stack with
-# 403 at times; a 108-round probe (2026-12-12/13) passed 108/108 with curl_cffi 0.17.1 Chrome impersonation
-# against 89/108 for curl.exe. Held at 0.16.x: 0.17 needs cffi>=2.1.1 and ccxt 4.5.94 pins cffi==2.0.0.
-curl_cffi==0.16.3
 packaging~=26.3
 defusedxml~=0.7.1
 tzdata~=2026.6

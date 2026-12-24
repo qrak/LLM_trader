@@ -181,7 +181,6 @@ def trading_check_bot(**overrides: Any) -> SimpleNamespace:
         MIN_RR_ENTRY=1.0,
         EXECUTOR_MAX_POSITION_USDC=0.0,
         DEMO_QUOTE_CAPITAL=10000.0,
-        SOCIAL_SENTIMENT_ENABLED=False,
         EXECUTOR_VERDICT_PATH="data/trading/executor_verdicts.jsonl",
     )
     discord_notifier = MagicMock()
@@ -648,6 +647,33 @@ async def test_paper_close_reports_the_booked_exit_without_forwarding():
     assert checkpoint is not None and (checkpoint.state, checkpoint.detail) == ("decided", "paper_close")
     assert harness.bot._record_cycle_metric.call_args.kwargs["intent_state"] == "paper_close"
     assert "simulated locally" in harness.bot._send_discord_notification.await_args.kwargs["execution_note"]
+
+
+@pytest.mark.parametrize("signal", ["HOLD", "BUY", "SELL", "CLOSE"])
+async def test_paper_exit_reason_is_reported_once_for_any_signal(signal: str) -> None:
+    executor = MagicMock()
+    executor.handle = AsyncMock()
+    harness = trading_check_bot(executor_handler=executor)
+    harness.bot.config.EXECUTOR_API_ENABLED = False
+    harness.market_analyzer.analyze_market = AsyncMock(
+        return_value={"analysis": {"signal": signal, "reasoning": "test"}}
+    )
+    harness.trading_strategy.process_analysis = AsyncMock(return_value=None)
+    harness.trading_strategy.take_paper_analysis_exit_reason = MagicMock(
+        side_effect=["time_decay", None]
+    )
+    harness.position_monitor.handle_position_closed = AsyncMock()
+    harness.bot._send_discord_notification = AsyncMock()
+    harness.bot._record_cycle_metric = MagicMock()
+
+    await harness.bot._execute_trading_check(check_count=1)
+    await harness.bot._execute_trading_check(check_count=2)
+
+    harness.position_monitor.handle_position_closed.assert_awaited_once_with("time_decay")
+    assert harness.trading_strategy.take_paper_analysis_exit_reason.call_count == 2
+    assert harness.bot._record_cycle_metric.call_args_list[0].kwargs["intent_state"] == "paper_close"
+    assert harness.bot._record_cycle_metric.call_args_list[1].kwargs["intent_state"] is None
+    executor.handle.assert_not_awaited()
 
 
 def entry_signal_harness(
@@ -1865,6 +1891,7 @@ async def test_a_trade_print_updates_the_price_and_publishes_at_most_once_a_seco
     bot.dashboard_state.update_price = AsyncMock()
     bot.dashboard_state.broadcast_price = AsyncMock()
     bot.trading_strategy.current_position = MagicMock()
+    bot.trading_strategy.record_market_print = AsyncMock(return_value=True)
 
     await bot._on_market_print(MarketPrint(price=101.0, timestamp_ms=now_ms))
     await bot._on_market_print(MarketPrint(price=102.0, timestamp_ms=now_ms + 1))
@@ -1872,8 +1899,9 @@ async def test_a_trade_print_updates_the_price_and_publishes_at_most_once_a_seco
     assert bot.dashboard_state.update_price.await_count == 2
     bot.dashboard_state.broadcast_price.assert_awaited_once()
     assert bot.dashboard_state.broadcast_price.await_args.args[0] == 101.0
-    position = bot.trading_strategy.current_position
-    assert [call.args[0] for call in position.update_metrics.call_args_list] == [101.0, 102.0]
+    assert [call.args[0] for call in bot.trading_strategy.record_market_print.await_args_list] == [
+        101.0, 102.0,
+    ]
 
 
 async def test_trade_prints_track_excursions_without_a_dashboard() -> None:
@@ -1881,10 +1909,11 @@ async def test_trade_prints_track_excursions_without_a_dashboard() -> None:
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     bot.dashboard_state = None
     bot.trading_strategy.current_position = MagicMock()
+    bot.trading_strategy.record_market_print = AsyncMock(return_value=True)
 
     await bot._on_market_print(MarketPrint(price=101.0, timestamp_ms=now_ms))
 
-    bot.trading_strategy.current_position.update_metrics.assert_called_once_with(101.0)
+    bot.trading_strategy.record_market_print.assert_awaited_once_with(101.0)
 
 
 async def test_a_trade_print_while_flat_does_not_publish() -> None:

@@ -556,7 +556,8 @@ class ProvisioningMixin:
 
         tech_calc = TechnicalCalculator(self.logger, utils["format_utils"])
         pattern_analyzer = PatternAnalyzer(
-            indicator_pattern_engine=IndicatorPatternEngine(), logger=self.logger
+            indicator_pattern_engine=IndicatorPatternEngine(format_utils=utils["format_utils"]),
+            logger=self.logger,
         )
         try:
             self.logger.info(

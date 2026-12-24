@@ -181,6 +181,7 @@ class PositionIntentLedger:
         self._order_index: dict[str, str] = {}
         self.booked_events: set[str] = set()
         self._event_positions: dict[str, str | None] = {}
+        self._lessons: dict[str, dict[str, Any] | None] = {}
         self._loaded = False
 
     def _load(self) -> None:
@@ -203,13 +204,17 @@ class PositionIntentLedger:
             key = record.get("key")
             if not key:
                 continue
+            event_type = record.get("event_type")
+            if event_type in ("lesson_pending", "lesson_completed", "lesson_skipped"):
+                self._lessons[str(key)] = record.get("payload") if event_type == "lesson_pending" else None
+                continue
             event_id = record.get("event_id") or (record.get("payload") or {}).get("event_id")
             if event_id and record.get("state") == INTENT_CONFIRMED:
                 self.booked_events.add(str(event_id))
                 self._event_positions[str(event_id)] = record.get("position_id") or (
                     record.get("payload") or {}
                 ).get("position_id")
-            if record.get("event_type") == "exit_event":
+            if event_type == "exit_event":
                 continue
             intent = PositionIntent(
                 key=str(key),
@@ -379,6 +384,60 @@ class PositionIntentLedger:
                 "event_id": event_id,
                 "position_id": position_id,
                 "state": INTENT_CONFIRMED,
+                "created_at": datetime.now(UTC).isoformat(),
+            }
+        )
+
+    def pending_lessons(self) -> dict[str, dict[str, Any]]:
+
+        self._load()
+        return {
+            key.removeprefix("lesson:"): payload
+            for key, payload in self._lessons.items()
+            if payload is not None
+        }
+
+    def record_pending_lesson(self, lesson_id: str, payload: dict[str, Any]) -> None:
+
+        self._load()
+        key = f"lesson:{lesson_id}"
+        self._lessons[key] = payload
+        self._append(
+            {
+                "event_type": "lesson_pending",
+                "key": key,
+                "payload": payload,
+                "created_at": datetime.now(UTC).isoformat(),
+            }
+        )
+
+    def mark_lesson_learned(self, lesson_id: str) -> None:
+
+        self._load()
+        key = f"lesson:{lesson_id}"
+        if self._lessons.get(key) is None:
+            return
+        self._lessons[key] = None
+        self._append(
+            {
+                "event_type": "lesson_completed",
+                "key": key,
+                "created_at": datetime.now(UTC).isoformat(),
+            }
+        )
+
+    def skip_pending_lesson(self, lesson_id: str, reason: str) -> None:
+
+        self._load()
+        key = f"lesson:{lesson_id}"
+        if self._lessons.get(key) is None:
+            return
+        self._lessons[key] = None
+        self._append(
+            {
+                "event_type": "lesson_skipped",
+                "key": key,
+                "reason": reason,
                 "created_at": datetime.now(UTC).isoformat(),
             }
         )
@@ -914,6 +973,7 @@ class ExecutorReconciliationMixin:
     _last_executor_position_payload: dict | None
     _record_trade_decision: Any
     close_position: Any
+    retry_pending_lessons: Any
     _conditions: Any
     _state_divergence: str | None
     _executor_side_exit_reason: str | None
@@ -1626,6 +1686,8 @@ class ExecutorReconciliationMixin:
                         position,
                         stop_loss=new_levels[0],
                         take_profit=new_levels[1],
+                        sl_source=self._payload_source(payload, "new_sl_source", position.sl_source),
+                        tp_source=self._payload_source(payload, "new_tp_source", position.tp_source),
                     )
                     await self.persistence.async_save_position(self.current_position)
                 elif (position.stop_loss, position.take_profit) != new_levels:
@@ -1643,6 +1705,11 @@ class ExecutorReconciliationMixin:
             if not superseded:
                 self._apply_refused_intent(intent, verdict)
                 await self.persistence.async_save_position(self.current_position)
+            elif self.current_position is not None:
+                dropped = self._drop_refused_profit_lock_events(self.current_position, payload)
+                if dropped is not self.current_position:
+                    self.current_position = dropped
+                    await self.persistence.async_save_position(dropped)
             self.refuse_position_intent(
                 intent.key, source="executor_verdict_journal",
                 detail=(f"executor receipt: {verdict} ({receipt.get('reason') or ''})"
@@ -1821,6 +1888,25 @@ class ExecutorReconciliationMixin:
         )
         return INTENT_CONFIRMED
 
+    @staticmethod
+    def _payload_source(payload: dict[str, Any], key: str, fallback: str) -> str:
+        value = payload.get(key)
+        return value if isinstance(value, str) and value else fallback
+
+    @staticmethod
+    def _drop_refused_profit_lock_events(position: Position, payload: dict[str, Any]) -> Position:
+        timestamps = payload.get("profit_lock_event_timestamps")
+        if not isinstance(timestamps, list) or not timestamps:
+            return position
+        refused = {str(timestamp) for timestamp in timestamps}
+        events = [
+            event for event in position.profit_lock_events
+            if not (isinstance(event, dict) and str(event.get("timestamp")) in refused)
+        ]
+        if len(events) == len(position.profit_lock_events):
+            return position
+        return replace(position, profit_lock_events=events)
+
     def _apply_refused_intent(self, intent: PositionIntent, verdict: str) -> None:
 
         if intent.action == INTENT_ACTION_UPDATE:
@@ -1828,6 +1914,9 @@ class ExecutorReconciliationMixin:
             old_sl = payload.get("old_stop_loss")
             old_tp = payload.get("old_take_profit")
             position = self.current_position
+            if position is not None:
+                position = self._drop_refused_profit_lock_events(position, payload)
+                self.current_position = position
             if position is not None and (old_sl is not None or old_tp is not None):
                 current_levels = (position.stop_loss, position.take_profit)
                 expected_levels = (payload.get("new_stop_loss"), payload.get("new_take_profit"))
@@ -1843,6 +1932,8 @@ class ExecutorReconciliationMixin:
                     position,
                     stop_loss=old_sl if old_sl is not None else position.stop_loss,
                     take_profit=old_tp if old_tp is not None else position.take_profit,
+                    sl_source=self._payload_source(payload, "old_sl_source", position.sl_source),
+                    tp_source=self._payload_source(payload, "old_tp_source", position.tp_source),
                 )
                 self.logger.warning(
                     "Executor refused the UPDATE (%s) — local protection mirror restored "
@@ -2016,11 +2107,24 @@ class ExecutorReconciliationMixin:
             booked = self._booked_exit_events
             ledger = self.position_intents()
             scoped_event_key = f"{scope}#{event_id}"
-            if event_id in booked or ledger.is_event_booked(scoped_event_key, position_identity(position)):
+            already_in_ledger = ledger.is_event_booked(scoped_event_key, position_identity(position))
+            if event_id in booked or already_in_ledger:
                 self.logger.warning(
                     "Exit event %s was already booked for %s — ignoring the duplicate",
                     event_id, position.symbol,
                 )
+                if already_in_ledger:
+                    current = self.current_position
+                    if current is not None and position_identity(current) == position_identity(position):
+                        await self.persistence.async_save_position(None, strict=True)
+                        current = self.current_position
+                        if current is not None and position_identity(current) != position_identity(position):
+                            await self.persistence.async_save_position(current, strict=True)
+                            self.logger.info(
+                                "Kept newer position %s while clearing duplicate exit", current.symbol
+                            )
+                        elif current is not None:
+                            self.current_position = None
                 return False
 
             if verified.quantity is not None and abs(verified.quantity - position.size) > max(
@@ -2139,6 +2243,7 @@ class ExecutorReconciliationMixin:
         source: str = "periodic",
     ) -> LocalPositionReconciliation:
 
+        await self.retry_pending_lessons()
         try:
             await self._reconcile_entry_fill()
         except RuntimeError as error:
