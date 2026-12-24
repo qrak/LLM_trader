@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-23 — Prompt v2.64
+
+- Filter social quotes before combining forecasts, use the preceding analysis record for price comparisons and preserve ladder precision in EV targets.
+- Account for reported token usage even when an empty answer requires a separate correction.
+- Recognize capped opposite-boundary targets in nearest-level diagnostics without exempting arbitrary intermediate targets.
+
+## 2026-12-23 — Prompt v2.63
+
+Classify social forecasts individually and cite only evidence supporting the selected outlook.
+
 ## 2026-12-23 — Prompt v2.62
 
 - EV scenarios describe new entries at live, not existing fills. Social evidence uses explicit message IDs and distinguishes direction from credibility. Missing Choppiness cannot grant the breakout TP cap.
@@ -8,10 +18,10 @@
 ## 2026-12-23 — Profit lock, time decay and adaptive TP cap
 
 - **Profit lock:** `StopLossTighteningPolicy.profit_lock_floor()` protects peak unrealized profit in initial-risk multiples — 0.75R moves the stop to the cost-aware breakeven, 1R protects 25%, 1.5R 40%, 2R 60%, 3R 70%. `TradingStrategy._update_live_metrics()` enforces it on every paper hard-exit and live-reference check, records an UPDATE intent and forwards a live executor UPDATE; stops never widen. `[risk_management] sl_profit_lock_enabled` (default true) disables it explicitly.
-- **Time decay:** counter-trend positions review at 3 candles, become stale after 6 with no new profit extreme for 3, must justify holding at 9, and are closed at 12 unless the trend flipped in their favor (ADX >= 25) with profit already locked. `Position.max_profit_at` persists the last profit extreme; `PositionTimeDecayPolicy` is shared by prompt context and the deterministic close path.
+- **Time decay:** counter-trend positions review at 3 candles, become stale after 6 with no new profit extreme for 3, must justify holding at 9, and are closed at 12 unless the trend flipped in their favor (ADX >= 25) with profit already locked. `Position.max_profit_at` persists the last profit extreme; `PositionTimeDecayPolicy` is shared by prompt context and the deterministic close path; paper exits store `time_decay` as the close reason so post-mortem and statistics distinguish the policy exit from a model CLOSE.
 - **Adaptive TP:** `TakeProfitPolicy` caps model-proposed TP at entry ATR: 1.5 ATR counter-trend MEDIUM/LOW, 2 ATR counter-trend HIGH, 2 ATR range, 3 ATR trend continuation, 4 ATR aligned breakout. A clipped target records `tp_regime_cap` friction and re-checks R/R instead of widening TP. Fallback profile TP levels are not re-capped.
 - **Monitoring:** the shipped template polls hard SL/TP every 1 minute instead of 15 minutes. Prompt version moves to `trading-analysis-prompt-v2.61`.
-- Verification: full suite 3887 passed, 2 skipped; ruff, config contract, comment, line-length, AGENTS, loose-helper and dead-symbol gates clean. Python/runtime changes require a bot restart to take effect.
+- Verification: full suite 3897 passed, 2 skipped; ruff, config contract, comment, line-length, AGENTS, loose-helper and dead-symbol gates clean. Python/runtime changes require a bot restart to take effect.
 
 
 ## 2026-12-23 — Prompt v2.60

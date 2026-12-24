@@ -157,7 +157,8 @@ class BaseAIClient(ABC):
         if isinstance(exception, httpx.TimeoutException) or "timeout" in error_message_lower or (
             "timed out" in error_message_lower
         ):
-            self.logger.error("Timeout error: %s", error_message_sanitized)
+            cause = exception.__cause__ or exception
+            self.logger.error("Timeout error: %s (%s)", error_message_sanitized, type(cause).__name__)
             return ChatResponseModel.from_error(f"timeout: {error_message_sanitized}")
         if status in (500, 502, 503, 504, 529) or "503" in error_message_raw or "overloaded" in error_message_lower or (
             "unavailable" in error_message_lower

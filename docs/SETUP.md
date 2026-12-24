@@ -19,7 +19,7 @@ macOS 15 Apple Silicon and macOS 15 Intel. It installs without a browser, checks
 settings, proves that `torch` was not pulled in and runs the installer tests. Treat the ARM64/macOS rows as
 verified only once that workflow is green on the pushed commit.
 
-The StockTwits sentiment source (`[social_sentiment] enabled = true`) fetches through `curl_cffi` with Chrome
+The experimental StockTwits sentiment source (disabled in the template; set `[social_sentiment] enabled = true` to opt in) fetches through `curl_cffi` with Chrome
 impersonation, because Cloudflare answers plain curl and Python TLS stacks with `403 "Just a moment..."` at times.
 It is an ordinary `requirements.txt` package with wheels for Windows, Linux (x86-64 and aarch64) and macOS; no
 system binary is needed.

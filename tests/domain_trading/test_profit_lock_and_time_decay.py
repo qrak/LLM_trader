@@ -233,3 +233,5 @@ class TestPositionTimeDecay:
         }
         await strategy.process_analysis(result, "BTC/USDC", market_price=100.0)
         assert strategy.current_position is None
+        saved = strategy.persistence.async_save_trade_decision.await_args_list
+        assert any("Position closed: time_decay" in call.args[0].reasoning for call in saved)

@@ -71,10 +71,13 @@ def test_context_uses_recent_unique_messages_without_a_keyword_verdict(analyst):
     assert "wallet security" in context.text
     assert "one continuous fragment copied exactly as sent" in context.text
     assert "at most 240 characters" in context.text
-    assert "states no price claim" in context.text
+    assert "without a forecast" in context.text
     assert "future price direction or price level for the traded asset" in context.text
-    assert "insults, profanity, regret about a past purchase or missed sale" in context.text
-    assert "a wish or personal target" in context.text
+    assert "Classify each message independently" in context.text
+    assert "For MIXED cite both directions" in context.text
+    assert "each message_id at most once" in context.text
+    assert "whale flow" in context.text
+    assert "positions, whale flow, advice" in context.text
     assert "Another coin, a wallet, an ETF, or general market mood is not evidence" in context.text
     assert '"id":1,"quote":"short verbatim excerpt"' in context.text
     assert (
@@ -83,9 +86,7 @@ def test_context_uses_recent_unique_messages_without_a_keyword_verdict(analyst):
         '"evidence":[{"id":1,"quote":"short verbatim excerpt"}]}'
     ) in context.text
     assert '{"outlook":"INSUFFICIENT_EVIDENCE","evidence":[]}' in context.text
-    assert "Never return a string" in context.text
     assert "only the keys outlook and evidence" in context.text
-    assert "keys such as direction, sentiment, assessment or messages" in context.text
     assert sanitize_external_text(context.text)[0] == context.text.strip()
     assert "2026-10-11 11:00" in context.text
     assert TokenCounter().count_tokens(context.text) <= SocialSentimentAnalyst.MAX_CONTEXT_TOKENS

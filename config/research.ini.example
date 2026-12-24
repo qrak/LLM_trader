@@ -14,7 +14,8 @@
 [research_team]
 enabled = false
 
-# === Social Sentiment (StockTwits) ===
+# === Social Sentiment (StockTwits) - EXPERIMENTAL ===
+# Experimental: evaluate offline before enabling for live decisions.
 # Fetches the latest messages for the traded pair (BTC/USDC -> BTC.X) from the
 # public StockTwits symbol stream (api.stocktwits.com). No API key and no account:
 # one refresh every 30 minutes after a success and every 10 minutes after a failure,
@@ -33,7 +34,7 @@ enabled = false
 # context budget. The trading LLM assesses outlook with cited messages in its
 # existing response. No keyword sentiment score, extra LLM request or vector index.
 # (these limits are hardcoded in the analyst, not config keys)
-# (this template ships it disabled so the first run makes no StockTwits requests)
+# (EXPERIMENTAL: this template ships it disabled so the first run makes no StockTwits requests)
 [social_sentiment]
 enabled = false
 

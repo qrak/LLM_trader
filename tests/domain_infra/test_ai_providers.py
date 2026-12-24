@@ -1210,6 +1210,15 @@ class TestReportedCost:
         assert response.usage.reported_cost is None
 
 
+def test_sdk_timeout_logs_transport_type_without_changing_retry_error():
+    client = _opencode_client()
+    error = RuntimeError("Request timed out.")
+    error.__cause__ = httpx.ReadTimeout("sensitive detail")
+    response = client.handle_common_errors(error)
+    assert response.error == "timeout: Request timed out."
+    client.logger.error.assert_called_once_with("Timeout error: %s (%s)", str(error), "ReadTimeout")
+
+
 class TestContextLengthError:
     @pytest.mark.parametrize(
         "message",

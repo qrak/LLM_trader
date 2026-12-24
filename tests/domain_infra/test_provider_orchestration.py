@@ -1633,6 +1633,34 @@ def _market_manager(storage: CostStorage, reply) -> ModelManager:
                         provider_clients=ProviderClients())
 
 
+async def test_empty_reply_and_correction_book_usage_once_each():
+    storage = MagicMock()
+    empty = _reply("commandcode", _COMMANDCODE_MODEL, 33_898)
+    empty.success = False
+    empty.response.choices[0].message.content = ""
+    empty.response.usage.completion_tokens = 3_259
+    correction = _reply("commandcode", _COMMANDCODE_MODEL, 33_975)
+    correction.response.usage.completion_tokens = 4_404
+    timeout = SimpleNamespace(response=ChatResponseModel.from_error("timeout"), success=False)
+    manager = _market_manager(storage, [timeout, empty, correction])
+    manager.token_counter.count_tokens.return_value = 1
+    manager.model_pricing.get_cost.side_effect = [0.01, 0.02]
+
+    await manager.send_prompt("timeout")
+    storage.record_usage.assert_not_called()
+    await manager.send_prompt("analysis")
+    assert await manager.send_prompt("correction") == "{}"
+
+    usage = manager.usage_snapshot()
+    assert usage["input_tokens"] == 67_873
+    assert usage["output_tokens"] == 7_663
+    assert usage["cost_usd"] == pytest.approx(0.03)
+    assert [entry.args for entry in storage.record_usage.call_args_list] == [
+        ("commandcode", 33_898, 3_259, 0.01, 0, 0),
+        ("commandcode", 33_975, 4_404, 0.02, 0, 0),
+    ]
+
+
 async def test_two_markets_book_their_own_usage_when_replies_finish_in_reverse(tmp_path):
     storage = CostStorage(file_path=str(tmp_path / "api_costs.json"))
     eth_done = asyncio.Event()

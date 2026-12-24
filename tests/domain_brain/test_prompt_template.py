@@ -263,7 +263,7 @@ def test_prompt_metadata_is_backend_only():
 
     manager = make_manager()
     assert manager.build_prompt_metadata() == {
-        "prompt_version": "trading-analysis-prompt-v2.62",
+        "prompt_version": "trading-analysis-prompt-v2.64",
         "response_contract_version": "trading-analysis-response-v1",
         "prompt_variant": "decision-gated",
         "model_verbosity": "high",
@@ -278,8 +278,13 @@ def test_scenarios_are_fresh_and_social_is_about_direction():
     prompt = render(make_manager())
     assert "NEW entries at this cycle's live price" in prompt
     assert "never copy its fill, SL or TP" in prompt
+    assert "null when no eligible messages" in prompt
+    assert "Classify each message independently" not in prompt
     assert "green candle incoming" in prompt
+    assert "Conditional and uncertain forecasts count" in prompt
     assert "time to break resistance" in prompt
+    assert "use only Price at analysis" in prompt
+    assert "copy its printed value exactly" in prompt
 
 
 def test_close_trigger_is_inclusive_at_the_boundary():

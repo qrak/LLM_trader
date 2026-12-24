@@ -126,6 +126,27 @@ def test_indicator_rows_are_not_qualifying_levels():
     assert result["nearest_resistance"]["sources"] == ["Fibonacci pivot R1 1h (next-candle pivot)"]
 
 
+@pytest.mark.parametrize(
+    ("side", "price", "lower", "upper", "target", "exempt"),
+    [
+        ("SHORT", 0.7726, 0.7535, 0.7757, 0.75795912, True),
+        ("SHORT", 0.7726, 0.7535, 0.7757, 0.7583, False),
+        ("SHORT", 0.7726, 0.7535, 0.7757, 0.7578, False),
+        ("SHORT", 0.7726, 0.7600, 0.7757, 0.75795912, False),
+        ("LONG", 0.7550, 0.7535, 0.7757, 0.76964088, True),
+        ("LONG", 0.7600, 0.7535, 0.7757, 0.77464088, False),
+    ],
+)
+def test_boundary_fade_range_cap(side, price, lower, upper, target, exempt):
+    context = boundary_context(price=price, lower=lower, upper=upper, atr=0.00732044)
+    context.technical_data.update(fib_pivot_r1=0.761, fib_pivot_s1=0.7710087)
+
+    result = make_validator().validate(response(side, target), context)
+
+    assert result is not None
+    assert (result["mismatches"] == []) is exempt
+
+
 def test_boundary_fade_target_at_opposite_range_edge_is_not_flagged():
     context = make_context()
     context.current_price = 58.15

@@ -779,7 +779,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                     return await self._handle_existing_position(
                         "CLOSE", confidence, stop_loss, take_profit,
                         current_price, symbol, f"Bot time-decay exit — {decay.reason}",
-                        market_conditions, market_price,
+                        market_conditions, market_price, paper_close_reason="time_decay",
                     )
                 return await self._handle_existing_position(
                     signal, confidence, stop_loss, take_profit,

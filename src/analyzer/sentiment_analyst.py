@@ -190,13 +190,15 @@ class SocialSentimentAnalyst:
                 'Return analysis.social_sentiment as exactly this JSON object with only the keys outlook and evidence: '
                 '{"outlook":"BULLISH|BEARISH|MIXED|INSUFFICIENT_EVIDENCE",'
                 '"evidence":[{"id":1,"quote":"short verbatim excerpt"}]}. '
-                'Never return a string or keys such as direction, sentiment, assessment or messages. Copy message_id to id. '
+                'Copy message_id to id. '
                 'Use one continuous fragment copied exactly as sent, at most 240 characters, preserving qualifiers. '
-                'Require a future price '
+                'Classify each message independently. Require the quote itself to predict a future price '
                 'direction or price level for the traded asset. Another coin, a wallet, an ETF, or general market '
-                'mood is not evidence. Exclude manipulation/liquidity complaints, insults, profanity, regret about '
-                'a past purchase or missed sale, a wish or personal target, questions, ratios and any joke, meme '
-                'or exclamation that states no price claim. No claim: {"outlook":"INSUFFICIENT_EVIDENCE","evidence":[]}.'
+                'mood is not evidence. Exclude positions, whale flow, advice, manipulation complaints, past or current '
+                'moves, profanity, wishes, questions and vague optimism or doom without a forecast. '
+                'Aggregate forecasts only. For MIXED cite both directions; otherwise only supporting claims. '
+                'Cite each message_id at most once, quoting only the forecast. '
+                'No forecast: {"outlook":"INSUFFICIENT_EVIDENCE","evidence":[]}.'
             ),
             "48h, UTC:",
         ]

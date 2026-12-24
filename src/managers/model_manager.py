@@ -113,17 +113,20 @@ class ModelManager:
         response = result.response
         if response is None:
             return self.unified_parser.format_error_response("Empty response from API")
+        message = response.choices[0].message if response.choices else None
+        valid = result.success and not response.error and message is not None
+        if response.usage is not None or valid:
+            await self._track_cost(result, response, message.content if valid and message is not None else "")
         if response.error:
             return self.unified_parser.format_error_response(response.error)
         if not result.success:
             self.logger.error("API response invalid: %s", response)
             return self.unified_parser.format_error_response("Invalid API response format")
-        if not response.choices or not response.choices[0].message:
+        if not message:
             return self.unified_parser.format_error_response("No content in response")
-        content = response.choices[0].message.content
+        content = message.content
         self.logger.info("Full response content: %s", content, extra={"skip_live_stream": True})
         self.logger.debug("Response finish_reason: %s", response.choices[0].finish_reason)
-        await self._track_cost(result, response, content)
         return content
 
     async def _track_cost(self, result, response, content: str) -> None:

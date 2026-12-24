@@ -136,6 +136,7 @@ class PositionManagementMixin:
         reasoning: str,
         market_conditions: MarketConditions,
         market_price: float | None = None,
+        paper_close_reason: str = "analysis_signal",
     ) -> TradeDecision | None:
 
         executor_pos_state = await self._executor_has_position(symbol)
@@ -197,7 +198,9 @@ class PositionManagementMixin:
                 if not ExitMonitor.valid_price(market_price):
                     self.logger.warning("Paper CLOSE for %s skipped — no fresh valid ticker price", symbol)
                     return None
-                self._paper_analysis_exit_reason = await self._book_paper_exit("analysis_signal", market_price)
+                self._paper_analysis_exit_reason = await self._book_paper_exit(
+                    paper_close_reason, market_price
+                )
             return None
 
         old_sl = self.current_position.stop_loss

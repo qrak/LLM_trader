@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any
 
+from src.trading.take_profit_policy import TakeProfitPolicy
 from src.trading.threshold_defaults import apply_defaults
 from src.utils.data_utils import get_indicator_value
 
@@ -169,7 +170,15 @@ class NearestLevelValidator:
             target = lower
         else:
             return False
-        return at_boundary and math.isclose(claimed, target, rel_tol=self.PRICE_TOLERANCE_RELATIVE, abs_tol=1e-12)
+        if not at_boundary:
+            return False
+        if math.isclose(claimed, target, rel_tol=self.PRICE_TOLERANCE_RELATIVE, abs_tol=1e-12):
+            return True
+        distance = TakeProfitPolicy.RANGE_ATR * atr
+        if abs(target - price) <= distance:
+            return False
+        cap = price + distance if side == "LONG" else price - distance
+        return math.isclose(claimed, cap, rel_tol=self.PRICE_TOLERANCE_RELATIVE, abs_tol=1e-12)
 
     def _skips_level(self, side: str, claimed: float, level: float) -> bool:
 
