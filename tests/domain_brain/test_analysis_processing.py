@@ -950,6 +950,34 @@ async def test_the_engine_renders_the_chart_for_humans_without_sending_it(monkey
 
 
 @pytest.mark.asyncio
+async def test_the_engine_resolves_post_exit_audits_from_collected_candles(monkeypatch):
+    config = make_config()
+    builder = make_builder(config)
+    rag = MagicMock()
+    rag.retrieve_context = AsyncMock(return_value=None)
+    rag.get_latest_article_urls_snapshot.return_value = {}
+    engine = AnalysisEngine(MagicMock(), rag, MagicMock(), MagicMock(), config, prompt_builder=builder)
+    engine.symbol = "BTC/USDC"
+    engine.context = AnalysisContext(symbol=engine.symbol)
+    candles = MagicMock()
+    engine.context.ohlcv_candles = candles
+    brain = MagicMock()
+
+    async def generate(*args, **kwargs):
+        return {"analysis": {"signal": "HOLD"}}
+
+    monkeypatch.setattr(engine, "_collect_market_data", AsyncMock(return_value=True))
+    monkeypatch.setattr(engine, "_enrich_market_context", AsyncMock())
+    monkeypatch.setattr(engine, "_perform_technical_analysis", AsyncMock())
+    monkeypatch.setattr(engine, "_generate_chart_image", AsyncMock(return_value=None))
+    monkeypatch.setattr(engine, "_generate_ai_analysis", generate)
+
+    await engine.analyze_market(brain_service=brain)
+
+    brain.resolve_post_exit_audits.assert_called_once_with("BTC/USDC", candles)
+
+
+@pytest.mark.asyncio
 async def test_a_failed_chart_render_keeps_the_previous_dashboard_image(monkeypatch):
     config = make_config()
     builder = make_builder(config)

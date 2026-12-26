@@ -1,6 +1,7 @@
 
 
 import math
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from src.logger.logger import Logger
@@ -23,6 +24,7 @@ from .executor_reconciliation import (
     ExitRecords,
     PaperExitEvidence,
 )
+from .post_exit_audit import PostExitAuditService
 from .stop_loss_tightening_policy import StopLossTighteningPolicy, TighteningEvaluation
 from .vector_memory import VectorMemoryService
 
@@ -99,6 +101,7 @@ class TradingBrainService:
             pattern_analyzer=self.pattern_analyzer,
             default_exit_execution_context=self._default_exit_execution_context,
         )
+        self.post_exit_audit = PostExitAuditService(self.logger, self.vector_memory)
         self.context_provider = BrainContextProvider(
             vector_memory=self.vector_memory,
             exit_profiles=self.exit_profiles,
@@ -126,6 +129,7 @@ class TradingBrainService:
         evidence: Any | None = None,
         *,
         retry: bool = False,
+        exit_timestamp: datetime | None = None,
     ) -> bool:
 
         learnable, reason = ExitRecords.is_learnable(evidence)
@@ -156,6 +160,7 @@ class TradingBrainService:
             pnl_pct=pnl_details["pnl_net_pct"],
             pnl_details=pnl_details,
             evidence=evidence,
+            exit_timestamp=exit_timestamp,
         )
         if recorded is None:
             return False
@@ -169,6 +174,7 @@ class TradingBrainService:
             self.trigger_reflection()
             self.trigger_loss_reflection()
             self.trigger_ai_mistake_reflection()
+            self.trigger_stop_reflection()
             self.retire_contradicted_rules()
         return True
 
@@ -197,6 +203,19 @@ class TradingBrainService:
     def get_context(self, snapshot: MarketSnapshot) -> str:
 
         return self.context_provider.get_context(snapshot)
+
+    def resolve_post_exit_audits(self, symbol: str, candles: Any) -> int:
+
+        try:
+            resolved = self.post_exit_audit.resolve_pending(symbol, candles)
+        except Exception as e:  # noqa: BLE001
+            self.logger.warning("Post-exit audit failed: %s", e)
+            return 0
+        if resolved:
+            self.context_provider.clear_stats_cache()
+            self.trigger_stop_reflection()
+            self.logger.info("Resolved %s post-exit stop/TP audits", resolved)
+        return resolved
 
     def get_dynamic_thresholds(self) -> dict[str, Any]:
 
@@ -230,6 +249,10 @@ class TradingBrainService:
     def trigger_ai_mistake_reflection(self) -> None:
 
         self.reflection_engine.trigger_ai_mistake_reflection()
+
+    def trigger_stop_reflection(self) -> None:
+
+        self.reflection_engine.trigger_stop_reflection()
 
     def retire_contradicted_rules(self) -> list[str]:
 

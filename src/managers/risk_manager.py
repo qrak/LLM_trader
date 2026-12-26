@@ -6,11 +6,101 @@ from typing import TYPE_CHECKING, Any
 from src.indicators.price.risk_reward import risk_reward_ratio_numba
 from src.logger.logger import Logger
 from src.trading.regime_risk_profile import RegimeRiskProfileSelector
-from src.trading.take_profit_policy import TakeProfitPolicy
 
 if TYPE_CHECKING:
     from src.config.loader import Config
     from src.trading.data_models import MarketConditions, RiskAssessment
+
+
+_CONFIG_COST_MISSING = object()
+
+
+def _positive_fraction(value: Any) -> float:
+
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return number if math.isfinite(number) and number > 0 else 0.0
+
+
+def _microstructure_spread_fraction(microstructure: Any) -> float:
+
+    if not isinstance(microstructure, dict):
+        return 0.0
+    order_book = microstructure.get("order_book")
+    if isinstance(order_book, dict):
+        spread_percent = _positive_fraction(order_book.get("spread_percent"))
+        if spread_percent > 0:
+            return spread_percent / 100.0
+        spread = _positive_fraction(order_book.get("spread"))
+        reference = _positive_fraction(order_book.get("mid_price") or order_book.get("best_bid"))
+        if spread > 0 and reference > 0:
+            return spread / reference
+    ticker = microstructure.get("ticker")
+    if isinstance(ticker, dict):
+        bid = _positive_fraction(ticker.get("bid") if ticker.get("bid") is not None else ticker.get("BID"))
+        ask = _positive_fraction(ticker.get("ask") if ticker.get("ask") is not None else ticker.get("ASK"))
+        if bid > 0 and ask > bid:
+            mid = (bid + ask) / 2.0
+            return (ask - bid) / mid if mid > 0 else 0.0
+    return 0.0
+
+
+def _microstructure_tick_size(microstructure: Any) -> float:
+
+    if not isinstance(microstructure, dict):
+        return 0.0
+    direct = _positive_fraction(microstructure.get("tick_size"))
+    if direct > 0:
+        return direct
+    order_book = microstructure.get("order_book")
+    if isinstance(order_book, dict):
+        return _positive_fraction(order_book.get("tick_size"))
+    return 0.0
+
+
+def _config_cost_fraction(config: Any, attribute: str) -> float:
+
+    raw = getattr(config, attribute, _CONFIG_COST_MISSING)
+    if raw is _CONFIG_COST_MISSING:
+        raise ValueError(f"{attribute} is missing from config")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise TypeError(f"{attribute} must be a finite non-negative number")
+    value = float(raw)
+    if not math.isfinite(value) or value < 0:
+        raise ValueError(f"{attribute} must be a finite non-negative number")
+    return value
+
+
+def compute_technical_min_sl_fraction(
+    config: Any,
+    current_price: float,
+    market_microstructure: dict[str, Any] | None = None,
+    *,
+    spread_fraction: float | None = None,
+    tick_size: float | None = None,
+) -> float:
+
+    if isinstance(current_price, bool) or not isinstance(current_price, (int, float)):
+        raise TypeError("current_price must be a finite positive number")
+    price = float(current_price)
+    if not math.isfinite(price) or price <= 0:
+        raise ValueError("current_price must be a finite positive number")
+    fee = _config_cost_fraction(config, "TRANSACTION_FEE_PERCENT")
+    slippage = _config_cost_fraction(config, "SLIPPAGE_PERCENT")
+    round_trip_cost = 2.0 * (fee + slippage)
+    spread = _positive_fraction(spread_fraction)
+    if spread_fraction is None:
+        spread = _microstructure_spread_fraction(market_microstructure)
+    tick = _positive_fraction(tick_size)
+    if tick_size is None:
+        tick = _microstructure_tick_size(market_microstructure)
+    tick_fraction = tick / price if tick > 0 else 0.0
+    return max(round_trip_cost + spread, tick_fraction)
+
 
 class RiskManager:
     def __init__(self, logger: Logger, config: "Config"):
@@ -18,7 +108,6 @@ class RiskManager:
         self.config = config
         self._last_frictions: list[dict[str, Any]] = []
         self.regime_profile_selector = RegimeRiskProfileSelector()
-        self.take_profit_policy = TakeProfitPolicy()
 
     def validate_signal(self, signal: str) -> bool:
 
@@ -86,6 +175,50 @@ class RiskManager:
         )
         return final_size_pct
 
+    def _clamp_sl_distance(
+        self, final_sl: float, direction: str, current_price: float, volatility_level: str
+    ) -> tuple[float, bool]:
+
+        sl_distance_raw = abs(current_price - final_sl) / current_price
+        if sl_distance_raw <= 0.10:
+            return final_sl, False
+        self.logger.warning("SL distance %s exceeds 10%% max, clamping", f"{sl_distance_raw:.1%}")
+        self._last_frictions.append({
+            "guard_type": "sl_distance_max",
+            "direction": direction,
+            "suggested_sl": final_sl,
+            "suggested_sl_pct": sl_distance_raw,
+            "corrected_sl_pct": 0.10,
+            "current_price": current_price,
+            "volatility_level": volatility_level,
+            "detail": f"SL distance {sl_distance_raw*100:.1f}% clamped to max 10%",
+        })
+        if direction == "LONG":
+            return current_price * 0.90, True
+        return current_price * 1.10, True
+
+    def _clamp_tp_distance(
+        self, final_tp: float, direction: str, current_price: float, volatility_level: str
+    ) -> tuple[float, bool]:
+
+        tp_distance_raw = abs(final_tp - current_price) / current_price
+        if tp_distance_raw <= 0.50:
+            return final_tp, False
+        self.logger.warning("TP distance %s exceeds 50%% max, clamping", f"{tp_distance_raw:.1%}")
+        self._last_frictions.append({
+            "guard_type": "tp_distance_max",
+            "direction": direction,
+            "suggested_tp": final_tp,
+            "suggested_tp_pct": tp_distance_raw,
+            "corrected_tp_pct": 0.50,
+            "current_price": current_price,
+            "volatility_level": volatility_level,
+            "detail": f"TP distance {tp_distance_raw*100:.1f}% clamped to max 50%",
+        })
+        if direction == "LONG":
+            return current_price * 1.50, True
+        return current_price * 0.50, True
+
     def calculate_entry_parameters(
         self,
         signal: str,
@@ -110,7 +243,6 @@ class RiskManager:
         model_tp = float(take_profit) if take_profit and take_profit > 0 else None
         sl_source = "model" if model_sl is not None else "policy"
         tp_source = "model" if model_tp is not None else "policy"
-        tp_cap_info: dict[str, Any] | None = None
 
         atr = mc.atr if mc and mc.atr > 0 else current_price * RegimeRiskProfileSelector.UNMEASURED_ATR_PCT / 100
         atr_pct = mc.atr_percentage if mc and mc.atr_percentage > 0 else (atr / current_price) * 100
@@ -146,72 +278,28 @@ class RiskManager:
             final_sl = dynamic_sl
             self.logger.info("Using dynamic SL (2x ATR): $%s", f"{final_sl:,.2f}")
 
-        used_ai_tp = False
         if take_profit and take_profit > 0:
-            used_ai_tp = True
             final_tp = take_profit
             self.logger.debug("Using AI-provided TP: $%s", f"{final_tp:,.2f}")
         else:
             final_tp = dynamic_tp
             self.logger.info("Using dynamic TP (4x ATR): $%s", f"{final_tp:,.2f}")
 
-        sl_distance_raw = abs(current_price - final_sl) / current_price
-
-        if sl_distance_raw > 0.10:
-            self.logger.warning("SL distance %s exceeds 10%% max, clamping", f"{sl_distance_raw:.1%}")
+        final_sl, sl_clamped = self._clamp_sl_distance(
+            final_sl, direction, current_price, volatility_level
+        )
+        if sl_clamped:
             sl_source = "policy"
-            self._last_frictions.append({
-                "guard_type": "sl_distance_max",
-                "direction": direction,
-                "suggested_sl": final_sl,
-                "suggested_sl_pct": sl_distance_raw,
-                "corrected_sl_pct": 0.10,
-                "current_price": current_price,
-                "volatility_level": volatility_level,
-                "detail": f"SL distance {sl_distance_raw*100:.1f}% clamped to max 10%",
-            })
-            if direction == "LONG":
-                final_sl = current_price * 0.90
-            else:
-                final_sl = current_price * 1.10
-        elif sl_distance_raw < 0.01:
-            self.logger.warning("SL distance %s below 1.0%% min, expanding", f"{sl_distance_raw:.1%}")
-            sl_source = "policy"
-            self._last_frictions.append({
-                "guard_type": "sl_distance_min",
-                "direction": direction,
-                "suggested_sl": final_sl,
-                "suggested_sl_pct": sl_distance_raw,
-                "corrected_sl_pct": 0.01,
-                "current_price": current_price,
-                "volatility_level": volatility_level,
-                "detail": f"SL distance {sl_distance_raw*100:.1f}% expanded to min 1%",
-            })
-            if direction == "LONG":
-                final_sl = current_price * 0.99
-            else:
-                final_sl = current_price * 1.01
 
-        tp_distance_raw = abs(final_tp - current_price) / current_price
-        if tp_distance_raw > 0.50:
-            self.logger.warning("TP distance %s exceeds 50%% max, clamping", f"{tp_distance_raw:.1%}")
+        final_tp, tp_clamped = self._clamp_tp_distance(
+            final_tp, direction, current_price, volatility_level
+        )
+        if tp_clamped:
             tp_source = "policy"
-            self._last_frictions.append({
-                "guard_type": "tp_distance_max",
-                "direction": direction,
-                "suggested_tp": final_tp,
-                "suggested_tp_pct": tp_distance_raw,
-                "corrected_tp_pct": 0.50,
-                "current_price": current_price,
-                "volatility_level": volatility_level,
-                "detail": f"TP distance {tp_distance_raw*100:.1f}% clamped to max 50%",
-            })
-            if direction == "LONG":
-                final_tp = current_price * 1.50
-            else:
-                final_tp = current_price * 0.50
 
         if direction == "LONG":
+            sl_replaced = False
+            tp_replaced = False
             if final_sl >= current_price:
                 self.logger.warning("Invalid SL for LONG (%s >= %s), using dynamic", final_sl, current_price)
                 sl_source = "policy"
@@ -225,6 +313,7 @@ class RiskManager:
                     "detail": f"SL ${final_sl:,.2f} was above/at entry ${current_price:,.2f}, using dynamic",
                 })
                 final_sl = dynamic_sl
+                sl_replaced = True
             if final_tp <= current_price:
                 self.logger.warning("Invalid TP for LONG (%s <= %s), using dynamic", final_tp, current_price)
                 tp_source = "policy"
@@ -238,8 +327,10 @@ class RiskManager:
                     "detail": f"TP ${final_tp:,.2f} was below/at entry ${current_price:,.2f}, using dynamic",
                 })
                 final_tp = dynamic_tp
-                used_ai_tp = False
+                tp_replaced = True
         else:
+            sl_replaced = False
+            tp_replaced = False
             if final_sl <= current_price:
                 self.logger.warning("Invalid SL for SHORT (%s <= %s), using dynamic", final_sl, current_price)
                 sl_source = "policy"
@@ -253,6 +344,7 @@ class RiskManager:
                     "detail": f"SL ${final_sl:,.2f} was below/at entry ${current_price:,.2f}, using dynamic",
                 })
                 final_sl = dynamic_sl
+                sl_replaced = True
             if final_tp >= current_price:
                 self.logger.warning("Invalid TP for SHORT (%s >= %s), using dynamic", final_tp, current_price)
                 tp_source = "policy"
@@ -266,32 +358,20 @@ class RiskManager:
                     "detail": f"TP ${final_tp:,.2f} was above/at entry ${current_price:,.2f}, using dynamic",
                 })
                 final_tp = dynamic_tp
-                used_ai_tp = False
+                tp_replaced = True
 
-        tp_cap = self.take_profit_policy.cap(direction, confidence, market_conditions, current_price)
-        if tp_cap is not None and used_ai_tp:
-            limit = tp_cap.limit_price(direction, current_price)
-            capped_tp = min(final_tp, limit) if direction == "LONG" else max(final_tp, limit)
-            if capped_tp != final_tp:
-                original_distance = abs(final_tp - current_price) / current_price
-                capped_distance = abs(capped_tp - current_price) / current_price
+        if sl_replaced:
+            final_sl, sl_clamped = self._clamp_sl_distance(
+                final_sl, direction, current_price, volatility_level
+            )
+            if sl_clamped:
+                sl_source = "policy"
+        if tp_replaced:
+            final_tp, tp_clamped = self._clamp_tp_distance(
+                final_tp, direction, current_price, volatility_level
+            )
+            if tp_clamped:
                 tp_source = "policy"
-                tp_cap_info = {
-                    "category": tp_cap.category,
-                    "atr_multiple": tp_cap.atr_multiple,
-                    "atr_percentage": tp_cap.atr_percentage,
-                    "max_distance_fraction": tp_cap.max_distance_fraction,
-                    "limit_price": limit,
-                    "model_tp": model_tp,
-                    "pre_cap_tp": final_tp,
-                    "corrected_tp": capped_tp,
-                }
-                self.logger.warning(
-                    "TP %.2f%% exceeds %s cap %.2f ATR (%.2f%%) — clipping to %.2f%%",
-                    original_distance * 100, tp_cap.category, tp_cap.atr_multiple,
-                    tp_cap.max_distance_fraction * 100, capped_distance * 100,
-                )
-                final_tp = capped_tp
 
         profile_cap = self.regime_profile_selector.get_position_size_cap(profile)
         final_size_pct = self._resolve_position_size_pct(position_size, confidence, profile_cap)
@@ -326,7 +406,6 @@ class RiskManager:
             model_take_profit=model_tp,
             sl_source=sl_source,
             tp_source=tp_source,
-            tp_cap=tp_cap_info,
         )
 
     def get_and_clear_frictions(self) -> list[dict[str, Any]]:

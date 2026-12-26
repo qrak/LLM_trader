@@ -181,7 +181,6 @@ def guard_strategy(
         model_take_profit=None,
         sl_source="unknown",
         tp_source="unknown",
-        tp_cap=None,
     )
     brain = mock_brain()
     brain.get_dynamic_thresholds.return_value = {"rr_borderline_min": 1.5}

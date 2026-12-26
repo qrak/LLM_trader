@@ -160,6 +160,14 @@ class AnalysisEngine:
             if not await self._collect_market_data():
                 return {"error": "Failed to collect market data", "details": "Data collection failed"}
 
+            if (
+                brain_service is not None
+                and self.symbol is not None
+                and self.context is not None
+                and self.context.ohlcv_candles is not None
+            ):
+                brain_service.resolve_post_exit_audits(self.symbol, self.context.ohlcv_candles)
+
             async def run_technical_analysis():
                 await self._perform_technical_analysis()
 

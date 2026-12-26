@@ -177,15 +177,15 @@ def test_unverifiable_ratio_is_removed_and_flagged(text):
 
 def test_correct_trade_ratio_and_risk_manager_post_clamp_are_distinct():
     response = {"analysis": {"signal": "BUY", "entry_price": 100.0,
-                             "stop_loss": 99.5, "take_profit": 102.0, "risk_reward_ratio": 4.0}}
+                             "stop_loss": 80.0, "take_profit": 102.0, "risk_reward_ratio": 0.1}}
     assert RiskRewardValidator().validate(response) == []
-    assert response["analysis"]["risk_reward_ratio"] == 4.0
+    assert response["analysis"]["risk_reward_ratio"] == 0.1
     risk = RiskManager(MagicMock(), cast(Any, make_config())).calculate_entry_parameters(
         "BUY", current_price=100.0, capital=10000.0, confidence="HIGH",
-        stop_loss=99.5, take_profit=102.0, position_size=0.05
+        stop_loss=80.0, take_profit=102.0, position_size=0.05
     )
-    assert risk.stop_loss == pytest.approx(99.0)
-    assert risk.rr_ratio == pytest.approx(2.0)
+    assert risk.stop_loss == pytest.approx(90.0)
+    assert risk.rr_ratio == pytest.approx(0.2)
 
 
 def test_valid_hypothetical_ratio_does_not_emit_feedback():

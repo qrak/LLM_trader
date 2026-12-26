@@ -128,7 +128,6 @@ class PersistenceManager:
                 "model_take_profit": position.model_take_profit,
                 "initial_stop_loss": position.initial_stop_loss,
                 "initial_take_profit": position.initial_take_profit,
-                "tp_cap": position.tp_cap,
                 "profit_lock_events": position.profit_lock_events,
                 "shadow_rule_id": position.shadow_rule_id,
             }
@@ -220,7 +219,6 @@ class PersistenceManager:
                     model_take_profit=data.get("model_take_profit"),
                     initial_stop_loss=data.get("initial_stop_loss"),
                     initial_take_profit=data.get("initial_take_profit"),
-                    tp_cap=data.get("tp_cap") if isinstance(data.get("tp_cap"), dict) else None,
                     profit_lock_events=(
                         [event for event in data["profit_lock_events"] if isinstance(event, dict)]
                         if isinstance(data.get("profit_lock_events"), list)
@@ -286,7 +284,7 @@ class PersistenceManager:
             "max_drawdown_pct", "max_profit_pct", "max_profit_at", "entry_execution_quality", "regime_profile", "paper",
             "policy_version", "entry_source", "sl_source", "tp_source", "exit_source",
             "exit_reason", "model_stop_loss", "model_take_profit", "initial_stop_loss",
-            "initial_take_profit", "tp_cap", "profit_lock_events", "shadow_rule_id",
+            "initial_take_profit", "profit_lock_events", "shadow_rule_id",
         }]
         if unknown_keys:
             warnings.append(

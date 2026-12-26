@@ -38,6 +38,7 @@ class PromptBudgetPolicy:
         ("## PREVIOUS ANALYSIS CONTEXT", "### DETERMINISTIC TIME CHECK", "previous analysis"),
         ("RELEVANT PAST EXPERIENCES", "### Learned Stats for This Context", "similar experiences"),
         ("### Learned Trading Rules", "### Trade Journal", "semantic rules"),
+        ("### Learned Stop/TP Width Evidence", "### Trade Journal", "stop/tp width evidence"),
     )
     PROTECTED_HEADERS = (
         "## CURRENT POSITION", "## Current Position", "### Last Action Outcome",

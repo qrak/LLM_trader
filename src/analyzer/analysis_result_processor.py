@@ -341,7 +341,7 @@ class AnalysisResultProcessor:
         distance = abs(entry - stop) / atr
         analysis["sl_atr_distance"] = round(distance, 2)
         if distance < 1.0:
-            self.logger.warning("SL %.2f ATR below 1x ATR floor", distance)
+            self.logger.warning("SL %.2f ATR from entry (below 1x ATR reference)", distance)
         else:
             self.logger.debug("SL %.2f ATR from entry", distance)
 

@@ -12,7 +12,6 @@ from src.trading.data_models import MarketConditions, Position
 from src.trading.position_extractor import PositionExtractor
 from src.trading.position_time_decay_policy import PositionTimeDecayPolicy
 from src.trading.stop_loss_tightening_policy import StopLossTighteningPolicy
-from src.trading.take_profit_policy import TakeProfitPolicy
 from src.trading.trading_strategy import TradingStrategy
 from tests.conftest import (
     make_config,
@@ -39,64 +38,6 @@ def _strategy(
         tightening_policy=policy,
     )
     return strategy
-
-
-class TestTakeProfitPolicy:
-    def test_counter_trend_caps_follow_confidence_and_atr(self) -> None:
-        conditions = make_market_conditions(trend_direction="BULLISH", atr_percentage=2.2658649595)
-        policy = TakeProfitPolicy()
-        medium = policy.cap("SHORT", "MEDIUM", conditions, 47120.86)
-        high = policy.cap("SHORT", "HIGH", conditions, 47120.86)
-        assert medium is not None and high is not None
-        assert medium.atr_multiple == 1.5
-        assert high.atr_multiple == 2.0
-        assert medium.max_distance_fraction == pytest.approx(0.0339879743925)
-        assert medium.limit_price("SHORT", 47120.86) == pytest.approx(45519.32, abs=0.1)
-
-    def test_range_trend_and_breakout_categories_are_distinct(self) -> None:
-        policy = TakeProfitPolicy()
-        neutral = make_market_conditions(trend_direction="NEUTRAL", atr_percentage=1.0)
-        trend = make_market_conditions(trend_direction="BULLISH", adx=24.0, choppiness=50.0, atr_percentage=1.0)
-        breakout = make_market_conditions(trend_direction="BULLISH", adx=30.0, choppiness=30.0, atr_percentage=1.0)
-        assert policy.cap("LONG", "HIGH", neutral).atr_multiple == 2.0
-        assert policy.cap("LONG", "HIGH", trend).atr_multiple == 3.0
-        assert policy.cap("LONG", "HIGH", breakout).atr_multiple == 4.0
-
-    @pytest.mark.parametrize("choppiness", [None, float("nan"), float("inf"), -1.0, 0.0, True, "invalid", 38.2])
-    def test_breakout_requires_valid_choppiness_below_threshold(self, choppiness) -> None:
-        conditions = make_market_conditions(
-            trend_direction="BULLISH", adx=31.0, choppiness=choppiness, atr_percentage=1.0
-        )
-        cap = TakeProfitPolicy().cap("LONG", "MEDIUM", conditions, 100.0)
-        assert cap is not None and cap.atr_multiple == 3.0
-
-    def test_missing_atr_does_not_invent_a_cap(self) -> None:
-        assert TakeProfitPolicy().cap("LONG", "HIGH", MarketConditions(), 100.0) is None
-
-    def test_risk_manager_clips_ai_tp_and_recomputes_rr(self) -> None:
-        manager = RiskManager(MagicMock(), make_config())
-        risk = manager.calculate_entry_parameters(
-            "SELL",
-            current_price=100.0,
-            capital=10000.0,
-            confidence="MEDIUM",
-            stop_loss=102.4,
-            take_profit=90.0,
-            position_size=0.05,
-            market_conditions=make_market_conditions(
-                trend_direction="BULLISH", adx=20.0, atr=2.0, atr_percentage=2.0
-            ),
-        )
-        frictions = manager.get_and_clear_frictions()
-        assert [item["guard_type"] for item in frictions] == []
-        cap = risk.tp_cap
-        assert cap is not None
-        assert cap["category"] == "counter-trend MEDIUM/LOW"
-        assert cap["pre_cap_tp"] == pytest.approx(90.0)
-        assert cap["corrected_tp"] == pytest.approx(97.0)
-        assert risk.take_profit == pytest.approx(97.0)
-        assert risk.tp_distance_pct == pytest.approx(0.03)
-        assert risk.rr_ratio == pytest.approx(0.03 / 0.024)
 
 
 class TestProfitLock:

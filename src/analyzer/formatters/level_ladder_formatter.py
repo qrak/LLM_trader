@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 class PriceLevelLadderFormatter:
     NEXT_CANDLE = "next-candle pivot"
     NON_LEVEL_PREFIXES = (
-        "1x ATR SL floor",
+        "1x ATR volatility reference",
         "classic pivot P ",
         "Fibonacci pivot P ",
         "SMA",
@@ -162,9 +162,9 @@ class PriceLevelLadderFormatter:
             donchian_rows.append((donchian_low, f"Donchian low ({level} {tf} candles)"))
         levels[:0] = donchian_rows
         if price is not None and atr is not None:
-            levels.append((price + atr, "1x ATR SL floor for SHORT"))
+            levels.append((price + atr, "1x ATR volatility reference for SHORT"))
             if price - atr > 0:
-                levels.append((price - atr, "1x ATR SL floor for LONG"))
+                levels.append((price - atr, "1x ATR volatility reference for LONG"))
         for period, data in (context.market_metrics or {}).items():
             metrics = (data or {}).get("metrics") or {}
             label = str(metrics.get("period") or period)

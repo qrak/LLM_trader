@@ -430,6 +430,72 @@ class PositionManagementMixin:
         )
         return resolve_entry_rr_floor(self.config, thresholds)
 
+    def _technical_min_sl_fraction(
+        self, risk: RiskAssessment, market_microstructure: dict[str, Any] | None
+    ) -> float | None:
+
+        from src.managers.risk_manager import compute_technical_min_sl_fraction
+
+        try:
+            return compute_technical_min_sl_fraction(
+                self.config, risk.entry_price, market_microstructure
+            )
+        except Exception as exc:  # noqa: BLE001
+            self.logger.warning("Technical SL minimum calculation failed: %s", exc)
+            return None
+
+    async def _check_technical_sl_min(
+        self,
+        risk,
+        intent: OrderIntent,
+        direction: str,
+        confidence: str,
+        current_price: float,
+        reasoning: str,
+        min_sl_fraction: float | None,
+        min_rr_for_entry: float,
+    ) -> TradeDecision | None:
+
+        if min_sl_fraction is not None and (
+            min_sl_fraction <= 0 or risk.sl_distance_pct + 1e-12 >= min_sl_fraction
+        ):
+            return None
+
+        if min_sl_fraction is None:
+            reason = "technical SL minimum unavailable"
+            metadata = {"technical_min_unavailable": True}
+        else:
+            reason = (
+                f"SL {risk.sl_distance_pct * 100:.2f}% below technical minimum "
+                f"{min_sl_fraction * 100:.2f}%"
+            )
+            metadata = {"technical_min_sl_pct": min_sl_fraction}
+        self.logger.warning(
+            "REJECTED entry: %s. Signal: %s, Confidence: %s",
+            reason, intent.signal, confidence,
+        )
+        try:
+            await asyncio.to_thread(
+                self.brain_service.vector_memory.store_blocked_trade,
+                guard_type="sl_technical_min", direction=direction, confidence=confidence,
+                suggested_rr=risk.rr_ratio, required_rr=min_rr_for_entry,
+                suggested_sl_pct=risk.sl_distance_pct, suggested_tp_pct=risk.tp_distance_pct,
+                suggested_sl=risk.stop_loss, suggested_tp=risk.take_profit,
+                current_price=current_price, volatility_level=risk.volatility_level,
+                reasoning_snippet=reason,
+                metadata=metadata,
+            )
+        except Exception:
+            self.logger.warning("Failed to store blocked trade event", exc_info=True)
+
+        intent.transition_to(OrderLifecycle.REJECTED, reason=reason)
+        detail = f" {reasoning[:150]}" if reasoning else ""
+        return TradeDecision(
+            timestamp=datetime.now(UTC), symbol=intent.symbol,
+            action="HOLD", confidence=confidence, price=current_price, fee=0.0,
+            reasoning=f"Entry blocked: {reason}.{detail}",
+        )
+
     async def _check_entry_thresholds(
         self,
         risk,
@@ -485,6 +551,7 @@ class PositionManagementMixin:
         market_conditions: MarketConditions,
         confluence_factors: tuple = (),
         decision_hash: str | None = None,
+        market_microstructure: dict[str, Any] | None = None,
     ) -> TradeDecision:
 
         if self.account is None:
@@ -492,12 +559,14 @@ class PositionManagementMixin:
                 signal, confidence, stop_loss, take_profit, position_size,
                 current_price, symbol, reasoning, market_conditions,
                 confluence_factors, decision_hash=decision_hash,
+                market_microstructure=market_microstructure,
             )
         async with self.account.entry_lock:
             return await self._open_new_position_impl(
                 signal, confidence, stop_loss, take_profit, position_size,
                 current_price, symbol, reasoning, market_conditions,
                 confluence_factors, decision_hash=decision_hash,
+                market_microstructure=market_microstructure,
             )
 
     async def _open_new_position_impl(
@@ -513,6 +582,7 @@ class PositionManagementMixin:
         market_conditions: MarketConditions,
         confluence_factors: tuple = (),
         decision_hash: str | None = None,
+        market_microstructure: dict[str, Any] | None = None,
     ) -> TradeDecision:
 
         direction = entry_direction(signal)
@@ -614,6 +684,14 @@ class PositionManagementMixin:
                             reasoning=f"Entry blocked by learned rule: {reason}",
                         )
         await self._store_risk_frictions(risk, direction, confidence, current_price, min_rr_for_entry)
+
+        min_sl_fraction = self._technical_min_sl_fraction(risk, market_microstructure)
+        blocked = await self._check_technical_sl_min(
+            risk, intent, direction, confidence, current_price, reasoning,
+            min_sl_fraction, min_rr_for_entry,
+        )
+        if blocked is not None:
+            return blocked
 
         blocked = await self._check_entry_thresholds(
             risk, intent, direction, signal, confidence, current_price, reasoning, min_rr_for_entry
@@ -746,7 +824,6 @@ class PositionManagementMixin:
             model_take_profit=risk.model_take_profit,
             initial_stop_loss=risk.stop_loss,
             initial_take_profit=risk.take_profit,
-            tp_cap=risk.tp_cap,
             shadow_rule_id=shadow_rule_id,
         )
 

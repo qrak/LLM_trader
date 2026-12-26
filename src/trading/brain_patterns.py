@@ -477,10 +477,26 @@ def rule_condition_matches(meta: dict[str, Any], key: str, current: Any) -> bool
 
 def rule_conditions_known(meta: dict[str, Any]) -> bool:
 
+    if normalized_rule_condition(meta.get("rule_type")) == "STOP_POLICY":
+        return (
+            all(
+                normalized_rule_condition(meta.get(key)) not in ("", "UNKNOWN")
+                for key in ("direction", "regime", "adx_bucket", "volatility_level")
+            )
+            and _positive_timeframe_minutes(meta.get("source_timeframe_minutes")) > 0
+        )
     return all(
         normalized_rule_condition(meta.get(key)) != "UNKNOWN"
         for key in ("direction", "regime", "adx_bucket", "entry_confidence", "exit_profile_key")
     )
+
+
+def _positive_timeframe_minutes(value: Any) -> int:
+    try:
+        minutes = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, minutes)
 
 
 def rule_scope_matches(
@@ -488,6 +504,9 @@ def rule_scope_matches(
     trend_direction: str,
     adx_bucket: str,
     exit_profile_key: str | None = None,
+    *,
+    volatility_level: str | None = None,
+    timeframe_minutes: int | None = None,
 ) -> bool | None:
 
     matches = [
@@ -496,6 +515,10 @@ def rule_scope_matches(
     ]
     if exit_profile_key is not None:
         matches.append(rule_condition_matches(meta, "exit_profile_key", exit_profile_key))
+    if volatility_level is not None:
+        matches.append(rule_condition_matches(meta, "volatility_level", volatility_level))
+    if timeframe_minutes is not None:
+        matches.append(rule_condition_matches(meta, "source_timeframe_minutes", timeframe_minutes))
     if any(match is False for match in matches):
         return False
     if any(match is True for match in matches):
@@ -513,11 +536,20 @@ def rule_matches_trade_conditions(
     adx: Any = 0.0,
     choppiness: Any = None,
     exit_profile_key: str | None = None,
+    volatility_level: Any = None,
+    timeframe_minutes: Any = None,
 ) -> bool:
 
     rule_type = str(meta.get("rule_type") or "best_practice")
     direction_match = rule_condition_matches(meta, "direction", direction)
-    scope_match = rule_scope_matches(meta, regime, adx_bucket, exit_profile_key)
+    scope_match = rule_scope_matches(
+        meta,
+        regime,
+        adx_bucket,
+        exit_profile_key,
+        volatility_level=volatility_level,
+        timeframe_minutes=timeframe_minutes,
+    )
     if rule_type == "anti_pattern":
         return direction_match is True and scope_match is True
     if direction_match is False or scope_match is False:

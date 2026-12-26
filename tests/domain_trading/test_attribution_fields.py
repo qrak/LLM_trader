@@ -56,15 +56,6 @@ def _risk(**overrides: Any) -> RiskAssessment:
         "model_take_profit": 110.0,
         "sl_source": "model",
         "tp_source": "policy",
-        "tp_cap": {
-            "category": "range/mean-reversion",
-            "atr_multiple": 2.0,
-            "max_distance_fraction": 0.05,
-            "limit_price": 105.0,
-            "model_tp": 110.0,
-            "pre_cap_tp": 110.0,
-            "corrected_tp": 105.0,
-        },
     }
     values.update(overrides)
     return RiskAssessment(**values)
@@ -123,7 +114,6 @@ class TestRiskProvenance:
         )
         assert risk.sl_source == "model" and risk.tp_source == "model"
         assert risk.model_stop_loss == 97.0 and risk.model_take_profit == 105.0
-        assert risk.tp_cap is None
 
     def test_dynamic_levels_are_policy_made_and_carry_no_model_level(self) -> None:
         manager = RiskManager(MagicMock(), make_config())
@@ -133,9 +123,8 @@ class TestRiskProvenance:
         )
         assert risk.sl_source == "policy" and risk.tp_source == "policy"
         assert risk.model_stop_loss is None and risk.model_take_profit is None
-        assert risk.tp_cap is None
 
-    def test_tp_cap_records_the_policy_source_and_the_clipped_levels(self) -> None:
+    def test_model_take_profit_is_kept_without_an_atr_regime_cap(self) -> None:
         manager = RiskManager(MagicMock(), make_config())
         risk = manager.calculate_entry_parameters(
             "SELL", 100.0, 10000.0, "MEDIUM", stop_loss=102.4, take_profit=90.0,
@@ -144,18 +133,13 @@ class TestRiskProvenance:
                 trend_direction="BULLISH", adx=20.0, atr=2.0, atr_percentage=2.0,
             ),
         )
-        assert risk.tp_source == "policy"
+        assert risk.tp_source == "model"
         assert risk.model_take_profit == 90.0
-        assert risk.tp_cap is not None
-        assert risk.tp_cap["category"] == "counter-trend MEDIUM/LOW"
-        assert risk.tp_cap["atr_multiple"] == 1.5
-        assert risk.tp_cap["model_tp"] == 90.0
-        assert risk.tp_cap["corrected_tp"] == pytest.approx(97.0)
-        assert risk.take_profit == pytest.approx(97.0)
+        assert risk.take_profit == pytest.approx(90.0)
 
 
 class TestPositionAttribution:
-    def test_new_position_keeps_risk_sources_tp_cap_and_shadow_rule(self, tmp_path) -> None:
+    def test_new_position_keeps_risk_sources_and_shadow_rule(self, tmp_path) -> None:
         rule_filter = MagicMock()
         rule_filter.find_match.return_value = {
             "rule_id": "rule_anti_1",
@@ -181,7 +165,6 @@ class TestPositionAttribution:
         assert (position.sl_source, position.tp_source) == ("model", "policy")
         assert (position.model_stop_loss, position.model_take_profit) == (97.0, 110.0)
         assert (position.initial_stop_loss, position.initial_take_profit) == (97.0, 105.0)
-        assert position.tp_cap == _risk().tp_cap
         assert position.shadow_rule_id == "rule_anti_1"
         assert position.exit_source == "unknown"
 
@@ -272,9 +255,6 @@ class TestPositionPersistenceAttribution:
             model_take_profit=53000.0,
             initial_stop_loss=49000.0,
             initial_take_profit=52000.0,
-            tp_cap={"category": "range/mean-reversion", "atr_multiple": 2.0,
-                    "max_distance_fraction": 0.04, "limit_price": 52000.0,
-                    "model_tp": 53000.0, "pre_cap_tp": 53000.0, "corrected_tp": 52000.0},
             profit_lock_events=[{"timestamp": "2026-09-17T00:05:00+00:00", "tier": 1.0,
                                   "fraction": 0.25, "old_sl": 49000.0, "new_sl": 49500.0,
                                   "sl_change": 500.0, "r_multiple": 1.2, "peak_profit_pct": 2.0}],
@@ -284,7 +264,7 @@ class TestPositionPersistenceAttribution:
         loaded = PersistenceManager(MagicMock(), data_dir=str(tmp_path)).load_position()
         assert loaded is not None
         for field in (
-            "policy_version", "entry_source", "sl_source", "tp_source", "tp_cap",
+            "policy_version", "entry_source", "sl_source", "tp_source",
             "profit_lock_events", "shadow_rule_id", "model_stop_loss", "model_take_profit",
             "initial_stop_loss", "initial_take_profit", "exit_source",
         ):
@@ -293,7 +273,6 @@ class TestPositionPersistenceAttribution:
         manager.load_position()
         assert manager.validate_loaded_position() == []
         restored = Position.from_dict(position.to_dict())
-        assert restored.tp_cap == position.tp_cap
         assert restored.profit_lock_events == position.profit_lock_events
 
 
@@ -387,14 +366,12 @@ class TestExperienceAttribution:
         position = make_position(
             symbol="BTC/USDT", entry_price=100.0, stop_loss=95.0, take_profit=110.0,
             size=1.0, entry_fee=0.1, sl_distance_pct=0.05, tp_distance_pct=0.10,
+            atr_at_entry=5.0,
             paper=True, entry_execution_quality=_paper_quality(),
             policy_version=TRADE_POLICY_VERSION, entry_source="model",
             sl_source="model", tp_source="policy",
             initial_stop_loss=95.0, initial_take_profit=110.0,
             max_profit_pct=4.0, max_drawdown_pct=-2.0,
-            tp_cap={"category": "range/mean-reversion", "atr_multiple": 2.0,
-                    "max_distance_fraction": 0.10, "limit_price": 110.0,
-                    "model_tp": 112.0, "pre_cap_tp": 112.0, "corrected_tp": 110.0},
             profit_lock_events=[{"timestamp": "2026-09-17T00:05:00+00:00", "tier": 1.0,
                                   "fraction": 0.25, "old_sl": 95.0, "new_sl": 97.5,
                                   "sl_change": 2.5, "r_multiple": 1.2, "peak_profit_pct": 2.0}],
@@ -428,9 +405,12 @@ class TestExperienceAttribution:
         assert (metadata["original_sl"], metadata["original_tp"]) == (95.0, 110.0)
         assert (metadata["effective_sl"], metadata["effective_tp"]) == (95.0, 110.0)
         assert metadata["sl_change"] == pytest.approx(0.0)
-        assert metadata["tp_cap_category"] == "range/mean-reversion"
-        assert metadata["tp_cap_model_tp"] == 112.0
-        assert metadata["tp_cap_effective_tp"] == 110.0
+        assert metadata["entry_price"] == 100.0
+        assert metadata["sl_atr_multiple"] == pytest.approx(1.0)
+        assert metadata["tp_atr_multiple"] == pytest.approx(2.0)
+        assert metadata["stop_modified_before_exit"] is False
+        assert metadata["post_exit_audit_pending"] is True
+        assert metadata["hold_minutes"] >= 0.0
         assert metadata["profit_lock_tier"] == 1.0
         assert metadata["profit_lock_fraction"] == 0.25
         assert metadata["profit_lock_sl_from"] == 95.0

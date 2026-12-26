@@ -89,6 +89,7 @@ class BrainExperienceRecorder:
         pnl_pct: float | None = None,
         pnl_details: dict[str, Any] | None = None,
         evidence: Any | None = None,
+        exit_timestamp: datetime | None = None,
     ) -> float | None:
 
         if pnl_details is None:
@@ -180,6 +181,7 @@ class BrainExperienceRecorder:
                 **exit_execution_context.to_dict(),
                 **self.pattern_analyzer.extract_factor_scores(position.confluence_factors),
                 **self._attribution_metadata(position, close_reason, evidence, pnl_details),
+                **self._stop_quality_metadata(position, exit_timestamp),
             }
         )
         if not stored:
@@ -263,19 +265,6 @@ class BrainExperienceRecorder:
             meta["sl_change"] = position.stop_loss - position.initial_stop_loss
         if position.initial_take_profit is not None:
             meta["original_tp"] = position.initial_take_profit
-        cap = position.tp_cap if isinstance(position.tp_cap, dict) else None
-        if cap:
-            for source_key, meta_key in (
-                ("category", "tp_cap_category"),
-                ("atr_multiple", "tp_cap_atr_multiple"),
-                ("max_distance_fraction", "tp_cap_max_distance_fraction"),
-                ("limit_price", "tp_cap_limit_price"),
-                ("model_tp", "tp_cap_model_tp"),
-                ("corrected_tp", "tp_cap_effective_tp"),
-            ):
-                value = cap.get(source_key)
-                if value is not None:
-                    meta[meta_key] = value
         events = [event for event in position.profit_lock_events if isinstance(event, dict)]
         if events:
             latest = events[-1]
@@ -333,6 +322,49 @@ class BrainExperienceRecorder:
             if value is not None:
                 meta[key] = value
         return meta
+
+    @staticmethod
+    def _stop_quality_metadata(
+        position: Position, exit_timestamp: datetime | None
+    ) -> dict[str, Any]:
+
+        exit_at = exit_timestamp or datetime.now(UTC)
+        if exit_at.tzinfo is None:
+            exit_at = exit_at.replace(tzinfo=UTC)
+        hold_minutes = max(0.0, (exit_at - position.entry_time).total_seconds() / 60.0)
+        stop = position.initial_stop_loss if position.initial_stop_loss is not None else position.stop_loss
+        target = position.initial_take_profit if position.initial_take_profit is not None else position.take_profit
+        atr = position.atr_at_entry
+        sl_multiple = None
+        tp_multiple = None
+        if math.isfinite(atr) and atr > 0:
+            sl_multiple = abs(position.entry_price - stop) / atr
+            tp_multiple = abs(target - position.entry_price) / atr
+        modified = False
+        if position.initial_stop_loss is not None:
+            modified = not math.isclose(
+                position.stop_loss, position.initial_stop_loss, rel_tol=1e-9, abs_tol=1e-12
+            )
+        audit_ready = bool(
+            sl_multiple is not None
+            and tp_multiple is not None
+            and math.isfinite(sl_multiple)
+            and sl_multiple > 0
+            and math.isfinite(tp_multiple)
+            and tp_multiple > 0
+            and math.isfinite(atr)
+            and atr > 0
+        )
+        return {
+            "entry_price": position.entry_price,
+            "exit_epoch": exit_at.timestamp(),
+            "exit_timestamp": exit_at.isoformat(),
+            "hold_minutes": round(hold_minutes, 2),
+            "sl_atr_multiple": round(sl_multiple, 4) if sl_multiple is not None else None,
+            "tp_atr_multiple": round(tp_multiple, 4) if tp_multiple is not None else None,
+            "stop_modified_before_exit": modified,
+            "post_exit_audit_pending": audit_ready,
+        }
 
     def track_position_update(
         self,

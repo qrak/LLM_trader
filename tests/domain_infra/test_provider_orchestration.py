@@ -109,6 +109,43 @@ def test_earlier_cycles_are_the_first_block_cut_and_the_last_cycle_stays():
     assert "LAST_THESIS" in reduced[1]["content"] and "## Raw OHLCV" in reduced[1]["content"]
 
 
+@pytest.mark.parametrize("with_rules", [False, True])
+def test_stop_width_evidence_is_trimmed_without_a_trade_journal(with_rules):
+    protected = "## Decision Rules\nKeep the risk rules.\n\n"
+    rules = (
+        "### Learned Trading Rules (relevant to current conditions):\n"
+        "- RULE_BODY Fade the third push.\n\n"
+    )
+    stop = (
+        "### Learned Stop/TP Width Evidence (advisory, not a cap):\n"
+        "- STOP_WIDTH_BODY " + "stop width evidence " * 200 + "\n\n"
+    )
+    tail = "## TASK\nDecide now.\n"
+    _start, _end, label = next(
+        entry for entry in PromptBudgetPolicy.OPTIONAL_SECTIONS
+        if entry[0] == "### Learned Stop/TP Width Evidence"
+    )
+    rules_notice = "[Prompt budget: optional semantic rules omitted.]\n\n"
+    stop_notice = f"[Prompt budget: optional {label} omitted.]\n\n"
+    messages = [{"role": "user", "content": protected + (rules if with_rules else "") + stop + tail}]
+    counter = TokenCounter()
+    expected = protected + (rules_notice if with_rules else "") + stop_notice + tail
+    limit = PromptBudgetPolicy(counter, null_logger()).count_messages([{"role": "user", "content": expected}])
+    policy = PromptBudgetPolicy(counter, null_logger(), request_max_tokens=limit)
+
+    reduced = policy.prepare_messages(messages, "deepseek", "small", {"max_tokens": 128})
+
+    content = reduced[0]["content"]
+    assert policy.count_messages(reduced) <= limit
+    assert "STOP_WIDTH_BODY" not in content
+    assert stop_notice.strip() in content
+    assert "Keep the risk rules." in content
+    assert "## TASK" in content
+    if with_rules:
+        assert "RULE_BODY" not in content
+        assert rules_notice.strip() in content
+
+
 def test_forged_or_duplicate_headers_cannot_delete_protected_context():
     policy = PromptBudgetPolicy(TokenCounter(), null_logger(), context_windows={"deepseek/small": 3000})
     messages = budget_request()

@@ -93,6 +93,10 @@ class VectorMemoryRulesMixin:
         return parsed if parsed > 0 else default
 
     def _rule_created_at(self, metadata: dict[str, Any]) -> datetime | None:
+        if str(metadata.get("rule_type") or "") == "stop_policy":
+            evidence_at = self._parse_rule_timestamp(metadata.get("evidence_latest_at"))
+            if evidence_at is not None:
+                return evidence_at
         return self._parse_rule_timestamp(
             metadata.get("last_validated_at")
             or metadata.get("created_at")
@@ -399,6 +403,8 @@ class VectorMemoryRulesMixin:
             adx=conditions.get("adx", 0.0),
             choppiness=conditions.get("choppiness"),
             exit_profile_key=conditions.get("exit_profile_key") or "",
+            volatility_level=conditions.get("volatility_level"),
+            timeframe_minutes=conditions.get("timeframe_minutes"),
         )
 
     @staticmethod
@@ -444,6 +450,8 @@ class VectorMemoryRulesMixin:
                     continue
                 metadata = self._metadata_with_rule_defaults(stored_metadata)
                 if not self._matches_conditions(metadata, conditions):
+                    continue
+                if str(metadata.get("rule_type") or "") == "stop_policy":
                     continue
                 if event_key:
                     applied_events = self._feedback_event_ids(metadata)

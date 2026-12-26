@@ -1,5 +1,6 @@
 
 
+import json
 import math
 import re
 from datetime import UTC, datetime
@@ -23,7 +24,6 @@ from src.trading.position_time_decay_policy import PositionTimeDecayPolicy
 from src.trading.regime_risk_profile import RegimeRiskProfile, RegimeRiskProfileSelector
 from src.trading.rr_policy import format_rr_floor, resolve_entry_rr_floor
 from src.trading.stop_loss_tightening_policy import StopLossTighteningPolicy
-from src.trading.take_profit_policy import TakeProfitPolicy
 from src.trading.threshold_defaults import apply_defaults
 from src.utils.format_utils import FormatUtils
 from src.utils.indicator_classifier import resolve_primary_trend_strength
@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
 
 class TemplateManager:
-    PROMPT_VERSION = "trading-analysis-prompt-v2.67"
+    PROMPT_VERSION = "trading-analysis-prompt-v2.68"
     RESPONSE_CONTRACT_VERSION = "trading-analysis-response-v1"
     PROMPT_VARIANT = "decision-gated"
     NARRATIVE_TARGET_TOKENS = {  # noqa: RUF012
@@ -208,8 +208,17 @@ class TemplateManager:
     def _extract_previous_analysis(self, previous_response: str) -> dict[str, Any] | None:
 
         data = UnifiedParser.extract_json_block(previous_response)
-        analysis = (data or {}).get("analysis") or {}
-        return analysis or None
+        if not isinstance(data, dict):
+            try:
+                data = json.loads(previous_response)
+            except json.JSONDecodeError:
+                data = None
+        if not isinstance(data, dict):
+            return None
+        analysis = data.get("analysis")
+        if not isinstance(analysis, dict) or not analysis:
+            return None
+        return analysis
 
     def _normalize_model_verbosity(self, value: str | None = None) -> str:
 
@@ -522,7 +531,7 @@ class TemplateManager:
             "  10. All other cases -> UNCLEAR (no exception).",
             "- Entry rules below apply only while flat. With an open position the Decision Gate takes precedence: CLOSE on confirmed invalidation, otherwise permitted UPDATE or HOLD. TRENDING: trade with trend only when the edge passes.",
             "- TRANSITIONAL: not an automatic HOLD. (a) ADX >= S with one DI leading by > 5 points and price closing on the leader's side of SMA20: treat as an early/developing trend and trade WITH it (weigh payoff and costs in Decision Rules). (b) A < S with D <= 5: the tape is undecided — HOLD in the middle of the recent range, but at a range boundary a mean-reversion entry against that boundary is valid (SL just beyond the boundary, TP per the boundary-fade rule in Decision Rules). (c) A < S with D > 5: a developing bias, not a trend — location rules of (b) apply (HOLD in the middle of the range), but at a boundary an entry WITH the leading DI is the primary setup, and a mean-reversion entry against it counts that dominance as counter-evidence in the debate and the p_win estimate. The branch follows the printed ADX level, not its slope: ADX >= S is never (b) or (c), even while it is falling.",
-            "- RANGING: DO NOT treat as a no-trade zone. Range boundaries provide natural entry/exit levels — mean-reversion trades at support/resistance are VALID. SL beyond the boundary and outside the entry ATR floor, TP per the boundary-fade rule in Decision Rules. Weigh the payoff and costs in Decision Rules in every regime. When price is in range middle: HOLD (no edge).",
+        "- RANGING: DO NOT treat as a no-trade zone. Range boundaries provide natural entry/exit levels — mean-reversion trades at support/resistance are VALID. SL beyond the boundary and sized to ATR, TP per the boundary-fade rule in Decision Rules. Weigh the payoff and costs in Decision Rules in every regime. When price is in range middle: HOLD (no edge).",
             "- UNCLEAR: the regime is not resolved by the table. It is not a trade signal and allows no TP exception; flat positions follow the Decision Gate and open positions keep HOLD/UPDATE/CLOSE rules.",
             "- BREAKOUT/REVERSAL: setup types, not regime rows; they require volume + closed-candle confirmation and do not bypass the regime table or its TP exceptions. HOLD if unconfirmed or false breakout.",
             "- HOLD: flat when no setup passes; open when the thesis holds and no update is permitted.",
@@ -945,7 +954,6 @@ class TemplateManager:
             "BREAKEVEN_RULES": breakeven_rule,
             "PROFIT_LOCK_RULES": StopLossTighteningPolicy.profit_lock_rule_text(),
             "POSITION_TIME_DECAY_RULE": PositionTimeDecayPolicy.prompt_rule_text(),
-            "TP_REGIME_RULE": TakeProfitPolicy.prompt_rule_text(),
         }
 
     def _prompt_token_values(self, timeframe: str | None = None,

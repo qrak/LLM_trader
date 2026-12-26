@@ -267,7 +267,7 @@ def test_prompt_metadata_is_backend_only():
 
     manager = make_manager()
     assert manager.build_prompt_metadata() == {
-        "prompt_version": "trading-analysis-prompt-v2.67",
+        "prompt_version": "trading-analysis-prompt-v2.68",
         "response_contract_version": "trading-analysis-response-v1",
         "prompt_variant": "decision-gated",
         "model_verbosity": "high",
@@ -816,7 +816,7 @@ def test_decision_rules_render_one_line_per_rule():
     ])
     assert "For HOLD without a position, write N/A in line 11 (RISK/REWARD)." in rules
     assert "Override with exceptional conviction" not in rules
-    assert "capped at 10% of entry. If the capped stop is inside the 1× ATR floor" in rules
+    assert "capped at 10% of entry. If the capped stop cannot protect the thesis" in rules
     assert "Use current levels, not prior prices, or write N/A." in rules
     assert "Only when the response format includes line 11" not in rules
     assert_absent(rules, [
@@ -838,11 +838,11 @@ def test_stop_loss_rule_puts_the_stop_beyond_structure_with_the_profile_multiple
     rules = make_manager().build_system_prompt()
     assert_fragments(rules, [
         "put the SL just beyond the level in ### Price Level Ladder whose break invalidates the thesis",
-        "at least 1× ATR from entry",
+        "Scale the distance to structure and volatility",
         ("The ACTIVE RISK PROFILE ATR multiple (AGGRESSIVE 1.5x / NEUTRAL 2x / CONSERVATIVE 2.5x) "
-         "sets the fallback distance when no such level exists, capped at 10% of entry."),
+         "is the fallback distance when no structural level exists, capped at 10% of entry."),
         "quote that level's printed ATR distance from the ladder; do not compute your own",
-        "The 1x ATR SL floor rows show volatility only; use max(1 ATR, 1% of entry) as the minimum stop distance",
+        "The 1x ATR volatility reference rows show volatility distance only",
     ])
     assert_absent(rules, [
         "is the NORM", "Never tighten SL below the profile multiple",
@@ -857,7 +857,7 @@ def test_one_take_profit_rule_owns_boundary_fades_and_nearest_levels():
         ("A mean-reversion entry at a range boundary (within 0.5× ATR of the Donchian high or low; RANGING, or "
          "TRANSITIONAL (b)/(c) at a boundary) targets the opposite boundary of that range in both analysis and ev_scenarios."),
         "Any other entry, and its LONG/SHORT ev_scenarios (including HOLD diagnostics), uses the nearest qualifying ladder row on the target side: above live for LONG, below live for SHORT, regardless of the row's support/resistance label.",
-        "Qualifying rows are retested support/resistance, classic or Fibonacci S/R pivots (central P alone is context only), Donchian high/low rows, and window high/low rows; SMA, VWAP, TWAP, Bollinger, Keltner, Parabolic SAR, Chandelier, Ichimoku and 1x ATR SL floor rows are not qualifying.",
+        "Qualifying rows are retested support/resistance, classic or Fibonacci S/R pivots (central P alone is context only), Donchian high/low rows, and window high/low rows; SMA, VWAP, TWAP, Bollinger, Keltner, Parabolic SAR, Chandelier, Ichimoku and 1x ATR volatility reference rows are not qualifying.",
         "Outside these exceptions never skip a qualifying row, even inside 1%",
         "TP per the boundary-fade rule in Decision Rules",
     ])
@@ -938,7 +938,7 @@ def test_model_visible_prompt_carries_no_ev_calculation_instruction():
         "CONSERVATIVE 5% — see ACTIVE RISK PROFILE section). If no profile is shown, "
         "fall back to 0.10 (10%)."),
         "Default SL reference: 2.5% from entry — no closed-trade average yet (guidance, not a hard cap).",
-        "an SL below 1% is widened to 1%, an SL above 10% is clipped to 10%, and a TP above 50% is clipped to 50%",
+        "an SL above 10% is clipped to 10%, and a TP above 50% is clipped to 50%",
     ]),
     ({"MIN_RR_ENTRY": 2.9}, {
         "adx_strong_threshold": 30,
@@ -1704,6 +1704,29 @@ def test_earlier_cycles_absent_without_history_or_parseable_entries():
     for earlier in (None, [], [{"timestamp": None, "response": "no json"}]):
         prompt = manager.build_history_section(previous_response=latest, earlier_responses=earlier)
         assert_absent(prompt, ["### EARLIER CYCLES", "### LAST CYCLE", "Streak:"])
+
+
+def test_earlier_cycles_read_valid_bare_json_and_skip_invalid_bare_json():
+
+    invalid = json.dumps({"analysis": ["not", "a", "dict"]})
+    valid = json.dumps({
+        "ev_scenarios": [{"side": "LONG", "entry_price": 61.33}],
+        "analysis": {"signal": "HOLD", "confidence": 68},
+    })
+    earlier = [
+        {"timestamp": "2026-12-25T23:00:00+00:00", "response": invalid},
+        {"timestamp": "2026-12-26T00:00:00+00:00", "response": valid},
+    ]
+    latest = "```json\n" + json.dumps({"analysis": {"signal": "HOLD", "confidence": 70}}) + "\n```"
+    prompt = make_manager().build_history_section(
+        timeframe="1h", previous_response=latest, earlier_responses=earlier
+    )
+    section = prompt[prompt.index("## PREVIOUS ANALYSIS CONTEXT"):]
+    lines = section.splitlines()
+    assert lines[1] == "### EARLIER CYCLES (oldest first)"
+    assert lines[2].endswith(": HOLD 68")
+    assert "None None" not in section
+    assert "- Streak: HOLD x2+ in the last 2 cycles, conf 68-70 (computed by the bot)." in section
 
 
 def test_earlier_update_levels_are_references_not_entry():

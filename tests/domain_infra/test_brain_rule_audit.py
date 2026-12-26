@@ -140,6 +140,38 @@ def test_anti_pattern_and_corrective_count_as_one_duplicate_family():
     assert len(groups[0][1]) == 2
 
 
+def test_stop_policy_duplicate_identity_uses_the_full_declared_context():
+    base = {
+        "source_timeframe_minutes": 60,
+        "direction": "LONG",
+        "regime": "BULLISH",
+        "volatility_level": "MEDIUM",
+        "adx_bucket": "HIGH_ADX",
+    }
+
+    def stop_rule(rule_id, **overrides):
+        return {
+            "rule_id": rule_id,
+            "text": "stop width",
+            "metadata": {"rule_type": "stop_policy", **base, **overrides},
+        }
+
+    rules = [
+        stop_rule("r1"),
+        stop_rule("r2", direction="SHORT"),
+        stop_rule("r3", regime="BEARISH"),
+        stop_rule("r4", volatility_level="LOW"),
+        stop_rule("r5", adx_bucket="MED_ADX"),
+        stop_rule("r6", source_timeframe_minutes=240),
+        stop_rule("r7"),
+    ]
+    groups = brain_rule_audit.RuleIdentity().duplicate_groups(rules)
+    assert len(groups) == 1
+    identity, entries = groups[0]
+    assert identity == "stop_policy|LONG|BULLISH|MEDIUM|HIGH_ADX|60"
+    assert {entry["rule_id"] for entry in entries} == {"r1", "r7"}
+
+
 def test_copy_target_inside_the_source_is_rejected(tmp_path, capsys):
     source = tmp_path / "brain_BTC_USDC_4h"
     _seed_source(source)

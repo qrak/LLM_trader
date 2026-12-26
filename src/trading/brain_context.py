@@ -28,6 +28,7 @@ from .vector_memory import VectorMemoryService
 class BrainContextProvider:
     STATS_CACHE_TTL_SECONDS = 300
     RULE_PROMPT_LIMIT = 3
+    STOP_RULE_PROMPT_LIMIT = 2
 
     def __init__(
         self,
@@ -162,6 +163,7 @@ class BrainContextProvider:
         rules_scope_suppressed = 0
         semantic_rules = self.vector_memory.get_active_rules(n_results=None)
         eligible_rules: list[tuple[dict[str, Any], bool | None]] = []
+        stop_eligible_rules: list[tuple[dict[str, Any], bool | None]] = []
         rendered_entries: list[tuple[dict[str, Any], bool | None, str]] = []
         if semantic_rules:
             for rule in semantic_rules:
@@ -184,8 +186,14 @@ class BrainContextProvider:
                     rules_scope_suppressed += 1
                     continue
                 eligible_rules.append((rule, scope_matches))
+                if str(meta.get("rule_type") or "") == "stop_policy":
+                    stop_eligible_rules.append((rule, scope_matches))
             eligible_rules.sort(key=lambda item: item[1] is not True)
-        chosen_rules = eligible_rules[:self.RULE_PROMPT_LIMIT]
+            stop_eligible_rules.sort(key=lambda item: item[1] is not True)
+        chosen_rules = [
+            item for item in eligible_rules
+            if str((item[0].get("metadata") or {}).get("rule_type") or "") != "stop_policy"
+        ][:self.RULE_PROMPT_LIMIT]
         if chosen_rules:
             begin = len(lines)
             lines.extend([
@@ -225,6 +233,42 @@ class BrainContextProvider:
                 recommended = meta.get("recommended_adjustment")
                 if recommended:
                     lines.append(f"  → Apply: {recommended}")
+            lines.append("")
+            optional_ranges.append((begin, len(lines)))
+
+        chosen_stop_rules = stop_eligible_rules[:self.STOP_RULE_PROMPT_LIMIT]
+        if chosen_stop_rules:
+            begin = len(lines)
+            lines.extend(["### Learned Stop/TP Width Evidence (advisory, not a cap):"])
+            for rule, scope_matches in chosen_stop_rules:
+                meta = rule.get("metadata", {})
+                rule_text = self.exit_profiles.render_rule_text(rule)
+                conditions: list[str] = []
+                timeframe = meta.get("source_timeframe_minutes")
+                if timeframe:
+                    conditions.append(f"{timeframe}m")
+                for key in ("direction", "regime"):
+                    if meta.get(key):
+                        conditions.append(str(meta[key]))
+                if meta.get("volatility_level"):
+                    conditions.append(f"{meta['volatility_level']} vol")
+                if meta.get("adx_bucket"):
+                    conditions.append(str(meta["adx_bucket"]))
+                condition_text = f"[{' / '.join(conditions)}] " if conditions else ""
+                evidence_bits = []
+                support = meta.get("support_count") or meta.get("source_trades")
+                if support:
+                    evidence_bits.append(f"evidence: {support} trades")
+                strength = meta.get("evidence_strength")
+                if strength:
+                    evidence_bits.append(f"evidence strength: {strength}")
+                freshness = meta.get("freshness_label")
+                if freshness:
+                    evidence_bits.append(f"freshness: {freshness}")
+                evidence_text = f" ({', '.join(evidence_bits)})" if evidence_bits else ""
+                rule_line = f"- {condition_text}{rule_text}{evidence_text}"
+                lines.append(rule_line)
+                rendered_entries.append((rule, scope_matches, rule_line))
             lines.append("")
             optional_ranges.append((begin, len(lines)))
 
@@ -312,6 +356,8 @@ class BrainContextProvider:
             snapshot.trend_direction,
             self._current_adx_bucket(snapshot),
             self._current_exit_profile_key(snapshot),
+            volatility_level=snapshot.volatility_level or "",
+            timeframe_minutes=self.vector_memory.timeframe_minutes,
         )
 
     def _build_trade_journal_context(self, snapshot: MarketSnapshot | None = None) -> str:

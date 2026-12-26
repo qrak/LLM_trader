@@ -48,6 +48,31 @@ class VectorMemoryService(
         "pattern_quality",
         "support_resistance",
     )
+    POST_EXIT_AUDIT_KEYS = (
+        "direction",
+        "symbol",
+        "exit_reason",
+        "entry_price",
+        "exit_epoch",
+        "exit_timestamp",
+        "hold_minutes",
+        "original_sl",
+        "original_tp",
+        "atr_at_entry",
+        "timeframe_minutes",
+        "sl_atr_multiple",
+        "tp_atr_multiple",
+        "stop_modified_before_exit",
+        "post_exit_audit_pending",
+        "post_exit_audit_status",
+        "post_exit_audited_at",
+        "post_exit_horizon_candles",
+        "post_exit_mfe_r",
+        "post_exit_mae_r",
+        "post_exit_tp_reached",
+        "post_exit_wider_stop_tp",
+        "post_exit_atr",
+    )
 
     @classmethod
     def _derive_decay_window(cls, timeframe_minutes: int) -> tuple[int, int]:
@@ -245,6 +270,9 @@ class VectorMemoryService(
             if symbol:
                 trade_metadata["symbol"] = symbol
 
+            trade_metadata = self._preserve_post_exit_audit_metadata(
+                collection, trade_id, trade_metadata
+            )
             trade_metadata = self._sanitize_metadata(trade_metadata)
 
             collection.upsert(
@@ -262,6 +290,22 @@ class VectorMemoryService(
             self.logger.error("Failed to store experience: %s", e)
             return False
 
+    def _preserve_post_exit_audit_metadata(
+        self,
+        collection: Any,
+        trade_id: str,
+        metadata: dict[str, Any],
+    ) -> dict[str, Any]:
+        stored = collection.get(ids=[trade_id], include=["metadatas"])
+        metadatas = stored.get("metadatas") if isinstance(stored, dict) else None
+        if not metadatas or not isinstance(metadatas[0], dict):
+            return metadata
+        existing = metadatas[0]
+        for key in self.POST_EXIT_AUDIT_KEYS:
+            if key in existing:
+                metadata[key] = existing[key]
+        return metadata
+
     def experience_exists(self, trade_id: str) -> bool:
 
         if not self._ensure_initialized():
@@ -275,6 +319,50 @@ class VectorMemoryService(
             self.logger.error("Failed to read experience %s: %s", trade_id, e)
             return False
         return bool(stored and stored.get("ids"))
+
+    def get_pending_post_exit_audits(self) -> list[tuple[str, dict[str, Any]]]:
+
+        if not self._ensure_initialized():
+            return []
+        collection = self._collection
+        if collection is None:
+            return []
+        try:
+            stored = collection.get(include=["metadatas"])
+        except Exception as e:  # noqa: BLE001
+            self.logger.error("Failed to read pending post-exit audits: %s", e)
+            return []
+        ids = stored.get("ids") if isinstance(stored, dict) else None
+        metadatas = stored.get("metadatas") if isinstance(stored, dict) else None
+        if not ids or not metadatas:
+            return []
+        return [
+            (trade_id, dict(meta))
+            for trade_id, meta in zip(ids, metadatas)
+            if isinstance(meta, dict) and bool(meta.get("post_exit_audit_pending"))
+        ]
+
+    def update_experience_metadata(self, trade_id: str, updates: dict[str, Any]) -> bool:
+
+        if not self._ensure_initialized():
+            return False
+        collection = self._collection
+        if collection is None:
+            return False
+        try:
+            stored = collection.get(ids=[trade_id], include=["metadatas"])
+            if not stored or not stored.get("ids"):
+                return False
+            metadata = dict(stored["metadatas"][0] or {})
+            metadata.update(updates)
+            collection.update(
+                ids=[trade_id],
+                metadatas=[self._sanitize_metadata(metadata)],
+            )
+            return True
+        except Exception as e:  # noqa: BLE001
+            self.logger.error("Failed to update experience %s metadata: %s", trade_id, e)
+            return False
 
     def store_blocked_trade(
         self,
@@ -563,7 +651,7 @@ class VectorMemoryService(
         lines.extend([
             "",
             "### PRE-FLIGHT CHECKLIST (MANDATORY):",
-            "- Before outputting BUY/SELL, verify the setup against the current Decision Rules (R/R floor only when one is active, SL beyond a supplied level and the 1x ATR floor); historical values above are diagnostic only.",
+                "- Before outputting BUY/SELL, verify the setup against the current Decision Rules (R/R floor only when one is active, SL beyond a supplied level and sized to ATR); historical values above are diagnostic only.",
             "- Compare your proposed SL/TP against the last rejection patterns above.",
             *(
                 ["- If Decision Rules set a positive R/R floor and reasonable SL/TP cannot meet it, output HOLD."]

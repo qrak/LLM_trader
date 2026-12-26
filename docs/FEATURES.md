@@ -150,15 +150,17 @@ and verifies the source fingerprint stays unchanged.
 
 Every new position records the v1 attribution contract (`TRADE_POLICY_VERSION = "v1"`):
 `policy_version`, `entry_source`, `sl_source`/`tp_source` (`model` or `policy`),
-`model_stop_loss`/`model_take_profit`, `initial_stop_loss`/`initial_take_profit`, `tp_cap`
-when the model TP was clipped, `profit_lock_events` for tier changes, `exit_source`/`exit_reason`
+`model_stop_loss`/`model_take_profit`, `initial_stop_loss`/`initial_take_profit`,
+`profit_lock_events` for tier changes, `exit_source`/`exit_reason`
 and `shadow_rule_id` when a shadow learned rule matched. Persistence round-trips these fields; old
-positions load as `unknown`/`None` (missing data, not zero). RiskManager sources SL/TP and stores
-the cap details; position updates and profit lock update the source and event fields.
+positions load as `unknown`/`None` (missing data, not zero). RiskManager keeps the model's SL/TP
+and only clamps the 10% SL / 50% TP safety limits; position updates and profit lock update the
+source and event fields.
 
 Closed-trade experience metadata carries the same contract plus `original_sl`/`original_tp`,
-`effective_sl`/`effective_tp`, `sl_change`, the `tp_cap_*` and `profit_lock_*` keys,
-`mfe_r`/`mae_r`/`realized_r`, `tp_progress_at_peak`, `tp_reached_at_peak`, `pnl_gross_pct`,
+`effective_sl`/`effective_tp`, `sl_change`, `profit_lock_*` keys, `sl_atr_multiple`/`tp_atr_multiple`,
+`hold_minutes`, `stop_modified_before_exit`, post-exit audit fields, `mfe_r`/`mae_r`/`realized_r`,
+`tp_progress_at_peak`, `tp_reached_at_peak`, `pnl_gross_pct`,
 `pnl_net_pct`, `pnl_net_quote`, `pnl_currency`, `pnl_costs_complete`, `pnl_entry_fee` and
 `pnl_exit_fee`; `pnl_pct` equals `pnl_net_pct` in v1 and legacy rows keep only `pnl_pct`.
 `Position.realized_pnl()` uses known entry and exit fees in the quote currency.
@@ -440,7 +442,7 @@ sits at or beyond the entry. A forced move is not silent: the next prompt's
 decision history carries the same sentence.
 
 `src/trading/stop_loss_tightening_policy.py`, `src/trading/position_time_decay_policy.py`,
-`src/trading/take_profit_policy.py`
+`src/trading/post_exit_audit.py`, `src/trading/stop_quality.py`
 
 The deterministic profit lock runs on every live-reference or paper hard-exit price check: 0.75R
 moves the stop to breakeven after fees and slippage, then 1R protects 25% of peak unrealized
@@ -451,10 +453,24 @@ with no new profit extreme for 3, justify at 9, and deterministic CLOSE at 12 un
 flipped with ADX >= 25 and the stop already locks profit. Paper time-decay exits store `time_decay`
 in history and post-mortem and are reported once through `PositionStatusMonitor.handle_position_closed()`
 for any model signal (HOLD/BUY/SELL/CLOSE); the prompt's position context presents a force-close as
-conditional on the trend-flip exception until the analysis verifies it. Model-proposed take profits are capped
-at the entry ATR multiple for the setup (1.5 ATR counter-trend MEDIUM/LOW, 2 ATR counter-trend
-HIGH or range, 3 ATR trend continuation, 4 ATR aligned breakout); the clipped level is recorded
-as `tp_regime_cap` friction and must still pass the R/R gate.
+conditional on the trend-flip exception until the analysis verifies it. Model-proposed SL/TP are not capped by an ATR regime policy; only the 10% SL and 50% TP safety
+clamps apply, and the R/R gate runs on the executable levels. The prompt carries no fixed strategic
+minimum SL (1% or 1 ATR) or ATR TP cap. A technical minimum SL distance
+`max(2 × (fee + slippage) + spread, tick / price)` (spread and tick from market microstructure when
+available) is never enforced by widening: an entry whose SL is below it is rejected as
+`sl_technical_min`. The Brain audits closed trades four closed candles after exit, records
+`post_exit_mfe_r`/`post_exit_mae_r`/`post_exit_tp_reached`/`post_exit_wider_stop_tp`, completes the
+audit only when all four consecutive expected candles exist (otherwise `insufficient_data` with no
+metrics; a lesson retry preserves the audit), and synthesizes one scoped `stop_policy` rule per
+`timeframe|direction|regime|volatility|ADX` context: unchanged-stop trades are bucketed by initial
+SL width (<1.25 / 1.25-1.5 / >=1.5 ATR), needing at least 3 trades in two buckets and 6 total, with
+Wilson 95% CIs and an `evidence_strength` label. TP evidence (post-exit MFE beyond the original TP)
+needs its own five audited trades in that context and can appear without two SL buckets, without
+recommending an optimal TP. Reflection refreshes changed rules periodically and when audits resolve,
+deactivates rules whose context lacks current evidence (reactivating when evidence returns), and
+measures freshness from `evidence_latest_at` rather than created_at or reflection time. Up to two
+matching rules render in `### Learned Stop/TP Width Evidence (advisory, not a cap)`; old global rules
+are withheld and retired, and the section never overrides the model.
 
 ## Decisions gate
 

@@ -226,7 +226,6 @@ class Position(SerializableMixin):
     model_take_profit: float | None = None
     initial_stop_loss: float | None = None
     initial_take_profit: float | None = None
-    tp_cap: dict[str, Any] | None = None
     profit_lock_events: list[dict[str, Any]] = field(default_factory=list)
     shadow_rule_id: str | None = None
 
@@ -407,7 +406,6 @@ class RiskAssessment(SerializableMixin):
     model_take_profit: float | None = None
     sl_source: str = "unknown"
     tp_source: str = "unknown"
-    tp_cap: dict[str, Any] | None = None
 
 
 @dataclass(slots=True)

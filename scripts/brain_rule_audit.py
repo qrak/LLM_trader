@@ -142,6 +142,15 @@ class RuleIdentity:
         regime = str(metadata.get("regime") or declared.get("regime") or "").upper()
         if rule_type in ("anti_pattern", "corrective"):
             return f"loss_rules|{direction}|{regime}"
+        if rule_type == "stop_policy":
+            volatility = str(
+                metadata.get("volatility_level") or metadata.get("volatility") or ""
+            ).upper()
+            adx_bucket = str(metadata.get("adx_bucket") or declared.get("adx_bucket") or "").upper()
+            return (
+                f"stop_policy|{direction}|{regime}|{volatility}|{adx_bucket}|"
+                f"{metadata.get('source_timeframe_minutes')}"
+            )
         if rule_type != "best_practice":
             return f"{rule_type}|{direction}|{regime}"
         adx_bucket = str(metadata.get("adx_bucket") or declared.get("adx_bucket") or "").upper()
@@ -209,6 +218,7 @@ class RuleRecomputer:
         engine.trigger_reflection()
         engine.trigger_loss_reflection()
         engine.trigger_ai_mistake_reflection()
+        engine.trigger_stop_reflection()
         engine.retire_contradicted_rules()
 
     def rules(self, client: Any) -> list[dict[str, Any]]:

@@ -518,6 +518,28 @@ class DataFetcher:
             result["funding_rate"] = funding
             result["available_data"].append("funding_rate")
 
+        tick_size = self._cached_tick_size(pair)
+        if tick_size is not None:
+            result["tick_size"] = tick_size
+            result["available_data"].append("tick_size")
 
         return result
 
+    def _cached_tick_size(self, pair: str) -> float | None:
+
+        is_tick_precision = getattr(self.exchange, "is_tick_precision", None)
+        if not callable(is_tick_precision):
+            return None
+        try:
+            if is_tick_precision() is not True:
+                return None
+            markets = getattr(self.exchange, "markets", None)
+            market = markets.get(pair) if isinstance(markets, dict) else None
+            precision = market.get("precision") if isinstance(market, dict) else None
+            raw_tick = precision.get("price") if isinstance(precision, dict) else None
+        except (AttributeError, TypeError, ValueError):
+            return None
+        if isinstance(raw_tick, bool) or not isinstance(raw_tick, (int, float)):
+            return None
+        tick = float(raw_tick)
+        return tick if math.isfinite(tick) and tick > 0 else None

@@ -1028,3 +1028,41 @@ async def test_funding_is_skipped_outside_a_shared_binance_client():
 
     assert await fetcher.fetch_funding_rate() is None
     exchange.fapiPublicGetPremiumIndex.assert_not_awaited()
+
+
+async def test_microstructure_exposes_cached_tick_precision_tick_size():
+    exchange = SimpleNamespace(
+        id="binance",
+        markets={"SOL/USDT": {"precision": {"price": 0.001}}},
+        is_tick_precision=lambda: True,
+    )
+    fetcher = DataFetcher(exchange=exchange, logger=MagicMock())
+    fetcher.fetch_order_book_depth = AsyncMock(return_value=None)
+    fetcher.fetch_recent_trades = AsyncMock(return_value=None)
+    fetcher.fetch_funding_rate = AsyncMock(return_value=None)
+
+    result = await fetcher.fetch_market_microstructure(
+        "SOL/USDT", cached_ticker={"last": 100.0}
+    )
+
+    assert result["tick_size"] == pytest.approx(0.001)
+    assert "tick_size" in result["available_data"]
+
+
+async def test_microstructure_does_not_treat_decimal_places_precision_as_tick():
+    exchange = SimpleNamespace(
+        id="binance",
+        markets={"SOL/USDT": {"precision": {"price": 3}}},
+        is_tick_precision=lambda: False,
+    )
+    fetcher = DataFetcher(exchange=exchange, logger=MagicMock())
+    fetcher.fetch_order_book_depth = AsyncMock(return_value=None)
+    fetcher.fetch_recent_trades = AsyncMock(return_value=None)
+    fetcher.fetch_funding_rate = AsyncMock(return_value=None)
+
+    result = await fetcher.fetch_market_microstructure(
+        "SOL/USDT", cached_ticker={"last": 100.0}
+    )
+
+    assert "tick_size" not in result
+    assert "tick_size" not in result["available_data"]

@@ -12,12 +12,12 @@ from datetime import datetime, timedelta, timezone
 from contextlib import suppress
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import ANY, MagicMock, PropertyMock
+from unittest.mock import ANY, AsyncMock, MagicMock, PropertyMock
 
 import chromadb
 import pytest
 
-from src.managers.risk_manager import RiskManager
+from src.managers.risk_manager import RiskManager, compute_technical_min_sl_fraction
 from src.trading.brain import TradingBrainService
 from src.trading.data_models import MarketConditions, MarketSnapshot
 from src.trading.rr_policy import (
@@ -136,6 +136,7 @@ async def run_entry(
     position_size: float | None = 0.05,
     current_price: float = PRICE,
     reasoning: str = "Test",
+    market_microstructure: dict[str, Any] | None = None,
 ):
 
     return await strategy._open_new_position(
@@ -148,6 +149,7 @@ async def run_entry(
         symbol="BTC/USDC",
         reasoning=reasoning,
         market_conditions=MarketConditions(),
+        market_microstructure=market_microstructure,
     )
 
 
@@ -344,7 +346,7 @@ def test_friction_buffer_lifecycle() -> None:
 
     accumulating = risk_service()
     entry_parameters(accumulating, position_size=0.50)
-    entry_parameters(accumulating, stop_loss=99.5)
+    entry_parameters(accumulating, stop_loss=80.0)
     assert len(drain_frictions(accumulating)) >= 2
 
     first, second = risk_service(), risk_service()
@@ -468,8 +470,6 @@ def test_invalid_confidence_fallback_config_warns_and_uses_medium() -> None:
 DISTANCE_GUARDS = [
     pytest.param("BUY", 80.0, "sl_distance_max", "LONG", 0.20, 0.10, 90.0, "clamped to max 10%", id="long_sl_far"),
     pytest.param("SELL", 120.0, "sl_distance_max", "SHORT", 0.20, 0.10, 110.0, "clamped to max 10%", id="short_sl_far"),
-    pytest.param("BUY", 99.8, "sl_distance_min", "LONG", 0.002, 0.01, 99.0, "expanded to min 1%", id="long_sl_tight"),
-    pytest.param("SELL", 100.2, "sl_distance_min", "SHORT", 0.002, 0.01, 101.0, "expanded to min 1%", id="short_sl_tight"),
 ]
 
 
@@ -519,6 +519,22 @@ def test_sl_distance_exact_boundaries_are_not_guarded(stop_loss: float) -> None:
     assert drain_frictions(manager) == []
     assert assessment.stop_loss == pytest.approx(stop_loss)
     assert assessment.sl_distance_pct == pytest.approx(abs(PRICE - stop_loss) / PRICE)
+
+
+@pytest.mark.parametrize(("signal", "stop_loss", "direction"), [
+    ("BUY", 99.8, "LONG"),
+    ("SELL", 100.2, "SHORT"),
+])
+def test_sub_one_percent_stop_is_left_to_the_model(signal: str, stop_loss: float, direction: str) -> None:
+
+    manager = risk_service()
+    assessment = entry_parameters(manager, signal=signal, stop_loss=stop_loss)
+
+    assert drain_frictions(manager) == []
+    assert assessment.direction == direction
+    assert assessment.stop_loss == pytest.approx(stop_loss)
+    assert assessment.sl_distance_pct == pytest.approx(abs(PRICE - stop_loss) / PRICE)
+    assert assessment.sl_source == "model"
 
 
 SIDE_GUARDS = [
@@ -582,8 +598,8 @@ VOLATILITY_CASES = [
     pytest.param(4.0, 80.0, "sl_distance_max", "HIGH", "conservative", id="atr_pct_at_high_boundary"),
     pytest.param(3.0, 80.0, "sl_distance_max", "MEDIUM", "neutral", id="atr_pct_at_medium_boundary"),
     pytest.param(2.0, 80.0, "sl_distance_max", "MEDIUM", "neutral", id="atr_pct_two"),
-    pytest.param(1.5, 99.8, "sl_distance_min", "MEDIUM", "neutral", id="atr_pct_at_low_boundary"),
-    pytest.param(1.0, 99.8, "sl_distance_min", "LOW", "neutral", id="atr_pct_one"),
+    pytest.param(1.5, 80.0, "sl_distance_max", "MEDIUM", "neutral", id="atr_pct_at_low_boundary"),
+    pytest.param(1.0, 80.0, "sl_distance_max", "LOW", "neutral", id="atr_pct_one"),
 ]
 
 
@@ -664,7 +680,7 @@ def test_rr_ratio_is_tp_distance_over_sl_distance() -> None:
     assert drain_frictions(manager) == []
 
 
-def test_sl_at_entry_expands_to_the_min_floor() -> None:
+def test_sl_at_entry_falls_back_to_dynamic_stop() -> None:
 
     manager = risk_service()
     assessment = entry_parameters(
@@ -672,13 +688,13 @@ def test_sl_at_entry_expands_to_the_min_floor() -> None:
     )
 
     friction = drain_frictions(manager)[0]
-    assert friction["guard_type"] == "sl_distance_min"
-    assert friction["suggested_sl_pct"] == pytest.approx(0.0)
-    assert friction["corrected_sl_pct"] == pytest.approx(0.01)
-    assert assessment.stop_loss == pytest.approx(99.0)
-    assert assessment.sl_distance_pct == pytest.approx(0.01)
+    assert friction["guard_type"] == "sl_below_entry"
+    assert friction["suggested_sl"] == pytest.approx(PRICE)
+    assert friction["dynamic_sl"] == pytest.approx(98.0)
+    assert assessment.stop_loss == pytest.approx(98.0)
+    assert assessment.sl_distance_pct == pytest.approx(0.02)
     assert assessment.tp_distance_pct == pytest.approx(0.04)
-    assert assessment.rr_ratio == pytest.approx(4.0)
+    assert assessment.rr_ratio == pytest.approx(2.0)
 
 
 def test_short_take_profit_above_entry_leaves_sub_one_rr() -> None:
@@ -703,6 +719,53 @@ def test_short_take_profit_above_entry_leaves_sub_one_rr() -> None:
     assert assessment.sl_distance_pct == pytest.approx(0.10)
     assert assessment.tp_distance_pct == pytest.approx(0.08)
     assert assessment.rr_ratio == pytest.approx(0.8)
+
+
+@pytest.mark.parametrize(
+    ("signal", "stop_loss", "take_profit", "atr", "expected_sl", "expected_tp", "guards"),
+    [
+        pytest.param(
+            "BUY", 103.0, 110.0, 5.0, 90.0, 110.0,
+            ["sl_below_entry", "sl_distance_max"], id="long_sl_fallback_clamped",
+        ),
+        pytest.param(
+            "BUY", 90.0, 95.0, 11.0, 90.0, 150.0,
+            ["tp_below_entry", "tp_distance_max"], id="long_tp_fallback_clamped",
+        ),
+        pytest.param(
+            "SELL", 97.0, 80.0, 5.0, 110.0, 80.0,
+            ["sl_below_entry", "sl_distance_max"], id="short_sl_fallback_clamped",
+        ),
+        pytest.param(
+            "SELL", 110.0, 105.0, 11.0, 110.0, 50.0,
+            ["tp_below_entry", "tp_distance_max"], id="short_tp_fallback_clamped",
+        ),
+    ],
+)
+def test_wrong_side_fallback_respects_max_distance_caps(
+    signal: str,
+    stop_loss: float,
+    take_profit: float,
+    atr: float,
+    expected_sl: float,
+    expected_tp: float,
+    guards: list[str],
+) -> None:
+
+    manager = risk_service()
+    assessment = entry_parameters(
+        manager,
+        signal=signal,
+        stop_loss=stop_loss,
+        take_profit=take_profit,
+        market_conditions=MarketConditions(atr=atr, atr_percentage=atr),
+    )
+
+    assert [item["guard_type"] for item in drain_frictions(manager)] == guards
+    assert assessment.stop_loss == pytest.approx(expected_sl)
+    assert assessment.take_profit == pytest.approx(expected_tp)
+    assert assessment.sl_distance_pct <= 0.10 + 1e-12
+    assert assessment.tp_distance_pct <= 0.50 + 1e-12
 
 
 INVALID_SL_CASES = [
@@ -752,46 +815,26 @@ def test_extreme_distances_are_guarded_into_a_finite_rr() -> None:
         market_conditions=MarketConditions(atr=0.5, atr_percentage=0.5),
     )
 
-    assert [item["guard_type"] for item in drain_frictions(manager)] == [
-        "sl_distance_min",
-        "tp_distance_max",
-    ]
-    assert assessment.stop_loss == pytest.approx(99.0)
-    assert assessment.take_profit == pytest.approx(101.0)
+    assert [item["guard_type"] for item in drain_frictions(manager)] == ["tp_distance_max"]
+    assert assessment.stop_loss == pytest.approx(99.99)
+    assert assessment.take_profit == pytest.approx(150.0)
     assert math.isfinite(assessment.rr_ratio)
-    assert assessment.rr_ratio == pytest.approx(1.0)
     assert assessment.rr_ratio >= 0
+    assert assessment.rr_ratio == pytest.approx(4999.9999999974425)
 
 
-def test_tp_regime_cap_is_an_adjustment_not_a_blocked_friction() -> None:
+def test_take_profit_is_not_clipped_by_an_atr_regime_policy() -> None:
     manager = risk_service()
     assessment = entry_parameters(
         manager,
-        stop_loss=99.99,
-        take_profit=200.0,
+        stop_loss=98.0,
+        take_profit=103.0,
         market_conditions=MarketConditions(atr=0.5, atr_percentage=0.5),
     )
 
-    assert assessment.tp_cap is not None
-    assert assessment.take_profit < 200.0
-    assert "tp_regime_cap" not in [item["guard_type"] for item in drain_frictions(manager)]
-
-
-async def test_entry_with_tp_regime_cap_does_not_store_a_blocked_trade() -> None:
-    strategy = make_strategy(
-        stop_loss=99.99, take_profit=200.0, rr_borderline_min=1.0, min_rr_entry=1.0,
-    )
-
-    decision = await strategy._open_new_position(
-        signal="BUY", confidence="HIGH", stop_loss=99.99, take_profit=200.0,
-        position_size=NEUTRAL_CAP, current_price=PRICE, symbol="BTC/USDC",
-        reasoning="cap test", market_conditions=MarketConditions(atr=0.5, atr_percentage=0.5),
-    )
-
-    assert decision is not None and decision.action == "BUY"
-    assert strategy.current_position is not None
-    assert strategy.current_position.tp_cap is not None
-    assert blocked_calls(strategy, "tp_regime_cap") == []
+    assert assessment.take_profit == pytest.approx(103.0)
+    assert assessment.tp_source == "model"
+    assert drain_frictions(manager) == []
 
 
 def test_take_profit_and_size_exact_boundaries_are_not_guarded() -> None:
@@ -978,6 +1021,116 @@ async def test_rr_gate_blocks_entry_below_floor(
     assert blocked[0]["suggested_rr"] == pytest.approx(expected_rr)
     assert blocked[0]["reasoning_snippet"] == reasoning[:200]
     assert "metadata" not in blocked[0]
+
+
+async def test_entry_rejected_when_sl_is_below_technical_cost_floor() -> None:
+
+    strategy = make_strategy(stop_loss=99.8, take_profit=110.0)
+    decision = await run_entry(strategy, stop_loss=99.8, take_profit=110.0)
+
+    assert decision.action == "HOLD"
+    assert "below technical minimum" in decision.reasoning
+    assert strategy.current_position is None
+    blocked = blocked_calls(strategy, "sl_technical_min")
+    assert len(blocked) == 1
+    assert blocked[0]["suggested_sl_pct"] == pytest.approx(0.002)
+    assert blocked[0]["suggested_tp_pct"] == pytest.approx(0.10)
+
+
+def test_technical_min_sl_fraction_combines_costs_spread_and_tick() -> None:
+
+    config = risk_service().config
+    round_trip_cost = 2.0 * (FEE_PERCENT + 0.0005)
+
+    assert compute_technical_min_sl_fraction(config, 100.0) == pytest.approx(round_trip_cost)
+    assert compute_technical_min_sl_fraction(
+        config, 100.0, {"order_book": {"spread_percent": 0.30}}
+    ) == pytest.approx(round_trip_cost + 0.003)
+    assert compute_technical_min_sl_fraction(
+        config, 100.0, {"ticker": {"bid": 99.5, "ask": 100.5}}
+    ) == pytest.approx(round_trip_cost + 0.01)
+    assert compute_technical_min_sl_fraction(
+        config, 100.0, {"order_book": {"spread_percent": 0.0}, "tick_size": 1.0}
+    ) == pytest.approx(0.01)
+    with pytest.raises(ValueError, match="current_price must be a finite positive number"):
+        compute_technical_min_sl_fraction(config, 0.0, spread_fraction=0.5)
+
+
+async def test_entry_rejected_when_sl_below_spread_adjusted_technical_floor() -> None:
+
+    strategy = make_strategy(stop_loss=99.5, take_profit=110.0)
+    decision = await run_entry(
+        strategy,
+        stop_loss=99.5,
+        take_profit=110.0,
+        market_microstructure={"order_book": {"spread_percent": 0.30}},
+    )
+
+    assert decision.action == "HOLD"
+    assert "below technical minimum" in decision.reasoning
+    assert strategy.current_position is None
+    blocked = blocked_calls(strategy, "sl_technical_min")
+    assert len(blocked) == 1
+    assert blocked[0]["metadata"]["technical_min_sl_pct"] == pytest.approx(0.0055)
+
+
+async def test_entry_above_technical_floor_keeps_model_stop_unchanged() -> None:
+
+    strategy = make_strategy(stop_loss=99.4, take_profit=110.0)
+    decision = await run_entry(
+        strategy,
+        stop_loss=99.4,
+        take_profit=110.0,
+        market_microstructure={"order_book": {"spread_percent": 0.30}},
+    )
+
+    assert decision.action == "BUY"
+    assert decision.stop_loss == pytest.approx(99.4)
+    assert strategy.current_position is not None
+    assert blocked_calls(strategy, "sl_technical_min") == []
+
+
+async def test_entry_blocked_when_technical_minimum_calculation_fails() -> None:
+
+    strategy = make_strategy(stop_loss=95.0, take_profit=110.0)
+    strategy.config.TRANSACTION_FEE_PERCENT = "not-a-rate"
+    decision = await run_entry(strategy, stop_loss=95.0, take_profit=110.0)
+
+    assert decision.action == "HOLD"
+    assert "technical SL minimum unavailable" in decision.reasoning
+    assert strategy.current_position is None
+    blocked = blocked_calls(strategy, "sl_technical_min")
+    assert len(blocked) == 1
+    assert blocked[0]["metadata"]["technical_min_unavailable"] is True
+
+
+async def test_valid_zero_technical_cost_allows_tight_stop_without_widening() -> None:
+
+    config = make_config(TRANSACTION_FEE_PERCENT=0.0, SLIPPAGE_PERCENT=0.0)
+    strategy = make_strategy(config=config, stop_loss=99.95, take_profit=110.0)
+    decision = await run_entry(strategy, stop_loss=99.95, take_profit=110.0)
+
+    assert decision.action == "BUY"
+    assert decision.stop_loss == pytest.approx(99.95)
+    assert strategy.current_position is not None
+    assert blocked_calls(strategy, "sl_technical_min") == []
+
+
+async def test_process_analysis_forwards_microstructure_to_entry_floor() -> None:
+
+    strategy = make_strategy(stop_loss=99.4, take_profit=110.0)
+    strategy._open_new_position = AsyncMock(return_value=None)
+    microstructure = {"order_book": {"spread_percent": 0.30}}
+    analysis_result = {
+        "analysis": {"signal": "BUY"},
+        "current_price": PRICE,
+        "market_microstructure": microstructure,
+    }
+
+    await strategy.process_analysis(analysis_result, "BTC/USDC")
+
+    strategy._open_new_position.assert_awaited_once()
+    assert strategy._open_new_position.await_args.kwargs["market_microstructure"] == microstructure
 
 
 RR_GATE_PASSES = [

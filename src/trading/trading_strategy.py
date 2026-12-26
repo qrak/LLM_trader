@@ -644,6 +644,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         close_row_id: int,
         *,
         postmortem_confirmed: bool,
+        exit_time: datetime | None = None,
     ) -> dict[str, Any]:
         return {
             "trade_id": (
@@ -656,6 +657,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             "position": position.to_dict(),
             "close_price": close_price,
             "close_reason": close_reason,
+            "exit_timestamp": exit_time.isoformat() if exit_time is not None else None,
             "entry_decision": (
                 {
                     "action": str(entry_decision.action),
@@ -674,6 +676,12 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
     def _pending_lesson_kwargs(cls, payload: dict[str, Any]) -> dict[str, Any]:
         position = Position.from_dict(payload["position"])
         entry_decision = payload.get("entry_decision")
+        exit_raw = payload.get("exit_timestamp")
+        exit_timestamp = (
+            datetime.fromisoformat(exit_raw)
+            if isinstance(exit_raw, str) and exit_raw
+            else None
+        )
         return {
             "position": position,
             "close_price": float(payload["close_price"]),
@@ -692,6 +700,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             ),
             "market_conditions": MarketConditions.from_dict(payload["market_conditions"]),
             "evidence": cls._lesson_evidence_from_payload(payload.get("evidence") or {}),
+            "exit_timestamp": exit_timestamp,
         }
 
     async def _pending_lesson_postmortem_confirmed(self, payload: dict[str, Any]) -> bool | None:
@@ -905,6 +914,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                         evidence,
                         close_row_id,
                         postmortem_confirmed=False,
+                        exit_time=decision.timestamp,
                     ),
                 )
             except Exception:
@@ -967,6 +977,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                         evidence,
                         close_row_id,
                         postmortem_confirmed=True,
+                        exit_time=decision.timestamp,
                     ),
                 )
             else:
@@ -1014,6 +1025,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                         entry_decision=entry_decision,
                         market_conditions=market_conditions,
                         evidence=evidence,
+                        exit_timestamp=decision.timestamp,
                     )
                 except Exception as e:  # noqa: BLE001
                     self._learned_exit_events.discard(learn_key)
@@ -1101,6 +1113,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                     position_size, current_price, symbol, reasoning,
                     market_conditions, confluence_factors,
                     decision_hash=hash_decision(signal, symbol, analysis),
+                    market_microstructure=analysis_result.get("market_microstructure"),
                 )
 
             if reasoning:
@@ -1296,9 +1309,6 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             f"- Duration: {hours:.1f} hours",
             f"- Confidence: {pos.confidence}",
         ])
-        tp_cap_line = self._tp_cap_context_line(pos)
-        if tp_cap_line:
-            lines.append(tp_cap_line)
         decay = self._time_decay_policy.evaluate(
             pos,
             now=now,
@@ -1477,31 +1487,3 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             and not isinstance(value, bool)
             and math.isfinite(float(value))
         )
-
-    def _tp_cap_context_line(self, pos: Position) -> str | None:
-
-        cap = pos.tp_cap
-        if not isinstance(cap, dict) or not cap:
-            return None
-        qualifier = str(cap.get("category") or "policy").replace("_", " ")
-        atr = cap.get("atr_multiple")
-        max_fraction = cap.get("max_distance_fraction")
-        if self._finite_number(atr):
-            qualifier += f" {float(atr):g} ATR"
-        if self._finite_number(max_fraction):
-            qualifier += f" ({float(max_fraction) * 100:.2f}%)"
-        parts = [f"Applied TP Cap (adjustment): {qualifier}"]
-        model_tp = cap.get("model_tp") or pos.model_take_profit
-        final_tp = pos.take_profit
-        if self._finite_number(model_tp) and self._finite_number(final_tp):
-            parts.append(
-                f"model TP ${FormatUtils.fmt_price(float(model_tp))} → "
-                f"TP ${FormatUtils.fmt_price(float(final_tp))}"
-            )
-        elif self._finite_number(final_tp):
-            parts.append(f"TP ${FormatUtils.fmt_price(float(final_tp))}")
-        if self._finite_number(pos.rr_ratio_at_entry):
-            parts.append(f"R/R at entry {float(pos.rr_ratio_at_entry):.2f}")
-        if pos.tp_source:
-            parts.append(f"TP source={pos.tp_source}")
-        return "- " + "; ".join(parts) + "."

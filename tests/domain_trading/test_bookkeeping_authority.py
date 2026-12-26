@@ -2129,23 +2129,3 @@ class TestAccountGuardAndCapContext:
         context = strategy.get_position_context()
         assert "State: CLEAR — 5 consecutive losses (limit 3)" in context
         assert "no active cooldown" in context
-
-    def test_applied_tp_cap_is_visible_without_blocked_feedback(self, tmp_path: Path) -> None:
-        position = _position(
-            direction="SHORT", entry_price=0.05011493, stop_loss=0.05065,
-            take_profit=0.0494228, model_take_profit=0.04816, tp_source="policy",
-            rr_ratio_at_entry=1.2935,
-            tp_cap={
-                "category": "counter_trend", "atr_multiple": 1.5,
-                "max_distance_fraction": 0.0143, "model_tp": 0.04816,
-                "corrected_tp": 0.0494228,
-            },
-        )
-        strategy, _, _ = _strategy(tmp_path, position)
-
-        context = strategy.get_position_context()
-
-        assert "Applied TP Cap (adjustment): counter trend 1.5 ATR (1.43%)" in context
-        assert "model TP $0.04816 → TP $0.04942" in context
-        assert "R/R at entry 1.29" in context
-        assert "BLOCKED" not in context

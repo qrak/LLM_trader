@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any
 
-from src.trading.take_profit_policy import TakeProfitPolicy
 from src.trading.threshold_defaults import apply_defaults
 from src.utils.data_utils import get_indicator_value
 
@@ -17,6 +16,7 @@ if TYPE_CHECKING:
 class NearestLevelValidator:
     PRICE_TOLERANCE_RELATIVE = 1e-4
     BOUNDARY_ATR_MULTIPLE = 0.5
+    BOUNDARY_FADE_ATR = 2.0
     RANGING_CHOPPINESS = 61.8
     TRANSITIONAL_CHOPPINESS = 38.2
     def __init__(self, ladder_formatter: PriceLevelLadderFormatter) -> None:
@@ -174,7 +174,7 @@ class NearestLevelValidator:
             return False
         if math.isclose(claimed, target, rel_tol=self.PRICE_TOLERANCE_RELATIVE, abs_tol=1e-12):
             return True
-        distance = TakeProfitPolicy.RANGE_ATR * atr
+        distance = self.BOUNDARY_FADE_ATR * atr
         if abs(target - price) <= distance:
             return False
         cap = price + distance if side == "LONG" else price - distance

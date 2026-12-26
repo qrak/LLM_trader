@@ -8,6 +8,7 @@ from src.logger.logger import Logger
 
 from .brain_exit_profiles import ExitProfileResolver
 from .brain_patterns import TradePatternAnalyzer, normalized_rule_condition
+from .stop_quality import StopQualityAnalyzer
 from .vector_memory import VectorMemoryService
 
 
@@ -31,6 +32,7 @@ class BrainReflectionEngine:
         self.vector_memory = vector_memory
         self.analyzer = analyzer
         self.exit_profiles = exit_profiles
+        self.stop_quality_analyzer = StopQualityAnalyzer(analyzer)
 
     def retire_contradicted_rules(self) -> list[str]:
 
@@ -395,6 +397,56 @@ class BrainReflectionEngine:
                 )
         except Exception as e:  # noqa: BLE001
             self.logger.warning("Loss reflection failed: %s", e)
+
+    def trigger_stop_reflection(self) -> None:
+
+        try:
+            metas = self.vector_memory.get_trade_metadatas(exclude_updates=True)
+            plans = self.stop_quality_analyzer.build_rules(
+                metas, self.vector_memory.timeframe_minutes
+            )
+            active_stop_rules = [
+                rule for rule in self.vector_memory.get_active_rules(n_results=None)
+                if str((rule.get("metadata") or {}).get("rule_type") or "") == "stop_policy"
+            ]
+            planned_ids = {plan["rule_id"] for plan in plans}
+            for rule in active_stop_rules:
+                rule_id = str(rule.get("rule_id") or "")
+                if not rule_id or rule_id in planned_ids:
+                    continue
+                if self.vector_memory.deactivate_semantic_rule(
+                    rule_id, "auto: insufficient current stop/TP evidence"
+                ):
+                    self.logger.info(
+                        "Stop/TP rule retired: %s (insufficient current evidence)", rule_id
+                    )
+            existing = {
+                str(rule.get("rule_id") or ""): rule for rule in active_stop_rules
+            }
+            for plan in plans:
+                rule = existing.get(plan["rule_id"])
+                if rule is not None and self._same_stop_plan(rule, plan):
+                    continue
+                stored = self.vector_memory.store_semantic_rule(
+                    plan["rule_id"], plan["text"], plan["metadata"]
+                )
+                if stored:
+                    self.logger.info(
+                        "Stop/TP reflection complete: stored rule '%s'", plan["rule_id"]
+                    )
+        except Exception as e:  # noqa: BLE001
+            self.logger.warning("Stop/TP reflection failed: %s", e)
+
+    @staticmethod
+    def _same_stop_plan(rule: dict[str, Any], plan: dict[str, Any]) -> bool:
+        if str(rule.get("text") or "") != str(plan.get("text") or ""):
+            return False
+        metadata = rule.get("metadata") or {}
+        return all(
+            metadata.get(key) == value
+            for key, value in (plan.get("metadata") or {}).items()
+            if key != "evidence_tested_at"
+        )
 
     def trigger_ai_mistake_reflection(self) -> None:
 
