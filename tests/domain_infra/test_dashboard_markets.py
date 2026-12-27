@@ -210,6 +210,7 @@ def test_multi_market_server_never_reads_single_market_process_config(tmp_path):
     class _ProcessConfig:
         DASHBOARD_ENABLE_CORS = False
         DASHBOARD_CORS_ORIGINS = ()
+        DASHBOARD_TRUSTED_NETWORKS = ()
         LOG_DIR = str(tmp_path / "logs")
 
         @property

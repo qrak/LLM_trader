@@ -239,7 +239,7 @@ class BrainContextProvider:
         chosen_stop_rules = stop_eligible_rules[:self.STOP_RULE_PROMPT_LIMIT]
         if chosen_stop_rules:
             begin = len(lines)
-            lines.extend(["### Learned Stop/TP Width Evidence (advisory, not a cap):"])
+            lines.extend(["### Learned Stop/TP Width Evidence:"])
             for rule, scope_matches in chosen_stop_rules:
                 meta = rule.get("metadata", {})
                 rule_text = self.exit_profiles.render_rule_text(rule)

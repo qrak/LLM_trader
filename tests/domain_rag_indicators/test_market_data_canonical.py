@@ -92,3 +92,13 @@ def test_market_data_keeps_one_section_order():
     positions = [text.index(name) for name in order]
     assert positions == sorted(positions)
     assert "RSI(14) daily: 34.64 | zone neutral" in text
+
+
+def test_market_data_prints_boundary_eligibility_for_both_sides_with_the_adx_threshold():
+    context = market_context()
+    text = builder().build_market_data(context, None, adx_strong_threshold=20.0)
+    ladder = text[text.index("### Price Level Ladder"):text.index("### Windows")]
+
+    assert "ADX_STRONG 20" in ladder
+    assert "LONG boundary fade:" in ladder
+    assert "SHORT boundary fade:" in ladder

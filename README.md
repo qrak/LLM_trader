@@ -74,7 +74,7 @@ The installer needs no Docker and no administrator rights. It detects the system
 Python 3.13 environment and configures paper trading on `127.0.0.1`. No embedding model is downloaded or loaded:
 trade memory is ranked deterministically by declared entry conditions, evidence and recency.
 
-Manual installation is still supported:
+Manual installation:
 
 ```bash
 git clone https://github.com/qrak/LLM_trader.git && cd LLM_trader

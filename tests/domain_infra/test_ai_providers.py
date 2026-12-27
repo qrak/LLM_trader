@@ -11,15 +11,17 @@ import pytest
 from google.genai import errors
 
 import src.platforms.ai_providers.anthropic_compatible as anthropic_module
+import src.platforms.ai_providers.base as base_module
 import src.platforms.ai_providers.openai_compatible as openai_compatible_module
 import src.platforms.ai_providers.openrouter as openrouter_module
 from src.config import loader as loader_module
 from src.config.loader import VALID_PROVIDERS, Config
 from src.config.markets import MarketSpec
+from src.logger.market_log_context import MarketLogContext, MarketLogIdentity
 from src.managers.provider_orchestrator import ProviderOrchestrator
 from src.managers.provider_types import ProviderClients
 from src.platforms.ai_providers.anthropic_compatible import AnthropicCompatibleClient
-from src.platforms.ai_providers.base import BaseAIClient
+from src.platforms.ai_providers.base import BaseAIClient, CommandCodeRequestPacer
 from src.platforms.ai_providers.deepseek import DeepSeekClient
 from src.platforms.ai_providers.google import GoogleAIClient
 from src.platforms.ai_providers.openai_compatible import OpenAICompatibleClient
@@ -38,6 +40,21 @@ _GO_USAGE_EXTRA = {
     "cost": 0.0,
     "opencode": SimpleNamespace(billing_source="go", allowance=0.0041, list_cost=0.0101),
 }
+
+
+class _ControlledClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.sleeps: list[float] = []
+        self._real_sleep = asyncio.sleep
+
+    def monotonic(self) -> float:
+        return self.now
+
+    async def sleep(self, delay: float) -> None:
+        self.sleeps.append(delay)
+        self.now += delay
+        await self._real_sleep(0)
 
 
 @pytest.fixture(autouse=True)
@@ -70,12 +87,13 @@ def _opencode_client(session_id: str = "llm-trader-test") -> OpenAICompatibleCli
     )
 
 
-def _commandcode_client() -> OpenAICompatibleClient:
+def _commandcode_client(request_pacer: CommandCodeRequestPacer | None = None) -> OpenAICompatibleClient:
     return OpenAICompatibleClient(
         api_key="test-key",
         base_url="https://api.commandcode.ai/provider/v1",
         logger=MagicMock(),
         default_headers={"User-Agent": "llm-trader/1.0", "CommandCode-Session-Id": "llm-trader-test"},
+        request_pacer=request_pacer,
     )
 
 
@@ -131,6 +149,17 @@ def _openai_sdk(create: Any, models_list: Any | None = None) -> SimpleNamespace:
     return SimpleNamespace(
         models=models, chat=SimpleNamespace(completions=SimpleNamespace(create=create))
     )
+
+
+def _rendered_info(logger: MagicMock) -> list[str]:
+    lines: list[str] = []
+    for call in logger.info.call_args_list:
+        if not call.args:
+            continue
+        message = call.args[0]
+        args = call.args[1:]
+        lines.append(str(message % args if args and isinstance(message, str) else message))
+    return lines
 
 
 def _orchestrator_config(**overrides: Any) -> SimpleNamespace:
@@ -231,7 +260,13 @@ class TestClientConstructionAndShutdown:
         await client._initialize_client()
 
         assert calls == [
-            {"api_key": "test-key", "base_url": base_url, "default_headers": {}, "max_retries": 0}
+            {
+                "api_key": "test-key",
+                "base_url": base_url,
+                "default_headers": {},
+                "timeout": httpx.Timeout(connect=30.0, read=600.0, write=600.0, pool=600.0),
+                "max_retries": 0,
+            }
         ]
         assert client._client is not None
 
@@ -1367,6 +1402,318 @@ class TestCacheUsage:
 
         assert response.usage is not None
         assert (response.usage.cache_read_tokens, response.usage.cache_write_tokens) == (64, 0)
+
+class TestCommandCodePacing:
+    async def test_first_slot_is_immediate_and_idle_skips_the_wait(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+
+        clock = _ControlledClock()
+        monkeypatch.setattr(base_module, "monotonic", clock.monotonic)
+        monkeypatch.setattr(base_module.asyncio, "sleep", clock.sleep)
+        pacer = CommandCodeRequestPacer()
+
+        assert await pacer.wait_for_slot() == (0, -1)
+        clock.now += 0.04
+        assert await pacer.wait_for_slot() == (60, 100)
+        assert await pacer.wait_for_slot() == (100, 100)
+        clock.now += 5.0
+        assert await pacer.wait_for_slot() == (0, 5000)
+        assert clock.sleeps == [pytest.approx(0.06), pytest.approx(0.1)]
+
+    async def test_cancelled_waiter_releases_the_lock_without_consuming_a_slot(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+
+        clock = _ControlledClock()
+        monkeypatch.setattr(base_module, "monotonic", clock.monotonic)
+        pacer = CommandCodeRequestPacer()
+        assert await pacer.wait_for_slot() == (0, -1)
+        sleep_started = asyncio.Event()
+
+        async def blocking_sleep(_delay: float) -> None:
+            sleep_started.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(base_module.asyncio, "sleep", blocking_sleep)
+        waiter = asyncio.create_task(pacer.wait_for_slot())
+        await asyncio.wait_for(sleep_started.wait(), timeout=1.0)
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        sleeps: list[float] = []
+
+        async def advancing_sleep(delay: float) -> None:
+            sleeps.append(delay)
+            clock.now += delay
+
+        monkeypatch.setattr(base_module.asyncio, "sleep", advancing_sleep)
+        assert await pacer.wait_for_slot() == (100, 100)
+        assert sleeps == [pytest.approx(0.1)]
+
+    async def test_failed_attempt_logs_connect_timeout_and_trace_spans_retry(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+
+        clock = _ControlledClock()
+        monkeypatch.setattr(base_module, "monotonic", clock.monotonic)
+        monkeypatch.setattr(base_module.asyncio, "sleep", clock.sleep)
+        client = _commandcode_client(CommandCodeRequestPacer())
+        client.api_key = "sk-live-SECRET-123456"
+        starts: list[float] = []
+
+        async def create(**_kwargs: Any) -> SimpleNamespace:
+            starts.append(clock.now)
+            if len(starts) == 1:
+                cause = httpx.ConnectTimeout("connect timeout https://secret.example/?token=SECRET")
+                error = RuntimeError("Request timed out.")
+                error.__cause__ = cause
+                raise error
+            return _sdk_response("ok")
+
+        client._client = _openai_sdk(create)
+        identity = MarketLogIdentity(market_id="btc", label="BTC/USDC 1h")
+        with MarketLogContext.bind(identity):
+            response = await client.chat_completion(
+                "deepseek/deepseek-v4.1-flash",
+                [{"role": "user", "content": "SECRET_PROMPT"}],
+                {"max_tokens": 8},
+            )
+
+        assert response.choices[0].message.content == "ok"
+        assert starts == [0.0, 0.1]
+        info = _rendered_info(client.logger)
+        start_lines = [line for line in info if line.startswith("Provider attempt start:")]
+        result_lines = [line for line in info if line.startswith("Provider attempt:")]
+        assert len(start_lines) == 2
+        assert len(result_lines) == 2
+        call_ids = {line.split("call_id=")[1].split()[0] for line in result_lines}
+        assert len(call_ids) == 1
+        assert len(next(iter(call_ids))) == 12
+        assert all("provider=commandcode" in line for line in result_lines)
+        assert all("market='BTC/USDC 1h'" in line for line in result_lines)
+        assert all("model=deepseek/deepseek-v4.1-flash" in line for line in result_lines)
+        assert "attempt=1" in result_lines[0] and "attempt=2" in result_lines[1]
+        assert "interval_ms=-1" in start_lines[0] and "queue_ms=0" in start_lines[0]
+        assert "interval_ms=100" in start_lines[1] and "queue_ms=100" in start_lines[1]
+        assert "outcome=error" in result_lines[0]
+        assert "error=ConnectTimeout" in result_lines[0]
+        assert "result_class=RuntimeError" in result_lines[0]
+        assert "cause=ConnectTimeout" in result_lines[0]
+        assert "outcome=ok" in result_lines[1]
+        assert "error=none" in result_lines[1]
+        assert "result_class=success" in result_lines[1]
+        assert "cause=none" in result_lines[1]
+        assert all("attempt_ms=" in line for line in result_lines)
+        logged = " ".join(info + [str(call) for call in client.logger.warning.call_args_list])
+        assert "SECRET_PROMPT" not in logged
+        assert "sk-live-SECRET-123456" not in logged
+
+    async def test_long_retry_backoff_adds_no_queue_wait(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+
+        clock = _ControlledClock()
+        monkeypatch.setattr(base_module, "monotonic", clock.monotonic)
+        monkeypatch.setattr(base_module.asyncio, "sleep", clock.sleep)
+        monkeypatch.setattr(decorators_module, "_add_jitter", lambda _delay: 2.0)
+        client = _commandcode_client(CommandCodeRequestPacer())
+        starts: list[float] = []
+
+        async def create(**_kwargs: Any) -> SimpleNamespace:
+            starts.append(clock.now)
+            if len(starts) == 1:
+                cause = httpx.ConnectTimeout("connect timeout")
+                error = RuntimeError("Request timed out.")
+                error.__cause__ = cause
+                raise error
+            return _sdk_response("ok")
+
+        client._client = _openai_sdk(create)
+        response = await client.chat_completion(
+            "m", [{"role": "user", "content": "hi"}], {"max_tokens": 8}
+        )
+
+        assert response.choices[0].message.content == "ok"
+        assert len(starts) == 2
+        assert starts[1] - starts[0] == pytest.approx(2.0)
+        assert clock.sleeps == [pytest.approx(2.0)]
+        result_lines = [
+            line for line in _rendered_info(client.logger) if line.startswith("Provider attempt:")
+        ]
+        assert len(result_lines) == 2
+        assert "attempt=1" in result_lines[0] and "attempt=2" in result_lines[1]
+        assert "queue_ms=0" in result_lines[1]
+        assert "interval_ms=2000" in result_lines[1]
+
+    async def test_param_retry_uses_the_limiter_and_keeps_call_id(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+
+        clock = _ControlledClock()
+        monkeypatch.setattr(base_module, "monotonic", clock.monotonic)
+        monkeypatch.setattr(base_module.asyncio, "sleep", clock.sleep)
+        client = _commandcode_client(CommandCodeRequestPacer())
+        sent: list[dict[str, Any]] = []
+
+        async def create(**kwargs: Any) -> SimpleNamespace:
+            sent.append(dict(kwargs))
+            if len(sent) == 1:
+                raise RuntimeError("unexpected keyword argument 'max_tokens'")
+            return _sdk_response("ok")
+
+        client._client = _openai_sdk(create)
+        response = await client.chat_completion(
+            "m", [{"role": "user", "content": "hi"}], {"max_tokens": 8, "temperature": 0.2}
+        )
+
+        assert response.choices[0].message.content == "ok"
+        assert len(sent) == 2
+        assert sent[1]["temperature"] == 0.2
+        assert "max_tokens" not in sent[1]
+        result_lines = [
+            line for line in _rendered_info(client.logger) if line.startswith("Provider attempt:")
+        ]
+        assert len(result_lines) == 2
+        call_ids = {line.split("call_id=")[1].split()[0] for line in result_lines}
+        assert len(call_ids) == 1
+        assert "attempt=1" in result_lines[0] and "attempt=2" in result_lines[1]
+        assert "outcome=error" in result_lines[0]
+        assert "result_class=RuntimeError" in result_lines[0]
+        assert "outcome=ok" in result_lines[1]
+        assert clock.sleeps == [pytest.approx(0.1)]
+
+    async def test_cancelled_sdk_attempt_logs_cancelled_result(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+
+        clock = _ControlledClock()
+        monkeypatch.setattr(base_module, "monotonic", clock.monotonic)
+        monkeypatch.setattr(base_module.asyncio, "sleep", clock.sleep)
+        client = _commandcode_client(CommandCodeRequestPacer())
+        started = asyncio.Event()
+        never = asyncio.Event()
+
+        async def create(**_kwargs: Any) -> SimpleNamespace:
+            started.set()
+            await never.wait()
+
+        client._client = _openai_sdk(create)
+        identity = MarketLogIdentity(market_id="eth", label="ETH/USDC 1h")
+        with MarketLogContext.bind(identity):
+            task = asyncio.create_task(
+                client.chat_completion("m", [{"role": "user", "content": "hi"}], {"max_tokens": 8})
+            )
+            await asyncio.wait_for(started.wait(), timeout=1.0)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+        result_lines = [
+            line for line in _rendered_info(client.logger) if line.startswith("Provider attempt:")
+        ]
+        assert len(result_lines) == 1
+        assert "outcome=error" in result_lines[0]
+        assert "error=cancelled" in result_lines[0]
+        assert "result_class=CancelledError" in result_lines[0]
+        assert "cause=unknown" in result_lines[0]
+        assert "attempt=1" in result_lines[0]
+        assert "interval_ms=-1" in result_lines[0]
+
+    async def test_non_commandcode_clients_do_not_wait_or_log_attempts(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+
+        sleeping = AsyncMock(side_effect=AssertionError("unexpected sleep"))
+        monkeypatch.setattr(base_module.asyncio, "sleep", sleeping)
+        trace_scope = MagicMock(side_effect=AssertionError("trace created"))
+        monkeypatch.setattr(decorators_module.ApiCallTrace, "scope", trace_scope)
+        reply = _sdk_response('{"signal": "HOLD"}')
+        for client in (
+            _opencode_client(),
+            _deepseek_client(),
+            _custom_client(),
+            _openrouter_client(),
+        ):
+            client._client = _openai_sdk(AsyncMock(return_value=reply))
+            response = await client.chat_completion(
+                "m", [{"role": "user", "content": "hi"}], {"max_tokens": 8}
+            )
+            assert response.choices[0].message.content == '{"signal": "HOLD"}'
+            assert client.request_pacer is None
+            assert not any(
+                line.startswith("Provider attempt") for line in _rendered_info(client.logger)
+            )
+        sleeping.assert_not_awaited()
+        trace_scope.assert_not_called()
+
+    async def test_nested_decorated_call_does_not_inherit_call_id(self) -> None:
+
+        seen: list[tuple[str, str]] = []
+
+        class _Traced:
+            request_pacer = object()
+            logger = MagicMock()
+
+            @decorators_module.retry_api_call()
+            async def inner(self) -> str:
+                current = decorators_module.ApiCallTrace.current()
+                assert current is not None
+                seen.append(("inner", current.call_id))
+                return "{}"
+
+            @decorators_module.retry_api_call()
+            async def outer(self) -> str:
+                current = decorators_module.ApiCallTrace.current()
+                assert current is not None
+                seen.append(("outer", current.call_id))
+                await self.inner()
+                after = decorators_module.ApiCallTrace.current()
+                assert after is not None
+                seen.append(("outer_after", after.call_id))
+                return "{}"
+
+        assert await _Traced().outer() == "{}"
+        assert [label for label, _ in seen] == ["outer", "inner", "outer_after"]
+        assert seen[0][1] == seen[2][1]
+        assert seen[0][1] != seen[1][1]
+
+    async def test_paced_commandcode_client_keeps_headers_on_the_wire(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+
+        seen: list[httpx.Request] = []
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(200, json={
+                "id": "gen-1", "object": "chat.completion", "created": 1, "model": "vendor/model",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3},
+            })
+
+        real_async_openai = openai_compatible_module.AsyncOpenAI
+
+        def build_client(**kwargs: Any) -> Any:
+            return real_async_openai(
+                **kwargs, http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle))
+            )
+
+        monkeypatch.setattr(openai_compatible_module, "AsyncOpenAI", build_client)
+        client = _commandcode_client(CommandCodeRequestPacer())
+        try:
+            response = await client.chat_completion(
+                "vendor/model", [{"role": "user", "content": "hi"}], {"max_tokens": 8}
+            )
+        finally:
+            await client.close()
+
+        assert response.choices[0].message.content == "ok"
+        assert len(seen) == 1
+        assert str(seen[0].url) == "https://api.commandcode.ai/provider/v1/chat/completions"
+        assert seen[0].headers["user-agent"] == "llm-trader/1.0"
+        assert seen[0].headers["CommandCode-Session-Id"] == "llm-trader-test"
+
 
 class TestCustomHeadersOnTheWire:
     @staticmethod

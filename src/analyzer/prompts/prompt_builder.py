@@ -94,6 +94,7 @@ class PromptBuilder:
         history: str = "",
         pattern_quality: int | None = None,
         timeframe_alignment: str | None = None,
+        adx_strong_threshold: float | None = None,
     ) -> str:
 
         self.context = context
@@ -104,7 +105,9 @@ class PromptBuilder:
             "history": history,
             "account": self.build_account_section(position_context, ev_inputs),
             "market_state": self.build_market_state(context),
-            "market_data": self.build_market_data(context, previous_indicators, ev_inputs),
+            "market_data": self.build_market_data(
+                context, previous_indicators, ev_inputs, adx_strong_threshold
+            ),
             "payoff": (
                 self.ev_formatter.build_payoff_table(ev_inputs, context.current_price, context.technical_data)
                 if self.ev_formatter is not None and ev_inputs is not None else ""
@@ -198,14 +201,21 @@ class PromptBuilder:
         return "\n\n".join(section.strip() for section in sections if section and section.strip())
 
     def build_market_data(
-        self, context: AnalysisContext, previous_indicators: dict | None, ev_inputs: EVInputs | None = None
+        self,
+        context: AnalysisContext,
+        previous_indicators: dict | None,
+        ev_inputs: EVInputs | None = None,
+        adx_strong_threshold: float | None = None,
     ) -> str:
 
         technical = self.technical_analysis_formatter
         blocks = [
             technical.format_technical_analysis(context, self.timeframe, previous_indicators),
             self.level_ladder_formatter.format_ladder(
-                context, self.timeframe, ev_inputs.fee_percent if ev_inputs else None
+                context,
+                self.timeframe,
+                ev_inputs.fee_percent if ev_inputs else None,
+                adx_strong_threshold=adx_strong_threshold,
             ),
             self.build_market_period_metrics_section(context.market_metrics),
             self.build_higher_timeframe_section(context),

@@ -689,16 +689,16 @@ def test_closed_trades_round_trip_through_chroma_to_dashboard_and_prompt(tmp_pat
     )
     if expected is None:
         assert "safe_mae_pct" not in thresholds["learned_keys"]
-        assert "Insufficient trade data for MAE baseline" in prompt
+        assert "max MAE = unavailable" in prompt
     else:
         assert thresholds["safe_mae_pct"] == pytest.approx(expected)
         assert thresholds["safe_mae_sample_count"] == len(drawdowns)
         assert "safe_mae_pct" in thresholds["learned_keys"]
-        assert f"MAE evidence: {len(drawdowns)} winning trades" in prompt
-        assert "not a guaranteed safe limit or an SL floor" in prompt
-        assert "Insufficient trade data for MAE baseline" not in prompt
+        assert f"n={len(drawdowns)} winning trades" in prompt
+        assert "SL input only" in prompt
+        assert "max MAE = unavailable" not in prompt
         if expected:
-            assert "survived up to 5.00% drawdown" in prompt
+            assert "max MAE = 5.00%" in prompt
         else:
             assert "had no observed adverse move" in prompt
     panel = MarketPanel(

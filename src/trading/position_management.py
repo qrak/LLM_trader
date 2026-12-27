@@ -21,6 +21,7 @@ from .data_models import (
     TradeDecision,
     entry_direction,
 )
+from .entry_ev import EntryEVError, EntryEVGate
 from .executor_reconciliation import (
     BOT_POLICY_EVIDENCE,
     PositionIntent,
@@ -40,6 +41,8 @@ from .order_lifecycle import OrderIntent, OrderLifecycle
 from .rr_policy import format_rr_floor, resolve_entry_rr_floor
 from .stop_loss_tightening_policy import PROFIT_LOCK_TIERS
 
+EV_SCENARIOS_UNSPECIFIED = object()
+
 
 class PositionManagementMixin:
     logger: Any
@@ -52,6 +55,7 @@ class PositionManagementMixin:
     guard_pipeline: Any
     portfolio_risk_policy: Any
     learned_rule_filter: Any
+    _entry_ev_gate: EntryEVGate
     current_position: Position | None
     _executor_has_position: Any
     _executor_query_available: Callable[[], bool]
@@ -538,6 +542,104 @@ class PositionManagementMixin:
             reasoning=f"Entry blocked: R/R {risk.rr_ratio:.2f} below minimum {min_rr_text}.{detail}",
         )
 
+    async def _check_entry_ev(
+        self,
+        risk,
+        intent: OrderIntent,
+        direction: str,
+        signal: str,
+        confidence: str,
+        current_price: float,
+        reasoning: str,
+        signal_stop_loss: float | None,
+        signal_take_profit: float | None,
+        ev_scenarios: Any,
+        min_rr_for_entry: float,
+        atr: float = 0.0,
+    ) -> tuple[TradeDecision | None, dict[str, Any] | None]:
+
+        if ev_scenarios is EV_SCENARIOS_UNSPECIFIED:
+            return None, None
+        paper_mode = bool(getattr(self.config, "PAPER_MODE", False))
+        result = None
+        diagnostics: dict[str, Any] | None = None
+        try:
+            p_win = self._entry_ev_gate.scenario_p_win(
+                ev_scenarios,
+                side=direction,
+                stop_loss=signal_stop_loss,
+                take_profit=signal_take_profit,
+            )
+            result = self._entry_ev_gate.evaluate(
+                side=direction,
+                p_win=p_win,
+                entry_price=risk.entry_price,
+                stop_loss=risk.stop_loss,
+                take_profit=risk.take_profit,
+                quote_amount=risk.quote_amount,
+                fee_rate=float(self.config.TRANSACTION_FEE_PERCENT),
+                slippage_rate=self._paper_slippage_rate(),
+                entry_is_slipped=paper_mode,
+            )
+        except (EntryEVError, TypeError, ValueError) as exc:
+            reason = f"EV gate: {exc}"
+        else:
+            diagnostics = result.diagnostics(atr)
+            if result.passes and (
+                not paper_mode or self._entry_ev_gate.paper_margin_passes(result)
+            ):
+                self.logger.debug(
+                    "EV gate passed: %s p_win=%.4f net_ev=$%.4f p_be=%.4f "
+                    "margin_pp=%.2f gross_rr=%.4f net_rr=%.4f cost_atr=%s",
+                    direction, result.p_win, result.net_ev, result.p_be,
+                    result.margin_pp, result.gross_rr, result.net_rr,
+                    diagnostics["round_trip_cost_atr"],
+                )
+                return None, diagnostics
+            if result.passes:
+                reason = "EV gate: forecast margin below the paper break-even buffer"
+            else:
+                reason = (
+                    f"EV gate: net EV ${result.net_ev:.4f} <= 0 "
+                    f"at p_win {result.p_win:.4f}"
+                )
+
+        self.logger.warning(
+            "REJECTED entry: %s. Signal: %s, Confidence: %s",
+            reason, signal, confidence,
+        )
+        metadata: dict[str, Any] = {"reason": reason}
+        if result is not None and diagnostics is not None:
+            metadata.update({
+                "p_win": round(result.p_win, 4),
+                "net_ev": round(result.net_ev, 4),
+                "entry_price": result.entry_price,
+                "entry_fee": round(result.entry_fee, 4),
+                "exit_fee_win": round(result.exit_fee_win, 4),
+                "exit_fee_loss": round(result.exit_fee_loss, 4),
+                **diagnostics,
+            })
+        try:
+            await asyncio.to_thread(
+                self.brain_service.vector_memory.store_blocked_trade,
+                guard_type="ev_gate", direction=direction, confidence=confidence,
+                suggested_rr=risk.rr_ratio, required_rr=min_rr_for_entry,
+                suggested_sl_pct=risk.sl_distance_pct, suggested_tp_pct=risk.tp_distance_pct,
+                suggested_sl=risk.stop_loss, suggested_tp=risk.take_profit,
+                current_price=current_price, volatility_level=risk.volatility_level,
+                reasoning_snippet=reason, metadata=metadata,
+            )
+        except Exception:
+            self.logger.warning("Failed to store blocked trade event", exc_info=True)
+
+        intent.transition_to(OrderLifecycle.REJECTED, reason=reason)
+        detail = f" {reasoning[:150]}" if reasoning else ""
+        return TradeDecision(
+            timestamp=datetime.now(UTC), symbol=intent.symbol,
+            action="HOLD", confidence=confidence, price=current_price, fee=0.0,
+            reasoning=f"Entry blocked: {reason}.{detail}",
+        ), diagnostics
+
     async def _open_new_position(
         self,
         signal: str,
@@ -552,6 +654,7 @@ class PositionManagementMixin:
         confluence_factors: tuple = (),
         decision_hash: str | None = None,
         market_microstructure: dict[str, Any] | None = None,
+        ev_scenarios: Any = EV_SCENARIOS_UNSPECIFIED,
     ) -> TradeDecision:
 
         if self.account is None:
@@ -560,6 +663,7 @@ class PositionManagementMixin:
                 current_price, symbol, reasoning, market_conditions,
                 confluence_factors, decision_hash=decision_hash,
                 market_microstructure=market_microstructure,
+                ev_scenarios=ev_scenarios,
             )
         async with self.account.entry_lock:
             return await self._open_new_position_impl(
@@ -567,6 +671,7 @@ class PositionManagementMixin:
                 current_price, symbol, reasoning, market_conditions,
                 confluence_factors, decision_hash=decision_hash,
                 market_microstructure=market_microstructure,
+                ev_scenarios=ev_scenarios,
             )
 
     async def _open_new_position_impl(
@@ -583,6 +688,7 @@ class PositionManagementMixin:
         confluence_factors: tuple = (),
         decision_hash: str | None = None,
         market_microstructure: dict[str, Any] | None = None,
+        ev_scenarios: Any = EV_SCENARIOS_UNSPECIFIED,
     ) -> TradeDecision:
 
         direction = entry_direction(signal)
@@ -695,6 +801,14 @@ class PositionManagementMixin:
 
         blocked = await self._check_entry_thresholds(
             risk, intent, direction, signal, confidence, current_price, reasoning, min_rr_for_entry
+        )
+        if blocked is not None:
+            return blocked
+
+        blocked, ev_diagnostics = await self._check_entry_ev(
+            risk, intent, direction, signal, confidence, current_price, reasoning,
+            stop_loss, take_profit, ev_scenarios, min_rr_for_entry,
+            market_conditions.atr,
         )
         if blocked is not None:
             return blocked
@@ -865,6 +979,7 @@ class PositionManagementMixin:
                 "tp_distance_pct": tp_distance_pct,
                 "rr_ratio_at_entry": rr_ratio_at_entry,
                 "trend_direction_at_entry": mc.trend_direction,
+                **(ev_diagnostics or {}),
             },
             order_id=order_id,
         )

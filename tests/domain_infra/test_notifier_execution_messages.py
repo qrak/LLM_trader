@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import io
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 
@@ -35,13 +36,15 @@ def notifier() -> DiscordNotifier:
     unified_parser.extract_text_before_json.return_value = "Reasoning text"
     formatter = MagicMock()
     formatter.fmt.side_effect = lambda value: str(value)
+    file_handler = MagicMock()
+    file_handler.track_message = AsyncMock(return_value=True)
     return DiscordNotifier(
         logger=MagicMock(),
-        config=make_config(QUOTE_CURRENCY="USDC"),
+        config=make_config(QUOTE_CURRENCY="USDC", CRYPTO_PAIR="BTC/USDC", TIMEFRAME="4h"),
         unified_parser=unified_parser,
         formatter=formatter,
         bot=DummyBot(),
-        file_handler=MagicMock(),
+        file_handler=file_handler,
     )
 
 
@@ -82,7 +85,9 @@ class TestAnalysisNarrative:
             subject.send_message.assert_not_awaited()
             subject._send_embed.assert_awaited_once()
             embed = sent_embed(subject)
-            assert embed.title == "📊 BTC/USDC - HOLD"
+            assert embed.title == "📊 BTC/USDC 4h @ binance - HOLD"
+            assert "BTC/USDC" in embed.title
+            assert "4h" in embed.title
             assert embed.description == "The model did not provide a readable summary."
             assert field_value(embed, "Model score") == "72/100"
 
@@ -124,8 +129,7 @@ class TestRecommendationNotExecuted:
         subject.send_message.assert_not_awaited()
 
         embed = sent_embed(subject)
-        assert NOT_EXECUTED_PREFIX in embed.title
-        assert "UPDATE" in embed.title
+        assert embed.title == f"{NOT_EXECUTED_PREFIX}: BTC/USDC 4h @ binance - UPDATE"
         assert NOT_EXECUTED_PREFIX in embed.description
         assert "the position is closed" in (field_value(embed, NOT_EXECUTED_PREFIX) or "")
 
@@ -154,8 +158,8 @@ class TestRecommendationNotExecuted:
         )
 
         assert plain is not None and noted is not None
-        assert plain.title == "📊 BTC/USDC - UPDATE"
-        assert noted.title.startswith(NOT_EXECUTED_PREFIX)
+        assert plain.title == "📊 BTC/USDC 4h @ binance - UPDATE"
+        assert noted.title == f"{NOT_EXECUTED_PREFIX}: BTC/USDC 4h @ binance - UPDATE"
 
 
 class TestPositionStatusVerification:
@@ -173,7 +177,9 @@ class TestPositionStatusVerification:
         )
 
         embed = sent_embed(subject)
-        assert embed.title == "📈 Open LONG Position - BTC/USDC"
+        assert embed.title == "📈 Open LONG Position - BTC/USDC 4h @ binance"
+        assert "BTC/USDC" in embed.title
+        assert "4h" in embed.title
         description = embed.description or ""
         assert "position and its protection are active" in description
         state = field_value(embed, "Position State") or ""
@@ -197,6 +203,7 @@ class TestPositionStatusVerification:
 
         embed = sent_embed(subject)
         assert "executor-reported" in embed.title
+        assert "BTC/USDC 4h @ binance" in embed.title
         assert "NOT exchange-verified" in embed.description
         state = field_value(embed, "Position State") or ""
         assert "executor-reported" in state
@@ -211,13 +218,14 @@ class TestPositionStatusVerification:
         subject._send_embed = AsyncMock()
 
         await subject.send_position_status(
-            position=make_position(), current_price=81100.0, channel_id=123,
+            position=make_position(symbol="BTC/USDC"), current_price=81100.0, channel_id=123,
             verification="verified",
             verified_at=datetime(2026, 9, 21, 12, 0, tzinfo=timezone.utc),
         )
 
         embed = sent_embed(subject)
         assert "UNVERIFIED" in embed.title
+        assert "BTC/USDC 4h @ binance" in embed.title
         state = field_value(embed, "Position State") or ""
         assert "UNVERIFIED" in state
         assert "✅" not in state
@@ -239,6 +247,7 @@ class TestPositionStatusVerification:
 
         embed = sent_embed(subject)
         assert "UNVERIFIED" in embed.title
+        assert "BTC/USDC 4h @ binance" in embed.title
         assert "NOT proof of an open position" in embed.description
         assert "executor position query failed" in embed.description
         assert "UNVERIFIED" in (field_value(embed, "Position State") or "")
@@ -258,6 +267,7 @@ class TestPositionStatusVerification:
         embed = sent_embed(subject)
         state = field_value(embed, "Position State") or ""
         assert "(paper)" in embed.title
+        assert "BTC/USDC 4h @ binance" in embed.title
         assert "UNVERIFIED" not in embed.title
         assert "UNVERIFIED" not in (embed.description or "")
         assert "UNVERIFIED" not in state
@@ -270,10 +280,11 @@ class TestPositionStatusVerification:
         subject = notifier()
         subject._send_embed = AsyncMock()
 
-        await subject.send_position_status(make_position(), 81100.0, 123)
+        await subject.send_position_status(make_position(symbol="BTC/USDC"), 81100.0, 123)
 
         embed = sent_embed(subject)
         assert embed.title.startswith("⚠️ Position Status UNVERIFIED")
+        assert "BTC/USDC 4h @ binance" in embed.title
         state = field_value(embed, "Position State") or ""
         assert "UNVERIFIED" in state
         assert "executor tracker only" in state
@@ -282,3 +293,83 @@ class TestPositionStatusVerification:
         naive_stamp = datetime(2026, 9, 21, 9, 32, 51)  # noqa: DTZ001
         assert format_utc_stamp(naive_stamp) == "2026-09-21 09:32:51 UTC"
         assert format_utc_stamp(None) == "unknown"
+
+
+class TestLongNarrative:
+    async def test_overflowing_narrative_is_chunked_with_the_market_header_everywhere(self) -> None:
+        subject = notifier()
+        subject.unified_parser = MagicMock()
+        subject.unified_parser.extract_text_before_json.return_value = "n" * 5000
+        subject._send_embed = AsyncMock()
+        subject._runtime.ready_event.set()
+        channel = MagicMock()
+        channel.send = AsyncMock(return_value=SimpleNamespace(id=5))
+        subject.bot.get_channel = MagicMock(return_value=channel)
+        header = "**BTC/USDC 4h @ binance - Analysis**"
+
+        with patch("src.notifiers.notifier.asyncio.sleep", AsyncMock()):
+            await subject.send_analysis_notification(
+                result={"analysis": {"signal": "HOLD", "confidence": 72}, "raw_response": "huge"},
+                symbol="BTC/USDC",
+                timeframe="4h",
+                channel_id=123,
+            )
+
+        chunks = [call.kwargs["content"] for call in channel.send.await_args_list]
+        assert len(chunks) > 1
+        for chunk in chunks:
+            assert chunk.startswith(header)
+            assert len(chunk) <= 2000
+        assert subject.file_handler.track_message.await_count == len(chunks)
+        assert subject.file_handler.track_message.await_args_list[0].kwargs["expire_after"] == 604800
+        assert sent_embed(subject).description == ""
+
+
+class TestMarketLabelCards:
+    async def test_performance_summary_title_names_the_market_and_keeps_the_symbol_footer(self) -> None:
+        subject = notifier()
+        subject._send_embed = AsyncMock()
+        history = [
+            {
+                "action": "BUY",
+                "price": 100.0,
+                "quantity": 1.0,
+                "fee": 0.0,
+                "execution_quality": {"eligible": True, "paper": False},
+            },
+            {
+                "action": "CLOSE_LONG",
+                "price": 110.0,
+                "quantity": 1.0,
+                "fee": 0.0,
+                "reasoning": "close",
+                "execution_quality": {"eligible": True, "paper": False},
+            },
+        ]
+
+        await subject.send_performance_stats(history, symbol="BTC/USDC", channel_id=123)
+
+        embed = sent_embed(subject)
+        assert embed.title == "📈 Trading Performance Summary - BTC/USDC 4h @ binance"
+        assert "BTC/USDC" in embed.title
+        assert "4h" in embed.title
+        assert embed.footer.text == "Symbol: BTC/USDC"
+
+    async def test_chart_caption_names_the_market_and_keeps_the_safe_filename(self) -> None:
+        subject = notifier()
+        channel = MagicMock()
+        channel.send = AsyncMock(return_value=SimpleNamespace(id=9))
+        subject.bot.get_channel = MagicMock(return_value=channel)
+
+        await subject._send_analysis_chart(
+            chart_image=io.BytesIO(b"fake_png_bytes"),
+            symbol="BTC/USDC",
+            timeframe="4h",
+            channel_id=123,
+        )
+
+        caption = channel.send.await_args.kwargs["content"]
+        assert caption == "📈 BTC/USDC 4h @ binance - chart snapshot"
+        assert "BTC/USDC" in caption
+        assert "4h" in caption
+        assert channel.send.await_args.kwargs["file"].filename == "BTC_USDC_4h_analysis_chart.png"

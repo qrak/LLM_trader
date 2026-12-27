@@ -57,6 +57,7 @@ from src.notifiers import ConsoleNotifier, DiscordNotifier
 from src.parsing.unified_parser import UnifiedParser
 from src.platforms.ai_providers import (
     AnthropicCompatibleClient,
+    CommandCodeRequestPacer,
     DeepSeekClient,
     GoogleAIClient,
     OpenAICompatibleClient,
@@ -103,6 +104,7 @@ from src.trading import (
 from src.trading.guards.configured_symbol import ConfiguredSymbolGuard
 from src.trading.guards.max_position_size import MaxPositionSizeGuard
 from src.trading.guards.pipeline import GuardPipeline
+from src.trading.guards.transitional_di import TransitionalDiGuard
 from src.trading.learned_rules import LearnedRuleFilter
 from src.trading.portfolio_risk import PortfolioRiskPolicy
 from src.trading.position_status_monitor import (
@@ -133,6 +135,7 @@ class ProvisioningMixin:
     config: Any
     console: Any
     logger: Logger
+    commandcode_pacer: CommandCodeRequestPacer
     provider_sessions: dict[tuple[str, str, str], str]
     provider_session_store: ProviderSessionStore | None
 
@@ -505,7 +508,8 @@ class ProvisioningMixin:
             )
             return ProviderClients(commandcode=OpenAICompatibleClient(
                 config.COMMANDCODE_API_KEY, config.COMMANDCODE_BASE_URL, self.logger,
-                default_headers=headers | session, retry_timeframe=timeframe,
+                default_headers=headers | session, retry_timeframe=timeframe, retry_on_empty=True,
+                request_pacer=self.commandcode_pacer,
             ))
         if provider == "meta" and config.META_AI_API_KEY:
             return ProviderClients(meta=OpenAICompatibleClient(
@@ -747,6 +751,7 @@ class ProvisioningMixin:
             [
                 ConfiguredSymbolGuard(),
                 MaxPositionSizeGuard(),
+                TransitionalDiGuard(brain_service.get_dynamic_thresholds),
             ]
         )
         self.logger.info(

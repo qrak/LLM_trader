@@ -30,9 +30,9 @@ CLOSED_CANDLE_DOCTRINE = (
     "same closed candles all indicators are computed on. The current (real-time) "
     "price is the incomplete/intraday candle: use it only as the execution reference "
     "point for THIS cycle, NEVER as a confirmation or reason to act."),
-    ("- Do NOT propose or carry forward a conditional/future order (e.g. "
-    '"buy stop above resistance" or "pre-staged trigger at $X"). A level for reassessment is allowed, '
-    "but it is not a future trade decision."),
+    ("- Orders: THIS cycle only, market or limit. Prohibited: conditional/future entry orders "
+    'and pre-staged triggers (e.g. "buy stop above resistance"). A reassessment level is permitted '
+    "as a watch level, not a future trade decision."),
     ("- If the latest closed candle does not confirm the setup, HOLD with no entry and "
     "no carried-forward intention. Re-evaluate fresh on the next cycle."),
 )
@@ -267,7 +267,7 @@ def test_prompt_metadata_is_backend_only():
 
     manager = make_manager()
     assert manager.build_prompt_metadata() == {
-        "prompt_version": "trading-analysis-prompt-v2.68",
+        "prompt_version": "trading-analysis-prompt-v2.72",
         "response_contract_version": "trading-analysis-response-v1",
         "prompt_variant": "decision-gated",
         "model_verbosity": "high",
@@ -278,12 +278,84 @@ def test_prompt_metadata_is_backend_only():
     )
 
 
+def test_sl_tp_prompt_rules_are_hard_data():
+    rules = make_manager().build_system_prompt()
+    assert_fragments(rules, [
+        "- Execution limits (hard):",
+        "- SL distance <= 10% of entry; clamp any larger value to 10%.",
+        "- TP distance <= 50% of entry; clamp any larger value to 50%.",
+        "HARD RULE: BUY/SELL requires an SL that invalidates the thesis and a qualifying TP; fallback SL uses the active risk profile ATR multiple when no structural level exists.",
+    ])
+    assert_absent(rules, [
+        "there is no fixed 1%/1 ATR floor",
+        "The LLM owns both levels",
+        "The Brain's learned stop-width evidence",
+        "(guidance, not a hard cap)",
+        "advisory, not a cap",
+    ])
+
+
+def test_prompt_rules_carry_no_change_commentary():
+    rules = make_manager().build_system_prompt()
+    assert_fragments(rules, [
+        "Flat and valid on the latest closed candle — emit BUY for a long or SELL for a short THIS cycle",
+        "Orders: THIS cycle only, market or limit.",
+        "keep total output within the",
+        "always finish the complete decision JSON",
+        "do not add a separate structure field to JSON",
+        "Apply a lesson only when every declared condition is met",
+        "Apply each other section (Decision Protocol, Bull vs Bear Debate, Data Dictionary, Decision Rules) at the step that cites it.",
+    ])
+    assert_absent(rules, [
+        "not a separate procedure",
+        "not the textbook defaults",
+        "not 25/13",
+        "not Pring's",
+        "not a 20-bar SMA of raw force",
+        "seeds at the first input value, not an SMA",
+        "normal ≈ 0, not 3",
+        "not Bollinger's population sigma",
+        "not entropy of returns or volume",
+        "not a 20-bar rolling window and not R/S",
+        "Either the setup is valid right now",
+        "a staged/pending trigger can never actually be executed",
+        "this is narrative evidence, not a new JSON field",
+        "a partial match is not a match",
+        "This is a writing target, not a hard API cap",
+        "This is NOT the 13-line summary",
+        "followed by the existing decision JSON",
+        "and the existing decision object in",
+        "obey the current Decision Rules rather than historical thresholds",
+    ])
+
+
 def test_scenarios_are_fresh_and_use_the_analysis_price():
     prompt = render(make_manager())
     assert "NEW entries at this cycle's live price" in prompt
     assert "never copy its fill, SL or TP" in prompt
     assert "use only Price at analysis" in prompt
     assert "copy its printed value exactly" in prompt
+
+
+@pytest.mark.parametrize("executor_enabled", [True, False])
+def test_ev_entry_gate_requires_an_honest_entry_forecast(executor_enabled):
+    manager = make_manager(make_config(EXECUTOR_API_ENABLED=executor_enabled))
+    rules = manager.build_system_prompt()
+    template = manager.build_response_template()
+    assert_fragments(rules, [
+        "EV ENTRY GATE (new BUY/SELL):",
+        "p_win is an honest forecast of reaching TP before SL, not a target.",
+        "Missing or invalid entry scenario, or net EV <= 0 after fees and slippage: HOLD on new entries.",
+        "Never raise p_win to clear the gate; if the honest estimate does not cover the costs, HOLD.",
+        "The 1.5x diagnostic threshold is not the entry rule.",
+    ])
+    gate = rules[rules.index("EV ENTRY GATE (new BUY/SELL):"):rules.index("POSITION SIZING:")]
+    assert "inference cost" not in gate
+    assert_fragments(template, [
+        "These inputs are required for the EV entry gate.",
+        "Any active entry R/R floor and the EV entry gate are mandatory",
+    ])
+    assert_absent(rules + template, ["post-decision diagnostics only", "for offline diagnostics"])
 
 
 def test_close_trigger_is_inclusive_at_the_boundary():
@@ -356,15 +428,15 @@ def test_system_prompt_renders_mandated_sections():
         "10 candles (ranges -1..1; positive = net buying)."),
         ("- Ichimoku cloud: spans are shifted 26 candles back, so the cloud shows where price "
         "sits now, not a forecast."),
-        ("- Indicator variants (these are the calculator's fixed windows, NOT the textbook "
-        "defaults): RSI 14 (Wilder smoothing), MACD 12/26/9 (EMA), Stochastic 14/3/3, "
+        ("- Indicator variants (calculator fixed windows): RSI 14 (Wilder smoothing), "
+        "MACD 12/26/9 (EMA), Stochastic 14/3/3, "
         "Bollinger 20 with 2 population standard deviations, ATR and ATR% 20 (Wilder), "
         "Keltner EMA(20) of close ± 1.5 x the same Wilder ATR(20), ADX/+DI/-DI 14, "
         "Choppiness 14, CCI 14, ROC 14, PPO 12/26, CMF 20, MFI 14, Force Index 20, "
-        "VWAP/TWAP 20, Donchian 20, Chandelier 20 x 3 ATR; TSI uses the fast 20/10 "
-        "smoothing, not 25/13; KST weights ROC 5/10/15/20 "
-        "smoothed by SMA 3/5/7/9 (short variant, not Pring's 10/15/20/30 smoothed 10/10/10/15); "
-        "the Keltner half-width is 1.5 x the printed 20-bar ATR, so the KC band is never the "
+        "VWAP/TWAP 20, Donchian 20, Chandelier 20 x 3 ATR; TSI uses 20/10 "
+        "smoothing; KST weights ROC 5/10/15/20 "
+        "smoothed by SMA 3/5/7/9; "
+        "the Keltner half-width is 1.5 x the printed 20-bar ATR, so the KC band is not the "
         "ATR value itself; Vortex VI+ and VI- each hover around 1.0 "
         "(a value near 1 means balanced flow, not missing data) — read them against each other, "
         "not against 1."),
@@ -798,17 +870,14 @@ def test_decision_rules_render_one_line_per_rule():
         ("- UPDATE: tighten SL only after the hybrid tightening policy threshold is met "
         "(see SL Tightening Policy in position context)"),
         "POSITION SIZING:",
-        ("- Max position: the ACTIVE RISK PROFILE cap (AGGRESSIVE 10% / NEUTRAL 8% / CONSERVATIVE 5% — see "
-         "ACTIVE RISK PROFILE section). If no profile is shown, fall back to 0.10 (10%). It is a ceiling, not the "
-         "size: BUY/SELL require 0 < position_size <= active cap; use HOLD for zero. The global limit rejects oversize entries; a lower profile cap clips them."),
+        "active cap AGGRESSIVE 10% / NEUTRAL 8% / CONSERVATIVE 5%",
+        "fallback 0.10 (10%) if no profile. BUY/SELL: 0 < position_size <= cap; HOLD: position_size = 0.",
         "- MIXED_REDUCTION_PERCENT = 20",
         "- DIVERGENT_REDUCTION_PERCENT = 35",
         "- MIN_POSITION_SIZE = 0.020",
-        "- Weak trend (ADX < <ADX_WEAK>): reduce size. Advisory size reference: "
-        "min(<MIN_POSITION_SIZE>, active profile cap), never a minimum. Don't round up.",
+        "- Weak trend (ADX < <ADX_WEAK>): size ceiling = min(<MIN_POSITION_SIZE>, active profile cap); round down.",
         "MACRO CONFLICT:",
-        "The 365D and Weekly trends are shown above as data. When either conflicts with the side you consider, "
-        "name that conflict in analysis.reasoning",
+        "If 365D or Weekly trend conflicts with the chosen side, state the conflict in analysis.reasoning and weigh it.",
         'For BUY/SELL against the 365D trend, write "365D MACRO CONFLICT: [direction]" in analysis.reasoning.',
         ("R/R: LONG/BUY reward = TP - entry, risk = entry - SL; SHORT/SELL "
          "reward = entry - TP, risk = SL - entry."),
@@ -837,12 +906,11 @@ def test_stop_loss_rule_puts_the_stop_beyond_structure_with_the_profile_multiple
 
     rules = make_manager().build_system_prompt()
     assert_fragments(rules, [
-        "put the SL just beyond the level in ### Price Level Ladder whose break invalidates the thesis",
-        "Scale the distance to structure and volatility",
-        ("The ACTIVE RISK PROFILE ATR multiple (AGGRESSIVE 1.5x / NEUTRAL 2x / CONSERVATIVE 2.5x) "
-         "is the fallback distance when no structural level exists, capped at 10% of entry."),
-        "quote that level's printed ATR distance from the ladder; do not compute your own",
-        "The 1x ATR volatility reference rows show volatility distance only",
+        "LONG: swing low or range support below entry. SHORT: swing high or range resistance above entry.",
+        ("No structural level: fallback SL distance = ATR × the active risk profile ATR multiple "
+         "(AGGRESSIVE 1.5x / NEUTRAL 2x / CONSERVATIVE 2.5x), capped at 10% of entry."),
+        "Report the selected ladder row's printed ATR distance; do not compute ATR.",
+        "Excluded SL sources: SMA, VWAP, TWAP, Bollinger, Keltner, Parabolic SAR, Chandelier, Ichimoku, 1x ATR volatility rows.",
     ])
     assert_absent(rules, [
         "is the NORM", "Never tighten SL below the profile multiple",
@@ -854,12 +922,19 @@ def test_one_take_profit_rule_owns_boundary_fades_and_nearest_levels():
 
     prompt = render(make_manager())
     assert_fragments(prompt, [
-        ("A mean-reversion entry at a range boundary (within 0.5× ATR of the Donchian high or low; RANGING, or "
-         "TRANSITIONAL (b)/(c) at a boundary) targets the opposite boundary of that range in both analysis and ev_scenarios."),
-        "Any other entry, and its LONG/SHORT ev_scenarios (including HOLD diagnostics), uses the nearest qualifying ladder row on the target side: above live for LONG, below live for SHORT, regardless of the row's support/resistance label.",
-        "Qualifying rows are retested support/resistance, classic or Fibonacci S/R pivots (central P alone is context only), Donchian high/low rows, and window high/low rows; SMA, VWAP, TWAP, Bollinger, Keltner, Parabolic SAR, Chandelier, Ichimoku and 1x ATR volatility reference rows are not qualifying.",
-        "Outside these exceptions never skip a qualifying row, even inside 1%",
+        ("Boundary mean-reversion (only when the ### Price Level Ladder \"Boundary fade eligibility\" "
+         "line for that side says YES; the bot evaluates entry within 0.5000 ATR of the Donchian high or low "
+         "on unrounded values and the regime RANGING or TRANSITIONAL (b)/(c) allows that side): TP = "
+         "opposite Donchian boundary, or the 2× ATR level from live toward it when that boundary is "
+         "farther than 2× ATR. A NO line forbids the exception. Use this TP in both analysis and ev_scenarios."),
+        "All other entries and HOLD diagnostics: TP = nearest qualifying ladder row on the target side, LONG above live or SHORT below live, independent of its support/resistance label.",
+        "Qualifying TP rows: retested support/resistance, classic or Fibonacci S/R pivots (central P alone excluded), Donchian high/low, window high/low. Excluded: SMA, VWAP, TWAP, Bollinger, Keltner, Parabolic SAR, Chandelier, Ichimoku, 1x ATR volatility rows.",
+        ("Otherwise: TP = nearest qualifying row. No qualifying row: reject the side. The bot forces HOLD "
+         "on any BUY/SELL whose take-profit skips the nearest qualifying row on its side without one of these exceptions."),
         "TP per the boundary-fade rule in Decision Rules",
+        "ATR distances are printed to four decimal places.",
+        ("The Boundary fade eligibility lines report the bot's unrounded boundary-fade check for LONG and SHORT; "
+         "each says YES or NO with the Donchian edge, distance in ATR, maximum and, when YES, the allowed target."),
     ])
     assert_absent(prompt, ["TP at the opposite boundary"])
 
@@ -934,11 +1009,11 @@ def test_model_visible_prompt_carries_no_ev_calculation_instruction():
         "- R/R >= 1.0: assess the payoff alongside market evidence and trading costs.",
         ("- Brain-recommended R/R target: 2.0+ (aspirational — NOT enforced, NOT a "
         "gate; do NOT reject a valid setup just to match it)"),
-        ("- Max position: the ACTIVE RISK PROFILE cap (AGGRESSIVE 10% / NEUTRAL 8% / "
-        "CONSERVATIVE 5% — see ACTIVE RISK PROFILE section). If no profile is shown, "
-        "fall back to 0.10 (10%)."),
-        "Default SL reference: 2.5% from entry — no closed-trade average yet (guidance, not a hard cap).",
-        "an SL above 10% is clipped to 10%, and a TP above 50% is clipped to 50%",
+        ("- Max position: active cap AGGRESSIVE 10% / NEUTRAL 8% / CONSERVATIVE 5%; "
+         "fallback 0.10 (10%) if no profile. BUY/SELL: 0 < position_size <= cap; HOLD: position_size = 0."),
+        "Default SL reference: 2.5% from entry (no closed-trade average).",
+        "- SL distance <= 10% of entry; clamp any larger value to 10%.",
+        "- TP distance <= 50% of entry; clamp any larger value to 50%.",
     ]),
     ({"MIN_RR_ENTRY": 2.9}, {
         "adx_strong_threshold": 30,
@@ -960,7 +1035,7 @@ def test_model_visible_prompt_carries_no_ev_calculation_instruction():
         "- R/R >= 2.9: assess the payoff alongside market evidence and trading costs.",
         "- R/R >= 2.5: Preferred / exceptional setup",
         "- Brain-recommended R/R target: 2.5+ (aspirational",
-        "Default SL reference: 3.0% from entry — no closed-trade average yet (guidance, not a hard cap).",
+        "Default SL reference: 3.0% from entry (no closed-trade average).",
     ]),
     ({"MIN_RR_ENTRY": 2.9}, {
         "rr_borderline_min": 1.5,
@@ -1062,16 +1137,14 @@ def test_threshold_origin_matrix(thresholds, expected):
 
 @pytest.mark.parametrize(("thresholds", "expected", "forbidden"), [
     ({"safe_mae_pct": 0.02, "safe_mae_sample_count": 6, "trade_count": 20, "learned_keys": []}, [
-        ("- SAFE_MAE_RULE = **Safe Drawdown**: Historical winning trades survived up to 2.00% drawdown "
-        "(brain-learned). Ensure stop isn't too tight. MAE evidence: 6 winning trades"),
+        "- SAFE_MAE_RULE = **Safe Drawdown**: max MAE = 2.00% (n=6 winning trades, brain-learned; SL input only).",
     ], []),
     ({"safe_mae_pct": 0, "trade_count": 5, "learned_keys": []}, [
-        ("- SAFE_MAE_RULE = **Safe Drawdown**: Insufficient trade data for MAE baseline; place the stop by the "
-        "SL placement rule."),
+        "- SAFE_MAE_RULE = **Safe Drawdown**: max MAE = unavailable (n=0 winning trades).",
     ], []),
     ({"safe_mae_pct": 0, "trade_count": 0, "learned_keys": []}, [
-        "- SAFE_MAE_RULE = no closed-trade drawdown evidence yet; place the stop by the SL placement rule.",
-    ], ["Safe Drawdown"]),
+        "- SAFE_MAE_RULE = **Safe Drawdown**: max MAE = unavailable (closed trades=0).",
+    ], []),
 ], ids=["with-baseline", "insufficient-data", "no-trade-history"])
 def test_safe_drawdown_line_matrix(thresholds, expected, forbidden):
     rules = make_manager().build_system_prompt(dynamic_thresholds=thresholds)
@@ -1083,7 +1156,7 @@ def test_unmeasured_mae_reports_insufficient_data():
     rules = make_manager().build_system_prompt(dynamic_thresholds={
         "safe_mae_pct": 0.0, "safe_mae_sample_count": 0, "trade_count": 23, "learned_keys": [],
     })
-    assert "Insufficient trade data for MAE baseline" in rules
+    assert "max MAE = unavailable" in rules
     assert "had no observed adverse move" not in rules
     assert "MAE evidence" not in rules
 
@@ -1130,9 +1203,14 @@ def test_response_template_asks_for_one_json_object_in_json_output_mode():
     example = json.loads(match.group(1))
     assert set(example) == {"narrative", "ev_scenarios", "analysis"}
     assert set(example["ev_scenarios"][0]) == EV_SCENARIO_KEYS
-    assert "for post-decision diagnostics only" in template
-    assert "Base HOLD on market evidence and risk, not on a diagnostic threshold." in template
-    assert_absent(template, ["required EV threshold", "EV chain", "1.5× cost", "pass/fail"])
+    assert "These inputs are required for the EV entry gate." in template
+    assert 'A scenario is an entry-gate input, not an order; the executed decision remains "analysis".' in template
+    assert "state what is missing and what would change the decision" in template
+    assert_absent(template, [
+        "post-decision diagnostics only",
+        "Base HOLD on market evidence and risk, not on a diagnostic threshold.",
+        "required EV threshold", "EV chain", "1.5× cost", "pass/fail",
+    ])
     assert set(example["analysis"]) == SNAPSHOT_KEYS
     assert example["analysis"]["signal"] == "HOLD"
 
@@ -1168,7 +1246,7 @@ def test_response_template_tables_and_hold_semantics():
         "## Response Format",
         NARRATIVE_MATRIX["high"]["header"],
         "Narrative (plain-text only):",
-        "Any active entry R/R floor is mandatory; EV and break-even probability are diagnostic only",
+        "Any active entry R/R floor and the EV entry gate are mandatory",
         "apply the same TP rule including its exceptions",
         "quote ages exactly as the supplied lines state them",
         '("closed N hours ago", "closed N days ago", the UTC timestamp); never round an age up, '
@@ -1530,9 +1608,9 @@ def test_structure_and_history_claims_name_their_scale_and_order():
     assert '"structure": "<copy local_structure from ## Computed This Cycle>"' in response
     assert_absent(response, ['"structure": "HIGHER_LOWS"'])
     assert "never sort such a sequence by value" in response
-    assert "not a new JSON field" in response
+    assert "do not add a separate structure field to JSON" in response
     assert "a discarded lesson is not evidence" in manager.build_analysis_steps()
-    assert "Apply a lesson only when every declared condition is met: a partial match is not a match" in manager.build_analysis_steps()
+    assert "Apply a lesson only when every declared condition is met" in manager.build_analysis_steps()
     assert "even as a warning or a reason to cut size" in manager.build_analysis_steps()
 
 
@@ -1835,7 +1913,8 @@ def test_verbosity_targets_new_narrative_tokens_not_previous_context(verbosity, 
     template = manager.build_response_template()
     assert f"approximately {target} output tokens" in template
     assert "excluding decision JSON" in template
-    assert "not a hard API cap or a truncation rule" in template
+    assert "complete decision JSON" in template
+    assert "not a hard API cap or a truncation rule" not in template
     assert ("## 1) Technical Analysis Overview" in template) == (verbosity == "full")
     assert "full research report" in manager.build_system_prompt(model_verbosity="full")
 
@@ -1929,6 +2008,31 @@ def test_transitional_branch_follows_adx_level_not_slope():
 
     prompt = make_manager().build_system_prompt(dynamic_thresholds={"adx_strong_threshold": 20})
     assert "The branch follows the printed ADX level, not its slope: ADX >= S is never (b) or (c)" in prompt
+
+
+def test_paper_prompt_blocks_both_counter_di_sides_in_transitional_c():
+
+    paper = make_manager(make_config(EXECUTOR_API_ENABLED=False)).build_system_prompt()
+    live = make_manager(make_config(EXECUTOR_API_ENABLED=True)).build_system_prompt()
+
+    assert_fragments(paper, [
+        "At a boundary, a new entry WITH the leading DI may be taken on its own merits; when −DI leads, BUY/LONG is blocked; when +DI leads, SELL/SHORT is blocked.",
+        "The blocked side is HOLD on new entries: do not reduce its size or reverse it to bypass the block.",
+        "The branch follows the printed ADX level, not its slope",
+    ])
+    assert_absent(paper, [
+        "location rules of (b) apply (HOLD in the middle of the range)",
+        "counts that dominance as counter-evidence in the debate and the p_win estimate",
+    ])
+    assert_fragments(live, [
+        "location rules of (b) apply (HOLD in the middle of the range)",
+        "at a boundary an entry WITH the leading DI is the primary setup, and a mean-reversion entry against it counts that dominance as counter-evidence in the debate and the p_win estimate.",
+        "The branch follows the printed ADX level, not its slope",
+    ])
+    assert_absent(live, [
+        "BUY/LONG is blocked", "SELL/SHORT is blocked",
+        "The blocked side is HOLD on new entries",
+    ])
 
 
 @pytest.mark.parametrize("market_type", ["spot", "futures"])

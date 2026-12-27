@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 import src.platforms.exchange_manager as exchange_manager_module
+import src.platforms.ai_providers.base as provider_base_module
 from scripts.check_requirements import find_missing, resolve_constraints_path
 from src.analyzer.analysis_context import AnalysisContext
 from src.analyzer.formatters import (
@@ -30,6 +31,7 @@ from src.analyzer.technical_calculator import TechnicalCalculator
 from src.composition import provisioners
 from src.managers.sqlite_trade_history import SQLiteTradeHistory
 from src.notifiers.console_notifier import ConsoleNotifier
+from src.platforms.ai_providers import CommandCodeRequestPacer
 from src.platforms.exchange_manager import ExchangeManager
 from src.platforms.provider_session_store import ProviderSessionStore
 from src.trading.data_models import MarketSnapshot
@@ -40,6 +42,19 @@ from src.utils.timeframe_validator import TimeframeValidator
 from src.utils.token_counter import CostStorage
 from start import CompositionRoot
 from tests.conftest import make_config
+
+
+class _ControlledClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+        self._real_sleep = asyncio.sleep
+
+    def monotonic(self) -> float:
+        return self.now
+
+    async def sleep(self, delay: float) -> None:
+        self.now += delay
+        await self._real_sleep(0)
 
 
 def decision(timestamp: str, action: str = "BUY", symbol: str = "BTC/USDC") -> dict:
@@ -322,6 +337,7 @@ def test_provider_clients_share_one_printable_session_header_per_provider_model(
     root = object.__new__(CompositionRoot)
     root.logger = MagicMock()
     root.provider_sessions = {}
+    root.commandcode_pacer = CommandCodeRequestPacer()
     config = make_config(PROVIDER=provider)
     clients = root._provider_clients(config)
     headers = clients.all()[0].default_headers
@@ -348,6 +364,7 @@ def test_provider_session_ids_persist_across_restarts(tmp_path, provider, header
         root.logger = MagicMock()
         root.provider_session_store = ProviderSessionStore(path, root.logger)
         root.provider_sessions = root.provider_session_store.snapshot()
+        root.commandcode_pacer = CommandCodeRequestPacer()
         return root
 
     first = make_root()._provider_clients(config).all()[0].default_headers[header_name]
@@ -386,14 +403,81 @@ def test_provider_session_store_persists_multiple_providers_and_recovers_from_co
     assert json.loads(path.read_text(encoding="utf-8"))["sessions"][0]["session_id"] == generated
 
 
-def test_opencode_client_opts_into_json_reply_retry():
+@pytest.mark.parametrize("provider", ["opencode", "commandcode"])
+def test_client_opts_into_json_reply_retry(provider: str):
     root = object.__new__(CompositionRoot)
     root.logger = MagicMock()
     root.provider_sessions = {}
+    root.commandcode_pacer = CommandCodeRequestPacer()
 
-    client = root._provider_clients(make_config(PROVIDER="opencode")).all()[0]
+    client = root._provider_clients(make_config(PROVIDER=provider)).all()[0]
 
     assert client.retry_on_empty is True
+
+
+async def test_six_concurrent_commandcode_clients_start_at_the_pacer_interval(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    clock = _ControlledClock()
+    monkeypatch.setattr(provider_base_module, "monotonic", clock.monotonic)
+    monkeypatch.setattr(provider_base_module.asyncio, "sleep", clock.sleep)
+    root = object.__new__(CompositionRoot)
+    root.logger = MagicMock()
+    root.provider_sessions = {}
+    root.commandcode_pacer = CommandCodeRequestPacer()
+    config = make_config(PROVIDER="commandcode")
+    clients = [root._provider_clients(config).all()[0] for _ in range(6)]
+    starts = []
+    never = asyncio.Event()
+
+    for client in clients:
+        async def create(**_kwargs):
+            starts.append(clock.now)
+            await never.wait()
+
+        client._client = types.SimpleNamespace(
+            models=types.SimpleNamespace(),
+            chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=create)),
+        )
+    tasks = [
+        asyncio.create_task(client.chat_completion("model-x", [{"role": "user", "content": "hi"}], {"max_tokens": 8}))
+        for client in clients
+    ]
+    while len(starts) < 6:
+        await asyncio.sleep(0)
+    try:
+        assert len({id(client) for client in clients}) == 6
+        assert all(client.request_pacer is root.commandcode_pacer for client in clients)
+        assert starts == pytest.approx([0.0, 0.1, 0.2, 0.3, 0.4, 0.5])
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def test_commandcode_clients_share_the_composition_pacer_and_other_providers_get_none():
+    root = object.__new__(CompositionRoot)
+    root.logger = MagicMock()
+    root.provider_sessions = {}
+    root.commandcode_pacer = CommandCodeRequestPacer()
+
+    first = root._provider_clients(make_config(PROVIDER="commandcode")).all()[0]
+    second = root._provider_clients(
+        make_config(PROVIDER="commandcode", COMMANDCODE_MODEL="other-model")
+    ).all()[0]
+
+    assert first.request_pacer is root.commandcode_pacer
+    assert second.request_pacer is root.commandcode_pacer
+    assert first.default_headers["CommandCode-Session-Id"].startswith("llm-trader-")
+    for provider in ("googleai", "openrouter", "deepseek", "opencode", "meta", "custom"):
+        config = make_config(
+            PROVIDER=provider,
+            OPENROUTER_API_KEY="test-openrouter-key",
+            CUSTOM_BASE_URL="http://localhost:1234/v1",
+            CUSTOM_MODEL="custom-model",
+            CUSTOM_HEADERS={},
+        )
+        assert root._provider_clients(config).all()[0].request_pacer is None, provider
 
 
 @pytest.mark.parametrize("protocol", ["openai", "anthropic"])

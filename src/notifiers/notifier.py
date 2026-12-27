@@ -24,6 +24,15 @@ NOT_EXECUTED_PREFIX = "🚫 RECOMMENDATION NOT EXECUTED"
 EMBED_DESCRIPTION_LIMIT = 4096
 
 
+class _DiscordRuntime:
+    def __init__(self) -> None:
+        self.ready_event = asyncio.Event()
+        self.send_lock = asyncio.Lock()
+        self.last_send_timestamp = 0.0
+        self.send_interval_seconds = 0.4
+        self.shutdown_started = False
+
+
 if TYPE_CHECKING:
     from src.config.loader import Config
     from src.parsing.unified_parser import UnifiedParser
@@ -43,28 +52,24 @@ class DiscordNotifier(BaseNotifier):
 
         super().__init__(logger, config, unified_parser, formatter)
         self.session: ClientSession | None = None
-        self._ready_event = asyncio.Event()
-        self._shutdown_started = False
+        self._runtime = _DiscordRuntime()
 
         self.bot = bot
         self.bot.discord_notifier = self  # type: ignore
         self.bot.event(self.on_ready)
         self.file_handler = file_handler
 
-        self._send_lock = asyncio.Lock()
-        self._last_send_timestamp = 0.0
-        self._discord_send_interval_seconds = 0.4
-
     async def _send_with_spacing(self, send_operation: Callable[[], Awaitable[discord.Message]]) -> discord.Message:
 
-        async with self._send_lock:
+        runtime = self._runtime
+        async with runtime.send_lock:
             now = asyncio.get_running_loop().time()
-            elapsed = now - self._last_send_timestamp
-            if elapsed < self._discord_send_interval_seconds:
-                await asyncio.sleep(self._discord_send_interval_seconds - elapsed)
+            elapsed = now - runtime.last_send_timestamp
+            if elapsed < runtime.send_interval_seconds:
+                await asyncio.sleep(runtime.send_interval_seconds - elapsed)
 
             sent_message = await send_operation()
-            self._last_send_timestamp = asyncio.get_running_loop().time()
+            runtime.last_send_timestamp = asyncio.get_running_loop().time()
             return sent_message
 
     def _is_transient_discord_error(self, exc: Exception) -> bool:
@@ -110,7 +115,7 @@ class DiscordNotifier(BaseNotifier):
             self.file_handler.initialize()
             self.logger.debug("FileHandler initialized")
             self.is_initialized = True
-            self._ready_event.set()
+            self._runtime.ready_event.set()
             self.logger.debug("DiscordNotifier ready")
         except Exception as e:
             self.logger.error("Error in on_ready: %s", e, exc_info=True)  # noqa: G201
@@ -121,9 +126,9 @@ class DiscordNotifier(BaseNotifier):
         return self
 
     async def __aexit__(self, _exc_type, _exc_val, _exc_tb):
-        if self._shutdown_started:
+        if self._runtime.shutdown_started:
             return
-        self._shutdown_started = True
+        self._runtime.shutdown_started = True
 
         if self.session:
             try:
@@ -167,7 +172,14 @@ class DiscordNotifier(BaseNotifier):
 
     async def wait_until_ready(self) -> None:
 
-        await self._ready_event.wait()
+        await self._runtime.ready_event.wait()
+
+    def _market_label(self, symbol: str | None = None, timeframe: str | None = None) -> str:
+
+        market = self.config.MARKET
+        pair = symbol if symbol is not None else market.pair
+        label_timeframe = timeframe if timeframe is not None else market.timeframe
+        return f"{pair} {label_timeframe} @ {market.exchange}"
 
     async def shutdown(self) -> None:
 
@@ -181,6 +193,17 @@ class DiscordNotifier(BaseNotifier):
             message: str,
             channel_id: int,
             expire_after: int | None = None
+    ) -> discord.Message | None:
+
+        header = f"**{self._market_label()}**"
+        return await self._send_text_chunks(message, header, channel_id, expire_after)
+
+    async def _send_text_chunks(
+            self,
+            message: str,
+            header: str,
+            channel_id: int,
+            expire_after: int | None = None,
     ) -> discord.Message | None:
 
         if expire_after is None:
@@ -201,7 +224,12 @@ class DiscordNotifier(BaseNotifier):
             else:
                 content = message
 
-            chunks = [content[i:i+2000] for i in range(0, len(content), 2000)]
+            separator = "\n\n"
+            chunk_body_limit = max(1, 2000 - len(header) - len(separator))
+            chunks = [
+                f"{header}{separator}{content[i:i + chunk_body_limit]}"
+                for i in range(0, len(content), chunk_body_limit)
+            ]
 
             sent_message = None
             for i, chunk in enumerate(chunks):
@@ -298,9 +326,10 @@ class DiscordNotifier(BaseNotifier):
             inline = len(body) <= EMBED_DESCRIPTION_LIMIT
 
             if body and not inline:
-                await self.send_message(
-                    message=f"**{symbol} Analysis**\n\n{body}",
-                    channel_id=channel_id
+                await self._send_text_chunks(
+                    message=body,
+                    header=f"**{self._market_label(symbol, timeframe)} - Analysis**",
+                    channel_id=channel_id,
                 )
 
             embed = self._create_analysis_embed(
@@ -351,10 +380,11 @@ class DiscordNotifier(BaseNotifier):
 
             safe_symbol = symbol.replace("/", "_")
             filename = f"{safe_symbol}_{timeframe}_analysis_chart.png"
+            label = self._market_label(symbol, timeframe)
 
             sent_message = await self._send_with_transient_retry(
                 lambda: channel.send(  # type: ignore[reportAttributeAccessIssue]
-                    content=f"📈 {symbol} {timeframe} chart snapshot",
+                    content=f"📈 {label} - chart snapshot",
                     file=discord.File(io.BytesIO(chart_bytes), filename=filename),
                     delete_after=expire_after,
                 ),
@@ -398,20 +428,21 @@ class DiscordNotifier(BaseNotifier):
                 VERIFICATION_PAPER,
             }
             color = self._get_discord_color("orange" if unverified else color_key)
+            label = self._market_label(position.symbol)
 
             if verified:
-                title = f"{emoji} Open {position.direction} Position - {position.symbol}"
+                title = f"{emoji} Open {position.direction} Position - {label}"
                 description = "The exchange confirms this position and its protection are active."
                 state_field = f"✅ Exchange-verified {format_utc_stamp(verified_at)} — protection active"
             elif paper:
-                title = f"{emoji} Open {position.direction} Position (paper) - {position.symbol}"
+                title = f"{emoji} Open {position.direction} Position (paper) - {label}"
                 description = (
                     "Paper mode — the position is simulated locally and the exchange holds "
                     "no order for it, so there is nothing to verify."
                 )
                 state_field = "📄 paper mode — simulated locally, nothing to verify on the exchange"
             elif unverified:
-                title = f"⚠️ Position Status UNVERIFIED - {position.symbol}"
+                title = f"⚠️ Position Status UNVERIFIED - {label}"
                 description = (
                     "The exchange state is UNVERIFIED — this card is NOT proof of an open "
                     "position. Last confirmation: "
@@ -423,7 +454,7 @@ class DiscordNotifier(BaseNotifier):
                     f"{format_utc_stamp(verified_at)}"
                 )
             else:
-                title = f"{emoji} Open {position.direction} Position (executor-reported) - {position.symbol}"
+                title = f"{emoji} Open {position.direction} Position (executor-reported) - {label}"
                 description = (
                     "Executor tracker reports this position open. NOT exchange-verified "
                     "(no venue revision/timestamp)."
@@ -472,8 +503,9 @@ class DiscordNotifier(BaseNotifier):
             if not stats:
                 return
 
+            label = self._market_label(symbol)
             embed = discord.Embed(
-                title="📈 Trading Performance Summary",
+                title=f"📈 Trading Performance Summary - {label}",
                 description=f"Overall performance after {stats['closed_trades']} closed trades",
                 color=discord.Color.blue() if stats["net_pnl"] > 0 else discord.Color.red()
             )
@@ -520,10 +552,11 @@ class DiscordNotifier(BaseNotifier):
             color_key, _ = self.get_action_styling(fields["signal"])
             color = self._get_discord_color(color_key)
 
-            title = f"📊 {symbol} - {fields['signal']}"
+            label = self._market_label(symbol, timeframe)
+            title = f"📊 {label} - {fields['signal']}"
             body = description[:EMBED_DESCRIPTION_LIMIT]
             if execution_note:
-                title = f"{NOT_EXECUTED_PREFIX}: {symbol} - {fields['signal']}"
+                title = f"{NOT_EXECUTED_PREFIX}: {label} - {fields['signal']}"
                 body = f"**{NOT_EXECUTED_PREFIX}**\n{body}"
 
             embed = discord.Embed(
@@ -572,4 +605,3 @@ class DiscordNotifier(BaseNotifier):
         except Exception as e:  # noqa: BLE001
             self.logger.error("Error creating embed: %s", e)
             return None
-

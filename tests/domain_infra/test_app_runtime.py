@@ -595,6 +595,8 @@ async def test_execute_trading_check_notifies_with_analysis_and_hands_position_t
     await fixture.bot._execute_trading_check(check_count=1, force_news_update=True, is_candle_close=True)
 
     fixture.discord_notifier.send_analysis_notification.assert_awaited_once()
+    analysis_call = fixture.discord_notifier.send_analysis_notification.await_args
+    assert analysis_call.kwargs["channel_id"] == fixture.bot.config.MAIN_CHANNEL_ID
     fixture.position_monitor.handle_new_position.assert_awaited_once()
     fixture.trading_strategy.process_analysis.assert_awaited_once()
 
@@ -625,6 +627,47 @@ async def test_hold_records_a_decided_cycle_with_the_hold_reason():
     assert checkpoint is not None
     assert checkpoint.state == "decided"
     assert checkpoint.detail == "hold"
+    harness.discord_notifier.send_analysis_notification.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("signal", "notified"),
+    [
+        ("HOLD", False),
+        ("UNKNOWN", False),
+        ("BUY", True),
+        ("SELL", True),
+        ("UPDATE", True),
+        ("CLOSE", True),
+        ("LONG", True),
+        ("SHORT", True),
+        ("CLOSE_LONG", True),
+        ("CLOSE_SHORT", True),
+    ],
+)
+async def test_discord_analysis_notifications_cover_only_actionable_signals(signal, notified):
+    harness = trading_check_bot()
+
+    await harness.bot._send_discord_notification({"analysis": {"signal": signal}})
+
+    if notified:
+        harness.discord_notifier.send_analysis_notification.assert_awaited_once()
+    else:
+        harness.discord_notifier.send_analysis_notification.assert_not_awaited()
+
+
+async def test_hold_notification_is_dropped_before_chart_or_note_work():
+    harness = trading_check_bot()
+    buffer = MagicMock()
+    harness.market_analyzer.last_chart_buffer = buffer
+
+    await harness.bot._send_discord_notification(
+        {"analysis": {"signal": "HOLD", "reasoning": "no edge"}},
+        execution_note="NOT executed note",
+    )
+
+    buffer.seek.assert_not_called()
+    harness.discord_notifier.send_analysis_notification.assert_not_awaited()
 
 
 async def test_paper_close_reports_the_booked_exit_without_forwarding():
@@ -1061,6 +1104,7 @@ async def test_unconfirmed_command_is_alerted_to_the_operator() -> None:
     assert len(calls) == 1
     assert "was not confirmed by the executor" in calls[0].args[0]
     assert "no proof it was executed" in calls[0].args[0]
+    assert calls[0].kwargs["channel_id"] == harness.bot.config.MAIN_CHANNEL_ID
 
 
 async def test_no_unconfirmed_alert_without_an_unconfirmed_intent() -> None:

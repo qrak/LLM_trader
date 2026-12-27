@@ -44,9 +44,9 @@ The prompt builder can include analysis, daily and weekly OHLCV as a plain CSV b
 (`time,open,high,low,close,volume`, oldest first, UTC). The analysis table is capped at
 **60 closed candles**, the daily table at **30**, and the weekly table at **26**. The separate daily
 table is included only for a sub-daily analysis frame.
-Indicators still run on the full 999/365/300 candles; only the table is capped.
+Indicators run on the full 999/365/300 candles; only the table is capped.
 
-Why it is there: the tables give the model the last close, window high and low, position inside a
+The tables give the model the last close, window high and low, position inside a
 range and candle direction as data rather than precomputed indicators. No decision rule requires
 them; they answer questions the numeric blocks do not precompute.
 
@@ -60,10 +60,9 @@ every row, the human gets the rest of the prompt. `logs/Bot/<date>/Bot.log` keep
 
 `src/analyzer/market_metrics_calculator.py`
 
-`### Windows` carries a `180d` row built from the daily candles, not from the analysis frame:
-999 4h candles cover only ~166 days, so a 4h slice could not honestly be labelled 180 days. The row
-is labelled by its real coverage (`90d` on a token with 90 days of history) and is computed in
-Python, so it survives the prompt budget dropping the raw tables. Every period row also carries
+`### Windows` carries a `180d` row built from daily candles because 999 4h candles cover only
+~166 days; the row is labelled by its real coverage (`90d` on a token with 90 days of history).
+The rows are computed in Python, so they survive the prompt budget dropping the raw tables. Every period row also carries
 `LAST CLOSE only (not live): <price> at NN% of this window` — where the last close sits between
 that period's low and high.
 
@@ -83,8 +82,8 @@ low), `structure_range` (the two disagree), `break_of_structure_bullish` / `_bea
 beyond the most recent pivot) and `double_top` / `double_bottom` (two pivots within half a percent). Each line
 carries the levels it compared, so the model can cite them.
 
-Candlestick pattern detectors exist in the repository but none is used in the prompt, and no prompt
-text claims a candlestick edge.
+The prompt does not use candlestick pattern detectors and makes no claim of a candlestick edge;
+swing structure is reported separately.
 
 ## Chart for humans, numbers for the model
 
@@ -152,8 +151,8 @@ Every new position records the v1 attribution contract (`TRADE_POLICY_VERSION = 
 `policy_version`, `entry_source`, `sl_source`/`tp_source` (`model` or `policy`),
 `model_stop_loss`/`model_take_profit`, `initial_stop_loss`/`initial_take_profit`,
 `profit_lock_events` for tier changes, `exit_source`/`exit_reason`
-and `shadow_rule_id` when a shadow learned rule matched. Persistence round-trips these fields; old
-positions load as `unknown`/`None` (missing data, not zero). RiskManager keeps the model's SL/TP
+and `shadow_rule_id` when a shadow learned rule matched. Persistence round-trips these fields;
+positions without them load as `unknown`/`None` (missing data, not zero). RiskManager keeps the model's SL/TP
 and only clamps the 10% SL / 50% TP safety limits; position updates and profit lock update the
 source and event fields.
 
@@ -162,12 +161,12 @@ Closed-trade experience metadata carries the same contract plus `original_sl`/`o
 `hold_minutes`, `stop_modified_before_exit`, post-exit audit fields, `mfe_r`/`mae_r`/`realized_r`,
 `tp_progress_at_peak`, `tp_reached_at_peak`, `pnl_gross_pct`,
 `pnl_net_pct`, `pnl_net_quote`, `pnl_currency`, `pnl_costs_complete`, `pnl_entry_fee` and
-`pnl_exit_fee`; `pnl_pct` equals `pnl_net_pct` in v1 and legacy rows keep only `pnl_pct`.
+`pnl_exit_fee`; `pnl_pct` equals `pnl_net_pct` in v1; rows without v1 fields retain only `pnl_pct`.
 `Position.realized_pnl()` uses known entry and exit fees in the quote currency.
 `exit_source` for a live executor-confirmed CLOSE without a local trigger stays `unknown`; paper
 maps `analysis_signal` to `model`, `stop_loss`/`take_profit`/`time_decay` to `policy`, and
-executor-side reasons to `executor`. Live statistics remain gross where unchanged, so they are not
-fully consistent with `pnl_net_*`; paper statistics agree. `profit_lock_events` records tier
+executor-side reasons to `executor`. Live statistics report gross P&L; paper statistics report
+`pnl_net_*`. `profit_lock_events` records tier
 changes only, not every stop move inside a tier.
 
 A closed trade's lesson is journaled before the post-mortem as `lesson_pending` under
@@ -198,7 +197,7 @@ later trades is `insufficient_sample`; incomplete costs return `costs_incomplete
 recommendation to pause the decision (no autoactivation). Chroma stores booleans as 0/1 and the
 report normalizes them. The report makes no claim about LLM or policy causality, has no post-exit
 price path for other policy alternatives, and has no separate `target_quality` key — only
-`tp_progress_at_peak` and `tp_reached_at_peak`. Legacy records without `policy_version` are
+`tp_progress_at_peak` and `tp_reached_at_peak`. Records without `policy_version` are
 counted from `pnl_pct` only.
 
 ## Claim validation
@@ -209,9 +208,15 @@ Model claims are cross-checked against computed indicators: reported trend stren
 with the actual ADX, and pattern quality is replaced by a deterministic scorer — the corrected
 score is written both into the returned analysis and into the `confluence_factors` entry the
 closed trade teaches the brain. A **TRADING COSTS** section — the round-trip fee line — sits next
-to the closed-trade performance statistics; expected value is not a
-prompt rule but is measured after the decision from `ev_scenarios` (`ev_diagnostics`), and the entry gate enforces the
-stricter of the configured R/R floor and the brain's learned threshold.
+to the closed-trade performance statistics. New model entries require a matching `ev_scenarios`
+forecast and positive expected value at executable levels after fees and slippage, in addition to
+the stricter of the configured R/R floor and the brain's learned threshold. Paper trading also
+rejects entries against the leading DI in TRANSITIONAL (c) and requires the forecast to exceed
+break-even by at least five percentage points. The margin is an experimental paper filter, not
+a calibrated probability. Gross and net reward/risk and round-trip cost relative to ATR are diagnostics.
+A new entry that skips the nearest qualifying target without a valid exception becomes HOLD.
+Boundary eligibility uses the unrounded distance, not the displayed ATR multiple. These checks
+do not change open positions.
 
 `scripts/ev_outcome_report.py` reads a cycles metrics file offline and resolves every recorded
 LONG/SHORT scenario from `ev_diagnostics` against forward candles at 24h, 3d and 7d horizons, so
@@ -376,8 +381,8 @@ through `data-label`, with no sideways scroll.
 (recalled closed trades ranked by current-condition match, five rows by default, sortable columns and
 a "show all stored" view), Lessons (post-mortem cards with FTS search and an "show all" archive, five
 newest in the prompt), Active rules (direction/regime/ADX bucket and a status chip when a rule is
-excluded from the prompt), Blocked attempts and the **News** preview moved here from the
-former News tab. Show-all and search actions use the stream's `query` request. The tab opens light:
+excluded from the prompt), Blocked attempts and the **News** preview.
+Show-all and search actions use the stream's `query` request. The tab opens light:
 secondary data sits behind native `<details>`.
 
 **Prompt & response** renders the last pushed prompt (system prompt and trading context as two
@@ -410,8 +415,9 @@ candidate set is checked with `Config(config_paths=...)` and written atomically,
 order and line endings. The **API keys** tab shows only `set`/`source` for `keys.env` and never
 returns a stored value. The **Documentation** tab renders the allowlisted Markdown pages with
 `markdown-it-py` and sanitizes the HTML before it reaches the page. Reads and writes of the config
-files require a loopback or WireGuard (`10.0.0.0/24`) client, a `Host` that is local, in that network
-or the machine name, and a same-origin `Origin`/`Referer`; the documentation is public. No login,
+files require a loopback or trusted-network client (`[dashboard] trusted_networks`), a `Host` that is
+local, in a trusted network or the machine name, and a same-origin `Origin`/`Referer`; the
+documentation is public. No login,
 session or hot reload: every save is `restart`-scoped. Full contract:
 [SETTINGS_PANEL.md](SETTINGS_PANEL.md).
 
@@ -453,9 +459,10 @@ with no new profit extreme for 3, justify at 9, and deterministic CLOSE at 12 un
 flipped with ADX >= 25 and the stop already locks profit. Paper time-decay exits store `time_decay`
 in history and post-mortem and are reported once through `PositionStatusMonitor.handle_position_closed()`
 for any model signal (HOLD/BUY/SELL/CLOSE); the prompt's position context presents a force-close as
-conditional on the trend-flip exception until the analysis verifies it. Model-proposed SL/TP are not capped by an ATR regime policy; only the 10% SL and 50% TP safety
-clamps apply, and the R/R gate runs on the executable levels. The prompt carries no fixed strategic
-minimum SL (1% or 1 ATR) or ATR TP cap. A technical minimum SL distance
+conditional on the trend-flip exception until the analysis verifies it. The prompt selects SL and TP
+from structure, falling back to the active profile's ATR multiple when no structural SL level exists;
+the Risk Manager applies the 10% SL and 50% TP safety clamps, and the R/R gate runs on the executable
+levels. A technical minimum SL distance
 `max(2 × (fee + slippage) + spread, tick / price)` (spread and tick from market microstructure when
 available) is never enforced by widening: an entry whose SL is below it is rejected as
 `sl_technical_min`. The Brain audits closed trades four closed candles after exit, records
@@ -469,8 +476,8 @@ needs its own five audited trades in that context and can appear without two SL 
 recommending an optimal TP. Reflection refreshes changed rules periodically and when audits resolve,
 deactivates rules whose context lacks current evidence (reactivating when evidence returns), and
 measures freshness from `evidence_latest_at` rather than created_at or reflection time. Up to two
-matching rules render in `### Learned Stop/TP Width Evidence (advisory, not a cap)`; old global rules
-are withheld and retired, and the section never overrides the model.
+matching scoped `stop_policy` rules render in `### Learned Stop/TP Width Evidence`; global
+stop-width rules are withheld and retired, and the section never overrides the model.
 
 ## Decisions gate
 
@@ -492,7 +499,7 @@ One provider per market row serves every request: `[ai_providers] provider` is t
 `pair_providers` may name another per row from Google Gemini, DeepSeek, OpenRouter, OpenCode Go,
 Command Code, Meta Model API, or `custom`. Every provider except Google runs on one
 `OpenAICompatibleClient` (`OpenRouterClient` adds `extra_body.reasoning` and the generation-cost lookup;
-`DeepSeekClient` overrides `_chat`/`_log_usage` and opts into `retry_on_empty`; OpenCode Go also opts into the same `retry_on_empty` rejection-and-retry path); `custom` uses it too, or `AnthropicCompatibleClient` with `custom_protocol = anthropic`, so a
+`DeepSeekClient` overrides `_chat`/`_log_usage` and opts into `retry_on_empty`; OpenCode Go and Command Code also opt into the same `retry_on_empty` rejection-and-retry path); `custom` uses it too, or `AnthropicCompatibleClient` with `custom_protocol = anthropic`, so a
 new OpenAI-style provider is a base URL plus a model in the config. OpenCode Go and Command Code are
 flat subscriptions whose per-model monthly allowances are tracked as notional cost. Meta Model API
 is pay-as-you-go with a flat rate table and no JSON mode, so it shares the narrative-plus-fenced-JSON
@@ -514,10 +521,10 @@ needed only where a client runs. Tool contract and client JSON: [MCP.md](MCP.md)
 
 ## Regression tests
 
-`tests/` — the collected count and the measured duration live in [`claims.json`](../claims.json),
-so this page never repeats them. No test in this tree carries the `integration` marker, so the CI
-command's `-m "not integration"` filters nothing; the MCP server-construction test skips if `mcp`
-is absent, but `requirements-dev.txt` installs it for CI. The suite covers LLM output corruption,
+`tests/` — the collected count and the measured duration live in [`claims.json`](../claims.json).
+The suite marks no test `integration`; CI's
+`-m "not integration"` selects the full suite. The MCP server-construction test skips when `mcp`
+is absent; `requirements-dev.txt` installs it for CI. The suite covers LLM output corruption,
 async races, rate-limit backoff, closed-loop feedback and spot/futures wiring. Real temporary
 SQLite and ChromaDB databases are exercised, without live model or exchange calls.
 
@@ -550,6 +557,6 @@ whole manual.
 | `src/analyzer/pattern_quality_scorer.py` | Deterministic pattern quality scoring replacing the model's self-reported score |
 | `src/notifiers/notifier.py` | Discord notifications with message-expiration tracking |
 | `src/config/settings_editor.py` | `SettingsEditor` — comment-preserving INI/env edits, etag, loader validation, atomic writes |
-| `src/dashboard/routers/settings.py` | `/api/settings/*` — loopback/WireGuard guard, config/keys reads and writes |
+| `src/dashboard/routers/settings.py` | `/api/settings/*` — loopback/trusted-network guard, config/keys reads and writes |
 | `src/dashboard/docs.py` | `DocsLibrary` — allowlisted Markdown rendering and link/asset rewriting |
 | `src/dashboard/static/admin/` | The `/admin/` page: Settings, API keys and Documentation |

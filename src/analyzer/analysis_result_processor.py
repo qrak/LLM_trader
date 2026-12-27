@@ -159,7 +159,7 @@ class AnalysisResultProcessor:
 
     def _extract_ev_scenarios(self, parsed_response: dict[str, Any]) -> None:
 
-        if "ev_scenarios" not in parsed_response or parsed_response["ev_scenarios"] == []:
+        if parsed_response.setdefault("ev_scenarios", []) == []:
             return
         scenarios = self._ev_scenario_extractor.extract(parsed_response)
         live = getattr(self.context, "current_price", None)
@@ -202,6 +202,46 @@ class AnalysisResultProcessor:
                 mismatch["nearest"],
                 ", ".join(mismatch["sources"]),
             )
+        self._force_hold_for_skipped_nearest_level(parsed_response, check)
+
+    def _force_hold_for_skipped_nearest_level(
+        self, parsed_response: dict[str, Any], check: dict[str, Any]
+    ) -> None:
+
+        analysis = parsed_response.get("analysis")
+        if not isinstance(analysis, dict):
+            return
+        if str(analysis.get("signal") or "").upper() not in ("BUY", "SELL"):
+            return
+        mismatches = [
+            mismatch for mismatch in check.get("mismatches", [])
+            if mismatch.get("origin") == "analysis"
+        ]
+        if not mismatches:
+            return
+        mismatch = mismatches[0]
+        self.logger.warning(
+            "Nearest level: %s TP %s skips %s (%s); forcing HOLD",
+            mismatch["side"],
+            mismatch["claimed_tp"],
+            mismatch["nearest"],
+            ", ".join(mismatch["sources"]),
+        )
+        analysis.update(
+            signal="HOLD",
+            entry_price=None,
+            stop_loss=None,
+            take_profit=None,
+            risk_reward_ratio=None,
+            order_type=None,
+            position_size=0.0,
+            quantity=0.0,
+            reduce_only=False,
+            reasoning=(
+                "Entry blocked: take-profit skips the nearest qualifying ladder level "
+                "without a valid TP exception."
+            ),
+        )
 
     def _log_analysis_result(self, parsed_response: dict[str, Any]) -> None:
 

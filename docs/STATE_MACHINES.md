@@ -55,12 +55,12 @@ decision hash matches either the last finished checkpoint in `intent_sent` **or 
 that was already pending before this cycle** is not forwarded again; the cycle records
 `intent_sent` with `duplicate_intent`. The same set drives the rollback of a blocked entry,
 so no entry signal can leave a local position that the venue never opened. The ledger
-stores `decision_hash` with the ENTRY, so a later HOLD cycle that overwrites the checkpoint
-no longer releases suppression; it is released when the executor confirms or refuses that
+stores `decision_hash` with the ENTRY. Suppression persists across a later HOLD cycle that
+overwrites the checkpoint and is released only when the executor confirms or refuses that
 entry. The pending set is read from the ledger **before** `process_analysis()` registers
 this cycle's ENTRY, so a fresh decision can never match itself. The read is a direct call
-on `position_intents().pending_entry_hashes()`, not a duck-typed probe, so a ledger that
-cannot answer fails loudly instead of silently disabling the suppression. A restart
+on `position_intents().pending_entry_hashes()`; a ledger that cannot answer raises instead
+of silently disabling suppression. A restart
 reloads both the checkpoint and the ledger.
 
 ### 1.2 Order review — `OrderLifecycle`

@@ -80,6 +80,8 @@ class MarketConditionsExtractor:
                 conditions["rsi"] = rsi_value
                 conditions["rsi_level"] = classify_rsi_label(rsi_value)
                 conditions["choppiness"] = tech_data.get("choppiness", None)
+                conditions["plus_di"] = tech_data.get("plus_di", None)
+                conditions["minus_di"] = tech_data.get("minus_di", None)
 
                 macd = tech_data.get("macd", {})
                 conditions["macd_signal"] = classify_macd_signal(tech_data)
@@ -162,6 +164,8 @@ class MarketConditionsExtractor:
             trend_strength=float(conditions.get("trend_strength", 0.0)),
             timeframe_alignment=conditions.get("timeframe_alignment"),
             choppiness=conditions.get("choppiness"),
+            plus_di=conditions.get("plus_di"),
+            minus_di=conditions.get("minus_di"),
             vwap=float(conditions.get("vwap", 0.0)),
             mfi=float(conditions.get("mfi", 50.0)),
             cmf=float(conditions.get("cmf", 0.0)),

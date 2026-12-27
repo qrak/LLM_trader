@@ -1422,6 +1422,10 @@ class CryptoTradingBot:
     async def _send_discord_notification(self, result: dict[str, Any], execution_note: str | None = None):
 
         if self.discord_notifier:
+            analysis = result.get("analysis") or {}
+            signal = str(analysis.get("signal") or "").upper()
+            if signal not in ACTIONABLE_RECOMMENDATIONS:
+                return
             chart_image = None
             last_chart_buffer = self.market_analyzer.last_chart_buffer
             if last_chart_buffer is not None:

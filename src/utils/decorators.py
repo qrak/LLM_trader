@@ -6,7 +6,11 @@ import random
 import socket
 import time
 import traceback
-from typing import Any
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, ClassVar
 
 import aiodns
 import aiohttp
@@ -41,6 +45,35 @@ _META_PAYLOAD_KEYS = {"type", "response_format", "format"}
 def _add_jitter(delay: float) -> float:
 
     return delay * (0.75 + random.random() * 0.5)
+
+
+class ApiCallTrace:
+    _current: ClassVar[ContextVar["ApiCallTrace | None"]] = ContextVar(
+        "llm_trader_api_call_trace", default=None
+    )
+
+    def __init__(self) -> None:
+        self.call_id = uuid.uuid4().hex[:12]
+        self._next_attempt = 1
+
+    @classmethod
+    def current(cls) -> "ApiCallTrace | None":
+        return cls._current.get()
+
+    @classmethod
+    @contextmanager
+    def scope(cls) -> Iterator["ApiCallTrace"]:
+        trace = cls()
+        token = cls._current.set(trace)
+        try:
+            yield trace
+        finally:
+            cls._current.reset(token)
+
+    def next_attempt(self) -> int:
+        attempt = self._next_attempt
+        self._next_attempt += 1
+        return attempt
 
 
 class _RetryContext:
@@ -521,7 +554,10 @@ def retry_api_call(
                 self, func, args, kwargs, max_retries, initial_delay, backoff_factor, max_delay,
                 retry_on_empty,
             )
-            return await context.execute_with_retry()
+            if getattr(self, "request_pacer", None) is None:
+                return await context.execute_with_retry()
+            with ApiCallTrace.scope():
+                return await context.execute_with_retry()
         return wrapper
     return decorator
 

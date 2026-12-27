@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
 
 class TemplateManager:
-    PROMPT_VERSION = "trading-analysis-prompt-v2.68"
+    PROMPT_VERSION = "trading-analysis-prompt-v2.72"
     RESPONSE_CONTRACT_VERSION = "trading-analysis-response-v1"
     PROMPT_VARIANT = "decision-gated"
     NARRATIVE_TARGET_TOKENS = {  # noqa: RUF012
@@ -476,6 +476,7 @@ class TemplateManager:
 
         timeframe = self._normalise_timeframe(timeframe or self.config.TIMEFRAME)
         _verbosity = self._normalize_model_verbosity(model_verbosity)
+        paper_prompt = not self.config.EXECUTOR_API_ENABLED
         if _verbosity == "full":
             _output_rule = (
                 "Output rule: write a full research report with Markdown headings, bullets and "
@@ -505,6 +506,15 @@ class TemplateManager:
                 "Do NOT use Markdown headings (#, ##, ###, ####) in your answer; "
                 "prompt headings are organizational only."
             )
+        transitional_rule = (
+            "- TRANSITIONAL: not an automatic HOLD. (a) ADX >= S with one DI leading by > 5 points and price closing on the leader's side of SMA20: treat as an early/developing trend and trade WITH it (weigh payoff and costs in Decision Rules). (b) A < S with D <= 5: the tape is undecided — HOLD in the middle of the recent range, but at a range boundary a mean-reversion entry against that boundary is valid (SL just beyond the boundary, TP per the boundary-fade rule in Decision Rules). "
+            + (
+                "(c) A < S with D > 5: a developing bias, not a trend — HOLD in the middle of the range. At a boundary, a new entry WITH the leading DI may be taken on its own merits; when −DI leads, BUY/LONG is blocked; when +DI leads, SELL/SHORT is blocked. The blocked side is HOLD on new entries: do not reduce its size or reverse it to bypass the block. "
+                if paper_prompt
+                else "(c) A < S with D > 5: a developing bias, not a trend — location rules of (b) apply (HOLD in the middle of the range), but at a boundary an entry WITH the leading DI is the primary setup, and a mean-reversion entry against it counts that dominance as counter-evidence in the debate and the p_win estimate. "
+            )
+            + "The branch follows the printed ADX level, not its slope: ADX >= S is never (b) or (c), even while it is falling."
+        )
         header_lines = [
             (
                 "You are an Institutional-Grade Crypto Trading Analyst managing the symbol and primary "
@@ -530,7 +540,7 @@ class TemplateManager:
             "  9. 38.20 <= C <= 61.80, A >= S, D > 5.00 and the last close is on the leading DI's side of SMA20 -> TRANSITIONAL (a) (no boundary-fade exception). A missing DI or an ambiguous printed close-vs-SMA20 comparison does not satisfy this row.",
             "  10. All other cases -> UNCLEAR (no exception).",
             "- Entry rules below apply only while flat. With an open position the Decision Gate takes precedence: CLOSE on confirmed invalidation, otherwise permitted UPDATE or HOLD. TRENDING: trade with trend only when the edge passes.",
-            "- TRANSITIONAL: not an automatic HOLD. (a) ADX >= S with one DI leading by > 5 points and price closing on the leader's side of SMA20: treat as an early/developing trend and trade WITH it (weigh payoff and costs in Decision Rules). (b) A < S with D <= 5: the tape is undecided — HOLD in the middle of the recent range, but at a range boundary a mean-reversion entry against that boundary is valid (SL just beyond the boundary, TP per the boundary-fade rule in Decision Rules). (c) A < S with D > 5: a developing bias, not a trend — location rules of (b) apply (HOLD in the middle of the range), but at a boundary an entry WITH the leading DI is the primary setup, and a mean-reversion entry against it counts that dominance as counter-evidence in the debate and the p_win estimate. The branch follows the printed ADX level, not its slope: ADX >= S is never (b) or (c), even while it is falling.",
+            transitional_rule,
         "- RANGING: DO NOT treat as a no-trade zone. Range boundaries provide natural entry/exit levels — mean-reversion trades at support/resistance are VALID. SL beyond the boundary and sized to ATR, TP per the boundary-fade rule in Decision Rules. Weigh the payoff and costs in Decision Rules in every regime. When price is in range middle: HOLD (no edge).",
             "- UNCLEAR: the regime is not resolved by the table. It is not a trade signal and allows no TP exception; flat positions follow the Decision Gate and open positions keep HOLD/UPDATE/CLOSE rules.",
             "- BREAKOUT/REVERSAL: setup types, not regime rows; they require volume + closed-candle confirmation and do not bypass the regime table or its TP exceptions. HOLD if unconfirmed or false breakout.",
@@ -581,7 +591,7 @@ class TemplateManager:
             (
                 "- REJECTION AWARENESS: If the prompt contains 'CRITICAL FEEDBACK: System Rejections', "
                 "perform a pre-flight check. Compare your proposed SL/TP/RR against the rejection patterns "
-                "before finalizing, but obey the current Decision Rules rather than historical thresholds. "
+                "before finalizing and apply the current Decision Rules. "
                 "If the active R/R floor (<R_R_FLOOR>) is positive and your setup is below it, use valid structural "
                 "levels or output HOLD."
             ),
@@ -860,25 +870,20 @@ class TemplateManager:
         safe_mae_pct = thresholds["safe_mae_pct"]
         if safe_mae_pct > 0:
             safe_mae_rule = (
-                f"**Safe Drawdown**: Historical winning trades survived up to {safe_mae_pct*100:.2f}% "
-                "drawdown (brain-learned). Ensure stop isn't too tight. "
-                f"MAE evidence: {thresholds['safe_mae_sample_count']} winning trades with valid observations; "
-                "observed maximum, not a guaranteed safe limit or an SL floor. Never widen a stop solely to match it."
+                f"**Safe Drawdown**: max MAE = {safe_mae_pct*100:.2f}% "
+                f"(n={thresholds['safe_mae_sample_count']} winning trades, brain-learned; SL input only)."
             )
         elif trade_count > 0:
-            safe_mae_rule = (
-                "**Safe Drawdown**: Insufficient trade data for MAE baseline; place the stop by the SL placement rule."
-            )
+            safe_mae_rule = "**Safe Drawdown**: max MAE = unavailable (n=0 winning trades)."
         else:
-            safe_mae_rule = "no closed-trade drawdown evidence yet; place the stop by the SL placement rule."
+            safe_mae_rule = "**Safe Drawdown**: max MAE = unavailable (closed trades=0)."
         if "avg_sl_pct" in learned_keys:
             sl_reference_text = (
-                f"Historical winning-trade SL reference: {avg_sl:.1f}% from entry (guidance, not a hard cap)."
+                f"Historical winning-trade SL reference: {avg_sl:.1f}% from entry (closed-trade average)."
             )
         else:
             sl_reference_text = (
-                f"Default SL reference: {avg_sl:.1f}% from entry — no closed-trade average yet "
-                "(guidance, not a hard cap)."
+                f"Default SL reference: {avg_sl:.1f}% from entry (no closed-trade average)."
             )
         if trade_count > 0:
             origin_parts = [
@@ -1009,11 +1014,11 @@ class TemplateManager:
         verbosity = self._normalize_model_verbosity(model_verbosity)
         if verbosity == "full":
             _output_header = (
-                "Output: a full Markdown research report followed by the existing decision JSON. "
-                "JSON is truth. This is NOT the 13-line summary: develop sections 1-10 with "
+                "Output: a full Markdown research report followed by the decision JSON. "
+                "JSON is truth. Develop sections 1-10 with "
                 "subheadings, quantitative bullet points and explanatory paragraphs. "
-                "Use as much space as the supplied evidence needs; no response character cap is "
-                "imposed by model_verbosity (the provider output-token limit still applies). "
+                "Use only the space the supplied evidence needs; model_verbosity imposes no "
+                "response-character cap and the provider output-token limit applies. "
                 "Finish the report before the JSON; never omit the decision to make room for prose."
             )
             _narrative_section = FULL_REPORT_SECTIONS
@@ -1128,7 +1133,7 @@ class TemplateManager:
                 _output_header = (
                     "Output: ONE JSON object and NOTHING outside it. Put the FULL Markdown "
                     "research report described below in the \"narrative\" string (ONE string, "
-                    "not an array; escape newlines as \\n) and the existing decision object in "
+                    "not an array; escape newlines as \\n) and the decision object in "
                     "\"analysis\". Markdown headings and paragraphs are allowed INSIDE narrative, "
                     "not around the JSON object. Do not compress the report into one-line labels. "
                     "No response character cap is imposed by model_verbosity; respect the provider "

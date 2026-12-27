@@ -117,7 +117,7 @@ def test_stop_width_evidence_is_trimmed_without_a_trade_journal(with_rules):
         "- RULE_BODY Fade the third push.\n\n"
     )
     stop = (
-        "### Learned Stop/TP Width Evidence (advisory, not a cap):\n"
+        "### Learned Stop/TP Width Evidence:\n"
         "- STOP_WIDTH_BODY " + "stop width evidence " * 200 + "\n\n"
     )
     tail = "## TASK\nDecide now.\n"

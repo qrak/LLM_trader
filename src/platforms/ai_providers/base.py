@@ -1,22 +1,57 @@
 
+import asyncio
 import json
 import re
 from abc import ABC
 from collections.abc import Callable
+from time import monotonic
 from typing import Any
 
 import httpx
 
 from src.logger.logger import Logger
-from src.utils.decorators import retry_api_call_default
+from src.logger.market_log_context import MarketLogContext
+from src.utils.decorators import ApiCallTrace, retry_api_call_default
 
 from .response_models import ChatResponseModel, ChoiceModel, MessageModel, UsageModel
 
 
+class CommandCodeRequestPacer:
+    PROVIDER = "commandcode"
+    MIN_INTERVAL_SECONDS = 0.1
+
+    def __init__(self) -> None:
+        self._lock = asyncio.Lock()
+        self._last_started_at: float | None = None
+
+    async def wait_for_slot(self) -> tuple[int, int]:
+        entered_at = monotonic()
+        async with self._lock:
+            previous_started_at = self._last_started_at
+            while previous_started_at is not None:
+                remaining = previous_started_at + self.MIN_INTERVAL_SECONDS - monotonic()
+                if remaining <= 0:
+                    break
+                await asyncio.sleep(remaining)
+            started_at = monotonic()
+            self._last_started_at = started_at
+        queue_ms = max(0, round((started_at - entered_at) * 1000))
+        interval_ms = -1
+        if previous_started_at is not None:
+            interval_ms = max(0, round((started_at - previous_started_at) * 1000))
+        return queue_ms, interval_ms
+
+
 class BaseAIClient(ABC):
-    def __init__(self, logger: Logger, retry_timeframe: str | None = None) -> None:
+    def __init__(
+        self,
+        logger: Logger,
+        retry_timeframe: str | None = None,
+        request_pacer: CommandCodeRequestPacer | None = None,
+    ) -> None:
         self.logger = logger
         self.retry_timeframe = retry_timeframe
+        self.request_pacer = request_pacer
         self.api_key: str | None = None
         self._client: Any = None
         self._known_unsupported_params = {"thinking_budget", "thinking_config", "freq_penalty", "pres_penalty"}
@@ -372,24 +407,109 @@ class BaseAIClient(ABC):
         current_config = {k: v for k, v in config.items() if k not in self._known_unsupported_params}
         rejected_params = set()
         max_retries = 3
+        pacer = self.request_pacer
+        trace = ApiCallTrace.current() if pacer is not None else None
+        if pacer is not None and trace is None:
+            trace = ApiCallTrace()
+        model = str(fixed_args.get("model", "unknown"))
+        market = self._market_label() if pacer is not None else "system"
 
-        for attempt in range(max_retries + 1):
+        for retry_index in range(max_retries + 1):
+            queue_ms = 0
+            interval_ms = -1
+            attempt = retry_index + 1
+            if pacer is not None:
+                assert trace is not None
+                queue_ms, interval_ms = await pacer.wait_for_slot()
+                attempt = trace.next_attempt()
+                self._log_attempt_start(pacer, trace, attempt, model, market, interval_ms, queue_ms)
+            started_at = monotonic()
             try:
-                return await func(**fixed_args, **current_config)
+                response = await func(**fixed_args, **current_config)
+            except asyncio.CancelledError as e:
+                if pacer is not None:
+                    assert trace is not None
+                    self._log_attempt_result(
+                        pacer, trace, attempt, model, market, interval_ms, queue_ms,
+                        self._elapsed_ms(started_at), e,
+                    )
+                raise
             except Exception as e:
-                if attempt == max_retries:
+                if pacer is not None:
+                    assert trace is not None
+                    self._log_attempt_result(
+                        pacer, trace, attempt, model, market, interval_ms, queue_ms,
+                        self._elapsed_ms(started_at), e,
+                    )
+                if retry_index == max_retries:
                     raise
 
                 error_msg = str(e)
                 bad_param = self._detect_unsupported_param(error_msg)
 
                 if bad_param and bad_param in current_config:
-                    self.logger.warning("Parameter '%s' not supported by provider/model. Retrying without it (Attempt %s/%s)", bad_param, attempt + 1, max_retries)
+                    self.logger.warning("Parameter '%s' not supported by provider/model. Retrying without it (Attempt %s/%s)", bad_param, retry_index + 1, max_retries)
                     rejected_params.add(bad_param)
                     current_config = {k: v for k, v in current_config.items() if k not in rejected_params}
                     continue
 
                 raise
+            if pacer is not None:
+                assert trace is not None
+                self._log_attempt_result(
+                    pacer, trace, attempt, model, market, interval_ms, queue_ms,
+                    self._elapsed_ms(started_at), None,
+                )
+            return response
+
+    @staticmethod
+    def _elapsed_ms(started_at: float) -> int:
+        return max(0, round((monotonic() - started_at) * 1000))
+
+    @staticmethod
+    def _market_label() -> str:
+        identity = MarketLogContext.current()
+        return identity.label if identity is not None else "system"
+
+    def _attempt_error_fields(self, error: BaseException) -> tuple[str, str, str]:
+        if isinstance(error, asyncio.CancelledError):
+            return "cancelled", type(error).__name__, "unknown"
+        status = self._status_code(error) if isinstance(error, Exception) else None
+        cause = error.__cause__ or error.__context__
+        cause_name = type(cause).__name__ if cause is not None else "unknown"
+        if status is not None:
+            error_token = str(status)
+        elif cause is not None:
+            error_token = cause_name
+        else:
+            error_token = type(error).__name__
+        return error_token, type(error).__name__, cause_name
+
+    def _log_attempt_start(
+        self, pacer: CommandCodeRequestPacer, trace: ApiCallTrace, attempt: int, model: str,
+        market: str, interval_ms: int, queue_ms: int,
+    ) -> None:
+        self.logger.info(
+            "Provider attempt start: provider=%s call_id=%s attempt=%d model=%s market='%s' "
+            "interval_ms=%d queue_ms=%d",
+            pacer.PROVIDER, trace.call_id, attempt, model, market, interval_ms, queue_ms,
+        )
+
+    def _log_attempt_result(
+        self, pacer: CommandCodeRequestPacer, trace: ApiCallTrace, attempt: int, model: str,
+        market: str, interval_ms: int, queue_ms: int, attempt_ms: int, error: BaseException | None,
+    ) -> None:
+        if error is None:
+            outcome, error_token, result_class, cause = "ok", "none", "success", "none"
+        else:
+            outcome = "error"
+            error_token, result_class, cause = self._attempt_error_fields(error)
+        self.logger.info(
+            "Provider attempt: provider=%s call_id=%s attempt=%d model=%s market='%s' "
+            "interval_ms=%d queue_ms=%d attempt_ms=%d outcome=%s error=%s result_class=%s cause=%s",
+            pacer.PROVIDER, trace.call_id, attempt, model, market, interval_ms, queue_ms,
+            attempt_ms, outcome, error_token, result_class, cause,
+        )
 
     def create_response(
         self,

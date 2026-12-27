@@ -14,10 +14,12 @@ import ccxt
 import discord
 import pytest
 
+from src.config.markets import MarketSpec
 from src.notifiers.base_notifier import BaseNotifier
 from src.notifiers.filehandler import DiscordFileHandler
 from src.notifiers.notifier import DiscordNotifier
 from src.utils.decorators import retry_async
+from tests.conftest import make_config
 
 
 class FakeDiscordHTTPError(discord.HTTPException):
@@ -112,7 +114,12 @@ def notifier_bundle():
     file_handler.track_message = AsyncMock(return_value=True)
     notifier = DiscordNotifier(
         logger=MagicMock(),
-        config=SimpleNamespace(FILE_MESSAGE_EXPIRY=120, TRANSACTION_FEE_PERCENT=0.001, QUOTE_CURRENCY="USDT"),
+        config=SimpleNamespace(
+            FILE_MESSAGE_EXPIRY=120,
+            TRANSACTION_FEE_PERCENT=0.001,
+            QUOTE_CURRENCY="USDT",
+            MARKET=MarketSpec("BTC/USDC", "4h", "binance", "default"),
+        ),
         unified_parser=unified_parser,
         formatter=formatter,
         bot=DummyBot(channel),
@@ -374,8 +381,8 @@ async def test_save_tracking_data_keeps_existing_file_when_serialization_fails(t
 
 async def test_notifier_spacing_waits_between_messages(notifier_bundle):
     notifier, _, _ = notifier_bundle
-    notifier._discord_send_interval_seconds = 0.4
-    notifier._last_send_timestamp = asyncio.get_running_loop().time()
+    notifier._runtime.send_interval_seconds = 0.4
+    notifier._runtime.last_send_timestamp = asyncio.get_running_loop().time()
     sleep_mock = AsyncMock()
 
     with patch("src.notifiers.notifier.asyncio.sleep", sleep_mock):
@@ -419,7 +426,7 @@ async def test_notifier_tracks_sent_embed_and_chart(notifier_bundle, kind):
 
 async def test_send_analysis_notification_fans_out_text_embed_and_chart(notifier_bundle):
     notifier, _, _ = notifier_bundle
-    notifier.send_message = AsyncMock()
+    notifier._send_text_chunks = AsyncMock()
     notifier._send_embed = AsyncMock()
     notifier._send_analysis_chart = AsyncMock()
     notifier._create_analysis_embed = MagicMock(return_value=discord.Embed(title="Analysis"))
@@ -432,9 +439,124 @@ async def test_send_analysis_notification_fans_out_text_embed_and_chart(notifier
         chart_image=io.BytesIO(b"fake_png_bytes"),
     )
 
-    notifier.send_message.assert_awaited_once()
+    notifier._send_text_chunks.assert_awaited_once_with(
+        message="x" * 5000,
+        header="**BTC/USDT 1h @ binance - Analysis**",
+        channel_id=123,
+    )
     notifier._send_embed.assert_awaited_once()
     notifier._send_analysis_chart.assert_awaited_once()
+
+
+async def test_market_views_share_client_runtime_and_channel_and_pace_together(notifier_bundle):
+    root, _, _ = notifier_bundle
+    config_4h = make_config(CRYPTO_PAIR="BTC/USDC", TIMEFRAME="4h", MAIN_CHANNEL_ID=777)
+    config_1h = make_config(CRYPTO_PAIR="BTC/USDC", TIMEFRAME="1h", MAIN_CHANNEL_ID=777)
+    view_4h = root.with_config(config_4h)
+    view_1h = root.with_config(config_1h)
+
+    assert view_4h.bot is view_1h.bot is root.bot
+    assert view_4h.file_handler is view_1h.file_handler is root.file_handler
+    assert view_4h._runtime is view_1h._runtime is root._runtime
+    assert view_4h.config.MAIN_CHANNEL_ID == view_1h.config.MAIN_CHANNEL_ID == 777
+
+    view_4h._runtime.last_send_timestamp = asyncio.get_running_loop().time()
+    with patch("src.notifiers.notifier.asyncio.sleep", AsyncMock()) as sleep_mock:
+        await view_4h._send_with_spacing(AsyncMock(return_value=SimpleNamespace(id=1)))
+        sleep_mock.reset_mock()
+        await view_1h._send_with_spacing(AsyncMock(return_value=SimpleNamespace(id=2)))
+
+    sleep_mock.assert_awaited_once()
+    assert 0 < sleep_mock.await_args.args[0] <= 0.4
+
+
+async def test_send_message_repeats_market_header_on_every_tracked_chunk(notifier_bundle):
+    notifier, channel, file_handler = notifier_bundle
+    notifier._runtime.ready_event.set()
+
+    with patch("src.notifiers.notifier.asyncio.sleep", AsyncMock()):
+        result = await notifier.send_message("x" * 5000, channel_id=123)
+
+    header = "**BTC/USDC 4h @ binance**"
+    assert len(channel.calls) > 1
+    for sent in channel.calls:
+        assert sent["content"].startswith(header)
+        assert len(sent["content"]) <= 2000
+        assert sent["delete_after"] == 120.0
+    assert result.id == len(channel.calls)
+    assert file_handler.track_message.await_count == len(channel.calls)
+    tracked_ids = [call.kwargs["message_id"] for call in file_handler.track_message.await_args_list]
+    assert tracked_ids == list(range(1, len(channel.calls) + 1))
+    assert all(call.kwargs["expire_after"] == 120 for call in file_handler.track_message.await_args_list)
+
+
+async def test_root_notifier_lifecycle_never_reads_unbound_market():
+    class UnboundConfig:
+        BOT_TOKEN_DISCORD = "test-token"
+        FILE_MESSAGE_EXPIRY = 120
+
+        def __init__(self) -> None:
+            self.market_reads: list[str] = []
+
+        @property
+        def MARKET(self):
+            self.market_reads.append("MARKET")
+            raise RuntimeError("Config is not bound to one market")
+
+    config = UnboundConfig()
+    logger = MagicMock()
+    bot = MagicMock()
+    bot.user = SimpleNamespace(name="DummyBot")
+    bot.event = lambda fn: fn
+    bot.start = AsyncMock()
+    bot.is_closed = MagicMock(return_value=False)
+    bot.close = AsyncMock()
+    file_handler = MagicMock()
+    file_handler.initialize = MagicMock()
+    file_handler.shutdown = AsyncMock()
+
+    with patch("src.notifiers.notifier.asyncio.sleep", AsyncMock()):
+        notifier = DiscordNotifier(logger, config, MagicMock(), MagicMock(), bot, file_handler)
+        await notifier.start()
+        await notifier.on_ready()
+        await notifier.wait_until_ready()
+        await notifier.shutdown()
+
+    assert config.market_reads == []
+    assert logger.error.call_count == 0
+
+
+async def test_shutdown_on_market_views_closes_shared_resources_once():
+    config_4h = make_config(CRYPTO_PAIR="BTC/USDC", TIMEFRAME="4h", MAIN_CHANNEL_ID=777)
+    config_1h = make_config(CRYPTO_PAIR="BTC/USDC", TIMEFRAME="1h", MAIN_CHANNEL_ID=777)
+    bot = MagicMock()
+    bot.user = SimpleNamespace(name="DummyBot")
+    bot.event = lambda fn: fn
+    bot.is_closed = MagicMock(return_value=False)
+    bot.close = AsyncMock()
+    file_handler = MagicMock()
+    file_handler.initialize = MagicMock()
+    file_handler.shutdown = AsyncMock()
+    notifier = DiscordNotifier(MagicMock(), config_4h, MagicMock(), MagicMock(), bot, file_handler)
+    view_4h = notifier.with_config(config_4h)
+    view_1h = notifier.with_config(config_1h)
+
+    with patch("src.notifiers.notifier.asyncio.sleep", AsyncMock()):
+        await view_4h.shutdown()
+        await view_1h.shutdown()
+
+    file_handler.shutdown.assert_awaited_once()
+    bot.close.assert_awaited_once()
+
+
+def test_market_views_label_the_market_from_config(notifier_bundle):
+    root, _, _ = notifier_bundle
+    view_4h = root.with_config(make_config(CRYPTO_PAIR="BTC/USDC", TIMEFRAME="4h"))
+    view_1h = root.with_config(make_config(CRYPTO_PAIR="BTC/USDC", TIMEFRAME="1h"))
+
+    assert view_4h._market_label() == "BTC/USDC 4h @ binance"
+    assert view_1h._market_label() == "BTC/USDC 1h @ binance"
+    assert view_4h._market_label(symbol="ETH/USDC", timeframe="15m") == "ETH/USDC 15m @ binance"
 
 
 @pytest.mark.parametrize(

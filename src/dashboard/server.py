@@ -312,6 +312,7 @@ class DashboardServer:
             reload_requester=self.request_reload,
             market_guard=self._market_guard,
             active_markets_provider=self._active_markets,
+            trusted_networks=self.config.DASHBOARD_TRUSTED_NETWORKS,
         )
         app.include_router(settings_router.router)
 

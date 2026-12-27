@@ -375,6 +375,13 @@ async def test_ev_scenarios_keep_only_valid_inputs_for_the_calculator():
     ]
 
 
+async def test_missing_model_forecast_reaches_entry_gate_as_empty_scenarios():
+    reply = json.dumps({"narrative": NARRATIVE_ONLY, "analysis": {"signal": "SELL", "confidence": 63}})
+    processor, _ = make_json_parser_processor(reply)
+    result = await processor.process_analysis(system_prompt="system", prompt="prompt")
+    assert result["ev_scenarios"] == []
+
+
 async def test_an_unusable_ev_scenario_list_never_reaches_the_result():
     reply = json.dumps({
         "narrative": NARRATIVE_ONLY,

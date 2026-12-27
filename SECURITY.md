@@ -7,10 +7,11 @@ anchors for `master`, not supported versions.
 
 ## What is a vulnerability here
 
-- **The settings desk stops being loopback- or WireGuard-only.** `http://localhost:8000/admin/`
-  and `http://10.0.0.1:8000/admin/` (the WireGuard peer network) edit the four `config/*.ini` files and `keys.env`;
-  any route, LAN address, public tunnel path or missing `Origin`/`Host` check that lets a client
-  outside loopback and `10.0.0.0/24` read or write those files is a vulnerability.
+- **The settings desk stops being loopback- or trusted-network-only.** `http://localhost:8000/admin/`
+  and the networks listed in `[dashboard] trusted_networks` (default: loopback only) edit the four
+  `config/*.ini` files and `keys.env`; any route, LAN address, public tunnel path or missing
+  `Origin`/`Host` check that lets a client outside loopback and the configured trusted networks read
+  or write those files is a vulnerability.
 - **A path to the exchange that skips the guards.** The model's answer reaches an order only through
   the guard pipeline, the risk pipeline and the separate executor. Anything that lets a prompt, a web
   page, an MCP client or a dependency place or modify an order on its own is a vulnerability.

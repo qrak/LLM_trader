@@ -15,10 +15,7 @@ if TYPE_CHECKING:
 
 class NearestLevelValidator:
     PRICE_TOLERANCE_RELATIVE = 1e-4
-    BOUNDARY_ATR_MULTIPLE = 0.5
-    BOUNDARY_FADE_ATR = 2.0
-    RANGING_CHOPPINESS = 61.8
-    TRANSITIONAL_CHOPPINESS = 38.2
+
     def __init__(self, ladder_formatter: PriceLevelLadderFormatter) -> None:
 
         self.ladder_formatter = ladder_formatter
@@ -71,6 +68,10 @@ class NearestLevelValidator:
     ) -> list[dict[str, Any]]:
 
         claims: list[tuple[str, float, str]] = []
+        signal = str(analysis.get("signal") or "").upper()
+        target = analysis.get("take_profit")
+        if signal in ("BUY", "SELL") and isinstance(target, (int, float)):
+            claims.append(("LONG" if signal == "BUY" else "SHORT", float(target), "analysis"))
         for scenario in response.get("ev_scenarios") or []:
             if not isinstance(scenario, dict):
                 continue
@@ -78,10 +79,6 @@ class NearestLevelValidator:
             target = scenario.get("take_profit")
             if side in ("LONG", "SHORT") and isinstance(target, (int, float)):
                 claims.append((side, float(target), "ev_scenarios"))
-        signal = str(analysis.get("signal") or "").upper()
-        target = analysis.get("take_profit")
-        if signal in ("BUY", "SELL") and isinstance(target, (int, float)):
-            claims.append(("LONG" if signal == "BUY" else "SHORT", float(target), "analysis"))
         mismatches = []
         seen: set[tuple[str, float]] = set()
         for side, claimed, origin in claims:
@@ -122,7 +119,7 @@ class NearestLevelValidator:
         )
         if chop is None or adx is None or plus is None or minus is None:
             return False
-        if round(chop, 2) >= self.TRANSITIONAL_CHOPPINESS or round(adx, 2) < threshold:
+        if round(chop, 2) >= self.ladder_formatter.TRANSITIONAL_CHOPPINESS or round(adx, 2) < threshold:
             return False
         prev, last = rows[-2:]
         if len(prev) < 6 or len(last) < 6 or not last[5] > prev[5] >= 0:
@@ -140,41 +137,16 @@ class NearestLevelValidator:
         adx_strong_threshold: float | None,
     ) -> bool:
 
-        td = context.technical_data or {}
-        choppiness = self._finite(get_indicator_value(td, "choppiness"))
-        atr = self._finite(get_indicator_value(td, "atr"))
-        bounds = self.ladder_formatter.donchian_bounds(td)
-        threshold = self._finite(adx_strong_threshold)
-        if choppiness is None or atr is None or atr <= 0 or bounds is None or threshold is None:
+        eligibility = self.ladder_formatter.boundary_fade_eligibility(
+            context, adx_strong_threshold
+        )
+        row = eligibility.get(side)
+        if not row or not row["eligible"]:
             return False
-        choppiness = float(f"{choppiness:.2f}")
-        if choppiness < self.TRANSITIONAL_CHOPPINESS:
-            return False
-        if choppiness <= self.RANGING_CHOPPINESS:
-            adx = self._finite(get_indicator_value(td, "adx"))
-            if adx is None or float(f"{adx:.2f}") >= threshold:
-                return False
-            plus_di = self._finite(get_indicator_value(td, "plus_di"))
-            minus_di = self._finite(get_indicator_value(td, "minus_di"))
-            if plus_di is None or minus_di is None:
-                return False
-        lower, upper = bounds
-        if not lower <= price <= upper:
-            return False
-
-        if side == "LONG":
-            at_boundary = price - lower <= self.BOUNDARY_ATR_MULTIPLE * atr
-            target = upper
-        elif side == "SHORT":
-            at_boundary = upper - price <= self.BOUNDARY_ATR_MULTIPLE * atr
-            target = lower
-        else:
-            return False
-        if not at_boundary:
-            return False
+        target = row["target"]
         if math.isclose(claimed, target, rel_tol=self.PRICE_TOLERANCE_RELATIVE, abs_tol=1e-12):
             return True
-        distance = self.BOUNDARY_FADE_ATR * atr
+        distance = self.ladder_formatter.BOUNDARY_FADE_CAP_ATR * row["atr"]
         if abs(target - price) <= distance:
             return False
         cap = price + distance if side == "LONG" else price - distance

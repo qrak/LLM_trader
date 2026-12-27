@@ -343,8 +343,8 @@ class StopQualityAnalyzer:
             parts.append(f"fast-stop rate {narrow_fast:.0f}% vs {wider_fast_rate:.0f}%")
         parts.append(f"evidence strength: {strength} (n={support})")
         parts.append(
-            "Use this as evidence for the SL/TP decision, not as a hard floor; "
-            f"fast stop means a stop exit within {timeframe_minutes} minute(s)."
+            "Apply in the declared scope; "
+            f"fast stop = exit within {timeframe_minutes} minute(s)."
         )
         return "; ".join(parts) + "."
 

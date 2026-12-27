@@ -307,7 +307,7 @@ def test_the_prompt_sizing_cap_is_the_configured_one(build_config):
     ).build_decision_rules()
 
     assert "AGGRESSIVE 5% / NEUTRAL 5% / CONSERVATIVE 5%" in rules
-    assert "fall back to 0.05 (5%)" in rules
+    assert "fallback 0.05 (5%) if no profile" in rules
     assert "capped by max_position_size" in rules
     assert "AGGRESSIVE 10%" not in rules
 

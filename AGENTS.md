@@ -99,7 +99,7 @@ Closed trade → `BrainExperienceRecorder` → ChromaDB. Matched semantic rules 
 - Dashboard, brain entry lookup and query scripts reach history only through injected persistence or SQLite APIs.
 - `positions.json` round-trips the v1 attribution fields (`policy_version`, entry/sl/tp/exit sources, `exit_reason`, model/initial levels, `profit_lock_events`, `shadow_rule_id`); missing fields load as `unknown`/`None` (missing data, not zero), and experiences carry the same contract plus net PnL details.
 - **Zero backward compatibility, zero startup clutter.** `src/` and `start.py` stay canonical. Never run a data or schema migration, rehydration or legacy fallback during startup or service init. An explicit, testable migration runs from a separately invoked `scripts/` command; reading or normalising in memory without writing back is not a migration. Never add `sys.path.insert` or a startup rehydration loop to `start.py`.
-- **Classes first in `src/utils/`**: utility services are classes (`TokenCounter`, `PromptBudgetPolicy`, `PeakRates`). Existing module-level helpers (`data_utils`, `time_utils`, `indicator_classifier`, `pattern_recency`, `format_utils`, `profiler`) and decorator factories (`decorators.py`) remain; do not add new standalone helpers outside those exceptions (§10.4).
+- **Classes first in `src/utils/`**: utility services are classes (`TokenCounter`, `PromptBudgetPolicy`, `PeakRates`). Allowed module-level helpers: `data_utils`, `time_utils`, `indicator_classifier`, `pattern_recency`, `format_utils`, `profiler`, plus decorator factories in `decorators.py`; do not add new standalone helpers outside those exceptions (§10.4).
 
 ## 5. Configuration
 
@@ -141,7 +141,7 @@ data/, logs/Bot/YYYY_MM_DD/   runtime state (not committed) and logs
 
 - Exchanges: Binance, KuCoin, MEXC, Hyperliquid via CCXT. An unknown ccxt id is logged and skipped, never reported as an outage.
 - Market data: CoinGecko, Alternative.me, DeFiLlama, CCXT.
-- AI providers: exactly one per market row (`pair_providers`, `default` = `[ai_providers] provider`), and no fallback — Command Code, OpenCode Go, DeepSeek, OpenRouter, Google AI, Meta Model API, and `custom` (OpenAI- or Anthropic-compatible). Markets sharing one provider call it concurrently: there is no in-process lock or semaphore, the provider's own concurrency limit applies, and a `rate_limit:` reply is retried by the client retry policy. Command Code sends `CommandCode-Session-Id` and OpenCode sends `x-opencode-session`, one stable printable session id per provider + base URL + model, shared by every market on that model so they reuse one prompt cache; ids persist across restarts in `data/provider_sessions.json` and are written atomically when created. DeepSeek, OpenRouter, Google AI and Meta do not use a session header (upstream caching/routing); a `custom` endpoint can add one through `custom_headers`.
+- AI providers: exactly one per market row (`pair_providers`, `default` = `[ai_providers] provider`), and no fallback — Command Code, OpenCode Go, DeepSeek, OpenRouter, Google AI, Meta Model API, and `custom` (OpenAI- or Anthropic-compatible). Markets sharing one provider call it concurrently: there is no per-request lock or semaphore, the provider's own concurrency limit applies, and a `rate_limit:` reply is retried by the client retry policy. Command Code additionally spaces request starts: one process-wide 1 s limiter, shared by every Command Code market, model and base URL, holds each SDK attempt (initial, parameter retry and decorator retry) until its slot, so attempt starts are at least 1 s apart. The first attempt in a process starts immediately, and a retry backoff shorter than the interval waits only for the remainder, never an extra second. The limiter object is owned by the composition root and shared only within one process; an accepted configuration reload stops the loops and restarts the process (exit 42), so it gets a fresh limiter, and no limiter state is persisted. Every Command Code attempt logs its queue wait and the actual interval from the previous attempt start (`Provider attempt: ... interval_ms=<ms|-1> queue_ms=<ms>`, first attempt `interval_ms=-1` as missing). Command Code sends `CommandCode-Session-Id` and OpenCode sends `x-opencode-session`, one stable printable session id per provider + base URL + model, shared by every market on that model so they reuse one prompt cache; ids persist across restarts in `data/provider_sessions.json` and are written atomically when created. DeepSeek, OpenRouter, Google AI and Meta do not use a session header (upstream caching/routing); a `custom` endpoint can add one through `custom_headers`.
 - Decision gate: OpenRouter alpha Decisions endpoint (`/api/alpha/decisions`, `openai/gpt-6-luna-decisions`) over the same `OPENROUTER_API_KEY`; it scores an entry and may only shrink the size (`[decisions_gate] mode = off|shadow|size`), never veto.
 - Execution: external `llm_trader_executor` over HTTP, which places venue orders, writes the verdict/exit journals the bot reads, and is the only source of a real fill.
 - News: CoinDesk, CoinTelegraph, Decrypt, CryptoSlate RSS plus full-article enrichment over plain HTTP.
@@ -194,6 +194,14 @@ A fact belongs in exactly one document and is linked from the rest, never copied
 
 `python scripts/check_agents_md.py` fails when a path quoted in an AGENTS file or in a reader-facing doc (`README.md`, `CONTRIBUTING.md`, `docs/*.md`) no longer exists. Run it after any rename; CI runs it on every push.
 
+### 9.1 Current-state writing
+
+- Write only what exists and is active now. Delete entries for removed, absent, retired, disabled or backup-only things; never describe their absence, removal or history.
+- Every path, file, service, plugin and command named must exist and work; verify with `test -e`/`command -v` before saving. `python scripts/check_agents_md.py` gates quoted paths.
+- Before finishing any edit, grep the edited sections for `removed|usuni|no longer|formerly|previously|not installed|absent|retired|disabled|backup|restore|migrated|history` and delete or rewrite every hit that is not an active prohibition.
+- A statement that cannot be verified against the current host is not written.
+- History belongs in the commit message, change description or `CHANGELOG.md`, not in `AGENTS.md` or docs.
+
 ## 10. Code conventions
 
 ### 10.1 Comments and docstrings
@@ -219,7 +227,7 @@ No comments, no docstrings, no bare string standing in for one. A `#` comment in
 - A private helper used by one class is a `@staticmethod`/`@classmethod` of that class, never a loose `def` beside it. Gate: `python scripts/check_loose_helpers.py` (`ALLOWLIST` carries an accepted exception with its reason).
 - A new helper family is a class: stateful behaviour is a class instantiated once in `start.py`; a stateless family is one class of `@staticmethod`s (`NewsBoilerplateCleaner`, `ArticleBodyTextExtractor`, `ExitRecords`, `TradeHistoryReader`).
 - A free function survives only as a decorator factory (`retry_async`, `retry_api_call`), a `numba` kernel (`@njit` cannot compile a method), a framework entry point that must be free (MCP tool, FastAPI route, `main()`), or a pure function shared by two or more classes — named in the package file or the change description.
-- Module order: constants, helper functions, classes, module API. A `def` between two `class` statements means a helper was never absorbed.
+- Module order: constants, helper functions, classes, module API. A `def` between two `class` statements is a defect.
 
 ### 10.5 Types and data
 
@@ -265,10 +273,10 @@ No comments, no docstrings, no bare string standing in for one. A `#` comment in
 - Any `eval` / `exec` / `subprocess(shell=True)` / `os.system` / `pickle.loads` / `yaml.load` in `src/` is CRITICAL until proven otherwise.
 - Validate input with FastAPI/Pydantic models (`Field`, `Path`, `Query`), not hand-parsed dicts; never leak sensitive data in an error.
 - Use the established patterns: DOMPurify for every dynamic HTML string.
-- `/admin/` is the settings desk: `GET /api/settings/status` and its docs are public; config/keys reads and every write need loopback or the WireGuard network `10.0.0.0/24` (`TRUSTED_NETWORKS`, checked against client IP, every forwarded hop, `Host` and same-origin `Origin`/`Referer`, with `CF-Connecting-IP` and public `X-Forwarded-For` rejected). No login, session or cookie.
+- `/admin/` is the settings desk: `GET /api/settings/status` and its docs are public; config/keys reads and every write need loopback or a network in `[dashboard] trusted_networks` (default: loopback only; checked against client IP, every forwarded hop, `Host` and same-origin `Origin`/`Referer`, with `CF-Connecting-IP` and public `X-Forwarded-For` rejected). No login, session or cookie.
 - The settings desk never returns a secret value, logs only key names, writes atomically behind an etag conflict check, preserves INI comments/order/line endings, and validates the whole candidate set with `Config(config_paths=...)` before any write.
 - A security change is done only when you have exercised the attack vector and shown it fails; report severity, location, impact, fix and proof.
-- Any change to the settings-desk guard is a security change: exercise loopback, WireGuard peer, LAN, tunnel header, `Host` and `Origin` paths before reporting done.
+- Any change to the settings-desk guard is a security change: exercise loopback, WireGuard peer, configured trusted network, LAN, tunnel header, `Host` and `Origin` paths before reporting done.
 
 ## 12. Workflow and gates
 
@@ -327,7 +335,7 @@ Every mechanically provable rule names its gate, so an omission fails a command 
 | A phantom rollback becomes a statistic or a learned trade | `pytest tests/domain_trading/test_position_reconciliation.py -k phantom_close` |
 | A booked exit report is lost on restart | `pytest tests/domain_trading/test_bookkeeping_authority.py -k booked_exit_report` |
 | The deletion policy or its gate is removed | `pytest tests/domain_infra/test_deletion_policy.py` |
-| The settings desk is reachable outside loopback or WireGuard | `pytest tests/domain_infra/test_dashboard_settings.py -k "wireguard or forbidden or loopback"` |
+| The settings desk is reachable outside loopback or configured trusted networks | `pytest tests/domain_infra/test_dashboard_settings.py -k "wireguard or trusted or forbidden or loopback"` |
 | A secret value reaches a settings response or log | `pytest tests/domain_infra/test_settings_editor.py -k "never_returns or stays_out"` |
 | A secret value reaches the public console | `pytest tests/domain_infra/test_console_secrets.py` |
 | The console serves log data over HTTP or reads a client path | `pytest tests/domain_infra/test_dashboard_console.py -k "no_http_route or never_a_path"` |

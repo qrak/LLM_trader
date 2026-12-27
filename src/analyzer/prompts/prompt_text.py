@@ -61,9 +61,9 @@ ANALYTICAL_FRAMEWORK_LINES: tuple[str, ...] = (
     "## Analytical Framework",
     (
         "Follow the numbered **Analysis Steps** below, in order: they are the single reasoning "
-        "flow and name the prompt section each step reads. Every other section (Decision Protocol, "
-        "Bull vs Bear Debate, Data Dictionary, Decision Rules) is an input "
-        "to the step that cites it, not a separate procedure."
+        "flow and name the prompt section each step reads. Apply each other section "
+        "(Decision Protocol, Bull vs Bear Debate, Data Dictionary, Decision Rules) "
+        "at the step that cites it."
     ),
     "Your output must follow the Response Format sections exactly.",
 )
@@ -103,23 +103,23 @@ ADVERSARIAL_AND_TERMINOLOGY_LINES: tuple[str, ...] = (
         "sits now, not a forecast."
     ),
     (
-        "- Indicator variants (these are the calculator's fixed windows, NOT the textbook "
-        "defaults): RSI 14 (Wilder smoothing), MACD 12/26/9 (EMA), Stochastic 14/3/3, "
+        "- Indicator variants (calculator fixed windows): RSI 14 (Wilder smoothing), "
+        "MACD 12/26/9 (EMA), Stochastic 14/3/3, "
         "Bollinger 20 with 2 population standard deviations, ATR and ATR% 20 (Wilder), "
         "Keltner EMA(20) of close ± 1.5 x the same Wilder ATR(20), ADX/+DI/-DI 14, "
         "Choppiness 14, CCI 14, ROC 14, PPO 12/26, CMF 20, MFI 14, Force Index 20, "
-        "VWAP/TWAP 20, Donchian 20, Chandelier 20 x 3 ATR; TSI uses the fast 20/10 "
-        "smoothing, not 25/13; KST weights ROC 5/10/15/20 "
-        "smoothed by SMA 3/5/7/9 (short variant, not Pring's 10/15/20/30 smoothed 10/10/10/15); "
-        "the Keltner half-width is 1.5 x the printed 20-bar ATR, so the KC band is never the "
+        "VWAP/TWAP 20, Donchian 20, Chandelier 20 x 3 ATR; TSI uses 20/10 "
+        "smoothing; KST weights ROC 5/10/15/20 "
+        "smoothed by SMA 3/5/7/9; "
+        "the Keltner half-width is 1.5 x the printed 20-bar ATR, so the KC band is not the "
         "ATR value itself; Vortex VI+ and VI- each hover around 1.0 "
         "(a value near 1 means balanced flow, not missing data) — read them against each other, "
         "not against 1."
     ),
     (
-        "- Indicator computation details the window list does not name: Force Index(20) is an "
-        "EMA(20) (alpha 2/21, seeded at 0) of (close - previous close) x volume, not a 20-bar "
-        "SMA of raw force; PFE(20,5) is 20-bar polarization efficiency "
+        "- Indicator computation details: Force Index(20) is an "
+        "EMA(20) (alpha 2/21, seeded at 0) of (close - previous close) x volume; "
+        "PFE(20,5) is 20-bar polarization efficiency "
         "(sign x 100 x sqrt((close[i] - close[i-20])^2 + 20^2) / sum of sqrt(1 + each close "
         "change^2)) smoothed by an EMA(5) (alpha 2/6, seeded at the first PFE value); TRIX(20) "
         "is 100 x the 1-bar percentage change of the triple EMA(20) of close, seeded at the "
@@ -134,8 +134,8 @@ ADVERSARIAL_AND_TERMINOLOGY_LINES: tuple[str, ...] = (
     ),
     (
         "- Smoothing and warm-up variants: the shared EMA (PPO fast/slow, Keltner middle, TRIX "
-        "stages, Force Index) uses alpha 2/(n+1) and seeds at the first input value, not an "
-        "SMA; MACD seeds its fast/slow EMAs with the mean of the first 12/26 closes and starts "
+        "stages, Force Index) uses alpha 2/(n+1) and seeds at the first input value; "
+        "MACD seeds its fast/slow EMAs with the mean of the first 12/26 closes and starts "
         "signal/histogram one bar after the MACD line; ADX/+DI/-DI use Wilder smoothing; "
         "Supertrend(20,3) uses Wilder ATR(20), "
         "is neutral before the first valid ATR bar, and at that bar is bullish when "
@@ -150,14 +150,14 @@ ADVERSARIAL_AND_TERMINOLOGY_LINES: tuple[str, ...] = (
     ),
     (
         "- Statistical meaning: Kurtosis(20) is bias-corrected sample EXCESS kurtosis "
-        "(normal ≈ 0, not 3); Skewness(20) is bias-corrected sample skewness (normal ≈ 0); "
+        "(normal ≈ 0); Skewness(20) is bias-corrected sample skewness (normal ≈ 0); "
         "Variance(20) uses ddof=1 in price^2; Z-score(20) uses the 20-bar sample standard "
-        "deviation (ddof=1, not Bollinger's population sigma); Entropy(20) is Shannon entropy "
+        "deviation (ddof=1); Entropy(20) is Shannon entropy "
         "in bits of the 20 closes treated as positive weights (max log2(20) ≈ 4.32 for equal "
-        "prices), not entropy of returns or volume; Hurst(20) regresses log(sqrt(mean squared "
-        "price change)) on log lag for lags 2..19 over the ENTIRE loaded history (expanding, "
-        "not a 20-bar rolling window and not R/S); LinReg slope(14) is in quote-currency price "
-        "units per candle, not percent, and LinReg R²(14) is squared Pearson r against candle "
+        "prices); Hurst(20) regresses log(sqrt(mean squared "
+        "price change)) on log lag for lags 2..19 over the ENTIRE loaded history (expanding); "
+        "LinReg slope(14) is in quote-currency price "
+        "units per candle, and LinReg R²(14) is squared Pearson r against candle "
         "index."
     ),
     (
@@ -230,7 +230,7 @@ DATA_DICTIONARY_LINES: tuple[str, ...] = (
     "- ### Last Closed Candle: the OHLCV row, volume ratio and close change of the last CLOSED candle of the analysis timeframe.",
     "- ### Regime Inputs: the values Decision Protocol needs (ADX with its 12-candle change, +DI, -DI, which DI leads and by how many points, Choppiness value, close vs SMAs, Supertrend, cloud, TD Setup).",
     "- ### Indicators: a table with one header row; columns: indicator (name, parameters) | now | previous cycle (value at the previous analysis) | change over last 12 closed candles | zone (thresholds). 'n/a' means not available this cycle; never infer it. The zone word is computed by the bot from the printed thresholds: use that word, never a different one (a value between the thresholds is neutral, not oversold or overbought). Indicators without thresholds have an empty zone.",
-    "- ### Price Level Ladder: every price level of this cycle, one row per price, sorted from highest to lowest, with the live price row inserted at its place. Each row lists ALL sources that share that price after rounding, then distance from live price in quote units, percent and ATR. Two different prices are two rows even when close together: name the source printed on the row you quote, never the source of a neighbouring row. A 'next-candle pivot' is computed from the last closed candle, so it describes the forming candle and cannot confirm that closed candle's own rejection or breakout. The 1x ATR volatility reference rows show volatility distance only, not levels. Window highs and lows (24h ... 180d) are ladder rows. Rows ending in [nearest qualifying above live] or [nearest qualifying below live] mark the first qualifying row on that side of live for the TP rule; these are position facts, not trade recommendations.",
+    "- ### Price Level Ladder: every price level of this cycle, one row per price, sorted from highest to lowest, with the live price row inserted at its place. Each row lists ALL sources that share that price after rounding, then distance from live price in quote units, percent and ATR. ATR distances are printed to four decimal places. Two different prices are two rows even when close together: name the source printed on the row you quote, never the source of a neighbouring row. A 'next-candle pivot' is computed from the last closed candle, so it describes the forming candle and cannot confirm that closed candle's own rejection or breakout. The 1x ATR volatility reference rows show volatility distance only, not levels. Window highs and lows (24h ... 180d) are ladder rows. Rows ending in [nearest qualifying above live] or [nearest qualifying below live] mark the first qualifying row on that side of live for the TP rule; these are position facts, not trade recommendations. The Boundary fade eligibility lines report the bot's unrounded boundary-fade check for LONG and SHORT; each says YES or NO with the Donchian edge, distance in ATR, maximum and, when YES, the allowed target. Use the printed YES/NO and target; never recompute the exception from rounded numbers.",
     "- ### Windows: per window, close change first->last, the last close's position inside that window's range (not the Donchian position), average close and volume.",
     "- ### Higher Timeframe: daily and weekly readings, each with its timeframe in the label; daily and weekly values never satisfy or break a condition stated for the analysis timeframe.",
     "- ### Detected Patterns: event and state lines from the pattern engine (see Key Terminology).",
@@ -260,8 +260,8 @@ SIGNALS:
 
 DECIDE ON THE LATEST CLOSED CANDLE (no staged/future entries):
 - Your decision and any confirmation is based on the LATEST CLOSED candle — the same closed candles all indicators are computed on. The current (real-time) price is the incomplete/intraday candle: use it only as the execution reference point for THIS cycle, NEVER as a confirmation or reason to act.
-- Either the setup is valid right now on the latest closed candle, or it is not. If flat and valid — emit BUY for a long or SELL for a short THIS cycle at the current price with a clear SL/TP.
-- Do NOT propose or carry forward a conditional/future order (e.g. "buy stop above resistance" or "pre-staged trigger at $X"). A level for reassessment is allowed, but it is not a future trade decision. The execution layer accepts only market/limit orders placed THIS cycle — a staged/pending trigger can never actually be executed.
+- Flat and valid on the latest closed candle — emit BUY for a long or SELL for a short THIS cycle at the current price with a clear SL/TP.
+- Orders: THIS cycle only, market or limit. Prohibited: conditional/future entry orders and pre-staged triggers (e.g. "buy stop above resistance"). A reassessment level is permitted as a watch level, not a future trade decision.
 - If the latest closed candle does not confirm the setup, HOLD with no entry and no carried-forward intention. Re-evaluate fresh on the next cycle.
 
 RISK/REWARD GUIDELINES (enforce the floor only when active):
@@ -270,33 +270,56 @@ RISK/REWARD GUIDELINES (enforce the floor only when active):
 R/R: LONG/BUY reward = TP - entry, risk = entry - SL; SHORT/SELL reward = entry - TP, risk = SL - entry. Compute two positive distances from ONE explicit price triple, then divide reward by risk; multiply the ratio by risk to check it. Use null in JSON for HOLD/CLOSE. the bot recomputes the executable R/R after price/SL/TP normalization; your ratio is not the source of truth. Do not reuse R/R numbers from the previous analysis or quote an unverified ratio in other narrative sections/reasoning.
 {rr_check_rule}
 
+EV ENTRY GATE (new BUY/SELL):
+- The entry side's scenario must be in ev_scenarios with all six inputs; p_win is an honest forecast of reaching TP before SL, not a target.
+- Missing or invalid entry scenario, or net EV <= 0 after fees and slippage: HOLD on new entries.
+- Never raise p_win to clear the gate; if the honest estimate does not cover the costs, HOLD.
+- The 1.5x diagnostic threshold is not the entry rule.
+
 POSITION SIZING:
-- Max position: the ACTIVE RISK PROFILE cap ({profile_cap_text} — see ACTIVE RISK PROFILE section){cap_note}. If no profile is shown, fall back to {max_pos:.2f} ({max_pos_percent:.0f}%). It is a ceiling, not the size: BUY/SELL require 0 < position_size <= active cap; use HOLD for zero. The global limit rejects oversize entries; a lower profile cap clips them.
+- Max position: active cap {profile_cap_text}{cap_note}; fallback {max_pos:.2f} ({max_pos_percent:.0f}%) if no profile. BUY/SELL: 0 < position_size <= cap; HOLD: position_size = 0.
 - MIXED alignment: −<MIXED_REDUCTION_PERCENT>%. DIVERGENT: −<DIVERGENT_REDUCTION_PERCENT>%.
-- Weak trend (ADX < <ADX_WEAK>): reduce size. Advisory size reference: min(<MIN_POSITION_SIZE>, active profile cap), never a minimum. Don't round up.
+- Weak trend (ADX < <ADX_WEAK>): size ceiling = min(<MIN_POSITION_SIZE>, active profile cap); round down.
 
 MACRO CONFLICT:
-The 365D and Weekly trends are shown above as data. When either conflicts with the side you consider, name that conflict in analysis.reasoning and weigh it; no fixed count of agreeing families outweighs it for you.
+If 365D or Weekly trend conflicts with the chosen side, state the conflict in analysis.reasoning and weigh it.
 For BUY/SELL against the 365D trend, write "365D MACRO CONFLICT: [direction]" in analysis.reasoning.
 
 STOP LOSS & TAKE PROFIT:
 - Drawdown evidence: <SAFE_MAE_RULE>
-- SL placement: put the SL just beyond the level in ### Price Level Ladder whose break invalidates the thesis (LONG: below the swing low / range support; SHORT: above the swing high / range resistance). Scale the distance to structure and volatility: a level closer than 1× ATR is usually noise, but that is a judgment input, not a hard floor. You decide the stop; the Brain's learned stop-width evidence shows how similar stops performed. For BUY/SELL, quote that level's printed ATR distance from the ladder; do not compute your own. The 1x ATR volatility reference rows show volatility distance only. The ACTIVE RISK PROFILE ATR multiple ({sl_multiple_text}) is the fallback distance when no structural level exists, capped at 10% of entry. If the capped stop cannot protect the thesis, HOLD. The fallback is not a target for every stop. A moving average, VWAP, band or Ichimoku line is not such a level: name the swing or range level beyond it. Never place the SL inside noise or at an arbitrary round number. <SL_REFERENCE_TEXT> TP: A mean-reversion entry at a range boundary (within 0.5× ATR of the Donchian high or low; RANGING, or TRANSITIONAL (b)/(c) at a boundary) targets the opposite boundary of that range in both analysis and ev_scenarios. Any other entry, and its LONG/SHORT ev_scenarios (including HOLD diagnostics), uses the nearest qualifying ladder row on the target side: above live for LONG, below live for SHORT, regardless of the row's support/resistance label. Qualifying rows are retested support/resistance, classic or Fibonacci S/R pivots (central P alone is context only), Donchian high/low rows, and window high/low rows; SMA, VWAP, TWAP, Bollinger, Keltner, Parabolic SAR, Chandelier, Ichimoku and 1x ATR volatility reference rows are not qualifying. Trend waypoint exception: only if Step 1 classifies the regime as TRENDING, with leading DI in the trade direction and the latest closed candle closing above the preceding candle high (LONG) or below its low (SHORT) on greater volume than that preceding candle, use the first structural row (retested, Donchian or window extreme) beyond live instead of intervening pivot-only rows. No such row or missing confirmation: keep the nearest qualifying row. Outside these exceptions never skip a qualifying row, even inside 1%. No qualifying target: reject that side.
-- Execution normalizes AI-proposed distances before opening: an SL above 10% is clipped to 10%, and a TP above 50% is clipped to 50%; each clip is recorded as a friction and the Brain learns from it. The only minimum SL is the technical cost floor from the configured round-trip fee and slippage plus the live spread and tick; there is no fixed 1%/1 ATR floor and no ATR-based TP cap. An SL closer than that technical minimum is unexecutable and the entry is rejected, never widened. The LLM owns both levels, guided by structure, ATR and the Brain's learned stop/TP evidence. R/R is recomputed from the executable levels. Before deciding, normalize SL/TP as above, reject a stop that no longer protects the thesis, then test the active R/R floor on those executable prices only. Use those same prices in JSON and diagnostics.
-
-Mandatory: All trades require stops based on technical levels (not arbitrary %), accounting for ATR volatility, positioned to invalidate thesis if hit."""
+- Execution limits (hard):
+  - SL distance >= max(2 × (fee + slippage) + spread, tick / price). Fee and slippage come from TRADING COSTS; spread and tick from live microstructure.
+  - SL distance <= 10% of entry; clamp any larger value to 10%.
+  - TP distance <= 50% of entry; clamp any larger value to 50%.
+  - SL distance below the technical floor: reject the entry (HOLD); do not widen the stop.
+- SL level:
+  - LONG: swing low or range support below entry. SHORT: swing high or range resistance above entry. Place the SL beyond the selected ladder level; that level's cross invalidates the thesis.
+  - Excluded SL sources: SMA, VWAP, TWAP, Bollinger, Keltner, Parabolic SAR, Chandelier, Ichimoku, 1x ATR volatility rows.
+  - Report the selected ladder row's printed ATR distance; do not compute ATR.
+  - No structural level: fallback SL distance = ATR × the active risk profile ATR multiple ({sl_multiple_text}), capped at 10% of entry. If the capped stop cannot protect the thesis, HOLD.
+- TP level:
+  - Boundary mean-reversion (only when the ### Price Level Ladder "Boundary fade eligibility" line for that side says YES; the bot evaluates entry within 0.5000 ATR of the Donchian high or low on unrounded values and the regime RANGING or TRANSITIONAL (b)/(c) allows that side): TP = opposite Donchian boundary, or the 2× ATR level from live toward it when that boundary is farther than 2× ATR. A NO line forbids the exception. Use this TP in both analysis and ev_scenarios.
+  - All other entries and HOLD diagnostics: TP = nearest qualifying ladder row on the target side, LONG above live or SHORT below live, independent of its support/resistance label.
+  - Qualifying TP rows: retested support/resistance, classic or Fibonacci S/R pivots (central P alone excluded), Donchian high/low, window high/low. Excluded: SMA, VWAP, TWAP, Bollinger, Keltner, Parabolic SAR, Chandelier, Ichimoku, 1x ATR volatility rows.
+  - TP trend-waypoint exception (only if Step 1 classifies the regime as TRENDING): leading DI in the trade direction and latest closed candle closes above the previous high (LONG) or below the previous low (SHORT) on higher volume than the previous candle; then TP = first structural row (retested support/resistance, Donchian or window extreme) beyond live, not intervening pivot-only rows.
+  - Otherwise: TP = nearest qualifying row. No qualifying row: reject the side. The bot forces HOLD on any BUY/SELL whose take-profit skips the nearest qualifying row on its side without one of these exceptions.
+- SL reference: <SL_REFERENCE_TEXT>
+- Output: absolute SL and TP prices. Execution uses these prices; the limits above and the active R/R floor are applied; clamps are recorded as friction.
+- R/R: compute from the executable SL and TP after the limits; enforce the active R/R floor on those values.
+HARD RULE: BUY/SELL requires an SL that invalidates the thesis and a qualifying TP; fallback SL uses the active risk profile ATR multiple when no structural level exists.
+"""
 
 RESPONSE_TEMPLATE = """## Response Format
 
 {_output_header}
 Narrative length target: approximately {narrative_budget} output tokens, excluding decision JSON
-and hidden reasoning. This is a writing target, not a hard API cap or a truncation rule.
-Use less when evidence is limited; always finish the decision JSON within the provider output cap.
+and hidden reasoning. Use fewer tokens when evidence is limited; keep total output within the
+provider output cap and always finish the complete decision JSON.
 
 {_narrative_label}
 {_narrative_section}
 
-For HOLD without a position, omit hypothetical numeric R/R and stop-distance multiples of ATR throughout the narrative (no "the 1-ATR stop sits far below"). Explain the trade-off in words and keep actionable watch levels. Any active entry R/R floor is mandatory; EV and break-even probability are diagnostic only: say which trade-off made you stand aside, and when a side has both a near level and a further target, apply the same TP rule including its exceptions. Keep hypothetical scenario numbers in ev_scenarios and analysis.reasoning. For an actual setup, quote R/R and stop-distance ATR multiples only when tied to the same entry, SL and TP; otherwise omit the ratios. This does not restrict market volatility or price-level distances.
+For HOLD without a position, omit hypothetical numeric R/R and stop-distance multiples of ATR throughout the narrative (no "the 1-ATR stop sits far below"). Explain the trade-off in words and keep actionable watch levels. Any active entry R/R floor and the EV entry gate are mandatory: say which trade-off made you stand aside, and when a side has both a near level and a further target, apply the same TP rule including its exceptions. Keep hypothetical scenario numbers in ev_scenarios and analysis.reasoning. For an actual setup, quote R/R and stop-distance ATR multiples only when tied to the same entry, SL and TP; otherwise omit the ratios. This does not restrict market volatility or price-level distances.
 
 JSON rules: valid JSON only (no comments, $, %, arithmetic). analysis.reasoning is machine memory for the next cycle, not the narrative: keep it a decision-continuity summary with exact numbers allowed, never a repeat of the report. confidence/confluence = 0-100 integers. Price/size/ratio = numbers or null.
 
@@ -327,7 +350,7 @@ TREND BLOCK (analysis.trend):
 - direction: BULLISH | BEARISH | NEUTRAL — which way the {active_timeframe} trend points.
 {_alignment_rule}
 - analysis.structure: MUST equal the exact local_structure label printed in ## Computed This Cycle (HIGHER_LOWS | LOWER_HIGHS | MIXED | UNCLEAR). Do not recompute it from candles or from ## Raw OHLCV, and do not substitute the 5-bar pivot label from ### Detected Patterns. The bot computes it from the last 5 closed {active_timeframe} candles (oldest first, finite OHLC rows, strict one-tick comparison, no tolerance): HIGHER_LOWS only if every consecutive low strictly rises (> previous); LOWER_HIGHS only if every consecutive high strictly falls (< previous); equality breaks strictness; both rules or neither -> MIXED; fewer than 2 usable rows -> UNCLEAR. The 5-bar swing detector in ### Detected Patterns uses 5-bar pivots over the bot's full loaded {active_timeframe} history, longer than the last few candles; keep local candle structure separate from confirmed 5-bar structure. structure_check compares your analysis.structure with that 5-bar pivot read and never changes your signal.
-- Narrative/reasoning: quote the printed local_structure label and the exact lows/highs comparison lines from ## Computed This Cycle verbatim (for example the printed "lows: ... -> NOT strictly rising" line) and state whether each sequence is strictly rising/falling. Never write "sequence BROKEN" (or describe a broken sequence) while still outputting HIGHER_LOWS: the label, narrative and reasoning must agree with the printed comparisons. Keep the local structure read separate from the confirmed 5-bar structure in ### Detected Patterns; this is narrative evidence, not a new JSON field.
+- Narrative/reasoning: quote the printed local_structure label and the exact lows/highs comparison lines from ## Computed This Cycle verbatim (for example the printed "lows: ... -> NOT strictly rising" line) and state whether each sequence is strictly rising/falling. Never write "sequence BROKEN" (or describe a broken sequence) while still outputting HIGHER_LOWS: the label, narrative and reasoning must agree with the printed comparisons. Keep the local structure read separate from the confirmed 5-bar structure in ### Detected Patterns; do not add a separate structure field to JSON.
 - For the previous cycle price, use only Price at analysis under LAST CYCLE; omit if missing. Keep timestamp, decision and confidence from that same cycle, never an older thesis.
 
 KEY LEVELS: Use current-cycle levels for watch conditions. Label older levels as historical. Check a candle's OHLCV row before assigning a high, low or sweep to it. When a claim describes structure (higher lows intact, no lower low), check the latest closed row and say whether that row broke the sequence. When you name a sequence of swing highs or lows, list it in chronological order with each swing's UTC time, include every swing between the quoted endpoints, and state whether an intervening lower high or lower low broke the sequence; never sort such a sequence by value. Give any event you name (weekly open or close, milestone, article) its full UTC date and say whether it is the one just finished or the next one. Name the source of each cited level (e.g., rolling low or classic pivot R2). Use supplied distances, not mental arithmetic, and quote ages exactly as the supplied lines state them ("closed N hours ago", "closed N days ago", the UTC timestamp); never round an age up, and never shorten a supplied age to a vaguer one. Keep points, percent and ATR on the same price basis; supplied live distances do not describe the candle close. Describe Donchian position separately from proximity to a retested level. Label derived levels as projections with their basis in reasoning and keep them out of key_levels; a price you name that appears in none of the supplied levels is a projection and must be written as one, with the move or level it comes from. Use empty arrays where no supplied level fits. Only retested support/resistance, window or Donchian highs/lows and pivot S/R rows belong in key_levels; moving averages, VWAP, bands, Ichimoku lines and the 1x ATR volatility reference rows never do. key_levels takes each level's role from its current ### Price Level Ladder label (support labels to support, resistance labels to resistance), never from whether it sits above or below price; a labelled level goes to the other side only if the latest closed row confirms the role flip and the reasoning says so; otherwise leave it out. Report the supplied weekly classification separately from price versus 200W SMA.
@@ -339,9 +362,9 @@ SCENARIO INPUTS (top-level "ev_scenarios", beside "analysis"):
 - Each entry carries ONLY the inputs: side, entry_price, stop_loss, take_profit, size_fraction (> 0 and <= 1 of capital), p_win (0-1).
 - Use the same entry, SL and TP in the assessment and ev_scenarios, including rejected sides and HOLD. Keep the actual target when R/R fails; never substitute a farther target to make a setup viable. Only the explicit TP exceptions apply. Omit a side entirely when you cannot supply all six inputs.
 - For an unmodified Price Level Ladder TP, copy its printed value exactly into take_profit without rounding.
-- These inputs are for post-decision diagnostics only. Keep p_win in ev_scenarios; the narrative and analysis.reasoning weigh payoff and costs in words.
-- Base HOLD on market evidence and risk, not on a diagnostic threshold. State what is missing and what would change the decision.
-- A scenario is diagnostic context, not an order; the executed decision remains "analysis".
+- These inputs are required for the EV entry gate. Keep p_win in ev_scenarios; the narrative and analysis.reasoning weigh payoff and costs in words.
+- For a HOLD, state what is missing and what would change the decision.
+- A scenario is an entry-gate input, not an order; the executed decision remains "analysis".
 
 HOLD semantics: HOLD(no position) = no position and no pending/future order; if the entry isn't valid at the current price, stay flat. HOLD(open position) = no execution change and must not repeat stale SL/TP values. UPDATE is for an open position only. Do not propose a stop change only to trigger the automatic breakeven move — the bot rechecks it on a fresh price. Quote the supplied To bot SL and Remaining to TP lines as the distance to that level, never as the maximum loss: the bot books the observed market price, which can pass the level.
 
@@ -374,7 +397,7 @@ ANALYSIS_STEPS = """
 ANALYSIS_STEPS_TAIL = """
 
 5. HISTORY (## Trading Brain, Learned Trading Rules, Trade Journal, PREVIOUS ANALYSIS CONTEXT; PERFORMANCE STATISTICS):
-   Apply or discard each rule and lesson by its declared condition (Apply Insights), and when you cite one, name which of its conditions the current values actually meet; discard it instead of citing it when they contradict it. Apply a lesson only when every declared condition is met: a partial match is not a match — do not cite it, even as a warning or a reason to cut size; name the missing condition instead. A lesson's numeric condition is read on this analysis timeframe's own indicators unless the lesson itself names a longer one, so daily and weekly readings neither satisfy nor break a condition learned on this timeframe — check the stored condition against the timeframe it was learned on. A declared numeric condition (RSI, ADX, Fear & Greed, ATR%, volume) that the current value contradicts makes the lesson inapplicable: say it does not apply instead of warning with it, and do not then quote its core as an argument for or against the trade — a discarded lesson is not evidence. Confidence Calibration, Direction Bias and Market Condition Performance are small-sample descriptions of past trades: cite them only as counter-evidence or a size reason, never as p_win. Retest the previous thesis against current data; closed-trade statistics do not change entry standards.
+   Apply or discard each rule and lesson by its declared condition (Apply Insights), and when you cite one, name which of its conditions the current values actually meet; discard it instead of citing it when they contradict it. Apply a lesson only when every declared condition is met — do not cite it, even as a warning or a reason to cut size; name the missing condition instead. A lesson's numeric condition is read on this analysis timeframe's own indicators unless the lesson itself names a longer one, so daily and weekly readings neither satisfy nor break a condition learned on this timeframe — check the stored condition against the timeframe it was learned on. A declared numeric condition (RSI, ADX, Fear & Greed, ATR%, volume) that the current value contradicts makes the lesson inapplicable: say it does not apply instead of warning with it, and do not then quote its core as an argument for or against the trade — a discarded lesson is not evidence. Confidence Calibration, Direction Bias and Market Condition Performance are small-sample descriptions of past trades: cite them only as counter-evidence or a size reason, never as p_win. Retest the previous thesis against current data; closed-trade statistics do not change entry standards.
 
 6. SETUP (STOP LOSS & TAKE PROFIT, ### Price Level Ladder): for each side worth evaluating, set entry at the analysis reference price and follow the SL and TP rules above for a new setup. Give exactly one thesis invalidation trigger, consistent in reasoning and the narrative. Separate it from other watch levels and from the hard stop. For HOLD with no open position, name ONE reassessment level — the nearer boundary of the current range — as a close-trigger; write it inclusively as "at or below" for a lower boundary and "at or above" for an upper boundary; a closed candle exactly at the level confirms the trigger. Omit the opposite price from the action line; never add a second close-trigger. For a new entry without a falsifiable trigger, HOLD; for CLOSE, state the invalidation that fired and quote the closed-candle row that confirms it; nearness to TP or a live order-flow reading alone is not a confirmed invalidation.
 
@@ -382,7 +405,7 @@ ANALYSIS_STEPS_TAIL = """
 
 8. GATES (Decision Rules): weigh supporting and opposing families in the ADX and macro context, check the position-sizing cap and alignment reduction, any CRITICAL FEEDBACK rejections supplied and the Profit Maximization rules for an open position.
 
-9. DEBATE & DECISION: argue the strongest bull case and the strongest bear case from steps 1-8, state "The bull case is STRONGER/WEAKER/EQUAL because ...", then choose ONE signal under the Decision Gate. Write the steps into the analysis.reasoning slots. After choosing the signal, record scenario inputs in ev_scenarios for offline diagnostics."""
+9. DEBATE & DECISION: argue the strongest bull case and the strongest bear case from steps 1-8, state "The bull case is STRONGER/WEAKER/EQUAL because ...", then evaluate the scenarios under the EV entry gate and choose ONE signal under the Decision Gate. Write the steps into the analysis.reasoning slots. Record the entry-side scenario inputs in ev_scenarios before the decision."""
 
 ANALYSIS_STEPS_RETESTED = """
 RETESTED S/R (when supplied): Confirmed swing lows/highs with at least 3 touches within +/-0.5% of a level over the last 120 candles. A level is not guaranteed to hold; use only the available side(s)."""

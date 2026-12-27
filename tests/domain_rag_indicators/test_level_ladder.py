@@ -56,7 +56,7 @@ def test_rows_are_sorted_highest_first_with_the_live_price_in_place(ladder):
 def test_equal_values_share_one_row_and_near_values_stay_apart(ladder):
     text = ladder.format_ladder(ladder_context(), "4h")
 
-    assert "51087.48 | Donchian high (20 4h candles); 24h high (4h candles) | +2865.02; +5.94%; +1.84 ATR" in text
+    assert "51087.48 | Donchian high (20 4h candles); 24h high (4h candles) | +2865.02; +5.94%; +1.8367 ATR" in text
     assert "48123.34 | SMA20 4h; Bollinger middle band 4h |" in text
     assert "46042.81 | classic pivot S3 4h (next-candle pivot) |" in text
     assert "46041.74 | Donchian low (20 4h candles) |" in text
@@ -70,7 +70,7 @@ def test_every_source_names_its_timeframe(ladder):
     assert "68409.07 | SMA200 weekly |" in text
     assert "54592.51 | Ichimoku Kijun daily |" in text
     assert "87500.00 | 180d high (daily candles) |" in text
-    assert "49782.30 | 1x ATR volatility reference for SHORT | +1559.84; +3.23%; +1.00 ATR" in text
+    assert "49782.30 | 1x ATR volatility reference for SHORT | +1559.84; +3.23%; +1.0000 ATR" in text
 
 
 def test_invalid_levels_produce_no_row(ladder):
@@ -143,8 +143,8 @@ def test_low_priced_levels_keep_distinct_precision_and_distances(ladder):
     text = ladder.format_ladder(context, "1h")
 
     assert ">>> live price 0.04739 <<<" in text
-    assert "0.0474 | classic pivot P 1h (next-candle pivot) | +0.00001; +0.02%; +0.02 ATR" in text
-    assert "0.047355 | retested support (120 1h candles) | -0.000035; -0.07%; -0.09 ATR" in text
+    assert "0.0474 | classic pivot P 1h (next-candle pivot) | +0.00001; +0.02%; +0.0250 ATR" in text
+    assert "0.047355 | retested support (120 1h candles) | -0.000035; -0.07%; -0.0875 ATR" in text
 
 
 def test_ladder_marks_the_nearest_qualifying_rows_on_both_sides_of_live(ladder):
@@ -174,3 +174,51 @@ def test_donchian_rows_fall_back_to_valid_alias_when_basic_values_are_invalid(la
 
     assert "51087.48 | Donchian high (20 4h candles); 24h high (4h candles)" in text
     assert "46041.74 | Donchian low (20 4h candles)" in text
+
+
+def test_boundary_fade_eligibility_for_sol_is_no_on_unrounded_distance(ladder):
+    context = ladder_context(price=60.28, atr=0.396456)
+    context.technical_data.update(
+        choppiness=59.10, adx=22.22, plus_di=21.0, minus_di=19.95,
+        basic_support=58.0, donchian_lower=58.0,
+        basic_resistance=60.48, donchian_upper=60.48,
+        fib_pivot_s1=60.12532666666667,
+    )
+    text = ladder.format_ladder(context, "1h", adx_strong_threshold=25)
+
+    assert "SHORT boundary fade: NO" in text
+    assert "LONG boundary fade: NO" in text
+    assert "distance 0.5045 ATR" in text
+    assert "+0.5045 ATR" in text
+
+
+def test_boundary_fade_eligibility_shows_yes_and_no_for_both_sides(ladder):
+    context = ladder_context(price=56.60, atr=0.609)
+    context.technical_data.update(
+        choppiness=50.0, adx=22.0, plus_di=30.0, minus_di=20.0,
+        basic_support=56.49, donchian_lower=56.49,
+        basic_resistance=58.33, donchian_upper=58.33,
+    )
+    context.market_metrics = {}
+    context.long_term_data = {}
+    context.weekly_macro_indicators = {}
+    text = ladder.format_ladder(context, "1h", adx_strong_threshold=25)
+
+    assert "LONG boundary fade: YES" in text
+    assert "target: Donchian high row" in text
+    assert "SHORT boundary fade: NO" in text
+    assert "distance 0.1806 ATR" in text
+
+
+def test_boundary_eligibility_uses_the_supplied_adx_threshold(ladder):
+    context = ladder_context(price=56.60, atr=0.609)
+    context.technical_data.update(
+        choppiness=50.0, adx=22.0, plus_di=30.0, minus_di=20.0,
+        basic_support=56.49, donchian_lower=56.49,
+        basic_resistance=58.33, donchian_upper=58.33,
+    )
+    at_25 = ladder.format_ladder(context, "1h", adx_strong_threshold=25)
+    at_20 = ladder.format_ladder(context, "1h", adx_strong_threshold=20)
+
+    assert "ADX_STRONG 25" in at_25 and "LONG boundary fade: YES" in at_25
+    assert "ADX_STRONG 20" in at_20 and "LONG boundary fade: NO" in at_20

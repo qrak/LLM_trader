@@ -478,6 +478,7 @@ class AnalysisEngine:
             history=history,
             pattern_quality=pattern_quality,
             timeframe_alignment=timeframe_alignment,
+            adx_strong_threshold=adx_strong_threshold,
         )
         assert self.prompt_builder is not None
         prompt_metadata = self.prompt_builder.get_prompt_metadata()

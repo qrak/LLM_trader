@@ -259,7 +259,7 @@ def boundary_context(
         (61.80, 25.0, 30.0, 20.0, 25.0, False),
         (50.0, 22.0, 30.0, 25.0, 25.0, True),
         (50.0, 22.0, 35.0, 25.0, 25.0, True),
-        (50.0, 24.999, 35.0, 25.0, 25.0, False),
+        (50.0, 24.999, 35.0, 25.0, 25.0, True),
         (38.19, 22.0, 35.0, 25.0, 25.0, False),
         (38.20, 22.0, 35.0, 25.0, 25.0, True),
         (50.0, 22.0, 30.0, None, 25.0, False),
@@ -358,3 +358,169 @@ def test_trend_target_needs_closed_break_with_volume(volume, skip):
     context.ohlcv_candles = np.array([[0, 1460, 1470, 1455, 1465, 10], [1, 1465, 1475, 1460, 1474, volume]])
     check = make_validator().validate(response("LONG", 1493), context, 25)
     assert bool(check["mismatches"]) is skip
+
+
+def sol_context() -> AnalysisContext:
+    context = make_context()
+    context.symbol = "SOL/USDT"
+    context.current_price = 60.28
+    context.technical_data = {
+        "atr": 0.396456,
+        "choppiness": 59.10,
+        "adx": 22.22,
+        "plus_di": 21.0,
+        "minus_di": 19.95,
+        "basic_support": 58.0,
+        "basic_resistance": 60.48,
+        "donchian_lower": 58.0,
+        "donchian_upper": 60.48,
+        "fib_pivot_s1": 60.12532666666667,
+    }
+    return context
+
+
+def actual_entry(signal: str, take_profit: float) -> dict:
+    return {
+        "analysis": {
+            "signal": signal,
+            "entry_price": 60.28,
+            "stop_loss": 60.60,
+            "take_profit": take_profit,
+            "risk_reward_ratio": 2.72,
+            "position_size": 0.04,
+            "quantity": 6.648846,
+            "order_type": "market",
+            "reduce_only": False,
+        },
+        "ev_scenarios": [{
+            "side": "SHORT", "entry_price": 60.28, "stop_loss": 60.60,
+            "take_profit": take_profit, "size_fraction": 0.04, "p_win": 0.40,
+        }],
+    }
+
+
+def test_sol_boundary_fade_is_ineligible_at_unrounded_distance():
+    context = sol_context()
+    ladder_formatter = make_validator().ladder_formatter
+    findings = ladder_formatter.boundary_fade_eligibility(context, 25.0)
+
+    assert findings["SHORT"]["distance_atr"] == pytest.approx(0.2 / 0.396456)
+    assert findings["SHORT"]["eligible"] is False
+    assert findings["LONG"]["eligible"] is False
+    ladder = ladder_formatter.format_ladder(context, "1h", adx_strong_threshold=25.0)
+    assert "SHORT boundary fade: NO" in ladder
+    assert "distance 0.5045 ATR" in ladder
+    assert "+0.5045 ATR" in ladder
+
+
+def test_processor_forces_hold_when_actual_tp_skips_nearest_without_exception():
+    processor = AnalysisResultProcessor(
+        MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(),
+        nearest_level_validator=make_validator(),
+    )
+    processor.context = sol_context()
+    payload = actual_entry("SELL", 59.41)
+
+    processor._validate_nearest_levels(payload, 25.0)
+
+    assert payload["analysis"]["signal"] == "HOLD"
+    assert payload["analysis"]["take_profit"] is None
+    assert payload["analysis"]["entry_price"] is None
+    assert payload["ev_scenarios"][0]["take_profit"] == 59.41
+    mismatch = payload["analysis"]["nearest_level_check"]["mismatches"][0]
+    assert mismatch["origin"] == "analysis"
+    assert mismatch["claimed_tp"] == 59.41
+    assert mismatch["nearest"] == pytest.approx(60.12532666666667)
+    processor.logger.warning.assert_called_once()
+
+
+def test_processor_does_not_block_for_an_alternative_scenario_mismatch():
+    processor = AnalysisResultProcessor(
+        MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(),
+        nearest_level_validator=make_validator(),
+    )
+    processor.context = make_context()
+    payload = {
+        "analysis": {
+            "signal": "SELL", "entry_price": 1474.42, "stop_loss": 1494.50,
+            "take_profit": 1474.08, "position_size": 0.02, "quantity": 1.0,
+        },
+        "ev_scenarios": [{
+            "side": "SHORT", "entry_price": 1474.42, "stop_loss": 1494.50,
+            "take_profit": 1470.0, "size_fraction": 0.02, "p_win": 0.45,
+        }],
+    }
+
+    processor._validate_nearest_levels(payload)
+
+    assert payload["analysis"]["signal"] == "SELL"
+    assert payload["analysis"]["take_profit"] == 1474.08
+    assert payload["analysis"]["nearest_level_check"]["mismatches"][0]["origin"] == "ev_scenarios"
+    processor.logger.warning.assert_not_called()
+
+
+def test_processor_keeps_actual_entry_that_uses_eligible_boundary_fade():
+    processor = AnalysisResultProcessor(
+        MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(),
+        nearest_level_validator=make_validator(),
+    )
+    processor.context = boundary_context(
+        choppiness=50.0, adx=22.0, plus_di=30.0, minus_di=20.0, price=58.15,
+        lower=56.49, upper=58.33, atr=0.609,
+    )
+    payload = {
+        "analysis": {
+            "signal": "SELL", "entry_price": 58.15, "stop_loss": 58.35,
+            "take_profit": 56.49, "position_size": 0.02, "quantity": 1.0,
+        },
+    }
+
+    processor._validate_nearest_levels(payload)
+
+    assert payload["analysis"]["signal"] == "SELL"
+    assert payload["analysis"]["take_profit"] == 56.49
+    assert payload["analysis"]["nearest_level_check"]["mismatches"] == []
+    processor.logger.warning.assert_not_called()
+
+
+def test_processor_keeps_actual_entry_that_uses_trend_waypoint_exception():
+    processor = AnalysisResultProcessor(
+        MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(),
+        nearest_level_validator=make_validator(),
+    )
+    context = make_context()
+    context.technical_data.update(choppiness=30, adx=31, plus_di=35, minus_di=15)
+    context.ohlcv_candles = np.array([
+        [0, 1460, 1470, 1455, 1465, 10], [1, 1465, 1475, 1460, 1474, 11],
+    ])
+    processor.context = context
+    payload = {
+        "analysis": {
+            "signal": "BUY", "entry_price": 1474.42, "stop_loss": 1455.0,
+            "take_profit": 1493.0, "position_size": 0.02, "quantity": 1.0,
+        },
+    }
+
+    processor._validate_nearest_levels(payload, 25.0)
+
+    assert payload["analysis"]["signal"] == "BUY"
+    assert payload["analysis"]["take_profit"] == 1493.0
+    assert payload["analysis"]["nearest_level_check"]["mismatches"] == []
+
+
+@pytest.mark.parametrize("signal", ["UPDATE", "CLOSE", "HOLD"])
+def test_processor_leaves_open_position_signals_untouched(signal):
+    processor = AnalysisResultProcessor(
+        MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(),
+        nearest_level_validator=make_validator(),
+    )
+    processor.context = sol_context()
+    payload = {"analysis": {
+        "signal": signal, "entry_price": 60.28, "stop_loss": 60.60,
+        "take_profit": 59.41, "position_size": 0.0,
+    }}
+
+    processor._validate_nearest_levels(payload, 25.0)
+
+    assert payload["analysis"]["signal"] == signal
+    assert payload["analysis"]["take_profit"] == 59.41

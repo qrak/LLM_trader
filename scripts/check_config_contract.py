@@ -15,6 +15,7 @@ ALLOWLIST: dict[str, str] = {
     "executor_api.intent_journal_path": "optional override; the default is derived from [directories] data_dir",
     "general.pair_exchanges": "optional per-row market list; absent means auto for every row, commented in the template",
     "general.pair_providers": "optional per-row market list; absent means default for every row, commented in the template",
+    "dashboard.trusted_networks": "optional CIDR allowlist; absent means loopback only, commented in the template",
 }
 
 

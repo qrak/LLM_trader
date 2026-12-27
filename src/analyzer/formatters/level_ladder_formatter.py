@@ -2,6 +2,7 @@
 import math
 from typing import TYPE_CHECKING, Any
 
+from src.trading.threshold_defaults import apply_defaults
 from src.utils.data_utils import get_indicator_value
 
 from ..market_metrics_calculator import MarketMetricsCalculator
@@ -13,6 +14,10 @@ if TYPE_CHECKING:
 
 class PriceLevelLadderFormatter:
     NEXT_CANDLE = "next-candle pivot"
+    BOUNDARY_FADE_ATR_MULTIPLE = 0.5
+    BOUNDARY_FADE_CAP_ATR = 2.0
+    RANGING_CHOPPINESS = 61.8
+    TRANSITIONAL_CHOPPINESS = 38.2
     NON_LEVEL_PREFIXES = (
         "1x ATR volatility reference",
         "classic pivot P ",
@@ -31,7 +36,13 @@ class PriceLevelLadderFormatter:
 
         self.format_utils = format_utils
 
-    def format_ladder(self, context: Any, timeframe: str, fee: float | None = None) -> str:
+    def format_ladder(
+        self,
+        context: Any,
+        timeframe: str,
+        fee: float | None = None,
+        adx_strong_threshold: float | None = None,
+    ) -> str:
 
         price = self._positive(context.current_price)
         td = context.technical_data or {}
@@ -66,6 +77,7 @@ class PriceLevelLadderFormatter:
         position = self._donchian_position(td, price)
         if position:
             lines.append(position)
+        lines.extend(self._boundary_fade_lines(context, adx_strong_threshold))
         missing = [
             side for side, key in (("support", "retested_support"), ("resistance", "retested_resistance"))
             if self._positive(get_indicator_value(td, key)) is None
@@ -73,6 +85,105 @@ class PriceLevelLadderFormatter:
         if missing:
             lines.append(f"Retested S/R ({TechnicalCalculator.RETEST_WINDOW} bars): no {' or '.join(missing)} level this cycle")
         return "\n".join(lines)
+
+    def boundary_fade_eligibility(
+        self, context: Any, adx_strong_threshold: float | None = None
+    ) -> dict[str, dict[str, Any]]:
+
+        td = context.technical_data or {}
+        price = self._positive(context.current_price)
+        atr = self._positive(get_indicator_value(td, "atr"))
+        bounds = self.donchian_bounds(td)
+        threshold = self._boundary_threshold(adx_strong_threshold)
+        chop = self._finite(get_indicator_value(td, "choppiness"))
+        adx = self._finite(get_indicator_value(td, "adx"))
+        plus_di = self._finite(get_indicator_value(td, "plus_di"))
+        minus_di = self._finite(get_indicator_value(td, "minus_di"))
+        if chop is None:
+            regime_allowed = False
+        elif chop > self.RANGING_CHOPPINESS:
+            regime_allowed = True
+        elif chop < self.TRANSITIONAL_CHOPPINESS:
+            regime_allowed = False
+        else:
+            regime_allowed = (
+                threshold is not None and adx is not None
+                and plus_di is not None and minus_di is not None and adx < threshold
+            )
+        available = price is not None and atr is not None and bounds is not None
+        result: dict[str, dict[str, Any]] = {}
+        for side in ("LONG", "SHORT"):
+            edge: float | None = None
+            target: float | None = None
+            distance_atr: float | None = None
+            in_channel = False
+            if available:
+                lower, upper = bounds  # type: ignore[misc]
+                edge, target = (lower, upper) if side == "LONG" else (upper, lower)
+                distance_atr = ((price - edge) if side == "LONG" else (edge - price)) / atr  # type: ignore[operator]
+                in_channel = lower <= price <= upper  # type: ignore[operator]
+            eligible = bool(
+                available and regime_allowed and in_channel
+                and distance_atr is not None
+                and distance_atr <= self.BOUNDARY_FADE_ATR_MULTIPLE
+            )
+            result[side] = {
+                "available": available,
+                "eligible": eligible,
+                "regime_allowed": regime_allowed,
+                "in_channel": in_channel,
+                "edge": edge,
+                "target": target,
+                "distance_atr": distance_atr,
+                "max_atr": self.BOUNDARY_FADE_ATR_MULTIPLE,
+                "atr": atr,
+            }
+        return result
+
+    def _boundary_fade_lines(
+        self, context: Any, adx_strong_threshold: float | None
+    ) -> list[str]:
+
+        info = self.boundary_fade_eligibility(context, adx_strong_threshold)
+        threshold = self._boundary_threshold(adx_strong_threshold)
+        header = "Boundary fade eligibility:"
+        if info["LONG"]["available"]:
+            threshold_text = f"; ADX_STRONG {threshold:g}" if threshold is not None else ""
+            header = (
+                "Boundary fade eligibility (bot-checked on unrounded values; "
+                f"max 0.5000 ATR{threshold_text}):"
+            )
+        lines = [header]
+        for side in ("LONG", "SHORT"):
+            row = info[side]
+            if not row["available"]:
+                lines.append(f"- {side} boundary fade: NO | inputs unavailable")
+                continue
+            status = "YES" if row["eligible"] else "NO"
+            edge_label = "Donchian low" if side == "LONG" else "Donchian high"
+            target_label = "Donchian high" if side == "LONG" else "Donchian low"
+            parts = [
+                f"{side} boundary fade: {status}",
+                f"edge {edge_label}",
+                f"distance {row['distance_atr']:.4f} ATR",
+                f"max {row['max_atr']:.4f} ATR",
+                f"regime allows: {'YES' if row['regime_allowed'] else 'NO'}",
+            ]
+            if row["eligible"]:
+                parts.append(f"target: {target_label} row")
+            elif not row["in_channel"]:
+                parts.append("live price outside channel")
+            lines.append("- " + " | ".join(parts))
+        return lines
+
+    def _boundary_threshold(self, adx_strong_threshold: float | None) -> float | None:
+
+        value = (
+            apply_defaults(None)["adx_strong_threshold"]
+            if adx_strong_threshold is None
+            else adx_strong_threshold
+        )
+        return self._finite(value)
 
     def grouped_levels(self, context: Any, timeframe: str) -> dict[str, tuple[float, list[str]]]:
 
@@ -208,7 +319,7 @@ class PriceLevelLadderFormatter:
         delta = value - price
         text = f" | {self.format_utils.fmt_price(delta, signed=True, grouping=False)}; {delta / price * 100:+.2f}%"
         if atr is not None:
-            text += f"; {delta / atr:+.2f} ATR"
+            text += f"; {delta / atr:+.4f} ATR"
         return text
 
     def _donchian_position(self, td: dict, price: float | None) -> str:

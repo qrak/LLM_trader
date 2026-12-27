@@ -33,12 +33,12 @@ Uniform: output pre-filled NaN; `len(data) < length` → all NaN; division guard
 
 First valid bar: rolling windows `length - 1`; Wilder-seeded RSI `length`; RMI `length + momentum - 1`; MACD line `slow - 1`, signal/histogram `slow`; TRIX `length + drift`; Hurst `max_lag + 2`. Supertrend direction is 0 (neutral) before ATR's first valid bar (`length - 1`) and is seeded there from close vs (high + low) / 2; Chandelier exits also start at `length - 1`. Parabolic SAR starts bullish only when bar 1 makes a higher high and a higher low than bar 0, otherwise bearish. `ema_numba` seeds from the first input value (not an SMA); MACD seeds fast/slow EMAs from the mean of the first windows; TSI and PFE have their own SMA/first-value seeds. MACD/TRIX warm-up differs from TA-Lib; mature values match.
 
-## Pitfalls — do not regress
+## Output invariants
 
-- CCI: single-pass sliding sum. `np.roll` per iteration gave O(N×L) plus drift.
-- Stochastic: assign NaN before the first valid period, or the first %K is 0.0.
-- MACD histogram: explicit NaN pre-fill; 0.0 as "unset" leaked into output.
-- Bollinger %B: skip until a full window is available, or the first bar exceeds [0, 1].
+- CCI: single-pass sliding sum; never accumulate with `np.roll`.
+- Stochastic: pre-fill NaN before the first valid period; the first %K is never 0.0 from the pre-fill.
+- MACD histogram: pre-fill NaN explicitly; 0.0 is never the unset value.
+- Bollinger %B: skip values until a full window is available; partial windows are never emitted.
 
 ## Isolation
 

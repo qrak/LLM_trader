@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-26 — Shared Discord runtime and readable market labels
+
+- **Notifiers:** `_DiscordRuntime` (ready event, send lock, pacing timestamp, shutdown flag) is created once in `DiscordNotifier.__init__` and shared by every `with_config` market view through the shallow copy; views also share the bot and file handler, post to the same `MAIN_CHANNEL_ID`, pace messages across markets, and close shared resources once on shutdown. Unbound root construction, `start`, `on_ready` and `shutdown` do not read `config.MARKET`.
+- **Labels:** analysis, not-executed, position-status and performance-summary titles plus the chart caption use `{pair} {timeframe} @ {exchange}` from `config.MARKET`, with pair/timeframe overridden by the call's symbol/timeframe. `send_message` prefixes every chunk with `**{label}**`; narrative over 4096 chars uses the `**{label} - Analysis**` header; every chunk is ≤2000 chars including the repeated header, tracked separately, and respects `expire_after`/`FILE_MESSAGE_EXPIRY`, with the 20,000-char body cap and truncation warning kept.
+- **HOLD filter:** the Discord analysis card and chart are sent only when the model signal is actionable (`BUY`, `SELL`, `LONG`, `SHORT`, `UPDATE`, `CLOSE`, `CLOSE_LONG`, `CLOSE_SHORT`); plain HOLD stays in the logs, cycle metrics and dashboard.
+- **Verification:** HOLD-filter targeted suites 160 passed; full suite 3961 passed, 2 skipped; ruff, pyright and repository gates clean.
+
+## 2026-12-26 — Prompt v2.69 — hard-data SL/TP rules
+
+- **Prompt v2.69:** SL/TP instructions now list explicit execution limits (technical cost floor `max(2 × (fee + slippage) + spread, tick / price)`, SL ≤10%, TP ≤50%), structural SL eligibility, fallback only when no structural level exists, TP eligibility/ordering and R/R inputs. Removed the v2.68 meta-explanations and guidance qualifiers; MAE and SL reference render as data labels. Stop-width evidence renders without the "advisory, not a cap" qualifier.
+- **Verification:** `tests/domain_brain/test_prompt_template.py`, `test_brain_learning.py`, provider stop-width orchestration and stop-quality suites updated; targeted suites **536 passed**, ruff clean on changed source.
+
 ## 2026-12-26 — Prompt v2.68 — LLM-owned SL/TP and learned stop-width evidence
 
 - **LLM-owned SL/TP:** removed the fixed 1% SL floor and the ATR-based `TakeProfitPolicy` cap; `RiskManager` clamps only SL >10% and TP >50% and keeps the model's levels, except entries whose SL distance is below the technical minimum `max(2 × (fee + slippage) + spread, tick / price)` (spread/tick from market microstructure when available) are rejected as `sl_technical_min`, never widened. The prompt no longer imposes a strategic min 1 ATR / 1% floor or an ATR TP cap, and the ladder labels 1x ATR rows as volatility references rather than floors. Provider-cache, analyzer and trading docs and tests match.

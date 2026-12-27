@@ -1889,7 +1889,7 @@ def test_rate_limit_window_blocks_api_clients_and_exempts_static(client, dashboa
 def test_resolve_client_ip_unwraps_the_tunnel_only_from_loopback():
     assert resolve_client_ip("127.0.0.1", "203.0.113.7") == "203.0.113.7"
     assert resolve_client_ip("::1", "203.0.113.7") == "203.0.113.7"
-    assert resolve_client_ip("192.168.100.5", "203.0.113.7") == "192.168.100.5"
+    assert resolve_client_ip("198.51.100.5", "203.0.113.7") == "198.51.100.5"
     assert resolve_client_ip("127.0.0.1", "") == "127.0.0.1"
 
 

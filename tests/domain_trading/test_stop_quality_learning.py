@@ -351,7 +351,7 @@ def test_brain_reflection_stores_contextual_stop_evidence_and_renders_it() -> No
         atr_percentage=1.0, volatility_level="MEDIUM",
     )
     context = brain.get_context(snapshot)
-    assert "### Learned Stop/TP Width Evidence (advisory, not a cap):" in context
+    assert "### Learned Stop/TP Width Evidence:" in context
     assert "STOP/TP WIDTH EVIDENCE" in context
     assert "[60m / LONG / BULLISH / MEDIUM vol / HIGH_ADX]" in context
     assert "STOP_WIDTH" not in context

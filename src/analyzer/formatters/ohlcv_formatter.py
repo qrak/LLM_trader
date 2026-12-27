@@ -141,10 +141,10 @@ class OhlcvTableFormatter:
         self, rows: list[tuple[datetime, float, float]], value_index: int
     ) -> tuple[str, list[str]]:
 
-        values = [row[value_index] for row in rows]
+        values = [row[1] if value_index == 1 else row[2] for row in rows]
         parts = [
-            f"{self.format_utils.fmt_price(row[value_index], grouping=False)} ({row[0]:%m-%d %H:%M})"
-            for row in rows
+            f"{self.format_utils.fmt_price(value, grouping=False)} ({row[0]:%m-%d %H:%M})"
+            for row, value in zip(rows, values)
         ]
         ops = [
             "<" if values[i] < values[i + 1] else ">" if values[i] > values[i + 1] else "="

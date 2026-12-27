@@ -166,6 +166,8 @@ class MarketConditions(SerializableMixin):
     trend_strength: float = 0.0
     timeframe_alignment: str | None = None
     choppiness: float | None = None
+    plus_di: float | None = None
+    minus_di: float | None = None
     vwap: float = 0.0
     mfi: float = 50.0
     cmf: float = 0.0

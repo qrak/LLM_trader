@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, MagicMock
 import psutil
 import pytest
 
+from src.config.markets import MarketSpec
 from src.utils.timeframe_validator import TimeframeValidator
 
 _WORKER_MEMORY_GB = 1.2
@@ -78,6 +79,7 @@ PRODUCTION_DEFAULTS: dict[str, Any] = {
     "DASHBOARD_PORT": 8000,
     "DASHBOARD_ENABLE_CORS": False,
     "DASHBOARD_CORS_ORIGINS": [],
+    "DASHBOARD_TRUSTED_NETWORKS": [],
     "RESEARCH_TEAM_ENABLED": False,
     "RAG_UPDATE_INTERVAL_HOURS": 4,
     "RAG_MARKET_OVERVIEW_MAX_AGE_HOURS": 24,
@@ -152,6 +154,7 @@ def make_config(**overrides: Any) -> SimpleNamespace:
         str(Path(tempfile.mkdtemp(prefix="llm_trader_test_intents_")) / "bot_position_intents.jsonl"),
     )
     timeframe = values["TIMEFRAME"]
+    values.setdefault("MARKET", MarketSpec(values["CRYPTO_PAIR"], timeframe, "binance", "default"))
     values.setdefault("TIMEFRAME_MINUTES", TimeframeValidator.to_minutes(timeframe))
     values.setdefault("STOP_LOSS_CHECK_INTERVAL", timeframe)
     values.setdefault("TAKE_PROFIT_CHECK_INTERVAL", timeframe)

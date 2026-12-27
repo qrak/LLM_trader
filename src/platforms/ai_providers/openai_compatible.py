@@ -1,10 +1,11 @@
 
 from typing import Any
 
+import httpx
 from openai import AsyncOpenAI
 
 from src.logger.logger import Logger
-from src.platforms.ai_providers.base import BaseAIClient
+from src.platforms.ai_providers.base import BaseAIClient, CommandCodeRequestPacer
 
 
 class OpenAICompatibleClient(BaseAIClient):
@@ -18,8 +19,9 @@ class OpenAICompatibleClient(BaseAIClient):
         default_headers: dict[str, str] | None = None,
         retry_timeframe: str | None = None,
         retry_on_empty: bool = False,
+        request_pacer: CommandCodeRequestPacer | None = None,
     ) -> None:
-        super().__init__(logger, retry_timeframe)
+        super().__init__(logger, retry_timeframe, request_pacer=request_pacer)
         self.api_key = api_key
         self.base_url = base_url
         self.default_headers = default_headers or {}
@@ -32,6 +34,7 @@ class OpenAICompatibleClient(BaseAIClient):
             api_key=self.api_key or "not-needed",
             base_url=self.base_url,
             default_headers=self.default_headers,
+            timeout=httpx.Timeout(connect=30.0, read=600.0, write=600.0, pool=600.0),
             max_retries=0,
         )
 

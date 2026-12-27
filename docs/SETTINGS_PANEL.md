@@ -13,30 +13,33 @@ It is not a second console: there are no live logs, approvals, force-analysis or
 
 ## Access
 
-The desk is **loopback- or WireGuard-only**. The page and the documentation are readable, but every
+The desk is **loopback- or trusted-network-only**. Loopback is always allowed; `[dashboard]
+trusted_networks` in `config/app.ini` takes a comma-separated list of CIDR networks (for example a
+VPN peer subnet or a single LAN host `/32`). The page and the documentation are readable, but every
 read of `config/*.ini`/`keys.env` and every write requires one of:
 
 - `http://localhost:8000/admin/` on the machine running the bot, or
-- `http://10.0.0.1:8000/admin/` from a WireGuard peer (the VPN peer network is `10.0.0.0/24`) when
-  `[dashboard] host` binds a non-loopback interface (the shipped template uses `127.0.0.1`; use
-  `0.0.0.0` or the WireGuard address to make the desk reachable), or
+- `http://<trusted-address>:8000/admin/` from a client inside a network listed in
+  `[dashboard] trusted_networks` when `[dashboard] host` binds a non-loopback interface (the shipped
+  template uses `127.0.0.1`; use `0.0.0.0` or the trusted address to make the desk reachable), or
 - `http://<machine-name>:8000/admin/` from either of the above,
 
 and each of:
 
-- the request's client address to be loopback or inside `10.0.0.0/24` (`TRUSTED_NETWORKS`),
+- the request's client address to be loopback or inside `[dashboard] trusted_networks`,
 - no nonempty `CF-Connecting-IP`; if `X-Forwarded-For` is nonempty, every hop must also be loopback
-  or inside the peer network,
-- a `Host` that is loopback, inside the peer network, or the machine's own hostname,
+  or inside a trusted network,
+- a `Host` that is loopback, inside a trusted network, or the machine's own hostname,
 - an `Origin`/`Referer` whose hostname equals the `Host` header.
 
-Plain Wi-Fi (for example `http://192.168.100.3:8000/admin/`) is **not** trusted: a LAN client gets
-the documentation view and `403` from the settings API. The panel checks hostnames, not port equality.
+Plain Wi-Fi is **not** trusted unless its address or subnet is listed in `[dashboard] trusted_networks`:
+a LAN client gets the documentation view and `403` from the settings API. The panel checks hostnames,
+not port equality.
 
-There is no login form, session, cookie or admin password. The trust boundary is the machine and the
-VPN key: anyone who can already edit those two files, or holds a WireGuard peer, can use the desk. A
-request through `semanticsignal.qrak.org` gets `403` for the settings API; its documentation view
-still works.
+There is no login form, session, cookie or admin password. The trust boundary is the machine, the VPN
+key and the configured trusted networks: anyone who can already edit those two files, holds a VPN
+peer, or connects from a trusted network can use the desk. A request through
+`semanticsignal.qrak.org` gets `403` for the settings API; its documentation view still works.
 
 ## Tabs
 
@@ -177,7 +180,7 @@ A second request while the first restart is running also gets `409`.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `403 Settings are available only from this machine or its WireGuard network.` | The page was opened from the LAN IP, through the tunnel, or by a proxy that forwards the visitor | Open `http://localhost:8000/admin/` on the machine, or `http://10.0.0.1:8000/admin/` with WireGuard connected and `[dashboard] host` bound beyond loopback |
+| `403 Settings are available only from this machine or a trusted network.` | The page was opened from an address outside loopback and `[dashboard] trusted_networks`, through the tunnel, or by a proxy that forwards the visitor | Open `http://localhost:8000/admin/` on the machine, or add the client's CIDR to `[dashboard] trusted_networks` and restart |
 | `409 This launch cannot restart in place` | The bot was started by hand, without a launcher | Start it via `scripts/start_script_main.ps1`, then use the button |
 | `409 A shutdown is already in progress` | The restart was already requested, or the bot is stopping | Wait for the process to come back; the page reloads itself |
 | `409 The configuration changed on disk` | A config file was edited by hand or in another tab after the page loaded | Reload the page; the unsaved form values are discarded on reload |

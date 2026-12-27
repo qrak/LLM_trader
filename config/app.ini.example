@@ -16,6 +16,9 @@ port = 8000
 # internet is allowed to talk to your dashboard.
 enable_cors = false
 cors_origins = *
+# Comma-separated CIDR networks allowed to read and edit config/keys in the
+# settings desk. Loopback is always allowed; unset uses the built-in default.
+# trusted_networks = <cidr>[,<cidr>...]
 
 # === Paths ===
 [directories]

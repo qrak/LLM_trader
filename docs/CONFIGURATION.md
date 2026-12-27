@@ -25,9 +25,9 @@ in the bot console both relaunch it in place. `Config` is read once at import an
 frame/provider/dependencies during provisioning, so every key is `restart`-scoped. The local settings
 desk at `http://localhost:8000/admin/` edits these keys through a form, uses the comments in the local
 INI as field help, and validates the candidate with this loader before an atomic write; it is
-reachable from the machine and from WireGuard peers when `[dashboard] host` binds a non-loopback
-interface (`http://10.0.0.1:8000/admin/`; the shipped template uses `127.0.0.1`, `0.0.0.0` exposes
-it to the VPN) and never promises hot reload. Hand-editing the file remains supported. See
+reachable from the machine and from any CIDR added to `[dashboard] trusted_networks` when
+`[dashboard] host` binds a non-loopback interface (the shipped template uses `127.0.0.1`, `0.0.0.0`
+exposes it to the network) and never promises hot reload. Hand-editing the file remains supported. See
 [SETTINGS_PANEL.md](SETTINGS_PANEL.md).
 
 `[debug] logger_debug = true` records DEBUG messages and source locations in the local log
@@ -68,7 +68,7 @@ log stream stay at INFO and above. Set the flag to `false` and restart to stop r
 | `sl_breakeven_progress` | 0.5 | Fraction of the entry-to-TP distance required to move the SL to breakeven; the price must also be at least one entry buffer away. The breakeven level is the entry adjusted for the entry fee, the estimated exit fee and `slippage_percent` (never below cost for the side). The bot does not widen the stop back (`0` disables that automatic move). It is evaluated only during a successful analysis cycle and only against a freshly fetched ticker price, and the bot applies it whichever decision the model sends: a worse proposal is clamped to the floor, a proposal the tightening policy rejects still leaves the floor in force. `0` does not permit widening a stop that already sits at or beyond the entry |
 | `sl_profit_lock_enabled` | true | Deterministic profit lock monitored on every live-reference or paper hard-exit price check. It protects peak unrealized profit in initial-risk multiples: 0.75R moves the stop to breakeven after fees and slippage, 1R protects 25% of peak profit, 1.5R protects 40%, 2R protects 60%, and 3R protects 70%. The stop only tightens and a live executor UPDATE is forwarded on each change. When false only the model/analysis-cycle floors remain active |
 
-The Risk Manager caps model-proposed take-profit distance at the entry snapshot ATR multiple implied by the setup: counter-trend MEDIUM/LOW 1.5 ATR, counter-trend HIGH 2 ATR, range 2 ATR, trend continuation 3 ATR, aligned breakout 4 ATR (ADX >= 30 and choppiness < 38.2). A closer structural target wins; a farther target is clipped and recorded as `tp_regime_cap` friction, then R/R is checked on the clipped level so a too-low setup is rejected instead of widening TP. Fallback profile TP levels are not capped again.
+The prompt chooses TP from market structure: boundary mean-reversion uses the opposite Donchian boundary; other entries use the nearest qualifying ladder row, with the trend-waypoint exception; no qualifying row rejects the side. The Risk Manager separately applies distance limits: SL distance <= 10% of entry and TP distance <= 50% of entry. A farther SL is clamped to entry × 0.90 for LONG / × 1.10 for SHORT, and a farther TP to entry × 1.50 for LONG / × 0.50 for SHORT; the clamp is recorded as `sl_distance_max`/`tp_distance_max` friction and sets `sl_source`/`tp_source` to `policy`. R/R is checked on the executable levels. A missing SL or TP uses the active profile ATR fallback: aggressive 1.5× SL / 3× TP, neutral 2× SL / 4× TP, conservative 2.5× SL / 5× TP, followed by the same distance clamp.
 | `slippage_percent` (`[demo_trading]`) | 0.0005 | Per-side slippage assumption (fraction, `0.0005` = 5 bps). Paper entries and exits fill at the market price moved adversely by this fraction; the same rate is the exit slippage allowance in the breakeven floor |
 | `reference_exit_check_seconds` | 10 | How often the SL/TP is checked against the REAL market while a position is open and the executor is live (`0` = off). This is the stop that runs; the exchange leg is only a catastrophe backstop |
 | `market_overview_max_age_hours` | 24 | Age (hours) at which the periodic RAG task rebuilds the market overview |
@@ -122,9 +122,9 @@ counts every attempt that happened.
 forward. `full` requests a complete Markdown research report: metrics, timeframe comparison,
 indicator categories and interpretations, key levels, news impact, pattern evidence, educational
 context, scenarios, risks and synthesis. Other modes retain their compact 3/5/13-line formats.
-The token figures are narrative writing targets, excluding decision JSON and hidden reasoning —
-not hard API limits. `max_tokens` / provider-specific output caps still apply; no post-generation
-truncation or extra formatting call is used. Previous reasoning has **no separate length cap**;
+The token figures are narrative writing targets, excluding decision JSON and hidden reasoning.
+`max_tokens` / provider-specific output caps bound the response; there is no post-generation
+truncation or extra formatting call. Previous reasoning has **no separate length cap**;
 the structured decision thesis is preferred when available, otherwise the sanitized narrative is
 kept without length-based truncation.
 

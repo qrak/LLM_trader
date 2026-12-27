@@ -22,6 +22,7 @@ from .data_models import (
     TradeDecision,
     UnconfirmedIntentAlert,
 )
+from .entry_ev import EntryEVGate
 from .executor_reconciliation import (
     LESSON_SKIPPED_ALREADY_LEARNED,
     LESSON_SKIPPED_FILL_DIVERGENCE,
@@ -106,6 +107,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         self.account = account
         self.portfolio_risk_policy = portfolio_risk_policy
         self.learned_rule_filter = learned_rule_filter
+        self._entry_ev_gate = EntryEVGate()
         self._http_client = None
         self._last_executor_position_payload: dict | None = None
 
@@ -1108,12 +1110,18 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                 )
 
             if signal in ENTRY_SIGNALS:
+                ev_kwargs = (
+                    {"ev_scenarios": analysis_result["ev_scenarios"]}
+                    if "ev_scenarios" in analysis_result
+                    else {}
+                )
                 return await self._open_new_position(
                     signal, confidence, stop_loss, take_profit,
                     position_size, current_price, symbol, reasoning,
                     market_conditions, confluence_factors,
                     decision_hash=hash_decision(signal, symbol, analysis),
                     market_microstructure=analysis_result.get("market_microstructure"),
+                    **ev_kwargs,
                 )
 
             if reasoning:

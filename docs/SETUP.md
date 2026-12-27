@@ -47,8 +47,7 @@ Non-interactive flags `--crypto-pairs`, `--timeframes`, `--pair-exchanges` and `
 comma-separated lists validated by the same `MarketTable` parser as the bot, and all four keys are written together.
 A list whose length differs from `crypto_pairs` is rejected; `--yes` never guesses or accepts a partial list, and
 nothing is written on error. Omitted flags keep the existing configuration (or the template on a fresh install).
-Several rows always stay in paper mode (`executor_api.enabled = false`). The old `--pair` and `--timeframe`
-flags are removed.
+Several rows always stay in paper mode (`executor_api.enabled = false`).
 
 `--check` prints detection, the market mapping table (row, pair, timeframe, exchange, provider, analyses per day)
 with the total analyses per day, and each used provider's API key status (`available` or `missing`) without
@@ -68,7 +67,7 @@ trading and loopback dashboard (`127.0.0.1`), while an existing configuration le
 executor mode and dashboard host.
 
 A new or repaired runtime is built in `.venv.installing`, both by the installer and by a launcher that finds
-unsatisfied packages. It is swapped into `.venv` only after the dependency check passes; an old invalid environment
+unsatisfied packages. It is swapped into `.venv` only after the dependency check passes; an invalid environment
 is kept under `.installer/replaced/`, never deleted. A healthy `.venv` whose packages already satisfy the
 requirements is reused. If pip fails during a repair, the previous `.venv` stays active.
 
@@ -141,7 +140,7 @@ supported.
 - **The first analysis cycle compiles the numba kernels**: 116 `@njit(cache=True)` functions under `src/indicators/`
   and `src/analyzer/pattern_engine/` are compiled on first use and cached in `__pycache__` after that. A read-only
   checkout, or `PYTHONDONTWRITEBYTECODE=1`, makes every start pay that compile again.
-- **Old brain stores remain readable.** Existing ChromaDB collections created with old 384/768/1024-dimensional
+- **Existing brain stores remain readable.** ChromaDB collections created with 384/768/1024-dimensional
   vectors stay as document records; the bot never queries their vectors and writes new records with a placeholder
   vector matching the collection's stored dimension. Keep a backup of `data/markets/<market_id>/trading/brain_*` (legacy: `data/trading/brain_*`) before upgrades.
 - **Phone-class memory:** trade-memory ranking needs no model in RAM; no embedding model is loaded.

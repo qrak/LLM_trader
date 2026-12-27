@@ -381,7 +381,7 @@ async def test_sync_still_runs_when_the_analysis_errors() -> None:
     fixture.notifier.send_analysis_notification.assert_not_awaited()
 
 
-async def test_hold_answer_still_syncs_and_needs_no_not_executed_note() -> None:
+async def test_hold_answer_still_syncs_and_is_not_sent_to_discord() -> None:
 
     strategy = FakeStrategy(
         position=make_position(),
@@ -393,7 +393,7 @@ async def test_hold_answer_still_syncs_and_needs_no_not_executed_note() -> None:
     await fixture.bot._execute_trading_check(check_count=1)
 
     assert strategy.reconcile_sources == ["pre_analysis"]
-    assert note_for(fixture) is None
+    fixture.notifier.send_analysis_notification.assert_not_awaited()
 
 
 async def test_executed_recommendation_carries_no_note() -> None:

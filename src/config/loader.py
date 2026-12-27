@@ -2,6 +2,7 @@
 
 import configparser
 import copy
+import ipaddress
 import json
 import math
 import os
@@ -125,6 +126,8 @@ class Config:
                                 ["*"] if value.strip() == "*"
                                 else [origin.strip() for origin in value.split(",") if origin.strip()]
                             )
+                        elif section_name == "dashboard" and key == "trusted_networks":
+                            converted_value = self._parse_trusted_networks(value)
                         elif section_name == "ai_providers" and key == "custom_headers":
                             converted_value = self._parse_custom_headers(value)
                         elif section_name == "rag" and key == "news_sources":
@@ -420,6 +423,19 @@ class Config:
                 raise ValueError(f"[rag] news_source_weights entry {entry.strip()!r} must be name:weight")
             weights[name.strip().lower()] = float(weight)
         return weights
+
+    @staticmethod
+    def _parse_trusted_networks(value: str) -> list[str]:
+
+        networks = [entry.strip() for entry in value.split(",") if entry.strip()]
+        for network in networks:
+            try:
+                ipaddress.ip_network(network, strict=False)
+            except ValueError as exc:
+                raise ValueError(
+                    f"[dashboard] trusted_networks entry {network!r} must be a CIDR such as 192.0.2.0/24"
+                ) from exc
+        return networks
 
     @staticmethod
     def _parse_fraction(value: Any, key: str, section: str = "risk_management") -> float:
@@ -754,6 +770,10 @@ class Config:
     def DASHBOARD_CORS_ORIGINS(self):
         origins = self.get_config("dashboard", "cors_origins", [])
         return origins
+
+    @property
+    def DASHBOARD_TRUSTED_NETWORKS(self):
+        return self.get_config("dashboard", "trusted_networks", [])
 
     @property
     def FILE_MESSAGE_EXPIRY(self):

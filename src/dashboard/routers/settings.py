@@ -1,7 +1,7 @@
 import asyncio
 import ipaddress
 import socket
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Request
@@ -12,7 +12,7 @@ from src.config.loader import Config
 from src.config.settings_editor import SettingsEditor, SettingsError
 from src.dashboard.docs import DocsLibrary
 
-TRUSTED_NETWORKS = (ipaddress.ip_network("10.0.0.0/24"),)
+DEFAULT_TRUSTED_NETWORKS = ()
 Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 
@@ -51,6 +51,7 @@ class SettingsRouter:
         reload_requester: Callable[[], str | None] | None = None,
         market_guard: Callable[[Config], str | None] | None = None,
         active_markets_provider: Callable[[], list[dict]] | None = None,
+        trusted_networks: Sequence[str] | None = None,
     ):
         self.router = APIRouter(prefix="/api/settings", tags=["settings"])
         self.settings_editor = settings_editor or SettingsEditor(logger=logger)
@@ -59,6 +60,10 @@ class SettingsRouter:
         self.reload_requester = reload_requester
         self.market_guard = market_guard
         self.active_markets_provider = active_markets_provider
+        networks = DEFAULT_TRUSTED_NETWORKS if trusted_networks is None else trusted_networks
+        self.trusted_networks = tuple(
+            ipaddress.ip_network(network, strict=False) for network in networks
+        )
 
         self.router.add_api_route("/status", self.get_status, methods=["GET"])
         self.router.add_api_route(
@@ -219,18 +224,16 @@ class SettingsRouter:
             return address.ipv4_mapped
         return address
 
-    @staticmethod
-    def _is_trusted_address(value: str) -> bool:
+    def _is_trusted_address(self, value: str) -> bool:
 
         address = SettingsRouter._parse_address(value)
         if address is None:
             return False
         if address.is_loopback:
             return True
-        return any(address in network for network in TRUSTED_NETWORKS)
+        return any(address in network for network in self.trusted_networks)
 
-    @classmethod
-    def _host_is_trusted(cls, host_header: str) -> bool:
+    def _host_is_trusted(self, host_header: str) -> bool:
 
         if not host_header:
             return False
@@ -242,7 +245,7 @@ class SettingsRouter:
             return False
         if host.lower() == socket.gethostname().lower():
             return True
-        return cls._is_trusted_address(host)
+        return self._is_trusted_address(host)
 
     @staticmethod
     def _same_origin(origin: str, host_header: str) -> bool:
@@ -286,7 +289,7 @@ class SettingsRouter:
             return None
         return self._error(
             403,
-            "Settings are available only from this machine or its WireGuard network.",
+            "Settings are available only from this machine or a trusted network.",
         )
 
     @staticmethod

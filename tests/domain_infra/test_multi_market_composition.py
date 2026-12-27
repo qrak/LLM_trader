@@ -14,6 +14,7 @@ from src.config import loader
 from src.config.loader import Config
 from src.config.markets import MarketSpec
 from src.managers.persistence_manager import PersistenceManager
+from src.notifiers.notifier import DiscordNotifier
 from src.trading.data_models import TradeDecision
 from src.utils.market_registry import MarketRegistry
 from src.utils.timeframe_validator import TimeframeValidator
@@ -201,6 +202,28 @@ async def test_two_markets_on_one_exchange_get_separate_state(tmp_path, monkeypa
     with pytest.raises(RuntimeError, match="not bound"):
         _ = config.CRYPTO_PAIR
     assert json.loads(json.dumps(reg.load())) == reg.load()
+
+
+def test_two_markets_get_notifier_views_sharing_one_runtime_client_and_channel(tmp_path):
+    config = two_market_config(tmp_path)
+    view_configs = [config.for_market(spec) for spec in config.MARKETS]
+    bot = MagicMock()
+    file_handler = MagicMock()
+    notifier = DiscordNotifier(
+        logger=MagicMock(),
+        config=view_configs[0],
+        unified_parser=MagicMock(),
+        formatter=MagicMock(),
+        bot=bot,
+        file_handler=file_handler,
+    )
+    views = [notifier.with_config(cfg) for cfg in view_configs]
+
+    assert views[0]._runtime is views[1]._runtime is notifier._runtime
+    assert views[0].bot is views[1].bot is bot
+    assert views[0].file_handler is views[1].file_handler is file_handler
+    assert views[0].config.MAIN_CHANNEL_ID == views[1].config.MAIN_CHANNEL_ID
+    assert [view._market_label() for view in views] == ["BTC/USDC 4h @ binance", "ETH/USDC 1h @ binance"]
 
 def test_a_day_of_btc_4h_and_eth_1h_is_six_plus_twenty_four_closes():
     start_ms = 1_798_934_400_000

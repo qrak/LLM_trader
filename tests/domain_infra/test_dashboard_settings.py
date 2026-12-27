@@ -76,7 +76,12 @@ def desk(tmp_path, monkeypatch):
         logger=MagicMock(),
     )
     docs = DocsLibrary(root=tmp_path)
-    router = SettingsRouter(logger=MagicMock(), settings_editor=editor, docs_library=docs)
+    router = SettingsRouter(
+        logger=MagicMock(),
+        settings_editor=editor,
+        docs_library=docs,
+        trusted_networks=["192.0.2.0/24"],
+    )
     app = FastAPI()
     app.include_router(router.router)
     return SimpleNamespace(
@@ -206,7 +211,7 @@ def test_ipv6_loopback_is_allowed(desk):
     assert response.status_code == 200
 
 
-def wireguard_client(desk, peer="10.0.0.4", host="10.0.0.1:8000"):
+def wireguard_client(desk, peer="192.0.2.4", host="192.0.2.1:8000"):
     return TestClient(
         desk.app,
         client=(peer, 50000),
@@ -224,7 +229,7 @@ def test_a_wireguard_peer_is_allowed(desk):
 def test_a_wireguard_peer_reaches_the_desk_by_the_machine_name(desk):
     with TestClient(
         desk.app,
-        client=("10.0.0.4", 50000),
+        client=("192.0.2.4", 50000),
         headers={"host": f"{socket.gethostname().lower()}:8000"},
     ) as client:
         response = client.get("/api/settings/config")
@@ -235,8 +240,8 @@ def test_a_wireguard_peer_reaches_the_desk_by_the_machine_name(desk):
 def test_a_wireguard_peer_behind_the_tunnel_header_is_forbidden(desk):
     with TestClient(
         desk.app,
-        client=("10.0.0.4", 50000),
-        headers={"host": "10.0.0.1:8000", "cf-connecting-ip": "203.0.113.7"},
+        client=("192.0.2.4", 50000),
+        headers={"host": "192.0.2.1:8000", "cf-connecting-ip": "203.0.113.7"},
     ) as client:
         response = client.get("/api/settings/config")
 
@@ -247,8 +252,8 @@ def test_a_wireguard_peer_with_a_lan_host_header_is_forbidden(desk):
 
     with TestClient(
         desk.app,
-        client=("10.0.0.4", 50000),
-        headers={"host": "192.168.100.3:8000"},
+        client=("192.0.2.4", 50000),
+        headers={"host": "198.51.100.3:8000"},
     ) as client:
         response = client.get("/api/settings/config")
 
@@ -258,8 +263,8 @@ def test_a_wireguard_peer_with_a_lan_host_header_is_forbidden(desk):
 def test_a_wireguard_peer_with_a_foreign_origin_is_forbidden(desk):
     with TestClient(
         desk.app,
-        client=("10.0.0.4", 50000),
-        headers={"host": "10.0.0.1:8000", "origin": "https://evil.example"},
+        client=("192.0.2.4", 50000),
+        headers={"host": "192.0.2.1:8000", "origin": "https://evil.example"},
     ) as client:
         response = client.get("/api/settings/config")
 
@@ -269,8 +274,8 @@ def test_a_wireguard_peer_with_a_foreign_origin_is_forbidden(desk):
 def test_a_forwarded_hop_outside_the_tunnel_is_forbidden(desk):
     with TestClient(
         desk.app,
-        client=("10.0.0.4", 50000),
-        headers={"host": "10.0.0.1:8000", "x-forwarded-for": "192.168.100.5"},
+        client=("192.0.2.4", 50000),
+        headers={"host": "192.0.2.1:8000", "x-forwarded-for": "198.51.100.5"},
     ) as client:
         response = client.get("/api/settings/config")
 
@@ -280,12 +285,69 @@ def test_a_forwarded_hop_outside_the_tunnel_is_forbidden(desk):
 def test_a_lan_peer_without_the_tunnel_is_forbidden(desk):
     with TestClient(
         desk.app,
-        client=("192.168.100.50", 50000),
-        headers={"host": "192.168.100.3:8000"},
+        client=("198.51.100.50", 50000),
+        headers={"host": "198.51.100.3:8000"},
     ) as client:
         response = client.get("/api/settings/config")
 
     assert response.status_code == 403
+
+
+def trusted_network_client(desk, peer, host):
+    router = SettingsRouter(
+        logger=MagicMock(),
+        settings_editor=desk.editor,
+        docs_library=desk.docs,
+        trusted_networks=["192.0.2.5/32", "192.0.2.28/32"],
+    )
+    app = FastAPI()
+    app.include_router(router.router)
+    return TestClient(
+        app,
+        client=(peer, 50000),
+        headers={"host": host, "origin": f"http://{host}"},
+    )
+
+
+def test_a_configured_trusted_network_peer_is_allowed(desk):
+    with trusted_network_client(desk, "192.0.2.5", "192.0.2.28:8000") as client:
+        response = client.get("/api/settings/config")
+
+    assert response.status_code == 200
+
+
+def test_a_peer_outside_configured_trusted_networks_is_forbidden(desk):
+    with trusted_network_client(desk, "192.0.2.50", "192.0.2.28:8000") as client:
+        response = client.get("/api/settings/config")
+
+    assert response.status_code == 403
+
+
+def test_a_trusted_network_peer_with_an_untrusted_host_is_forbidden(desk):
+    with trusted_network_client(desk, "192.0.2.5", "192.0.2.28:8000") as client:
+        response = client.get("/api/settings/config", headers={"host": "evil.example"})
+
+    assert response.status_code == 403
+
+
+def test_trusted_networks_are_read_from_the_dashboard_section(tmp_path, monkeypatch):
+    config = tmp_path / "config.ini"
+    write(config, CONFIG_TEXT + "\n[dashboard]\ntrusted_networks = 192.0.2.0/24, 192.0.2.5/32\n")
+    monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
+
+    assert loader.Config(config_paths=[config]).DASHBOARD_TRUSTED_NETWORKS == [
+        "192.0.2.0/24",
+        "192.0.2.5/32",
+    ]
+
+
+def test_invalid_trusted_network_is_rejected(tmp_path, monkeypatch):
+    config = tmp_path / "config.ini"
+    write(config, CONFIG_TEXT + "\n[dashboard]\ntrusted_networks = not-a-network\n")
+    monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
+
+    with pytest.raises(RuntimeError, match="trusted_networks"):
+        loader.Config(config_paths=[config])
 
 
 def test_local_can_read_config_and_keys_without_values(local_client):
@@ -457,7 +519,7 @@ def test_reload_is_forbidden_from_remote(remote_client):
     response = remote_client.post("/api/settings/reload")
 
     assert response.status_code == 403
-    assert "WireGuard" in response.json()["error"]
+    assert "trusted network" in response.json()["error"]
 
 
 def test_status_reports_the_process_start_time(desk):
