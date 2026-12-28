@@ -1071,6 +1071,8 @@ async def test_the_engine_hands_the_computed_alignment_to_the_prompt():
 
     first_prompt = manager.send_prompt.await_args_list[0].kwargs["prompt"]
     assert first_prompt.count("## PAYOFF TABLE (computed") == 1
+    assert "reference scenarios" in first_prompt
+    assert "| Side | Entry | SL | TP | R/R | Size | EV at 35% | EV at 45% | EV at 55% | Break-even p |" in first_prompt
     assert '- timeframe_alignment: "ALIGNED"' in first_prompt
     system_message = manager.send_prompt.call_args.kwargs["system_message"]
     assert "copy the system-computed value from ## Computed This Cycle" in system_message

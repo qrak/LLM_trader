@@ -28,7 +28,7 @@ function renderNewsData(data) {
         return;
     }
     const newsHtml = renderNews(articles);
-    container.innerHTML = window.DOMPurify ? DOMPurify.sanitize(newsHtml) : newsHtml;
+    container.innerHTML = window.DOMPurify ? DOMPurify.sanitize(newsHtml) : escapeHtml(newsHtml);
 }
 
 function formatNewsDate(timestamp) {

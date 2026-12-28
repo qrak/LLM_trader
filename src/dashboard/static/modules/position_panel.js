@@ -283,7 +283,7 @@ export function renderPosition(data, row = null) {
                 ${gauge}
             </div>
         `;
-        container.innerHTML = window.DOMPurify ? DOMPurify.sanitize(posHtml) : posHtml;
+        container.innerHTML = window.DOMPurify ? DOMPurify.sanitize(posHtml) : escapeHtml(posHtml);
         document.dispatchEvent(new CustomEvent('dashboard:position-rendered', { detail: data }));
     } catch (error) {
         container.innerHTML = '<div class="error">Error loading position data</div>';

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-28 — AGENTS.md alignment, path gate and DOMPurify fallback
+
+- **Docs:** AGENTS.md now matches the code: Command Code pacing 0.1 s, settings-desk Origin/Referer hostname comparison, config keys instead of hardcoded deployment values, §11 security rules marked review-only, §4.1 details linked to `src/trading/AGENTS.md`, and the §2 component table corrected.
+- **Gates:** `scripts/check_agents_md.py` checks every tracked root file; CI runs the gates on `develop` as well as `master`; the memory-match gate selects `-k condition_match`; the payoff-table test asserts reference scenarios and the break-even header.
+- **Security:** the position and news panels escape HTML when DOMPurify is unavailable instead of inserting raw HTML.
+- **Verification:** full suite 1676 passed; ruff, pyright, config contract, comment policy, line length, AGENTS paths, loose-helper, dead-symbol, hardcoded-timeframe, claims and replay-bench gates clean.
+
+## 2026-12-28 — Cache read cost accounting
+
+- **Cost:** `ModelPricing.get_cost` bills `cache_read_tokens` at the pricing row's `cache_read_per_million` when present and falls back to `input_per_million` otherwise. `ModelManager._track_cost` passes the reported cache read tokens for google, deepseek, opencode, commandcode and meta. OpenCode's `prompt_tokens` excludes cache reads, so its cache read tokens are added on top; the other rate-table providers include them in `prompt_tokens` and the cached part is subtracted. OpenRouter keeps the provider-reported total cost; `custom` has no rate-table cost.
+- **Verification:** full suite 1676 passed; ruff, pyright, config contract, comment policy, line length, AGENTS paths, loose-helper, dead-symbol, hardcoded-timeframe, claims and replay-bench gates clean.
+
 ## 2026-12-26 — Shared Discord runtime and readable market labels
 
 - **Notifiers:** `_DiscordRuntime` (ready event, send lock, pacing timestamp, shutdown flag) is created once in `DiscordNotifier.__init__` and shared by every `with_config` market view through the shallow copy; views also share the bot and file handler, post to the same `MAIN_CHANNEL_ID`, pace messages across markets, and close shared resources once on shutdown. Unbound root construction, `start`, `on_ready` and `shutdown` do not read `config.MARKET`.

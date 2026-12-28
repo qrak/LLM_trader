@@ -11,6 +11,7 @@
         "gemini-4-carbon": {
             "input_per_million": 2.00,
             "output_per_million": 10.00,
+            "cache_read_per_million": 0.10,
             "description": "Gemini 4 tier below Argon, 1M context, cache read $0.10/M. Same 50% promotion and 200K long-context tier as Argon. Source: Google endpoint rows on openrouter.ai (2026-11-12)"
         },
         "gemini-omni-1.2-flash": {
@@ -21,7 +22,8 @@
         "gemini-3.8-flash": {
             "input_per_million": 0.75,
             "output_per_million": 3.75,
-            "description": "Active Google Studio model (config google_studio_model). Introductory pricing $0.75/$3.75 through Dec 31 2026; $1.50/$7.50 from Jan 1 2027. Source: cloud.google.com Gemini pricing (2026-11-12)"
+            "cache_read_per_million": 0.075,
+            "description": "Active Google Studio model (config google_studio_model). Introductory pricing $0.75/$3.75 through Dec 31 2026; $1.50/$7.50 from Jan 1 2027; cached input $0.075 through Dec 31 2026, $0.15 from Jan 1 2027. Source: cloud.google.com Gemini pricing (2026-11-12)"
         },
         "gemini-3-pro-preview": {
             "input_per_million": 2.00,
@@ -202,29 +204,35 @@
         "deepseek-flash": {
             "input_per_million": 0.30,
             "output_per_million": 1.20,
+            "cache_read_per_million": 0.006,
             "description": "Active model (deepseek_model) — DeepSeek-V4.1-Flash-1017, native multimodal, 1M context. Off-peak $0.15/$0.60; cache-hit input $0.006/M peak and $0.003/M off-peak"
         },
         "deepseek-v4-flash-vision-exp": {
             "input_per_million": 0.30,
             "output_per_million": 1.20,
+            "cache_read_per_million": 0.006,
             "description": "Retired alias: requests are served by DeepSeek-V4.1-Flash-1017 and billed at the Flash price. Kept so old records still price"
         },
         "deepseek-v4-pro": {
             "input_per_million": 1.32,
             "output_per_million": 3.96,
+            "cache_read_per_million": 0.044,
             "description": "Flagship tier, 1M context. Off-peak $0.66/$1.98; cache-hit input $0.044/M peak"
         }
     },
     "opencode": {
         "_comment": "OpenCode Go subscription (opencode.ai/inference/go/openai/v1). The two DeepSeek rows carry OFF-PEAK Go token rates and config/peak_rates.py doubles them in the peak windows, because Go lists those models with a peak. Every other Go model has no peak window, so its rate here is final. Go bills a flat monthly subscription, so these dollars track allowance consumption, not an invoice. Source: opencode.ai/docs/console/go (2026-11-12)",
+        "_cache_read_included": false,
         "deepseek-v4.1-flash": {
             "input_per_million": 0.15,
             "output_per_million": 0.60,
+            "cache_read_per_million": 0.003,
             "description": "Default opencode_model. Off-peak $0.15/$0.60, peak $0.30/$1.20; cache read $0.003/$0.006. 1M context, 384K output, images, structured output. Allowance $100/month"
         },
         "deepseek-v4-pro": {
             "input_per_million": 1.32,
             "output_per_million": 3.96,
+            "cache_read_per_million": 0.022,
             "description": "Off-peak $0.66/$1.98, peak $1.32/$3.96; cache read $0.022/$0.044. 1M context. Allowance $15/month"
         },
         "glm-5.3-flash": {
@@ -265,6 +273,7 @@
         "qwen3.8-flash": {
             "input_per_million": 0.15,
             "output_per_million": 0.47,
+            "cache_read_per_million": 0.016,
             "description": "Cheap Qwen tier, cache read $0.016. Allowance $30/month"
         },
         "qwen3.7-plus": {
@@ -285,6 +294,7 @@
         "mimo-v2.6-flash": {
             "input_per_million": 0.14,
             "output_per_million": 0.28,
+            "cache_read_per_million": 0.0028,
             "description": "Xiaomi flash tier, cache read $0.0028. Allowance $60/month"
         },
         "mimo-v2.6-pro": {
@@ -330,6 +340,7 @@
         "longcat-2.0": {
             "input_per_million": 0.30,
             "output_per_million": 1.20,
+            "cache_read_per_million": 0.006,
             "description": "Cache read $0.006. Allowance $60/month"
         },
         "step-5-preview": {
@@ -363,6 +374,7 @@
         "deepseek/deepseek-v4.1-flash": {
             "input_per_million": 0.15,
             "output_per_million": 0.6,
+            "cache_read_per_million": 0.003,
             "description": "Default commandcode_model. Off-peak $0.15/$0.60, peak $0.30/$1.20; cache read $0.003. 1M context, images, reasoning_effort off/low/high/max. Allowance $100/month"
         }
     },
@@ -371,6 +383,7 @@
         "muse-ember-1.1": {
             "input_per_million": 0.07,
             "output_per_million": 0.35,
+            "cache_read_per_million": 0.002,
             "description": "Default meta_model. Cached input $0.002/M; 1,048,576 context, 524,288 max output; reasoning_effort minimal..max (default max). Free on Model API 2026-12-08 through 2026-12-15 23:59 PT; this row books the post-promo list rate, so cycles in the free window carry notional cost."
         }
     }

@@ -32,7 +32,7 @@ class ModelPricing:
             return {"google": {}, "openrouter": {}}
 
     def get_cost(self, provider: str, model: str, input_tokens: int, output_tokens: int,
-                 at: datetime | None = None) -> float | None:
+                 at: datetime | None = None, cache_read_tokens: int = 0) -> float | None:
 
         provider_pricing = self._pricing.get(provider, {})
         model_key = self._normalize_model_key(model)
@@ -46,9 +46,17 @@ class ModelPricing:
                     break
         if not model_pricing:
             return None
-        input_cost = (input_tokens / 1_000_000) * model_pricing.get("input_per_million", 0)
+        cache_read_included = provider_pricing.get("_cache_read_included", True)
+        cached_tokens = max(0, cache_read_tokens)
+        if cache_read_included:
+            cached_tokens = min(cached_tokens, input_tokens)
+        uncached_tokens = input_tokens - cached_tokens if cache_read_included else input_tokens
+        input_rate = model_pricing.get("input_per_million", 0)
+        cache_read_rate = model_pricing.get("cache_read_per_million", input_rate)
+        input_cost = (uncached_tokens / 1_000_000) * input_rate
+        cache_read_cost = (cached_tokens / 1_000_000) * cache_read_rate
         output_cost = (output_tokens / 1_000_000) * model_pricing.get("output_per_million", 0)
-        return (input_cost + output_cost) * self.peak_rates.multiplier(provider, model, at)
+        return (input_cost + cache_read_cost + output_cost) * self.peak_rates.multiplier(provider, model, at)
 
     def cost_note(self, provider: str, model: str, at: datetime | None = None) -> str | None:
 

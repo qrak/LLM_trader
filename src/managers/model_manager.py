@@ -162,18 +162,32 @@ class ModelManager:
         elif result.provider == "google" and result.model:
             is_free_tier = "flash" in result.model.lower()
             if not is_free_tier:
-                cost = self.model_pricing.get_cost("google", result.model, prompt_tokens, completion_tokens)
+                cost = self.model_pricing.get_cost(
+                    "google", result.model, prompt_tokens, completion_tokens,
+                    cache_read_tokens=cache_read_tokens,
+                )
         elif result.provider == "deepseek" and result.model:
-            cost = self.model_pricing.get_cost("deepseek", result.model, prompt_tokens, completion_tokens)
+            cost = self.model_pricing.get_cost(
+                "deepseek", result.model, prompt_tokens, completion_tokens,
+                cache_read_tokens=cache_read_tokens,
+            )
         elif result.provider == "opencode" and result.model:
             reported = usage.reported_cost if usage else None
             from_provider = reported is not None
             cost = reported if from_provider else self.model_pricing.get_cost(
-                "opencode", result.model, prompt_tokens, completion_tokens)
+                "opencode", result.model, prompt_tokens, completion_tokens,
+                cache_read_tokens=cache_read_tokens,
+            )
         elif result.provider == "commandcode" and result.model:
-            cost = self.model_pricing.get_cost("commandcode", result.model, prompt_tokens, completion_tokens)
+            cost = self.model_pricing.get_cost(
+                "commandcode", result.model, prompt_tokens, completion_tokens,
+                cache_read_tokens=cache_read_tokens,
+            )
         elif result.provider == "meta" and result.model:
-            cost = self.model_pricing.get_cost("meta", result.model, prompt_tokens, completion_tokens)
+            cost = self.model_pricing.get_cost(
+                "meta", result.model, prompt_tokens, completion_tokens,
+                cache_read_tokens=cache_read_tokens,
+            )
         cost_note = (
             self.model_pricing.cost_note(result.provider, result.model)
             if cost is not None and result.model and result.provider in ("google", "deepseek", "opencode", "commandcode", "meta")

@@ -8,7 +8,32 @@ import sys
 from pathlib import Path
 
 PREFIXES = ("src/", "tests/", "scripts/", "docs/", "config/", ".github/")
-EXACT = {"start.py", "AGENTS.md", "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "LICENSE.md"}
+EXACT = {
+    ".eslintrc.json",
+    ".gitattributes",
+    ".gitignore",
+    ".pylintrc",
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "LICENSE.md",
+    "README.md",
+    "SECURITY.md",
+    "THIRD_PARTY_NOTICES.md",
+    "claims.json",
+    "constraints.txt",
+    "install.cmd",
+    "install.ps1",
+    "install.sh",
+    "keys.env.example",
+    "pyrightconfig.json",
+    "pytest.ini",
+    "requirements-dev.txt",
+    "requirements-mcp.txt",
+    "requirements.txt",
+    "ruff.toml",
+    "start.py",
+}
 ALLOWED_MISSING = {
     "config/trading.ini",
     "config/models.ini",

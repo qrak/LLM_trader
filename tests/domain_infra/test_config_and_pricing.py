@@ -473,6 +473,94 @@ def test_model_pricing_scales_rates_by_the_active_billing_window(tmp_path):
     assert pricing.cost_note("google", "gemini-3.8-flash", SATURDAY_NIGHT) is None
 
 
+def test_model_pricing_bills_cached_input_at_the_cache_read_rate(tmp_path):
+    pricing = ModelPricing(peak_rates=PeakRates(str(tmp_path / "missing.json")))
+
+    off_peak = pricing.get_cost(
+        "commandcode", "deepseek/deepseek-v4.1-flash",
+        input_tokens=1_000_000, output_tokens=0, cache_read_tokens=800_000,
+        at=WEDNESDAY_LATE,
+    )
+    peak = pricing.get_cost(
+        "commandcode", "deepseek/deepseek-v4.1-flash",
+        input_tokens=1_000_000, output_tokens=0, cache_read_tokens=800_000,
+        at=WEDNESDAY_PEAK,
+    )
+
+    assert off_peak == pytest.approx(0.0324)
+    assert peak == pytest.approx(0.0648)
+
+
+def test_model_pricing_bills_deepseek_cache_hits_at_the_peak_rate_then_halves_off_peak(tmp_path):
+    pricing = ModelPricing(peak_rates=PeakRates(str(tmp_path / "missing.json")))
+
+    peak = pricing.get_cost(
+        "deepseek", "deepseek-flash", 1_000_000, 0,
+        cache_read_tokens=1_000_000, at=WEDNESDAY_PEAK,
+    )
+    off_peak = pricing.get_cost(
+        "deepseek", "deepseek-flash", 1_000_000, 0,
+        cache_read_tokens=1_000_000, at=SATURDAY_NIGHT,
+    )
+
+    assert peak == pytest.approx(0.006)
+    assert off_peak == pytest.approx(0.003)
+
+
+def test_model_pricing_bills_google_and_meta_cache_reads(tmp_path):
+    pricing = ModelPricing(peak_rates=PeakRates(str(tmp_path / "missing.json")))
+
+    google = pricing.get_cost(
+        "google", "gemini-3.8-flash", 1_000_000, 0,
+        cache_read_tokens=1_000_000, at=WEDNESDAY_LATE,
+    )
+    meta = pricing.get_cost(
+        "meta", "muse-ember-1.1", 1_000_000, 0,
+        cache_read_tokens=1_000_000, at=WEDNESDAY_LATE,
+    )
+
+    assert google == pytest.approx(0.075)
+    assert meta == pytest.approx(0.002)
+
+
+def test_model_pricing_adds_opencode_cache_reads_outside_prompt_tokens(tmp_path):
+    pricing = ModelPricing(peak_rates=PeakRates(str(tmp_path / "missing.json")))
+
+    off_peak = pricing.get_cost(
+        "opencode", "deepseek-v4.1-flash", 1_000_000, 0,
+        cache_read_tokens=1_000_000, at=WEDNESDAY_LATE,
+    )
+    peak = pricing.get_cost(
+        "opencode", "deepseek-v4.1-flash", 1_000_000, 0,
+        cache_read_tokens=1_000_000, at=WEDNESDAY_PEAK,
+    )
+
+    assert off_peak == pytest.approx(0.153)
+    assert peak == pytest.approx(0.306)
+
+
+def test_model_pricing_falls_back_to_input_rate_without_a_cache_read_rate(tmp_path):
+    pricing = ModelPricing(peak_rates=PeakRates(str(tmp_path / "missing.json")))
+
+    cost = pricing.get_cost(
+        "google", "gemini-3.5-flash", 1_000_000, 0,
+        cache_read_tokens=1_000_000, at=WEDNESDAY_LATE,
+    )
+
+    assert cost == pytest.approx(1.50)
+
+
+def test_model_pricing_clamps_cache_read_tokens_to_input_tokens(tmp_path):
+    pricing = ModelPricing(peak_rates=PeakRates(str(tmp_path / "missing.json")))
+
+    cost = pricing.get_cost(
+        "commandcode", "deepseek/deepseek-v4.1-flash", 100, 0,
+        cache_read_tokens=200, at=WEDNESDAY_LATE,
+    )
+
+    assert cost == pytest.approx(100 * 0.003 / 1_000_000)
+
+
 @pytest.mark.parametrize(
     "moment,multiplier",
     [
@@ -546,6 +634,8 @@ def test_every_priced_model_states_a_rate_and_a_source():
         assert entry["input_per_million"] > 0, (provider, model)
         assert entry["output_per_million"] > 0, (provider, model)
         assert len(entry["description"]) > 20, (provider, model)
+        if "cache_read_per_million" in entry:
+            assert entry["cache_read_per_million"] > 0, (provider, model)
     assert len(priced) >= 45
 
 

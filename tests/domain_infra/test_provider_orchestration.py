@@ -162,7 +162,9 @@ async def test_opencode_cost_falls_back_to_the_estimate_when_nothing_is_reported
 
     await manager._track_cost(result, response, "content")
 
-    manager.model_pricing.get_cost.assert_called_once_with("opencode", _OPENCODE_MODEL, 19_397, 3_575)
+    manager.model_pricing.get_cost.assert_called_once_with(
+        "opencode", _OPENCODE_MODEL, 19_397, 3_575, cache_read_tokens=0,
+    )
     manager.cost_storage.record_usage.assert_called_once_with("opencode", 19_397, 3_575, 0.0101, 0, 0)
 
 
@@ -178,7 +180,9 @@ async def test_commandcode_cost_comes_from_the_rate_table_with_the_window_label(
 
     await manager._track_cost(result, response, "content")
 
-    manager.model_pricing.get_cost.assert_called_once_with("commandcode", _COMMANDCODE_MODEL, 37, 14)
+    manager.model_pricing.get_cost.assert_called_once_with(
+        "commandcode", _COMMANDCODE_MODEL, 37, 14, cache_read_tokens=0,
+    )
     manager.cost_storage.record_usage.assert_called_once_with("commandcode", 37, 14, 0.0000139, 0, 0)
     assert manager.token_counter.process_response_usage.call_args.kwargs["cost_note"] == "off-peak x1 @ 10:28 UTC"
 
@@ -195,9 +199,42 @@ async def test_meta_cost_comes_from_the_flat_rate_table():
 
     await manager._track_cost(result, response, "content")
 
-    manager.model_pricing.get_cost.assert_called_once_with("meta", _META_MODEL, 37, 14)
+    manager.model_pricing.get_cost.assert_called_once_with(
+        "meta", _META_MODEL, 37, 14, cache_read_tokens=0,
+    )
     manager.cost_storage.record_usage.assert_called_once_with("meta", 37, 14, 0.0004, 0, 0)
     assert manager.token_counter.process_response_usage.call_args.kwargs["cost_note"] is None
+
+
+@pytest.mark.parametrize(
+    ("provider", "model"),
+    [
+        ("google", "gemini-4-argon"),
+        ("deepseek", "deepseek-flash"),
+        ("opencode", "deepseek-v4.1-flash"),
+        ("commandcode", "deepseek/deepseek-v4.1-flash"),
+        ("meta", "muse-ember-1.1"),
+    ],
+)
+async def test_rate_table_cost_passes_cache_read_tokens_for_every_provider(provider, model):
+    manager = ModelManager(
+        null_logger(), make_config(), unified_parser=MagicMock(), token_counter=MagicMock(),
+        cost_storage=MagicMock(), model_pricing=MagicMock(), orchestrator=MagicMock(),
+        provider_clients=ProviderClients(),
+    )
+    manager.model_pricing.get_cost.return_value = 0.01
+    manager.model_pricing.cost_note.return_value = None
+    result = SimpleNamespace(provider=provider, model=model)
+    response = SimpleNamespace(
+        usage=UsageModel(prompt_tokens=100, completion_tokens=10, cache_read_tokens=40),
+    )
+
+    await manager._track_cost(result, response, "content")
+
+    manager.model_pricing.get_cost.assert_called_once_with(
+        provider, model, 100, 10, cache_read_tokens=40,
+    )
+    manager.cost_storage.record_usage.assert_called_once_with(provider, 100, 10, 0.01, 40, 0)
 
 
 def test_protected_oversize_and_output_reserves_fail_closed():

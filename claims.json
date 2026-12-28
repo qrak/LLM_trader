@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated": "2026-12-18",
+  "generated": "2026-12-28",
   "repo": {
     "full_name": "qrak/LLM_trader",
     "url": "https://github.com/qrak/LLM_trader",
@@ -9,16 +9,16 @@
     "stars": 143,
     "forks": 49,
     "open_issues": 0,
-    "commits": 703,
+    "commits": 715,
     "releases": 14,
-    "measured_at": "2026-12-18",
+    "measured_at": "2026-12-28",
     "source": "carried from previous claims.json"
   },
   "tests": {
-    "collected": 1554,
-    "runnable": 1554,
+    "collected": 1676,
+    "runnable": 1676,
     "deselected": 0,
-    "suite_seconds": 81,
+    "suite_seconds": 80,
     "command_full": "python -m pytest tests -q",
     "command_ci": "python -m pytest tests -q -m \"not integration\"",
     "measured_at": "2026-12-28"
@@ -814,6 +814,14 @@
     {
       "field": "runnable_tests",
       "value": 4066
+    },
+    {
+      "field": "collected_tests",
+      "value": 1554
+    },
+    {
+      "field": "runnable_tests",
+      "value": 1554
     }
   ],
   "sources": {
