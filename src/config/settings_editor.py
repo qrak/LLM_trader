@@ -27,6 +27,7 @@ from src.config.markets import (
     AUTO_EXCHANGE,
     DEFAULT_PROVIDER,
     MARKET_KEYS,
+    STRATEGY_PROFILES,
     MarketSpec,
     MarketTable,
     MarketTableError,
@@ -315,6 +316,18 @@ class SettingsEditor:
                     working[general_owner] = self._insert_section_keys(
                         working[general_owner], "general", list(insertions.items()), MARKET_KEYS
                     )
+                paper_rows = [
+                    (index, spec) for index, spec in enumerate(specs, start=1) if spec.is_paper_only
+                ]
+                if paper_rows and self._executor_enabled(working):
+                    row, spec = paper_rows[0]
+                    raise SettingsError(
+                        f"{spec.label()}: strategy_profiles {', '.join(sorted(STRATEGY_PROFILES[1:]))} "
+                        "are paper mode only; set [executor_api] enabled = false or use strategy_profile = default",
+                        status=422,
+                        row=row,
+                        field="strategy_profile",
+                    )
                 markets_result = [self._market_row(spec) for spec in specs]
             candidates = {
                 path: working[path]
@@ -362,7 +375,18 @@ class SettingsEditor:
             "timeframe": spec.timeframe,
             "exchange": spec.exchange,
             "provider": spec.provider,
+            "strategy_profile": spec.strategy_profile,
         }
+
+    def _executor_enabled(self, texts: dict[Path, str]) -> bool:
+        for path in self.config_paths:
+            for section in self._parse_config(texts[path]):
+                if section["name"] != "executor_api":
+                    continue
+                for entry in section["keys"]:
+                    if entry["key"] == "enabled":
+                        return str(entry["value"]).strip().lower() in TRUE_VALUES
+        return False
 
     @staticmethod
     def _supported_exchanges(sections: list[dict[str, Any]]) -> list[str]:
@@ -412,6 +436,7 @@ class SettingsEditor:
         return {
             "timeframes": list(TimeframeValidator.SUPPORTED_TIMEFRAMES),
             "exchanges": [AUTO_EXCHANGE, *supported],
+            "strategy_profiles": list(STRATEGY_PROFILES),
             "providers": [
                 {
                     "name": DEFAULT_PROVIDER,

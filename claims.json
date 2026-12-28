@@ -15,13 +15,13 @@
     "source": "carried from previous claims.json"
   },
   "tests": {
-    "collected": 3740,
-    "runnable": 3740,
+    "collected": 1554,
+    "runnable": 1554,
     "deselected": 0,
-    "suite_seconds": 37,
+    "suite_seconds": 81,
     "command_full": "python -m pytest tests -q",
     "command_ci": "python -m pytest tests -q -m \"not integration\"",
-    "measured_at": "2026-12-18"
+    "measured_at": "2026-12-28"
   },
   "ledger": {
     "available": true,
@@ -798,6 +798,22 @@
     {
       "field": "runnable_tests",
       "value": 3782
+    },
+    {
+      "field": "collected_tests",
+      "value": 3740
+    },
+    {
+      "field": "runnable_tests",
+      "value": 3740
+    },
+    {
+      "field": "collected_tests",
+      "value": 4066
+    },
+    {
+      "field": "runnable_tests",
+      "value": 4066
     }
   ],
   "sources": {

@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from src.config.markets import AUTO_EXCHANGE, MarketSpec
+from src.config.markets import AUTO_EXCHANGE, DEFAULT_STRATEGY_PROFILE, MarketSpec
 
 
 class MarketRegistry:
@@ -67,6 +67,7 @@ class MarketRegistry:
                     "pair": spec.pair,
                     "timeframe": spec.timeframe,
                     "exchange": spec.exchange,
+                    "strategy_profile": spec.strategy_profile,
                     "market_type": self.market_type,
                     "sandbox": self.sandbox,
                     "last_active": now,
@@ -108,8 +109,7 @@ class MarketRegistry:
         for market_id in self.last_active():
             if market_id in keep or not self.has_open_position(market_id):
                 continue
-            info = known.get(market_id, {})
-            blockers.append(f"{info.get('pair', '?')} {info.get('timeframe', '?')} @ {info.get('exchange', '?')}")
+            blockers.append(self._label(market_id, known))
         return blockers
 
     def select(self, selector: str | None) -> str:
@@ -122,8 +122,13 @@ class MarketRegistry:
                 return active[0]
             raise LookupError("Several markets are recorded; pass --market with one of: " + self.describe(active))
         wanted = " ".join(selector.replace("@", " @ ").split()).upper()
-        matches = [
-            market_id for market_id in (active + [mid for mid in known if mid not in active])
+        candidates = list(dict.fromkeys(active + [mid for mid in known if mid not in active]))
+        exact = [
+            market_id for market_id in candidates
+            if market_id == selector.lower() or self._label(market_id, known).upper() == wanted
+        ]
+        matches = exact or [
+            market_id for market_id in candidates
             if market_id.startswith(selector.lower()) or self._label(market_id, known).upper().startswith(wanted)
         ]
         unique = list(dict.fromkeys(matches))
@@ -138,7 +143,11 @@ class MarketRegistry:
     @staticmethod
     def _label(market_id: str, known: dict[str, dict[str, Any]]) -> str:
         info = known.get(market_id, {})
-        return f"{info.get('pair', '?')} {info.get('timeframe', '?')} @ {info.get('exchange', '?')}"
+        label = f"{info.get('pair', '?')} {info.get('timeframe', '?')} @ {info.get('exchange', '?')}"
+        profile = info.get("strategy_profile") or DEFAULT_STRATEGY_PROFILE
+        if profile == DEFAULT_STRATEGY_PROFILE:
+            return label
+        return f"{label} [{profile}]"
 
     def load(self) -> dict[str, Any]:
         try:

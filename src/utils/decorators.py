@@ -208,6 +208,9 @@ class _ApiRetryContext:
                 if self._is_retryable_response(response):
                     if not self._should_retry(attempt):
                         break
+                    record_rejected = getattr(self.instance, "_record_rejected_usage", None)
+                    if record_rejected is not None:
+                        await record_rejected(response, self.model)
                     await self._wait_and_increment(attempt)
                     attempt += 1
                     continue

@@ -44,7 +44,9 @@ the key is missing, one hidden key question. No embedding model is downloaded or
 stored in ChromaDB as records and ranked at prompt time by declared entry-condition match, evidence and recency.
 
 Non-interactive flags `--crypto-pairs`, `--timeframes`, `--pair-exchanges` and `--pair-providers` take
-comma-separated lists validated by the same `MarketTable` parser as the bot, and all four keys are written together.
+comma-separated lists validated by the same `MarketTable` parser as the bot, and all five market keys
+(`crypto_pairs`, `timeframes`, `pair_exchanges`, `pair_providers`, `strategy_profiles`) are written together;
+a row without a profile uses `default`.
 A list whose length differs from `crypto_pairs` is rejected; `--yes` never guesses or accepts a partial list, and
 nothing is written on error. Omitted flags keep the existing configuration (or the template on a fresh install).
 Several rows always stay in paper mode (`executor_api.enabled = false`).

@@ -3,7 +3,7 @@ import asyncio
 import json
 import re
 from abc import ABC
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from time import monotonic
 from typing import Any
 
@@ -52,6 +52,7 @@ class BaseAIClient(ABC):
         self.logger = logger
         self.retry_timeframe = retry_timeframe
         self.request_pacer = request_pacer
+        self._rejected_usage_handler: Callable[[ChatResponseModel, str], Awaitable[None]] | None = None
         self.api_key: str | None = None
         self._client: Any = None
         self._known_unsupported_params = {"thinking_budget", "thinking_config", "freq_penalty", "pres_penalty"}
@@ -113,6 +114,16 @@ class BaseAIClient(ABC):
     def _build_client(self) -> Any:
 
         raise NotImplementedError(f"{type(self).__name__} does not build an OpenAI SDK client")
+
+    def set_rejected_usage_handler(
+        self, handler: Callable[[ChatResponseModel, str], Awaitable[None]]
+    ) -> None:
+        self._rejected_usage_handler = handler
+
+    async def _record_rejected_usage(self, response: ChatResponseModel, model: str) -> None:
+        if self._rejected_usage_handler is None or response.usage is None:
+            return
+        await self._rejected_usage_handler(response, model)
 
     async def _initialize_client(self) -> None:
 

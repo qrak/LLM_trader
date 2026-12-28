@@ -15,6 +15,7 @@ from dotenv import dotenv_values
 
 from src.config.markets import (
     MARKET_KEYS,
+    PAPER_ONLY_STRATEGY_PROFILES,
     MarketSpec,
     MarketTable,
 )
@@ -213,6 +214,13 @@ class Config:
             self.SUPPORTED_EXCHANGES,
             VALID_PROVIDERS,
         )
+        paper_only = [spec for spec in markets if spec.is_paper_only]
+        if paper_only and self.EXECUTOR_API_ENABLED:
+            names = ", ".join(spec.label() for spec in paper_only)
+            raise RuntimeError(
+                f"{names}: strategy_profiles {', '.join(sorted(PAPER_ONLY_STRATEGY_PROFILES))} are paper mode only; "
+                "set [executor_api] enabled = false or use strategy_profile = default"
+            )
         if len(markets) > 1 and self.EXECUTOR_API_ENABLED:
             raise RuntimeError(
                 f"{len(markets)} markets are configured while [executor_api] enabled = true; "
@@ -686,6 +694,10 @@ class Config:
     @property
     def CRYPTO_PAIR(self) -> str:
         return self.MARKET.pair
+
+    @property
+    def STRATEGY_PROFILE(self) -> str:
+        return self.MARKET.strategy_profile
 
     @property
     def DISCORD_BOT_ENABLED(self):

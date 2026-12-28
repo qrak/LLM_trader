@@ -103,7 +103,7 @@ function renderMetrics(stats, costs) {
         ['Worst trade', formatPct(stats.worst_trade_pct), ''],
     ];
     const cost = costs && finite(costs.total_session_cost) ? Number(costs.total_session_cost) : null;
-    if (cost !== null) rows.push(['Model spend', formatCost(cost), 'all providers']);
+    if (cost !== null) rows.push(['Model spend (session)', formatCost(cost), 'all markets · all providers']);
     if (!closed) {
         container.innerHTML = '<p class="empty-state-text">No closed trades yet.</p>';
         return;

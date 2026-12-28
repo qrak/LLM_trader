@@ -84,4 +84,3 @@ def test_near_miss_ratio_beyond_rounding_tolerance_is_still_unverified():
     assert any("2.35" in issue for issue in issues), issues
     assert "verified:" in response["narrative"]
     assert "2.35 R/R" not in response["narrative"]
-

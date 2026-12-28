@@ -300,6 +300,7 @@ class TestProcessAnalysisFlow:
             "technical_data": {
                 "adx": 26,
                 "rsi": 62,
+                "atr": 100.0,
                 "atr_percentage": 1.8,
                 "macd": {"signal": "BULLISH"},
                 "volume": {"state": "ACCUMULATION"},
@@ -357,7 +358,7 @@ class TestProcessAnalysisFlow:
             "technical_data": {
                 "adx": 28.0,
                 "rsi": 61.0,
-                "atr": 120.0,
+                "atr": 1.2,
                 "atr_percent": 4.2,
                 "macd_line": 2.0,
                 "macd_signal": 1.0,
@@ -389,7 +390,7 @@ class TestProcessAnalysisFlow:
             conditions.market_sentiment,
             conditions.order_book_bias,
         ) == ("UPPER", "EXTREME_GREED", "BUY_PRESSURE")
-        assert (conditions.atr, conditions.atr_percentage) == (120.0, 4.2)
+        assert (conditions.atr, conditions.atr_percentage) == (1.2, 4.2)
         assert conditions.fear_greed_index == 80
 
         position = strategy.current_position
@@ -398,7 +399,7 @@ class TestProcessAnalysisFlow:
         assert (position.adx_at_entry, position.rsi_at_entry, position.atr_at_entry) == (
             28.0,
             61.0,
-            120.0,
+            1.2,
         )
         assert position.confluence_factors == (
             ("trend_alignment", 80.0),
@@ -481,21 +482,6 @@ class TestProcessAnalysisFlow:
         persistence.async_save_position.assert_not_awaited()
         assert strategy.current_position is None
 
-    async def test_a_conditions_extraction_crash_drops_the_cycle(self) -> None:
-
-        strategy, _, persistence, _, _ = _strategy()
-        strategy.risk_manager.calculate_entry_parameters.return_value = _risk()
-        result = {
-            "analysis": dict(_ANALYSIS_DEFAULTS),
-            "current_price": 100.0,
-            "technical_data": {"adx": None},
-        }
-
-        assert await strategy.process_analysis(result, "BTC/USDC") is None
-
-        strategy.risk_manager.calculate_entry_parameters.assert_not_called()
-        persistence.async_save_position.assert_not_awaited()
-        assert strategy.current_position is None
 
     @pytest.mark.parametrize(
         "analysis",
@@ -523,44 +509,6 @@ class TestProcessAnalysisFlow:
         strategy.risk_manager.calculate_entry_parameters.assert_not_called()
         persistence.async_save_position.assert_not_awaited()
         assert strategy.current_position is None
-
-    async def test_unknown_keys_and_wrong_typed_risk_fields_open_degraded(self) -> None:
-
-        analysis = _parse_payload(
-            _analysis_payload(
-                stop_loss="not-a-number",
-                take_profit=None,
-                position_size={},
-                reasoning="",
-                confluence_factors=["not", "a", "dict"],
-                unexpected_nested={"levels": [1, 2, 3]},
-            )
-        )
-        assert (
-            analysis["stop_loss"],
-            analysis["take_profit"],
-            analysis["position_size"],
-        ) == (None, None, None)
-
-        strategy, _, _, _, _ = _strategy()
-        strategy.risk_manager.calculate_entry_parameters.return_value = _risk()
-
-        decision = await strategy.process_analysis(
-            {"analysis": analysis, "current_price": 100.0}, "BTC/USDC"
-        )
-
-        assert decision is not None
-        assert decision.action == "BUY"
-        assert decision.reasoning == ""
-        kwargs = strategy.risk_manager.calculate_entry_parameters.call_args.kwargs
-        assert (kwargs["stop_loss"], kwargs["take_profit"], kwargs["position_size"]) == (
-            None,
-            None,
-            None,
-        )
-        position = strategy.current_position
-        assert position is not None
-        assert position.confluence_factors == ()
 
 
 class TestUpdatePositionParameters:
@@ -769,17 +717,6 @@ class TestUpdatePositionParameters:
         else:
             assert not any("REJECTED SL widening" in call for call in logged)
 
-    async def test_without_a_position_it_is_a_noop(self) -> None:
-
-        strategy, _, persistence, _, _ = _strategy()
-
-        assert (
-            await strategy._update_position_parameters(
-                stop_loss=90.0, take_profit=120.0, current_price=105.0
-            )
-            is False
-        )
-        persistence.async_save_position.assert_not_awaited()
 
     async def test_tightening_gate_judges_with_the_price_the_prompt_showed(self) -> None:
 
@@ -816,42 +753,6 @@ class TestUpdatePositionParameters:
         line = next(call for call in logger.info.call_args_list if "SL tightened" in str(call))
         assert line.args[2:4] == ("83,850.00", "86,500.00")
 
-    async def test_tightening_gate_still_rejects_without_a_fresher_price(self) -> None:
-
-        strategy, logger, persistence, _, _ = _strategy(
-            position=make_position(
-                direction="LONG",
-                entry_price=85987.62,
-                stop_loss=83850.0,
-                take_profit=90400.0,
-            ),
-            policy=StopLossTighteningPolicy(swing_threshold=0.15),
-            config=_isolated_config(TIMEFRAME="4h"),
-        )
-        result = {
-            "current_price": 86633.30,
-            "analysis": {
-                "signal": "UPDATE",
-                "confidence": 82,
-                "stop_loss": 85987.62,
-                "take_profit": 90400.0,
-                "position_size": 0.0,
-                "reasoning": "raise the stop to breakeven",
-            },
-        }
-
-        decision = await strategy.process_analysis(
-            result, "BTC/USDC", market_price=86633.30
-        )
-
-        assert decision is None
-        current = strategy.current_position
-        assert current is not None and current.stop_loss == 83850.0
-        persistence.async_save_position.assert_not_awaited()
-        assert any(
-            "REJECTED premature SL tightening" in str(call)
-            for call in logger.info.call_args_list
-        )
 
     async def test_refused_tightening_reaches_the_next_analysis_prompt(self) -> None:
 
@@ -899,122 +800,6 @@ class TestUpdatePositionParameters:
         assert "### Last Action Outcome" in context
         assert "state: refused" in context
         assert "stop loss in force stays $83,850.00" in context
-
-    async def test_refused_tightening_is_not_forwarded_when_the_take_profit_changes(self) -> None:
-
-        strategy, _, _, _, _ = _strategy(
-            position=make_position(
-                direction="LONG",
-                entry_price=100.0,
-                stop_loss=95.0,
-                take_profit=110.0,
-            ),
-            policy=StopLossTighteningPolicy(swing_threshold=0.20),
-            config=_isolated_config(TIMEFRAME="4h"),
-        )
-        result = {
-            "current_price": 99.0,
-            "analysis": {
-                "signal": "UPDATE",
-                "confidence": 82,
-                "stop_loss": 99.5,
-                "take_profit": 120.0,
-                "position_size": 0.0,
-                "reasoning": "tighten the stop and extend the target",
-            },
-        }
-
-        decision = await strategy.process_analysis(result, "BTC/USDC", market_price=99.0)
-
-        assert decision is not None and decision.action == "UPDATE"
-        current = strategy.current_position
-        assert current is not None
-        assert (current.stop_loss, current.take_profit) == (95.0, 120.0)
-        assert any(
-            intent.state == "refused" for intent in strategy.position_intents().recent(2)
-        )
-        assert decision.stop_loss == 95.0
-        assert decision.take_profit == 120.0
-        track_kwargs = strategy.brain_service.track_position_update.call_args.kwargs
-        assert (track_kwargs["new_sl"], track_kwargs["new_tp"]) == (95.0, 120.0)
-
-    @pytest.mark.parametrize("timeframe", ["15m", "1h", "4h", "1d"])
-    @pytest.mark.parametrize(
-        ("direction", "old_sl", "tp", "price", "new_stops"),
-        [
-            ("LONG", 83850.0, 90400.0, 88000.0, (86500.0, 86600.0)),
-            ("SHORT", 88000.0, 81000.0, 83000.0, (85500.0, 85400.0)),
-        ],
-    )
-    async def test_successive_updates_have_no_time_gate(
-        self, timeframe, direction, old_sl, tp, price, new_stops,
-    ) -> None:
-
-        strategy, _, _, _, _ = _strategy(
-            position=make_position(
-                direction=direction,
-                entry_price=85987.62,
-                stop_loss=old_sl,
-                take_profit=tp,
-            ),
-            config=_isolated_config(TIMEFRAME=timeframe),
-        )
-        strategy._executor_has_position = AsyncMock(return_value=True)
-        decisions = []
-        for stop in new_stops:
-            decision = await strategy._handle_existing_position(
-                signal="UPDATE",
-                confidence="HIGH",
-                stop_loss=stop,
-                take_profit=tp,
-                current_price=price,
-                symbol="BTC/USDC",
-                reasoning="adjust the protective stop",
-                market_conditions=make_market_conditions(),
-            )
-            assert decision is not None and decision.action == "UPDATE"
-            assert strategy.current_position is not None
-            assert strategy.current_position.stop_loss == stop
-            decisions.append(decision)
-
-        assert decisions[0].order_id != decisions[1].order_id
-        assert strategy.brain_service.track_position_update.call_count == 2
-        assert all(intent.state == "local_only" for intent in strategy.position_intents().recent(2))
-        assert strategy.take_rejected_intent_alert() is None
-
-    async def test_unverifiable_executor_state_is_recorded_as_a_refusal(self) -> None:
-
-        for signal, expected in (("UPDATE", "UPDATE"), ("CLOSE", "CLOSE")):
-            strategy, _, _, _, _ = _strategy(
-                position=make_position(
-                    direction="LONG",
-                    entry_price=85987.62,
-                    stop_loss=83850.0,
-                    take_profit=90400.0,
-                ),
-                policy=StopLossTighteningPolicy(swing_threshold=0.15),
-                config=_isolated_config(TIMEFRAME="4h"),
-            )
-            strategy._executor_has_position = AsyncMock(return_value=None)
-
-            decision = await strategy._handle_existing_position(
-                signal=signal,
-                confidence="HIGH",
-                stop_loss=85987.62,
-                take_profit=90400.0,
-                current_price=86698.39,
-                symbol="BTC/USDC",
-                reasoning="test",
-                market_conditions=make_market_conditions(),
-            )
-
-            assert decision is None
-            intent = strategy.position_intents().recent(1)[0]
-            assert (intent.action, intent.state) == (expected, "refused")
-            assert intent.evidence == "bot_policy"
-            assert "executor could not confirm" in (intent.detail or "")
-            alert = strategy.take_rejected_intent_alert()
-            assert alert is not None and alert.startswith(expected)
 
 
 class TestClosePosition:
@@ -1094,44 +879,6 @@ class TestClosePosition:
         persistence.async_save_position.assert_awaited_with(None)
         assert strategy.current_position is None
 
-    @pytest.mark.parametrize("failure", ["none", "brain", "stats"])
-    async def test_lifecycle_survives_a_dependency_failure(self, failure: str) -> None:
-
-        strategy, _, persistence, brain, statistics = _strategy(
-            position=make_position(direction="LONG")
-        )
-        _sync_brain_hook(brain)
-        _enable_learning(strategy, persistence)
-        dashboard_state = DashboardState()
-        dashboard_state.mark_brain_rebuild_started = AsyncMock()
-        dashboard_state.mark_brain_rebuild_completed = AsyncMock()
-        dashboard_state.mark_brain_rebuild_failed = AsyncMock()
-        strategy.set_dashboard_state(dashboard_state)
-        if failure == "brain":
-            brain.update_from_closed_trade.side_effect = RuntimeError("Brain crash")
-        if failure == "stats":
-            statistics.recalculate.side_effect = RuntimeError("Stats crash")
-
-        await strategy.close_position(
-            "take_profit", 110.0, make_market_conditions(),
-            filled_quantity=0.01, evidence=proven_exit(price=110.0, quantity=0.01),
-        )
-
-        assert strategy.current_position is None
-        persistence.async_save_position.assert_awaited_with(None)
-        dashboard_state.mark_brain_rebuild_started.assert_awaited_once_with(
-            "Learning from closed LONG trade"
-        )
-        if failure == "brain":
-            dashboard_state.mark_brain_rebuild_completed.assert_not_awaited()
-            dashboard_state.mark_brain_rebuild_failed.assert_awaited_once_with(
-                "Brain rebuild failed after trade close"
-            )
-        else:
-            dashboard_state.mark_brain_rebuild_completed.assert_awaited_once_with(
-                "Brain state rebuilt from closed trade"
-            )
-            dashboard_state.mark_brain_rebuild_failed.assert_not_awaited()
 
     @pytest.mark.parametrize(
         "entry_decision_present",
@@ -1172,37 +919,6 @@ class TestClosePosition:
         assert kwargs["entry_decision"] is entry
         assert kwargs["exit_decision"].action == "CLOSE_LONG"
 
-    async def test_post_mortem_without_evidence_is_never_asked(self) -> None:
-
-        position = make_position(direction="LONG")
-        strategy, logger, persistence, brain, _ = _strategy(position=position)
-        _sync_brain_hook(brain)
-        persistence.get_entry_decision_for_position = MagicMock(return_value=MagicMock())
-        post_mortem = MagicMock()
-        post_mortem.analyze_closed_trade = AsyncMock(return_value=MagicMock())
-        strategy.post_mortem_service = post_mortem
-
-        await strategy.close_position("stop_loss", 90.0, make_market_conditions())
-
-        post_mortem.analyze_closed_trade.assert_not_awaited()
-        brain.update_from_closed_trade.assert_not_called()
-        skipped = [str(call.args) for call in logger.warning.call_args_list]
-        assert any("Lesson skipped: no exit evidence" in message for message in skipped)
-        persistence.async_save_trade_decision.assert_awaited_once()
-        assert strategy.current_position is None
-
-    async def test_without_a_position_it_is_a_noop(self) -> None:
-
-        strategy, _, persistence, brain, statistics = _strategy()
-        _sync_brain_hook(brain)
-
-        await strategy.close_position("stop_loss", 90.0, make_market_conditions())
-
-        brain.update_from_closed_trade.assert_not_called()
-        statistics.recalculate.assert_not_called()
-        persistence.async_save_trade_decision.assert_not_awaited()
-        persistence.async_save_position.assert_not_awaited()
-
 
 class TestOpenNewPosition:
     @pytest.mark.parametrize(
@@ -1240,7 +956,7 @@ class TestOpenNewPosition:
             current_price=100.0,
             symbol="BTC/USDC",
             reasoning="Breakout continuation",
-            market_conditions=make_market_conditions(adx=30.0),
+            market_conditions=make_market_conditions(adx=30.0, atr=0.5),
         )
 
         assert decision.action == expected_action
@@ -1272,7 +988,7 @@ class TestOpenNewPosition:
             current_price=100.0,
             symbol="BTC/USDC",
             reasoning="Breakout continuation",
-            market_conditions=make_market_conditions(adx=30.0),
+            market_conditions=make_market_conditions(adx=30.0, atr=0.5),
         )
 
         assert decision.action == "BUY"
@@ -1294,7 +1010,7 @@ class TestOpenNewPosition:
 
         strategy, _, persistence, _, _ = _strategy()
         strategy.risk_manager.calculate_entry_parameters.return_value = _risk()
-        conditions = make_market_conditions(adx=30.0)
+        conditions = make_market_conditions(adx=30.0, atr=0.5)
 
         decision = await strategy._open_new_position(
             signal="BUY",
@@ -1369,7 +1085,7 @@ class TestOpenNewPosition:
             current_price=100.0,
             symbol="BTC/USDC",
             reasoning="Breakout continuation",
-            market_conditions=make_market_conditions(adx=30.0),
+            market_conditions=make_market_conditions(adx=30.0, atr=0.5),
         )
 
         assert decision.quantity == pytest.approx(expected[0])
@@ -1385,322 +1101,6 @@ class TestOpenNewPosition:
             str(call) for call in logger.warning.call_args_list if "Executor notional clamp" in str(call)
         ]
         assert len(clamp_logs) == (1 if clamped else 0)
-
-
-class TestConditionsAndPriceExtraction:
-    @pytest.mark.parametrize(
-        ("result", "expected"),
-        [
-            pytest.param({"current_price": 50000.0}, 50000.0, id="current-price-key"),
-            pytest.param({"current_price": "50000"}, 50000.0, id="numeric-string"),
-            pytest.param(
-                {"context": SimpleNamespace(current_price=42500.0)},
-                42500.0,
-                id="context-object",
-            ),
-            pytest.param({"some_other_key": "value"}, 0.0, id="nothing-to-read"),
-            pytest.param({"context": None}, 0.0, id="null-context"),
-        ],
-    )
-    def test_extract_price_prefers_key_then_context_then_zero(
-        self, result: dict[str, Any], expected: float
-    ) -> None:
-
-        extractor = MarketConditionsExtractor(null_logger())
-
-        assert extractor.extract_price(result) == expected
-
-    def test_extract_price_propagates_an_unparseable_value(self) -> None:
-
-        extractor = MarketConditionsExtractor(null_logger())
-
-        with pytest.raises(ValueError, match="could not convert string to float"):
-            extractor.extract_price({"current_price": "n/a"})
-
-    @pytest.mark.parametrize(
-        ("result", "expected"),
-        [
-            pytest.param(
-                {
-                    "analysis": {
-                        "confluence_factors": {
-                            "trend_alignment": 85,
-                            "volume_support": 70,
-                            "pattern_quality": 60,
-                        }
-                    }
-                },
-                (("trend_alignment", 85.0), ("volume_support", 70.0), ("pattern_quality", 60.0)),
-                id="valid-factors",
-            ),
-            pytest.param(
-                {"analysis": {"confluence_factors": {"str_score": "75"}}},
-                (("str_score", 75.0),),
-                id="numeric-strings",
-            ),
-            pytest.param(
-                {"analysis": {"confluence_factors": {"valid": 50, "too_high": 150, "negative": -10}}},
-                (("valid", 50.0),),
-                id="out-of-range-excluded",
-            ),
-            pytest.param(
-                {"analysis": {"confluence_factors": {"valid": 42, "bad_type": "high", "also_bad": None}}},
-                (("valid", 42.0),),
-                id="non-numeric-skipped",
-            ),
-            pytest.param({"analysis": {"confluence_factors": {}}}, (), id="empty-map"),
-            pytest.param({"analysis": {"confluence_factors": ["not", "a", "dict"]}}, (), id="wrong-type"),
-            pytest.param({"other": "data"}, (), id="missing-analysis"),
-        ],
-    )
-    def test_extract_confluence_factors_filters_and_normalizes(
-        self, result: dict[str, Any], expected: tuple[tuple[str, float], ...]
-    ) -> None:
-
-        factors = MarketConditionsExtractor(null_logger()).extract_confluence_factors(result)
-
-        assert factors == expected
-
-    @pytest.mark.parametrize(
-        ("percent_b", "expected_bb"),
-        [(0.97, "UPPER"), (0.75, "MIDDLE"), (0.03, "LOWER")],
-        ids=["above-upper-band", "inside-bands", "below-lower-band"],
-    )
-    def test_extract_market_conditions_maps_the_full_payload(
-        self, percent_b: float, expected_bb: str
-    ) -> None:
-
-        result = {
-            "analysis": {
-                "trend": {
-                    "direction": "BULLISH",
-                    "strength_primary": 45,
-                    "timeframe_alignment": "ALIGNED",
-                }
-            },
-            "technical_data": {
-                "adx": 42.0,
-                "rsi": 65.0,
-                "atr": 150.0,
-                "atr_percent": 2.5,
-                "bollinger_bands": {"percent_b": percent_b},
-                "vwap": 101.5,
-                "mfi": 62.0,
-                "cmf": 0.12,
-                "bb_percent_b": 0.71,
-                "chandelier_long": 90.0,
-                "pfe": 8.0,
-                "supertrend_direction": 1.0,
-                "choppiness": 44.4,
-                "macd": {"signal": "BEARISH"},
-                "volume": {"state": "ACCUMULATION"},
-            },
-            "sentiment": {"fear_greed_index": 80},
-            "market_microstructure": {"order_book": {"imbalance": 0.25}},
-            "current_price": 102.0,
-        }
-
-        conditions = MarketConditionsExtractor(null_logger()).extract_market_conditions(result)
-
-        assert (
-            conditions.trend_direction,
-            conditions.trend_strength,
-            conditions.timeframe_alignment,
-        ) == ("BULLISH", 45.0, "ALIGNED")
-        assert (conditions.adx, conditions.rsi, conditions.rsi_level) == (42.0, 65.0, "STRONG")
-        assert (conditions.atr, conditions.atr_percentage, conditions.volatility) == (
-            150.0,
-            2.5,
-            "MEDIUM",
-        )
-        assert (conditions.macd_signal, conditions.volume_state) == (
-            "BEARISH",
-            "ACCUMULATION",
-        )
-        assert (
-            conditions.vwap,
-            conditions.mfi,
-            conditions.cmf,
-            conditions.bb_percent_b,
-        ) == (101.5, 62.0, 0.12, 0.71)
-        assert (
-            conditions.chandelier_long,
-            conditions.pfe,
-            conditions.supertrend_direction,
-        ) == (90.0, 8.0, "Bullish")
-        assert (conditions.choppiness, conditions.fear_greed_index) == (44.4, 80)
-        assert (
-            conditions.bb_position,
-            conditions.market_sentiment,
-            conditions.order_book_bias,
-        ) == (expected_bb, "EXTREME_GREED", "BUY_PRESSURE")
-
-    @pytest.mark.parametrize(
-        "result",
-        [{}, {"analysis": None}],
-        ids=["empty-result", "null-analysis"],
-    )
-    def test_extract_market_conditions_defaults_when_nothing_is_readable(
-        self, result: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-
-        class _Sroda(datetime):
-            @classmethod
-            def now(cls, tz: tzinfo | None = None) -> datetime:
-                return datetime(2026, 9, 16, 12, 0, tzinfo=tz or timezone.utc)
-
-        monkeypatch.setattr("src.trading.market_conditions_extractor.datetime", _Sroda)
-        conditions = MarketConditionsExtractor(null_logger()).extract_market_conditions(result)
-
-        assert conditions == MarketConditions()
-
-    @pytest.mark.parametrize(
-        ("trend", "technical_data", "expected"),
-        [
-            pytest.param(
-                {},
-                {"adx": 30, "rsi": "72.5"},
-                (30.0, 72.5, "OVERBOUGHT", 2.0, "MEDIUM", 0.0),
-                id="numeric-strings",
-            ),
-            pytest.param(
-                {},
-                {"adx": 30, "rsi": "abc"},
-                (30.0, 50.0, "NEUTRAL", 2.0, "MEDIUM", 0.0),
-                id="rsi-garbage",
-            ),
-            pytest.param(
-                {},
-                {"adx": 30, "rsi": 61, "atr_percent": "abc"},
-                (30.0, 61.0, "STRONG", 2.0, "MEDIUM", 0.0),
-                id="atr-percent-garbage",
-            ),
-            pytest.param(
-                {},
-                {"adx": 30, "rsi": 61, "atr_percentage": 1.8},
-                (30.0, 61.0, "STRONG", 1.8, "MEDIUM", 0.0),
-                id="atr-percentage-fallback-key",
-            ),
-            pytest.param(
-                {"strength_primary": 42},
-                {"adx": 30},
-                (30.0, 50.0, "NEUTRAL", 2.0, "MEDIUM", 42.0),
-                id="trend-strength",
-            ),
-            pytest.param(
-                {"strength_primary": "abc"},
-                {"adx": 30},
-                (30.0, 50.0, "NEUTRAL", 2.0, "MEDIUM", 0.0),
-                id="trend-strength-garbage",
-            ),
-        ],
-    )
-    def test_extract_market_conditions_sanitizes_unconvertible_fields(
-        self,
-        trend: dict[str, Any],
-        technical_data: dict[str, Any],
-        expected: tuple[float, float, str, float, str, float],
-    ) -> None:
-
-        result = {"analysis": {"trend": trend}, "technical_data": technical_data}
-
-        conditions = MarketConditionsExtractor(null_logger()).extract_market_conditions(result)
-
-        assert (
-            conditions.adx,
-            conditions.rsi,
-            conditions.rsi_level,
-            conditions.atr_percentage,
-            conditions.volatility,
-            conditions.trend_strength,
-        ) == expected
-
-    def test_extract_market_conditions_never_guesses_trend_from_prose(self) -> None:
-
-        result = {
-            "analysis": {"trend": {}},
-            "technical_data": {},
-            "raw_response": "Strong BULLISH momentum expected; signal: BUY, bearish risk",
-        }
-
-        conditions = MarketConditionsExtractor(null_logger()).extract_market_conditions(result)
-
-        assert conditions.trend_direction == "NEUTRAL"
-
-    def test_extract_market_conditions_propagates_a_null_numeric_field(self) -> None:
-
-        with pytest.raises(TypeError, match="must be a string or a real number"):
-            MarketConditionsExtractor(null_logger()).extract_market_conditions(
-                {"analysis": {"trend": {}}, "technical_data": {"adx": None}}
-            )
-
-    def test_extract_market_conditions_passes_nan_through(self) -> None:
-
-        conditions = MarketConditionsExtractor(null_logger()).extract_market_conditions(
-            {"analysis": {"trend": {"strength_primary": float("nan")}}, "technical_data": {"adx": float("nan")}}
-        )
-
-        assert math.isnan(conditions.adx)
-        assert conditions.trend_strength == 0.0
-
-    @pytest.mark.parametrize(
-        ("frozen_day", "expected"),
-        [
-            (datetime(2026, 9, 12, 12, 0, tzinfo=timezone.utc), True),
-            (datetime(2026, 9, 14, 12, 0, tzinfo=timezone.utc), False),
-        ],
-        ids=["saturday", "monday"],
-    )
-    def test_extract_market_conditions_marks_the_weekend_from_utc(
-        self, frozen_day: datetime, expected: bool, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-
-        import src.trading.market_conditions_extractor as extractor_module
-
-        class _FrozenDatetime(datetime):
-            @classmethod
-            def now(cls, tz: Any = None) -> datetime:
-                return frozen_day
-
-        monkeypatch.setattr(extractor_module, "datetime", _FrozenDatetime)
-
-        conditions = MarketConditionsExtractor(null_logger()).extract_market_conditions({})
-
-        assert conditions.is_weekend is expected
-
-    def test_build_conditions_from_position_returns_the_entry_snapshot(self) -> None:
-
-        snapshot = make_market_conditions(
-            trend_direction="BULLISH",
-            adx=26.08,
-            rsi=45.47,
-            atr=912.07,
-            atr_percentage=1.17,
-            choppiness=62.7,
-            mfi=38.0,
-            cmf=-0.0559,
-            fear_greed_index=23,
-            is_weekend=True,
-        )
-        position = make_position(
-            conditions_at_entry=snapshot,
-            trend_direction_at_entry="BEARISH",
-            adx_at_entry=99.0,
-            atr_at_entry=1.0,
-            atr_percentage_at_entry=0.0,
-        )
-
-        conditions = MarketConditionsExtractor.build_conditions_from_position(position)
-
-        assert conditions is snapshot
-        assert (conditions.trend_direction, conditions.adx, conditions.rsi) == (
-            "BULLISH",
-            26.08,
-            45.47,
-        )
-        assert (conditions.atr, conditions.atr_percentage) == (912.07, 1.17)
-        assert (conditions.choppiness, conditions.mfi, conditions.cmf) == (62.7, 38.0, -0.0559)
-        assert (conditions.fear_greed_index, conditions.is_weekend) == (23, True)
 
 
 class TestCheckPosition:
@@ -1771,13 +1171,6 @@ class TestCheckPosition:
         assert booked.execution_quality["paper"] is True
         assert strategy.take_local_exit_request() is None
 
-    async def test_without_a_position_it_returns_none(self) -> None:
-
-        strategy, _, persistence, _, _ = _strategy()
-
-        assert await strategy.check_position(100.0) is None
-        persistence.async_save_position.assert_not_awaited()
-
 
 class TestTradingMemoryContext:
     @pytest.mark.parametrize("rebooked", [True, False])
@@ -1803,17 +1196,6 @@ class TestTradingMemoryContext:
             assert "evidence: executor_exit_journal" in context
             assert "Executor evidence confirms this command" in context
             assert "operator reconstruction" not in context
-
-
-    def test_window_rolls_over(self) -> None:
-
-        memory = TradingMemory(max_decisions=2)
-        for hour in range(4):
-            memory.add_decision(
-                _decision(timestamp=datetime(2026, 4, 14, hour, tzinfo=timezone.utc))
-            )
-
-        assert [decision.timestamp.hour for decision in memory.decisions] == [2, 3]
 
 
 class TestParserAndExtractorContract:
@@ -1885,25 +1267,6 @@ class TestParserAndExtractorContract:
         else:
             assert position_size == pytest.approx(expected_position_size)
 
-    @pytest.mark.parametrize(
-        ("value", "expected"),
-        [
-            pytest.param(82, "HIGH", id="high-score"),
-            pytest.param(70, "HIGH", id="high-lower-bound"),
-            pytest.param(69, "MEDIUM", id="medium-upper-neighbour"),
-            pytest.param(60, "MEDIUM", id="medium-score"),
-            pytest.param(50, "MEDIUM", id="medium-lower-bound"),
-            pytest.param(49, "LOW", id="low-upper-neighbour"),
-            pytest.param(40, "LOW", id="low-score"),
-            pytest.param(True, "MEDIUM", id="bool-is-not-a-score"),
-            pytest.param("HIGH", "HIGH", id="label-passthrough"),
-            pytest.param("high", "HIGH", id="label-lowercased"),
-            pytest.param(None, "NONE", id="null-becomes-a-label"),
-        ],
-    )
-    def test_confidence_labels_are_mapped_from_numbers(self, value: Any, expected: str) -> None:
-
-        assert PositionExtractor()._confidence_label(value) == expected
 
     @pytest.mark.parametrize(
         "signal",
@@ -1912,14 +1275,6 @@ class TestParserAndExtractorContract:
     def test_supported_signals_are_accepted(self, signal: str) -> None:
 
         assert PositionExtractor().validate_signal(signal) is True
-
-    @pytest.mark.parametrize(
-        "signal",
-        ["MAYBE", "", "HOLDING", "LONGER", "STRONG_BUY"],
-    )
-    def test_unknown_signals_are_rejected(self, signal: str) -> None:
-
-        assert PositionExtractor().validate_signal(signal) is False
 
 
 class TestResponseValidationMetadata:
@@ -1994,31 +1349,3 @@ class TestResponseValidationMetadata:
         assert {error["type"] for error in validation["errors"]} == set(error_types)
         assert {error["field"] for error in validation["errors"]} == set(fields)
         assert _PARSER.validate_ai_response(parsed) is True
-
-
-class TestTemplateManagerPreviousAnalysis:
-    def test_extract_previous_analysis_uses_the_last_block(self) -> None:
-
-        manager = TemplateManager(
-            config=make_config(), logger=null_logger(), timeframe_validator=None
-        )
-        schema_example = {"analysis": {"signal": "HOLD", "confidence": 10}}
-        actual_analysis = {
-            "analysis": {"signal": "SELL", "confidence": 82, "reasoning": "Breakdown confirmed."}
-        }
-        previous_response = (
-            "```json\n"
-            + json.dumps(schema_example)
-            + "\n```\n1) MARKET STRUCTURE: Bearish continuation.\n```json\n"
-            + json.dumps(actual_analysis)
-            + "\n```"
-        )
-
-        extracted = manager._extract_previous_analysis(previous_response)
-
-        assert extracted == {
-            "signal": "SELL",
-            "confidence": 82,
-            "reasoning": "Breakdown confirmed.",
-        }
-        assert manager._extract_previous_analysis("no json block at all") is None

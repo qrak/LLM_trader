@@ -197,7 +197,7 @@ async def test_entry_is_clamped_and_rejected_when_shared_capital_unavailable():
     decision = await clamped._open_new_position(
         signal="BUY", confidence="HIGH", stop_loss=95.0, take_profit=110.0,
         position_size=0.10, current_price=100.0, symbol="BTC/USDC", reasoning="test",
-        market_conditions=MarketConditions(),
+        market_conditions=MarketConditions(atr=0.5),
     )
     assert decision is not None and decision.action == "BUY"
     assert decision.quote_amount == pytest.approx(500.0)
@@ -209,7 +209,7 @@ async def test_entry_is_clamped_and_rejected_when_shared_capital_unavailable():
     decision = await blocked._open_new_position(
         signal="BUY", confidence="HIGH", stop_loss=95.0, take_profit=110.0,
         position_size=0.10, current_price=100.0, symbol="BTC/USDC", reasoning="test",
-        market_conditions=MarketConditions(),
+        market_conditions=MarketConditions(atr=0.5),
     )
     assert decision is not None and decision.action == "HOLD"
     assert "no available capital" in decision.reasoning

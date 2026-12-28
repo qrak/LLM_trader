@@ -1,4 +1,5 @@
 
+import math
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -118,23 +119,40 @@ class MarketOverviewFormatter:
 
         return ""
 
+    @staticmethod
+    def _defi_age_suffix(ages: object, stale: object, component: str) -> str:
+        if not isinstance(ages, dict) or component not in ages:
+            return ""
+        try:
+            age = float(ages[component])
+        except (TypeError, ValueError):
+            return ""
+        if not math.isfinite(age) or age < 0:
+            return ""
+        suffix = f" (age: {age / 60:.1f} min"
+        if isinstance(stale, list) and component in stale:
+            suffix += " — STALE, treat as historical, not current"
+        return suffix + ")"
+
     def _format_onchain_fundamentals(self, fundamentals: dict) -> str:
 
         if not fundamentals:
             return ""
 
         lines = ["### On-Chain Fundamentals (DefiLlama)"]
-
+        ages = fundamentals.get("component_age_seconds", {})
+        stale = fundamentals.get("stale_components", [])
         macro = fundamentals.get("macro", {})
         if macro:
             tvl = macro.get("total_tvl", 0)
             stables = macro.get("stablecoins_market_cap", 0)
             stable_change = macro.get("stablecoins_24h_change", 0)
 
+            macro_age = self._defi_age_suffix(ages, stale, "macro")
             if tvl:
-                lines.append(f"- TVL: ${self.format_utils.compact(tvl)}")
+                lines.append(f"- TVL: ${self.format_utils.compact(tvl)}{macro_age}")
             if stables:
-                lines.append(f"- Dry Powder (Stablecoins): ${self.format_utils.compact(stables)} ({stable_change:+.1f}%)")
+                lines.append(f"- Dry Powder (Stablecoins): ${self.format_utils.compact(stables)} ({stable_change:+.1f}%){macro_age}")
 
         activity_lines = []
         dex_data = fundamentals.get("dex_volumes", {})
@@ -143,14 +161,16 @@ class MarketOverviewFormatter:
             dex_change = dex_data.get("change_1d", 0)
             top_dex = dex_data.get("top_protocols", [])
             top_dex_str = f" (Top: {top_dex[0].get('name')} ${self.format_utils.compact(top_dex[0].get('total24h', 0))})" if top_dex else ""
-            activity_lines.append(f"- DEX Volume (24h): ${self.format_utils.compact(dex_vol)}{top_dex_str} | 24h Change: {dex_change:+.1f}%")
+            dex_age = self._defi_age_suffix(ages, stale, "dex_volumes")
+            activity_lines.append(f"- DEX Volume (24h): ${self.format_utils.compact(dex_vol)}{top_dex_str} | 24h Change: {dex_change:+.1f}%{dex_age}")
 
         fees_data = fundamentals.get("fees", {})
         if fees_data and fees_data.get("total_24h_fees"):
             fees = fees_data.get("total_24h_fees", 0)
             top_earner = fees_data.get("top_earners", [])
             top_earner_str = f" (Top: {top_earner[0].get('name')} ${self.format_utils.compact(top_earner[0].get('total24h', 0))})" if top_earner else ""
-            activity_lines.append(f"- Protocol Fees (24h): ${self.format_utils.compact(fees)}{top_earner_str}")
+            fees_age = self._defi_age_suffix(ages, stale, "fees")
+            activity_lines.append(f"- Protocol Fees (24h): ${self.format_utils.compact(fees)}{top_earner_str}{fees_age}")
 
         if activity_lines:
             lines.extend(line.replace("    - ", "- ", 1) for line in activity_lines)
@@ -159,12 +179,47 @@ class MarketOverviewFormatter:
         if options_data and options_data.get("notional_volume_24h", 0) > 0:
             notional = options_data.get("notional_volume_24h", 0)
             premium = options_data.get("premium_volume_24h", 0)
-            lines.append("- Options (24h):")
+            options_age = self._defi_age_suffix(ages, stale, "options")
+            lines.append(f"- Options (24h){options_age}:")
             lines.append(f"- Options Notional Volume: ${self.format_utils.compact(notional)}")
             if premium > 0:
                 lines.append(f"- Options Premium Volume: ${self.format_utils.compact(premium)}")
 
         return "\n".join(lines)
+
+    def _format_defi_summary(self, defi_data: dict, total_market_cap: float) -> str:
+
+        if not defi_data:
+            return ""
+
+        try:
+            defi_mcap = float(defi_data.get("defi_market_cap", 0))
+            defi_dom = float(defi_data.get("defi_dominance", 0))
+            defi_vol = float(defi_data.get("trading_volume_24h", 0))
+
+            lines = [
+                "### DeFi Market",
+                f"- DeFi Market Cap: ${self.format_utils.compact(defi_mcap)}",
+                f"- DeFi Dominance: {defi_dom:.2f}%"
+            ]
+
+            if total_market_cap > 0:
+                defi_pct_of_total = (defi_mcap / total_market_cap * 100)
+                lines.append(f"- DeFi % of Total Market: {defi_pct_of_total:.2f}%")
+
+            if defi_vol > 0:
+                lines.append(f"- 24h DeFi Volume: ${self.format_utils.compact(defi_vol)}")
+
+            top_coin = defi_data.get("top_coin_name")
+            top_coin_dom = defi_data.get("top_coin_defi_dominance")
+            if top_coin and top_coin_dom:
+                lines.append(f"- Top DeFi Asset: {top_coin} ({top_coin_dom:.1f}% of DeFi)")
+
+            return "\n".join(lines)
+        except (ValueError, TypeError) as e:
+            if self.logger:
+                self.logger.warning("Error formatting DeFi summary: %s", e)
+            return ""
 
     def _format_analyzed_coin_position(self, coin_data: dict, total_market_cap: float, total_volume: float) -> str:
 
@@ -257,37 +312,3 @@ class MarketOverviewFormatter:
             lines.append(" ".join(line_parts))
 
         return "\n".join(lines)
-
-    def _format_defi_summary(self, defi_data: dict, total_market_cap: float) -> str:
-
-        if not defi_data:
-            return ""
-
-        try:
-            defi_mcap = float(defi_data.get("defi_market_cap", 0))
-            defi_dom = float(defi_data.get("defi_dominance", 0))
-            defi_vol = float(defi_data.get("trading_volume_24h", 0))
-
-            lines = [
-                "### DeFi Market",
-                f"- DeFi Market Cap: ${self.format_utils.compact(defi_mcap)}",
-                f"- DeFi Dominance: {defi_dom:.2f}%"
-            ]
-
-            if total_market_cap > 0:
-                defi_pct_of_total = (defi_mcap / total_market_cap * 100)
-                lines.append(f"- DeFi % of Total Market: {defi_pct_of_total:.2f}%")
-
-            if defi_vol > 0:
-                lines.append(f"- 24h DeFi Volume: ${self.format_utils.compact(defi_vol)}")
-
-            top_coin = defi_data.get("top_coin_name")
-            top_coin_dom = defi_data.get("top_coin_defi_dominance")
-            if top_coin and top_coin_dom:
-                lines.append(f"- Top DeFi Asset: {top_coin} ({top_coin_dom:.1f}% of DeFi)")
-
-            return "\n".join(lines)
-        except (ValueError, TypeError) as e:
-            if self.logger:
-                self.logger.warning("Error formatting DeFi summary: %s", e)
-            return ""

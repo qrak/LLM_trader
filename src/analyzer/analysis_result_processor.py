@@ -13,6 +13,10 @@ from src.analyzer.pattern_quality_scorer import PatternQualityScorer
 from src.analyzer.risk_reward_validator import RiskRewardValidator
 from src.analyzer.trend_validator import TrendValidator
 from src.logger.logger import Logger
+from src.trading.strategy_profile import (
+    normalize_strategy_profile,
+    strategy_profile_policy,
+)
 from src.utils.data_utils import get_indicator_value
 from src.utils.indicator_classifier import (
     classify_swing_structure,
@@ -202,6 +206,16 @@ class AnalysisResultProcessor:
                 mismatch["nearest"],
                 ", ".join(mismatch["sources"]),
             )
+        profile_value = getattr(self.context, "strategy_profile", None)
+        profile = normalize_strategy_profile(
+            profile_value if isinstance(profile_value, str) else None
+        )
+        if not strategy_profile_policy(profile).nearest_tp_enforcement:
+            self.logger.info(
+                "Nearest level mismatches recorded as diagnostics for profile %s; decision unchanged",
+                profile,
+            )
+            return
         self._force_hold_for_skipped_nearest_level(parsed_response, check)
 
     def _force_hold_for_skipped_nearest_level(

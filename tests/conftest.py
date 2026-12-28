@@ -61,6 +61,7 @@ PRODUCTION_DEFAULTS: dict[str, Any] = {
     },
     "LOGGER_DEBUG": False,
     "CRYPTO_PAIR": "BTC/USDT",
+    "STRATEGY_PROFILE": "default",
     "DISCORD_BOT_ENABLED": False,
     "MAIN_CHANNEL_ID": 0,
     "BOT_TOKEN_DISCORD": "",
@@ -154,7 +155,10 @@ def make_config(**overrides: Any) -> SimpleNamespace:
         str(Path(tempfile.mkdtemp(prefix="llm_trader_test_intents_")) / "bot_position_intents.jsonl"),
     )
     timeframe = values["TIMEFRAME"]
-    values.setdefault("MARKET", MarketSpec(values["CRYPTO_PAIR"], timeframe, "binance", "default"))
+    values.setdefault(
+        "MARKET",
+        MarketSpec(values["CRYPTO_PAIR"], timeframe, "binance", "default", values["STRATEGY_PROFILE"]),
+    )
     values.setdefault("TIMEFRAME_MINUTES", TimeframeValidator.to_minutes(timeframe))
     values.setdefault("STOP_LOSS_CHECK_INTERVAL", timeframe)
     values.setdefault("TAKE_PROFIT_CHECK_INTERVAL", timeframe)

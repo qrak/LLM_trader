@@ -1,11 +1,17 @@
 
 
+import asyncio
 import json
+import time
+from datetime import UTC, datetime, timedelta
 from unittest.mock import call
 
 import pytest
 
+from src.analyzer.formatters.market_overview_formatter import MarketOverviewFormatter
 from src.platforms.defillama import DefiLlamaClient
+from src.rag.market_components.market_data_fetcher import MarketDataFetcher
+from src.utils.format_utils import FormatUtils
 from tests.conftest import null_logger
 
 CHAINS_URL = "https://api.llama.fi/v2/chains"
@@ -54,12 +60,13 @@ class FakeSession:
         return self.routes[url]
 
 
-def make_client(tmp_path, routes, logger=None):
+def make_client(tmp_path, routes, logger=None, **kwargs):
 
     return DefiLlamaClient(
         logger or null_logger(),
         session=FakeSession(routes),
         cache_dir=str(tmp_path),
+        **kwargs,
     )
 
 
@@ -190,7 +197,196 @@ async def test_one_fundamentals_snapshot_spends_exactly_five_requests_and_is_the
 
     assert first is not None
     assert first.macro is not None
-    assert second == first
+    assert second is not None
+    assert second.macro == first.macro
+    assert second.dex_volumes == first.dex_volumes
+    assert second.stale_components == []
     assert len(requests_after_first) == 5
     assert client.session.requested == requests_after_first
     assert sorted(requests_after_first) == sorted(routes)
+
+class SlowResponse(FakeResponse):
+    async def read(self):
+        await asyncio.sleep(1)
+        return await super().read()
+
+
+async def test_a_slow_component_is_bounded_without_dropping_fresh_components(tmp_path):
+    logger = null_logger()
+    client = make_client(tmp_path, {
+        CHAINS_URL: FakeResponse(200, CHAINS_BODY),
+        STABLECOINS_URL: FakeResponse(200, STABLECOINS_BODY),
+        DEX_URL: FakeResponse(200, EMPTY_OVERVIEW_BODY),
+        FEES_URL: FakeResponse(200, EMPTY_OVERVIEW_BODY),
+        OPTIONS_URL: SlowResponse(200, EMPTY_OVERVIEW_BODY),
+    }, logger, fetch_timeout_seconds=0.02)
+    started = time.monotonic()
+
+    result = await client.get_defi_fundamentals()
+
+    assert time.monotonic() - started < 0.5
+    assert result is not None
+    assert result.macro is not None
+    assert result.dex_volumes is not None
+    assert result.fees is not None
+    assert result.options is None
+    assert result.stale_components == []
+    assert call("DefiLlama %s refresh failed: %s", "options", "timed out after 0.02s") in logger.warning.call_args_list
+
+
+async def test_failed_components_fall_back_with_age_and_stale_mark(tmp_path):
+    routes = {
+        CHAINS_URL: FakeResponse(200, CHAINS_BODY),
+        STABLECOINS_URL: FakeResponse(200, STABLECOINS_BODY),
+        DEX_URL: FakeResponse(200, EMPTY_OVERVIEW_BODY),
+        FEES_URL: FakeResponse(200, EMPTY_OVERVIEW_BODY),
+        OPTIONS_URL: FakeResponse(200, EMPTY_OVERVIEW_BODY),
+    }
+    now = [datetime(2026, 12, 28, 0, 0, tzinfo=UTC)]
+    client = make_client(tmp_path, routes, clock=lambda: now[0])
+    first = await client.get_defi_fundamentals()
+    assert first is not None and first.dex_volumes is not None
+
+    routes[DEX_URL] = FakeResponse(524, "timeout")
+    routes[FEES_URL] = FakeResponse(524, "timeout")
+    routes[OPTIONS_URL] = FakeResponse(524, "timeout")
+    now[0] += timedelta(minutes=20)
+
+    second = await client.get_defi_fundamentals()
+
+    assert second is not None
+    assert second.dex_volumes is not None
+    assert second.dex_volumes.total_24h == 1.0
+    assert second.fees == first.fees
+    assert second.options == first.options
+    assert second.component_age_seconds["macro"] == 0.0
+    assert second.component_age_seconds["dex_volumes"] == 1200.0
+    assert second.component_age_seconds["fees"] == 1200.0
+    assert second.component_age_seconds["options"] == 1200.0
+    assert second.stale_components == ["dex_volumes", "fees", "options"]
+    on_disk = json.loads((tmp_path / "defillama_fundamentals.json").read_text())
+    assert on_disk["components"]["dex_volumes"]["fetched_at"] == "2026-12-28T00:00:00+00:00"
+    assert on_disk["data"]["stale_components"] == ["dex_volumes", "fees", "options"]
+
+
+async def test_component_cache_expires_after_max_stale_age(tmp_path):
+    routes = {
+        CHAINS_URL: FakeResponse(200, CHAINS_BODY),
+        STABLECOINS_URL: FakeResponse(200, STABLECOINS_BODY),
+        DEX_URL: FakeResponse(200, EMPTY_OVERVIEW_BODY),
+        FEES_URL: FakeResponse(200, EMPTY_OVERVIEW_BODY),
+        OPTIONS_URL: FakeResponse(200, EMPTY_OVERVIEW_BODY),
+    }
+    now = [datetime(2026, 12, 28, 0, 0, tzinfo=UTC)]
+    client = make_client(tmp_path, routes, clock=lambda: now[0], max_stale_hours=6.0)
+    assert await client.get_defi_fundamentals() is not None
+
+    routes[FEES_URL] = FakeResponse(503, "down")
+    now[0] += timedelta(hours=7)
+    refreshed = await client.get_defi_fundamentals()
+
+    assert refreshed is not None
+    assert refreshed.fees is None
+    assert refreshed.macro is not None
+    assert "fees" not in refreshed.component_age_seconds
+
+    for url in routes:
+        routes[url] = FakeResponse(503, "down")
+    now[0] += timedelta(hours=7)
+    assert await client.get_defi_fundamentals() is None
+
+
+async def test_legacy_snapshot_cache_is_read_with_its_snapshot_age(tmp_path):
+    routes = {
+        CHAINS_URL: FakeResponse(200, CHAINS_BODY),
+        STABLECOINS_URL: FakeResponse(200, STABLECOINS_BODY),
+        DEX_URL: FakeResponse(200, EMPTY_OVERVIEW_BODY),
+        FEES_URL: FakeResponse(200, EMPTY_OVERVIEW_BODY),
+        OPTIONS_URL: FakeResponse(200, EMPTY_OVERVIEW_BODY),
+    }
+    now = datetime(2026, 12, 28, 0, 0, tzinfo=UTC)
+    seed = make_client(tmp_path, routes, clock=lambda: now)
+    snapshot = await seed.get_defi_fundamentals()
+    assert snapshot is not None
+    (tmp_path / "defillama_fundamentals.json").write_text(json.dumps({
+        "timestamp": now.isoformat(),
+        "data": {
+            "macro": snapshot.macro.model_dump(),
+            "dex_volumes": snapshot.dex_volumes.model_dump(),
+            "fees": snapshot.fees.model_dump(),
+            "options": snapshot.options.model_dump(),
+        },
+    }))
+    later = now + timedelta(minutes=5)
+    client = make_client(tmp_path, {}, clock=lambda: later)
+
+    result = await client.get_defi_fundamentals()
+
+    assert result is not None
+    assert result.macro.total_tvl == 100.0
+    assert result.component_age_seconds["macro"] == 300.0
+    assert result.stale_components == []
+    assert client.session.requested == []
+
+
+def test_stale_component_age_is_visible_in_rendered_market_context():
+    formatter = MarketOverviewFormatter(null_logger(), FormatUtils())
+    fundamentals = {
+        "macro": {"total_tvl": 100.0, "stablecoins_market_cap": 1000.0, "stablecoins_24h_change": 1.0},
+        "dex_volumes": {"total_24h": 10.0, "change_1d": 2.0, "top_protocols": []},
+        "fees": None,
+        "options": None,
+        "component_age_seconds": {"macro": 0.0, "dex_volumes": 1200.0},
+        "stale_components": ["dex_volumes"],
+    }
+
+    rendered = formatter.format_market_overview({"fundamentals": fundamentals})
+
+    dex_line = next(line for line in rendered.splitlines() if "DEX Volume" in line)
+    tvl_line = next(line for line in rendered.splitlines() if "TVL:" in line)
+    assert "age: 20.0 min" in dex_line
+    assert "STALE, treat as historical, not current" in dex_line
+    assert "age: 0.0 min" in tvl_line
+    assert "STALE" not in tvl_line
+
+
+def test_market_overview_formats_defi_summary_for_non_btc_eth():
+    formatter = MarketOverviewFormatter(null_logger(), FormatUtils())
+
+    rendered = formatter.format_market_overview(
+        {
+            "market_cap": {"total_usd": 2000.0},
+            "defi": {
+                "defi_market_cap": 100.0,
+                "defi_dominance": 5.0,
+                "trading_volume_24h": 10.0,
+                "top_coin_name": "ETH",
+                "top_coin_defi_dominance": 40.0,
+            },
+        },
+        analyzed_symbol="XRP/USDT",
+    )
+
+    assert "### DeFi Market" in rendered
+    assert "- DeFi Market Cap: $100" in rendered
+    assert "- DeFi Dominance: 5.00%" in rendered
+    assert "- DeFi % of Total Market: 5.00%" in rendered
+    assert "- Top DeFi Asset: ETH (40.0% of DeFi)" in rendered
+
+
+async def test_shared_client_injected_into_market_fetchers_refreshes_once(tmp_path):
+    routes = {
+        CHAINS_URL: FakeResponse(200, CHAINS_BODY),
+        STABLECOINS_URL: FakeResponse(200, STABLECOINS_BODY),
+        DEX_URL: FakeResponse(200, EMPTY_OVERVIEW_BODY),
+        FEES_URL: FakeResponse(200, EMPTY_OVERVIEW_BODY),
+        OPTIONS_URL: FakeResponse(200, EMPTY_OVERVIEW_BODY),
+    }
+    client = make_client(tmp_path, routes)
+    fetchers = [MarketDataFetcher(null_logger(), defillama_client=client) for _ in range(6)]
+
+    results = await asyncio.gather(*(fetcher.fetch_defi_fundamentals() for fetcher in fetchers))
+
+    assert all(result is results[0] for result in results)
+    assert results[0] is not None
+    assert len(client.session.requested) == 5

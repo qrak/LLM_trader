@@ -4,6 +4,10 @@ import math
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from src.trading.strategy_profile import (
+    normalize_strategy_profile,
+    strategy_profile_policy,
+)
 from src.trading.threshold_defaults import apply_defaults
 
 from . import GuardResult
@@ -21,7 +25,16 @@ class TransitionalDiGuard:
     def check(self, intent, /, *, capital: float, config) -> GuardResult:  # noqa: ARG002
         paper = bool(getattr(config, "PAPER_MODE", False))
         signal = str(intent.signal).upper()
+        profile = normalize_strategy_profile(getattr(config, "STRATEGY_PROFILE", None))
         metadata: dict[str, Any] = {"paper_mode": paper, "signal": signal}
+
+        if not strategy_profile_policy(profile).transitional_di_enabled:
+            return GuardResult(
+                guard_name=self.name,
+                passed=True,
+                reason=f"Strategy profile '{profile}' disables the DI filter",
+                metadata={**metadata, "strategy_profile": profile},
+            )
 
         if not paper:
             return GuardResult(

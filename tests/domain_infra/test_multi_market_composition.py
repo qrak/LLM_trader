@@ -262,6 +262,32 @@ def test_scripts_select_one_market_by_id_prefix_or_label(tmp_path):
         reg.select("")
 
 
+def test_script_selector_prefers_the_exact_default_label_over_named_prefixes(tmp_path):
+    reg = registry(tmp_path)
+    classic = MarketSpec("BTC/USDC", "4h", "binance", "default", "classic")
+    reg.record_active([BTC, classic])
+
+    assert reg.select("BTC/USDC 4h @ binance") == reg.market_id(BTC)
+    assert reg.select("btc/usdc 4h @ binance [classic]") == reg.market_id(classic)
+    assert reg.select(reg.market_id(BTC)) == reg.market_id(BTC)
+    with pytest.raises(LookupError, match="matches 2"):
+        reg.select("BTC/USDC 4h")
+
+
+def test_market_location_spec_keeps_the_named_profile(tmp_path):
+    from scripts.market_paths import MarketPaths
+
+    reg = registry(tmp_path)
+    classic = MarketSpec("BTC/USDC", "4h", "binance", "default", "classic")
+    reg.record_active([classic])
+    location = MarketPaths.locate(reg.market_id(classic), tmp_path / "data")
+    assert location.spec == classic
+
+    reg.record_active([BTC])
+    location = MarketPaths.locate("BTC/USDC 4h @ binance", tmp_path / "data")
+    assert location.spec == BTC
+
+
 class LoopingBot:
     def __init__(self, label: str, error: Exception | None = None) -> None:
         self.running = False
@@ -385,6 +411,7 @@ def test_the_desk_guard_compares_the_whole_target_with_open_positions(tmp_path, 
     open_position(reg, eth)
     candidate = SimpleNamespace(
         ROOT_DATA_DIR=str(tmp_path / data_dir), MARKET_TYPE=market_type, EXCHANGE_SANDBOX=sandbox,
+        EXECUTOR_API_ENABLED=False,
         SUPPORTED_EXCHANGES=["binance", "kucoin"],
         MARKETS=(BTC, MarketSpec("ETH/USDC", "1h", "binance", "deepseek")),
     )
@@ -404,6 +431,7 @@ async def test_the_reload_key_checks_the_disk_configuration_before_restarting(tm
     primary = SimpleNamespace(request_reload=MagicMock(return_value=None))
     candidate = SimpleNamespace(
         ROOT_DATA_DIR=str(tmp_path / "data"), MARKET_TYPE="spot", EXCHANGE_SANDBOX=True, MARKETS=(BTC,),
+        EXECUTOR_API_ENABLED=False,
         SUPPORTED_EXCHANGES=["binance", "kucoin"],
     )
     monkeypatch.setattr("start.Config", lambda: candidate)
@@ -425,6 +453,7 @@ async def test_an_auto_pin_outside_the_supported_exchanges_is_resolved_again(tmp
     open_position(reg, pinned)
     candidate = SimpleNamespace(
         ROOT_DATA_DIR=str(tmp_path / "data"), MARKET_TYPE="spot", EXCHANGE_SANDBOX=False,
+        EXECUTOR_API_ENABLED=False,
         MARKETS=(ETH_AUTO,), SUPPORTED_EXCHANGES=["kucoin"],
     )
 

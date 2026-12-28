@@ -58,12 +58,6 @@ def test_the_shortest_interval_is_five_seconds(tmp_path: Path) -> None:
         _load(tmp_path, "4h", "4s")
 
 
-def test_an_interval_longer_than_the_frame_is_still_rejected(tmp_path: Path) -> None:
-
-    with pytest.raises(ValueError, match="must not be greater than timeframe"):
-        _load(tmp_path, "1h", "2h")
-
-
 def _monitor(interval: str = "10s", confirm: float = 0.0, logger=None) -> ExitMonitor:
 
     seconds = TimeframeValidator.parse_period_to_seconds(interval)

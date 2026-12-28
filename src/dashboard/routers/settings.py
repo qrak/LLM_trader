@@ -27,6 +27,7 @@ class MarketUpdate(BaseModel):
     timeframe: str = Field(..., max_length=32)
     exchange: str = Field(..., max_length=64)
     provider: str = Field(..., max_length=64)
+    strategy_profile: str = Field(default="default", max_length=32)
 
 
 class ConfigUpdateRequest(BaseModel):
@@ -131,6 +132,7 @@ class SettingsRouter:
                     "timeframe": market.timeframe,
                     "exchange": market.exchange,
                     "provider": market.provider,
+                    "strategy_profile": market.strategy_profile,
                 }
                 for market in body.markets
             ]

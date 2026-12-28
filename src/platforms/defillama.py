@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 from datetime import UTC, datetime, timedelta
+from collections.abc import Callable
 from typing import Any
 
 import aiohttp
@@ -55,6 +56,8 @@ class DeFiFundamentalsData(BaseModel):
     dex_volumes: DexVolumeData | None = None
     fees: FeesData | None = None
     options: OptionsData | None = None
+    component_age_seconds: dict[str, float] = Field(default_factory=dict)
+    stale_components: list[str] = Field(default_factory=list)
 
 
 class MacroMarketData(BaseModel):
@@ -69,21 +72,40 @@ class DefiLlamaClient:
     STABLECOINS_URL = "https://stablecoins.llama.fi"
 
     DEFILLAMA_CACHE_FILE = "defillama_fundamentals.json"
+    COMPONENT_NAMES = ("macro", "dex_volumes", "fees", "options")
+    _COMPONENT_TYPES = {
+        "macro": MacroMarketData,
+        "dex_volumes": DexVolumeData,
+        "fees": FeesData,
+        "options": OptionsData,
+    }
 
     def __init__(self, logger: Logger, session: aiohttp.ClientSession | None = None,
-                 cache_dir: str = "cache", update_interval_hours: float = 0.25):
+                 cache_dir: str = "cache", update_interval_hours: float = 0.25,
+                 fetch_timeout_seconds: float = 30.0, max_stale_hours: float = 6.0,
+                 clock: Callable[[], datetime] | None = None):
+        if fetch_timeout_seconds <= 0 or max_stale_hours <= 0 or update_interval_hours <= 0:
+            raise ValueError("DefiLlama intervals and timeout must be positive")
         self.logger = logger
         self._external_session = session is not None
         self.session = session
 
         self.cache_dir = cache_dir
         self.update_interval = timedelta(hours=update_interval_hours)
+        self.fetch_timeout_seconds = fetch_timeout_seconds
+        self.max_stale = timedelta(hours=max_stale_hours)
+        self._clock = clock or (lambda: datetime.now(UTC))
         self.cache_file_path = f"{cache_dir}/{self.DEFILLAMA_CACHE_FILE}"
         self.last_update: datetime | None = None
+        self._refresh_task: asyncio.Task[DeFiFundamentalsData | None] | None = None
 
         os.makedirs(self.cache_dir, exist_ok=True)
 
         self._load_cache_metadata()
+
+    @staticmethod
+    def _utc(value: datetime) -> datetime:
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
     def _load_cache_metadata(self):
 
@@ -92,7 +114,7 @@ class DefiLlamaClient:
                 with open(self.cache_file_path, encoding="utf-8") as f:
                     data = json.load(f)
                     if "timestamp" in data:
-                        self.last_update = datetime.fromisoformat(data["timestamp"])
+                        self.last_update = self._utc(datetime.fromisoformat(data["timestamp"]))
         except Exception as e:  # noqa: BLE001
             self.logger.debug("Could not read DefiLlama cache metadata: %s", e)
 
@@ -217,6 +239,14 @@ class DefiLlamaClient:
 
     async def close(self):
 
+        task = self._refresh_task
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        self._refresh_task = None
         if not self._external_session and self.session:
             await self.session.close()
             self.session = None
@@ -288,76 +318,182 @@ class DefiLlamaClient:
             top_protocols=top_protocols
         )
 
-    async def get_defi_fundamentals(self) -> DeFiFundamentalsData | None:
-
-
-        current_time = datetime.now(UTC)
-        if self.last_update and (current_time - self.last_update < self.update_interval):
-            try:
-                cached_data = await asyncio.to_thread(self._read_cache_file_sync)
-                if cached_data and "data" in cached_data:
-                    self.logger.debug("Using cached DefiLlama data from %s", self.last_update.isoformat())
-                    return DeFiFundamentalsData(**cached_data["data"])
-            except Exception as e:  # noqa: BLE001
-                self.logger.warning("Failed to read DefiLlama cache: %s", e)
-
-        self.logger.debug("Fetching fresh DefiLlama fundamentals...")
+    def _components_from_cache(self, payload: dict[str, Any]) -> dict[str, tuple[BaseModel, datetime]]:
+        components: dict[str, tuple[BaseModel, datetime]] = {}
+        raw_components = payload.get("components") if isinstance(payload, dict) else None
+        if isinstance(raw_components, dict):
+            for name in self.COMPONENT_NAMES:
+                entry = raw_components.get(name)
+                if not isinstance(entry, dict):
+                    continue
+                try:
+                    fetched_at = self._utc(datetime.fromisoformat(entry["fetched_at"]))
+                    model = self._COMPONENT_TYPES[name](**entry["data"])
+                except (KeyError, TypeError, ValueError) as e:
+                    self.logger.warning("Ignoring invalid cached DefiLlama %s: %s", name, e)
+                    continue
+                components[name] = (model, fetched_at)
+            return components
+        timestamp = payload.get("timestamp") if isinstance(payload, dict) else None
+        raw_data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(timestamp, str) or not isinstance(raw_data, dict):
+            return components
         try:
-            macro_task = self.get_macro_overview()
-            dex_task = self.get_dex_volumes()
-            fees_task = self.get_fees_data()
-            options_task = self.get_options_data()
-
-            results = await asyncio.gather(
-                macro_task,
-                dex_task,
-                fees_task,
-                options_task,
-                return_exceptions=True
-            )
-
-            macro, dex, fees, options = results
-
-            if isinstance(macro, BaseException):
-                self.logger.error("Failed to fetch macro data: %s", macro)
-                return None
-            if not macro:
-                self.logger.error("Macro data unavailable, so DeFi fundamentals are skipped")
-                return None
-
-            if isinstance(dex, Exception):
-                self.logger.error("Failed to fetch DEX data: %s", dex)
-                dex = None
-            if isinstance(fees, Exception):
-                self.logger.error("Failed to fetch Fees data: %s", fees)
-                fees = None
-            if isinstance(options, Exception):
-                self.logger.error("Failed to fetch Options data: %s", options)
-                options = None
-
-            fundamentals = DeFiFundamentalsData(
-                macro=macro,
-                dex_volumes=dex,  # type: ignore
-                fees=fees,  # type: ignore
-                options=options  # type: ignore
-            )
-
+            fetched_at = self._utc(datetime.fromisoformat(timestamp))
+        except ValueError:
+            return components
+        for name in self.COMPONENT_NAMES:
+            value = raw_data.get(name)
+            if not isinstance(value, dict):
+                continue
             try:
-                cache_payload = {
-                    "timestamp": current_time.isoformat(),
-                    "data": fundamentals.model_dump()
+                model = self._COMPONENT_TYPES[name](**value)
+            except (TypeError, ValueError) as e:
+                self.logger.warning("Ignoring invalid cached DefiLlama %s: %s", name, e)
+                continue
+            components[name] = (model, fetched_at)
+        return components
+
+    async def _read_components_from_cache(self) -> dict[str, tuple[BaseModel, datetime]]:
+        try:
+            payload = await asyncio.to_thread(self._read_cache_file_sync)
+        except Exception as e:  # noqa: BLE001
+            self.logger.warning("Failed to read DefiLlama cache: %s", e)
+            return {}
+        return self._components_from_cache(payload)
+
+    def _build_snapshot(self, components: dict[str, tuple[BaseModel, datetime]],
+                        now: datetime) -> DeFiFundamentalsData | None:
+        values: dict[str, BaseModel] = {}
+        ages: dict[str, float] = {}
+        stale: list[str] = []
+        for name in self.COMPONENT_NAMES:
+            entry = components.get(name)
+            if entry is None:
+                continue
+            model, fetched_at = entry
+            age = max(0.0, (now - fetched_at).total_seconds())
+            if age > self.max_stale.total_seconds():
+                continue
+            values[name] = model
+            ages[name] = round(age, 3)
+            if age > self.update_interval.total_seconds():
+                stale.append(name)
+        if "macro" not in values:
+            return None
+        return DeFiFundamentalsData(
+            macro=values["macro"],
+            dex_volumes=values.get("dex_volumes"),
+            fees=values.get("fees"),
+            options=values.get("options"),
+            component_age_seconds=ages,
+            stale_components=stale,
+        )
+
+    async def _fresh_cached_fundamentals(self, now: datetime) -> DeFiFundamentalsData | None:
+        if self.last_update is None:
+            return None
+        elapsed = (now - self.last_update).total_seconds()
+        if elapsed < 0 or elapsed >= self.update_interval.total_seconds():
+            return None
+        components = await self._read_components_from_cache()
+        snapshot = self._build_snapshot(components, now)
+        if snapshot is not None:
+            self.logger.debug("Using cached DefiLlama data from %s", self.last_update.isoformat())
+        return snapshot
+
+    async def _refresh_fundamentals(self, now: datetime) -> DeFiFundamentalsData | None:
+        previous = await self._read_components_from_cache()
+        fetchers = (
+            ("macro", self.get_macro_overview()),
+            ("dex_volumes", self.get_dex_volumes()),
+            ("fees", self.get_fees_data()),
+            ("options", self.get_options_data()),
+        )
+        results = await asyncio.gather(
+            *(asyncio.wait_for(coro, timeout=self.fetch_timeout_seconds) for _, coro in fetchers),
+            return_exceptions=True,
+        )
+        components: dict[str, tuple[BaseModel, datetime]] = {}
+        for (name, _), result in zip(fetchers, results, strict=True):
+            if isinstance(result, BaseException):
+                reason = f"timed out after {self.fetch_timeout_seconds}s" if isinstance(result, TimeoutError) else str(result)
+                self.logger.warning("DefiLlama %s refresh failed: %s", name, reason)
+            elif result is None:
+                self.logger.warning("DefiLlama %s unavailable", name)
+            else:
+                components[name] = (result, now)
+                continue
+            cached = previous.get(name)
+            if cached is None:
+                continue
+            age = (now - cached[1]).total_seconds()
+            if age <= self.max_stale.total_seconds():
+                components[name] = cached
+                self.logger.warning(
+                    "Using cached DefiLlama %s from %s (age %.0fs)",
+                    name, cached[1].isoformat(), max(0.0, age),
+                )
+            else:
+                self.logger.warning(
+                    "Discarding DefiLlama %s cache older than %.0fs (age %.0fs)",
+                    name, self.max_stale.total_seconds(), max(0.0, age),
+                )
+
+        fundamentals = self._build_snapshot(components, now)
+        if fundamentals is None:
+            self.logger.error("Macro data unavailable within max age, so DeFi fundamentals are skipped")
+            return None
+
+        cache_components = {}
+        for name in self.COMPONENT_NAMES:
+            model = getattr(fundamentals, name)
+            entry = components.get(name)
+            if model is not None and entry is not None:
+                cache_components[name] = {
+                    "fetched_at": entry[1].isoformat(),
+                    "data": entry[0].model_dump(),
                 }
-
-                await asyncio.to_thread(self._write_cache_file_sync, cache_payload)
-
-                self.last_update = current_time
+        cache_payload = {
+            "timestamp": now.isoformat(),
+            "data": fundamentals.model_dump(),
+            "components": cache_components,
+        }
+        try:
+            await asyncio.to_thread(self._write_cache_file_sync, cache_payload)
+            self.last_update = now
+            if fundamentals.stale_components:
+                self.logger.warning(
+                    "Updated DefiLlama cache with stale components: %s",
+                    ", ".join(fundamentals.stale_components),
+                )
+            else:
                 self.logger.debug("Updated DefiLlama cache")
-            except Exception as e:  # noqa: BLE001
-                self.logger.warning("Failed to save DefiLlama cache: %s", e)
+        except Exception as e:  # noqa: BLE001
+            self.logger.warning("Failed to save DefiLlama cache: %s", e)
+        return fundamentals
 
-            return fundamentals
-
+    async def _run_refresh(self, now: datetime) -> DeFiFundamentalsData | None:
+        try:
+            return await self._refresh_fundamentals(now)
         except Exception as e:  # noqa: BLE001
             self.logger.error("Error building DeFi fundamentals: %s", e)
             return None
 
+    async def get_defi_fundamentals(self) -> DeFiFundamentalsData | None:
+        now = self._utc(self._clock())
+        task = self._refresh_task
+        if task is None or task.done():
+            cached = await self._fresh_cached_fundamentals(now)
+            if cached is not None:
+                return cached
+            task = self._refresh_task
+            if task is None or task.done():
+                self.logger.debug("Fetching fresh DefiLlama fundamentals...")
+                task = asyncio.create_task(self._run_refresh(now))
+                self._refresh_task = task
+        try:
+            return await asyncio.shield(task)
+        finally:
+            if task.done() and self._refresh_task is task:
+                self._refresh_task = None

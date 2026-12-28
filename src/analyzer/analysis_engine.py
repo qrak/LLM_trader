@@ -1,5 +1,6 @@
 
 import asyncio
+import copy
 import io
 import time
 from datetime import UTC, datetime
@@ -9,7 +10,13 @@ import numpy as np
 
 from src.analyzer.data_fetcher import DataFetcher
 from src.logger.logger import Logger
+from src.managers.market_data_snapshot import (
+    MarketDataSlot,
+    MarketDataSnapshot,
+    MarketDataUnavailable,
+)
 from src.trading.data_models import MarketSnapshot
+from src.trading.strategy_profile import normalize_strategy_profile
 from src.trading.threshold_defaults import apply_defaults
 from src.utils.indicator_classifier import (
     build_exit_execution_context_from_config,
@@ -117,6 +124,10 @@ class AnalysisEngine:
             )
 
         self.context = AnalysisContext(symbol)
+        profile_value = getattr(self.config, "STRATEGY_PROFILE", None)
+        self.context.strategy_profile = normalize_strategy_profile(
+            profile_value if isinstance(profile_value, str) else None
+        )
         self.context.exchange = exchange.name if exchange.name else str(exchange)
         self.context.timeframe = effective_timeframe
 
@@ -154,10 +165,11 @@ class AnalysisEngine:
         current_ticker: dict[str, Any] | None = None,
         dynamic_thresholds: dict[str, Any] | None = None,
         ev_inputs: EVInputs | None = None,
+        market_data_snapshot: MarketDataSnapshot | None = None,
     ) -> dict[str, Any]:
 
         try:
-            if not await self._collect_market_data():
+            if not await self._collect_market_data(market_data_snapshot):
                 return {"error": "Failed to collect market data", "details": "Data collection failed"}
 
             if (
@@ -172,27 +184,19 @@ class AnalysisEngine:
                 await self._perform_technical_analysis()
 
             async def run_rag_analysis():
-                assert self.symbol is not None
-                query = self.rag_engine.build_context_query(self.symbol, current_ticker)
-                self.last_rag_query = query
-                self.logger.debug("RAG context query: %s", query)
-
-                market_context = await self.rag_engine.retrieve_context(
-                    query,
-                    self.symbol,
-                    k=self.rag_engine.config.RAG_NEWS_LIMIT
-                )
-
-                rag_urls = {}
-                try:
-                    rag_urls = self.rag_engine.get_latest_article_urls_snapshot()
-                except Exception as e:  # pylint: disable=broad-exception-caught  # noqa: BLE001
-                    self.logger.warning("Could not retrieve article URLs from RAG engine: %s", e)
-
-                return market_context, rag_urls
+                if market_data_snapshot is not None:
+                    return (
+                        market_data_snapshot.rag_context,
+                        copy.deepcopy(market_data_snapshot.article_urls),
+                        market_data_snapshot.rag_query,
+                    )
+                return await self._collect_rag_context(current_ticker)
 
             results = await asyncio.gather(
-                self._enrich_market_context(current_ticker=current_ticker),
+                self._enrich_market_context(
+                    current_ticker=current_ticker,
+                    market_data_snapshot=market_data_snapshot,
+                ),
                 run_technical_analysis(),
                 run_rag_analysis(),
                 return_exceptions=True,
@@ -206,11 +210,12 @@ class AnalysisEngine:
 
             if isinstance(results[2], BaseException):
                 self.logger.error("RAG analysis subtask failed: %s", results[2])
-                market_context, rag_urls = None, {}
+                market_context, rag_urls, rag_query = None, {}, None
             else:
-                market_context, rag_urls = results[2]
+                market_context, rag_urls, rag_query = results[2]
 
             self.article_urls = dict(rag_urls)
+            self.last_rag_query = rag_query
 
             if market_context:
                 assert self.prompt_builder is not None
@@ -248,8 +253,11 @@ class AnalysisEngine:
             if self.prompt_builder is not None:
                 self.prompt_builder.custom_instructions = []
 
-    async def _collect_market_data(self) -> bool:
+    async def _collect_market_data(self, market_data_snapshot: MarketDataSnapshot | None = None) -> bool:
 
+        if market_data_snapshot is not None:
+            self._apply_market_data_snapshot(market_data_snapshot)
+            return True
         assert self.data_collector is not None
         data_result = await self.data_collector.collect_data(self.context)
         if not data_result["success"]:
@@ -260,37 +268,157 @@ class AnalysisEngine:
 
         return True
 
-    async def _enrich_market_context(self, current_ticker: dict[str, Any] | None = None) -> None:
+    def _apply_market_data_snapshot(self, snapshot: MarketDataSnapshot) -> None:
 
-        async def _fetch_overview():
+        assert self.context is not None
+        self.context.ohlcv_candles = snapshot.ohlcv_candles.copy()
+        self.context.current_price = snapshot.current_price
+        self.context.timestamps = list(snapshot.timestamps)
+        self.context.long_term_data = copy.deepcopy(snapshot.long_term_data)
+        self.context.weekly_ohlcv = (
+            None if snapshot.weekly_ohlcv is None else snapshot.weekly_ohlcv.copy()
+        )
+        self.context.sentiment = copy.deepcopy(snapshot.sentiment)
+        self.article_urls = copy.deepcopy(snapshot.article_urls)
+        self.last_rag_query = snapshot.rag_query
+
+    async def load_market_data_snapshot(
+        self,
+        slot: MarketDataSlot,
+        current_ticker: dict[str, Any] | None = None,
+    ) -> MarketDataSnapshot:
+
+        assert self.data_collector is not None
+        if self.context is None or self.symbol != slot.pair or self.context.timeframe != slot.timeframe:
+            raise MarketDataUnavailable(
+                f"Analyzer bound to {self.symbol} {self.context.timeframe if self.context else None} "
+                f"cannot load {slot.pair} {slot.timeframe}"
+            )
+        temp_context = AnalysisContext(slot.pair)
+        temp_context.exchange = self.context.exchange
+        temp_context.timeframe = slot.timeframe
+        data_result = await self.data_collector.collect_data(temp_context)
+        if not data_result["success"]:
+            raise MarketDataUnavailable("; ".join(data_result.get("errors", [])))
+        if temp_context.ohlcv_candles is None or temp_context.current_price is None:
+            raise MarketDataUnavailable(f"No OHLCV data for {slot.pair} {slot.timeframe}")
+        (market_overview, microstructure, coin_details), (rag_context, article_urls, rag_query) = (
+            await asyncio.gather(
+                self._fetch_market_enrichment(current_ticker),
+                self._snapshot_rag_context(current_ticker),
+            )
+        )
+        return MarketDataSnapshot(
+            slot=slot,
+            ohlcv_candles=temp_context.ohlcv_candles,
+            current_price=temp_context.current_price,
+            timestamps=list(temp_context.timestamps or []),
+            long_term_data=temp_context.long_term_data,
+            weekly_ohlcv=temp_context.weekly_ohlcv,
+            sentiment=temp_context.sentiment,
+            market_overview=market_overview,
+            microstructure=microstructure,
+            coin_details=coin_details,
+            current_ticker=copy.deepcopy(current_ticker),
+            rag_context=rag_context,
+            article_urls=dict(article_urls),
+            rag_query=rag_query,
+        )
+
+    async def _collect_rag_context(
+        self,
+        current_ticker: dict[str, Any] | None,
+    ) -> tuple[str | None, dict[str, Any], str | None]:
+
+        assert self.symbol is not None
+        query = self.rag_engine.build_context_query(self.symbol, current_ticker)
+        self.logger.debug("RAG context query: %s", query)
+        market_context = await self.rag_engine.retrieve_context(
+            query,
+            self.symbol,
+            k=self.rag_engine.config.RAG_NEWS_LIMIT
+        )
+        rag_urls: dict[str, Any] = {}
+        try:
+            rag_urls = self.rag_engine.get_latest_article_urls_snapshot()
+        except Exception as e:  # pylint: disable=broad-exception-caught  # noqa: BLE001
+            self.logger.warning("Could not retrieve article URLs from RAG engine: %s", e)
+        return market_context, rag_urls, query
+
+    async def _snapshot_rag_context(
+        self,
+        current_ticker: dict[str, Any] | None,
+    ) -> tuple[str | None, dict[str, Any], str | None]:
+        try:
+            return await self._collect_rag_context(current_ticker)
+        except Exception as exc:  # noqa: BLE001
+            self.logger.warning("Shared RAG context fetch failed: %s", exc)
+            return None, {}, None
+
+    async def _enrich_market_context(
+        self,
+        current_ticker: dict[str, Any] | None = None,
+        market_data_snapshot: MarketDataSnapshot | None = None,
+    ) -> None:
+
+        assert self.context is not None
+        if market_data_snapshot is not None:
+            market_overview = copy.deepcopy(market_data_snapshot.market_overview)
+            microstructure = self._safe_microstructure_context(market_data_snapshot.microstructure)
+            self.context.coin_details = copy.deepcopy(market_data_snapshot.coin_details)
+            self.context.market_overview = market_overview
+            self.context.market_microstructure = microstructure
+            return
+        market_overview, microstructure, coin_details = await self._fetch_market_enrichment(
+            current_ticker
+        )
+        microstructure = self._safe_microstructure_context(microstructure)
+        self.context.market_overview = market_overview
+        self.context.market_microstructure = microstructure
+        self.context.coin_details = coin_details
+
+    def _safe_microstructure_context(self, microstructure: dict[str, Any] | None) -> dict[str, Any]:
+        if not microstructure:
+            return {}
+        try:
+            return self._apply_microstructure_snapshot_context(copy.deepcopy(microstructure))
+        except Exception as exc:  # noqa: BLE001
+            self.logger.warning("Invalid market microstructure snapshot: %s", exc)
+            return {}
+
+    async def _fetch_market_enrichment(
+        self,
+        current_ticker: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+
+        async def _fetch_overview() -> dict[str, Any]:
             try:
                 overview = await self.rag_engine.get_market_overview()
-                return overview
+                return overview if isinstance(overview, dict) else {}
             except Exception as e:  # noqa: BLE001
                 self.logger.warning("Failed to fetch market overview: %s", e)
                 return {}
 
-        async def _fetch_microstructure():
+        async def _fetch_microstructure() -> dict[str, Any]:
             try:
                 assert self.data_collector is not None
                 ms = await self.data_collector.data_fetcher.fetch_market_microstructure(
                     self.symbol,
                     cached_ticker=current_ticker
                 )
-                ms = self._apply_microstructure_snapshot_context(ms)
-                return ms
+                return ms if isinstance(ms, dict) else {}
             except Exception as e:  # noqa: BLE001
                 self.logger.warning("Failed to fetch market microstructure: %s", e)
                 return {}
 
-        async def _fetch_coin_details():
+        async def _fetch_coin_details() -> dict[str, Any]:
             if not self.market_api:
                 return {}
             try:
                 details = await self.market_api.get_coin_details(self.base_symbol)
                 if not details:
                     self.logger.warning("No coin details found for %s", self.base_symbol)
-                return details
+                return details if isinstance(details, dict) else {}
             except Exception as e:  # noqa: BLE001
                 self.logger.warning("Failed to fetch coin details for %s: %s", self.base_symbol, e)
                 return {}
@@ -301,11 +429,7 @@ class AnalysisEngine:
             _fetch_coin_details(),
             return_exceptions=False
         )
-
-        assert self.context is not None
-        self.context.market_overview = market_overview  # type: ignore[assignment]
-        self.context.market_microstructure = microstructure
-        self.context.coin_details = coin_details
+        return market_overview, microstructure, coin_details
 
     def _copy_comparison_bucket(self, bucket: dict[str, Any]) -> dict[str, float]:
 

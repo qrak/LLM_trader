@@ -132,15 +132,28 @@ function realizedCell(row) {
         <span class="stats-sub">${escapeHtml(`${trades} closed${win}`)}</span>`;
 }
 
+function marketProfile(row) {
+    return row && row.strategy_profile ? String(row.strategy_profile) : 'default';
+}
+
+function marketLabel(row) {
+    const base = row && row.label ? String(row.label) : `${row && row.pair || '—'} ${row && row.timeframe || ''}`.trim();
+    const profile = marketProfile(row);
+    if (profile === 'default' || base.endsWith(`[${profile}]`)) return base;
+    return `${base} [${profile}]`;
+}
+
 function marketRow(row) {
     const selected = row.market_id === selection.market_id;
     const inactive = row.active === false;
     const disabled = inactive ? ' disabled aria-disabled="true"' : '';
     const stale = row.stale && finite(row.live_price) ? '<span class="stats-sub is-stale">stale</span>' : '';
+    const profile = marketProfile(row);
+    const profileNote = profile === 'default' ? '' : ` · ${profile}`;
     return `<tr class="market-row${selected ? ' is-selected' : ''}" data-market-id="${escapeHtml(row.market_id)}" data-inactive="${inactive}">
         <td data-label="Market"><span class="stats-cell-value">
             <button type="button" class="market-select-btn" data-market-id="${escapeHtml(row.market_id)}" aria-pressed="${selected}"${disabled}>${escapeHtml(row.pair || '—')}</button>
-            <span class="stats-sub">${escapeHtml(`${row.timeframe || '—'} · ${row.exchange || '—'}${row.active === false ? ' · inactive' : ''}`)}</span>
+            <span class="stats-sub">${escapeHtml(`${row.timeframe || '—'} · ${row.exchange || '—'}${profileNote}${row.active === false ? ' · inactive' : ''}`)}</span>
         </span></td>
         <td data-label="Position"><span class="stats-cell-value">${sideCell(row)}</span></td>
         <td class="num" data-label="Entry"><span class="stats-cell-value">${escapeHtml(formatPrice(row.entry_price))}</span></td>
@@ -154,9 +167,9 @@ function renderPicker(rows) {
     const picker = document.getElementById('market-picker');
     if (!picker) return;
     const activeRows = rows.filter((row) => row.active !== false);
-    const signature = activeRows.map((row) => `${row.market_id}:${row.pair}:${row.timeframe}`).join('|');
+    const signature = activeRows.map((row) => `${row.market_id}:${row.pair}:${row.timeframe}:${marketProfile(row)}`).join('|');
     if (picker.dataset.signature !== signature) {
-        picker.innerHTML = activeRows.map((row) => `<option value="${escapeHtml(row.market_id)}">${escapeHtml(`${row.pair || '—'} ${row.timeframe || ''}`.trim())}</option>`).join('');
+        picker.innerHTML = activeRows.map((row) => `<option value="${escapeHtml(row.market_id)}">${escapeHtml(marketLabel(row))}</option>`).join('');
         picker.dataset.signature = signature;
     }
     picker.value = selection.market_id;
@@ -168,7 +181,7 @@ function renderSelectedHeader(rows) {
     const row = rows.find((item) => item.market_id === selection.market_id)
         || rows.find((item) => item.active !== false)
         || rows[0];
-    if (name) name.textContent = row ? `${row.pair || '—'} ${row.timeframe || ''}`.trim() : 'Market';
+    if (name) name.textContent = row ? marketLabel(row) : 'Market';
     if (meta && row) meta.textContent = `${row.exchange || '—'} · ${row.provider || '—'}`;
 }
 

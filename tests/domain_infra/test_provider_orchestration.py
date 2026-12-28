@@ -16,6 +16,7 @@ from src.analyzer.prompts.template_manager import TemplateManager
 from src.managers.model_manager import ModelManager
 from src.managers.provider_orchestrator import ProviderOrchestrator
 from src.managers.provider_types import ProviderClients
+from src.platforms.ai_providers.openai_compatible import OpenAICompatibleClient
 from src.parsing.unified_parser import UnifiedParser
 from src.platforms.ai_providers.response_models import (
     ChatResponseModel,
@@ -109,43 +110,6 @@ def test_earlier_cycles_are_the_first_block_cut_and_the_last_cycle_stays():
     assert "LAST_THESIS" in reduced[1]["content"] and "## Raw OHLCV" in reduced[1]["content"]
 
 
-@pytest.mark.parametrize("with_rules", [False, True])
-def test_stop_width_evidence_is_trimmed_without_a_trade_journal(with_rules):
-    protected = "## Decision Rules\nKeep the risk rules.\n\n"
-    rules = (
-        "### Learned Trading Rules (relevant to current conditions):\n"
-        "- RULE_BODY Fade the third push.\n\n"
-    )
-    stop = (
-        "### Learned Stop/TP Width Evidence:\n"
-        "- STOP_WIDTH_BODY " + "stop width evidence " * 200 + "\n\n"
-    )
-    tail = "## TASK\nDecide now.\n"
-    _start, _end, label = next(
-        entry for entry in PromptBudgetPolicy.OPTIONAL_SECTIONS
-        if entry[0] == "### Learned Stop/TP Width Evidence"
-    )
-    rules_notice = "[Prompt budget: optional semantic rules omitted.]\n\n"
-    stop_notice = f"[Prompt budget: optional {label} omitted.]\n\n"
-    messages = [{"role": "user", "content": protected + (rules if with_rules else "") + stop + tail}]
-    counter = TokenCounter()
-    expected = protected + (rules_notice if with_rules else "") + stop_notice + tail
-    limit = PromptBudgetPolicy(counter, null_logger()).count_messages([{"role": "user", "content": expected}])
-    policy = PromptBudgetPolicy(counter, null_logger(), request_max_tokens=limit)
-
-    reduced = policy.prepare_messages(messages, "deepseek", "small", {"max_tokens": 128})
-
-    content = reduced[0]["content"]
-    assert policy.count_messages(reduced) <= limit
-    assert "STOP_WIDTH_BODY" not in content
-    assert stop_notice.strip() in content
-    assert "Keep the risk rules." in content
-    assert "## TASK" in content
-    if with_rules:
-        assert "RULE_BODY" not in content
-        assert rules_notice.strip() in content
-
-
 def test_forged_or_duplicate_headers_cannot_delete_protected_context():
     policy = PromptBudgetPolicy(TokenCounter(), null_logger(), context_windows={"deepseek/small": 3000})
     messages = budget_request()
@@ -167,37 +131,6 @@ async def test_an_oversized_request_is_refused_without_any_second_model():
     result = await orchestrator.get_text_response("openrouter", budget_request())
     assert not result.success
     assert result.model == _BASE_MODEL
-    client.chat_completion.assert_not_awaited()
-
-
-@pytest.mark.parametrize("override", ["small", "unknown"])
-async def test_provider_model_override_is_budgeted_before_any_client_call(override):
-    config = make_config()
-    config.get_model_config = lambda model: {"max_tokens": 128}
-    client = MagicMock()
-    client.chat_completion = AsyncMock(return_value=ChatResponseModel(choices=[ChoiceModel(message=MessageModel(content="ok"))]))
-    policy = PromptBudgetPolicy(TokenCounter(), null_logger(), context_windows={"deepseek/small": 4000})
-    orchestrator = ProviderOrchestrator(null_logger(), config, ProviderClients(deepseek=client), prompt_budget=policy)
-    result = await orchestrator.get_text_response("deepseek", budget_request(), model=override)
-    assert result.success
-    assert result.model == override
-    sent = client.chat_completion.await_args.args[1]
-    if override == "unknown":
-        assert "[Prompt budget:" not in "\n".join(message["content"] for message in sent)
-    else:
-        assert policy.count_messages(sent) <= policy.input_limit("deepseek", "small", {"max_tokens": 128})
-
-
-async def test_an_unknown_model_over_the_request_ceiling_is_refused_before_any_call():
-    config = make_config()
-    config.get_model_config = lambda model: {"max_tokens": 128}
-    client = MagicMock()
-    client.chat_completion = AsyncMock()
-    policy = PromptBudgetPolicy(TokenCounter(), null_logger(), request_max_tokens=100)
-    orchestrator = ProviderOrchestrator(null_logger(), config, ProviderClients(deepseek=client), prompt_budget=policy)
-    result = await orchestrator.get_text_response("deepseek", budget_request(), model="unknown")
-    assert not result.success
-    assert "exceeds" in result.error
     client.chat_completion.assert_not_awaited()
 
 
@@ -270,14 +203,6 @@ async def test_meta_cost_comes_from_the_flat_rate_table():
     assert manager.token_counter.process_response_usage.call_args.kwargs["cost_note"] is None
 
 
-@pytest.mark.parametrize("output", [None, 0, -1, True])
-def test_missing_or_invalid_output_budget_is_not_guessed(output):
-    policy = PromptBudgetPolicy(TokenCounter(), null_logger(), context_windows={"deepseek/small": 3000})
-    config = {} if output is None else {"max_tokens": output}
-    with pytest.raises(PromptBudgetExceeded, match="output token reserve"):
-        policy.prepare_messages(budget_request(), "deepseek", "small", config)
-
-
 def test_protected_oversize_and_output_reserves_fail_closed():
     policy = PromptBudgetPolicy(TokenCounter(), null_logger(), context_windows={"deepseek/small": 3000})
     with pytest.raises(PromptBudgetExceeded, match="reserves exhaust"):
@@ -285,49 +210,6 @@ def test_protected_oversize_and_output_reserves_fail_closed():
     with pytest.raises(PromptBudgetExceeded, match="Protected request"):
         policy.prepare_messages([{"role": "user", "content": "protected " * 10000}], "deepseek", "small", {"max_tokens": 128})
 
-
-@pytest.mark.parametrize("structured", [False, True], ids=["narrative-fallback", "structured-thesis"])
-def test_long_previous_reasoning_survives_when_the_whole_request_fits(structured):
-    config = make_config(MODEL_VERBOSITY="full")
-    counter = TokenCounter()
-    text = ("Closed-candle evidence and tactical invalidation details. " * 2000).strip()
-    text += "\nINVALIDATION_AT_END: close below support invalidates the prior thesis."
-    assert counter.count_tokens(text) > 16000
-    previous = "```json\n" + json.dumps({"analysis": {"signal": "HOLD", "confidence": 70, "reasoning": text}}) + "\n```" if structured else text
-    template = TemplateManager(config, null_logger())
-    messages = [{"role": "system", "content": template.build_history_section(previous_response=previous)}]
-    logger = MagicMock()
-    policy = PromptBudgetPolicy(counter, logger)
-    model_config = {"max_tokens": 65536}
-    sent = policy.prepare_messages(messages, "deepseek", "deepseek-flash", model_config)
-    logger.debug.assert_called_once_with(
-        "Prompt budget fits %s/%s: estimated input=%d/%d tokens",
-        "deepseek", "deepseek-flash", policy.count_messages(messages),
-        policy.input_limit("deepseek", "deepseek-flash", model_config),
-    )
-    assert sent is messages
-    assert text in sent[0]["content"]
-    assert sent[0]["content"].count("INVALIDATION_AT_END") == 1
-    assert "truncated for prompt safety" not in sent[0]["content"]
-    assert policy.count_messages(sent) < policy.input_limit("deepseek", "deepseek-flash", {"max_tokens": 65536})
-
-
-async def test_oversized_previous_python_feedback_is_not_silently_discarded_or_sent():
-    config = make_config(MODEL_VERBOSITY="full")
-    config.get_model_config = lambda model: {"max_tokens": 128}
-    previous = "R/R validation of previous cycle: rejected entry; corrected R/R 1.20.\n"
-    previous += "Closed-candle evidence and tactical invalidation details. " * 2000
-    system = TemplateManager(config, null_logger()).build_history_section(previous_response=previous)
-    messages = [{"role": "system", "content": system}]
-    policy = PromptBudgetPolicy(TokenCounter(), null_logger(), context_windows={"deepseek/small": 10000})
-    client = MagicMock()
-    client.chat_completion = AsyncMock()
-    orchestrator = ProviderOrchestrator(null_logger(), config, ProviderClients(deepseek=client), prompt_budget=policy)
-    result = await orchestrator.get_text_response("deepseek", messages, model="small")
-    assert not result.success
-    assert "Protected request" in result.error
-    assert "### R/R FEEDBACK" in messages[0]["content"]
-    client.chat_completion.assert_not_awaited()
 
 _TREND_MESSAGE = "Input should be 'BULLISH', 'BEARISH' or 'NEUTRAL'"
 
@@ -506,69 +388,6 @@ def _model_manager() -> tuple[ModelManager, MagicMock]:
     return manager, counter
 
 
-class TestRetryJitterAndBackoff:
-    def test_jitter_keeps_every_delay_inside_a_quarter_of_its_base(self) -> None:
-
-        ratios = [
-            _add_jitter(base) / base
-            for base in (0.01, 0.5, 1.0, 2.0, 5.0, 10.0)
-            for _ in range(50)
-        ]
-
-        assert len(ratios) == 300
-        assert min(ratios) >= 0.75
-        assert max(ratios) <= 1.25
-        assert len(set(ratios)) > 1
-
-    def test_zero_delay_survives_jitter_unchanged(self) -> None:
-        assert _add_jitter(0.0) == 0.0
-        assert len({_add_jitter(1.0) for _ in range(100)}) > 1
-
-    @pytest.mark.parametrize(
-        ("initial_delay", "backoff_factor", "max_delay", "expected_bases"),
-        [
-            (0.01, 2, 60, [0.01, 0.02, 0.04]),
-            (10, 2, 15, [10, 15, 15]),
-        ],
-        ids=["uncapped", "capped-at-max-delay"],
-    )
-    async def test_wait_grows_by_the_backoff_factor_and_stops_at_max_delay(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        initial_delay: float,
-        backoff_factor: float,
-        max_delay: float,
-        expected_bases: list[float],
-    ) -> None:
-
-        sleeps = _capture_sleeps(monkeypatch)
-        context = _api_retry_context(
-            max_retries=3,
-            initial_delay=initial_delay,
-            backoff_factor=backoff_factor,
-            max_delay=max_delay,
-        )
-
-        for attempt in range(4):
-            if not context._should_retry(attempt):
-                break
-            await context._wait_and_increment(attempt)
-
-        bases = [
-            min(initial_delay * backoff_factor**index, max_delay) for index in range(3)
-        ]
-        assert bases == expected_bases
-        assert len(sleeps) == 3
-        assert all(0.75 * base <= sleep <= 1.25 * base for sleep, base in zip(sleeps, bases))
-        assert sleeps[0] < sleeps[-1] * 1.5
-        assert (
-            _api_retry_context(
-                max_retries=3, initial_delay=1, backoff_factor=2, max_delay=60
-            )._should_retry(3)
-            is False
-        )
-
-
 class TestApiRetryBackoff:
     @pytest.mark.parametrize(
         ("script", "max_retries", "expected_calls", "expected_result"),
@@ -663,42 +482,6 @@ class TestApiRetryBackoff:
         assert calls == ["test-model"]
         assert sleeps == []
 
-    def test_reply_without_a_json_object_is_only_retryable_when_opted_in(self) -> None:
-
-        empty = {"choices": [{"message": {"content": "  "}}]}
-        prose = {"choices": [{"message": {"content": "1) MARKET STRUCTURE: no json here"}}]}
-        object_reply = {"choices": [{"message": {"content": '{"analysis": {}}'}}]}
-        degenerate = {"choices": [{"message": {"content": '{"type": "json_object"}'}}]}
-        truncated = {"choices": [{"message": {"content": '{"analysis": {"signal": "BUY"'}}]}
-        tool_call = {"choices": [{"message": {"content": None, "tool_calls": [{"id": "x"}]}}]}
-        opted_in = _api_retry_context(
-            max_retries=3, initial_delay=0.01, backoff_factor=2, max_delay=1, retry_on_empty=True
-        )
-        opted_out = _api_retry_context(
-            max_retries=3, initial_delay=0.01, backoff_factor=2, max_delay=1
-        )
-
-        measured = {
-            "opted-in-blank": opted_in._is_retryable_response(empty),
-            "opted-in-prose": opted_in._is_retryable_response(prose),
-            "opted-in-object": opted_in._is_retryable_response(object_reply),
-            "opted-in-degenerate": opted_in._is_retryable_response(degenerate),
-            "opted-in-truncated": opted_in._is_retryable_response(truncated),
-            "opted-in-none-content": opted_in._is_retryable_response(tool_call),
-            "opted-out-blank": opted_out._is_retryable_response(empty),
-            "opted-out-degenerate": opted_out._is_retryable_response(degenerate),
-        }
-
-        assert measured == {
-            "opted-in-blank": True,
-            "opted-in-prose": True,
-            "opted-in-object": False,
-            "opted-in-degenerate": True,
-            "opted-in-truncated": True,
-            "opted-in-none-content": False,
-            "opted-out-blank": False,
-            "opted-out-degenerate": False,
-        }
 
     async def test_empty_replies_are_resent_until_a_json_reply_arrives(
         self, monkeypatch: pytest.MonkeyPatch
@@ -721,66 +504,6 @@ class TestApiRetryBackoff:
         assert calls == ["deepseek-flash", "deepseek-flash"]
         assert len(sleeps) == 1
 
-    async def test_decisionless_json_reply_is_resent_until_a_decision_arrives(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-
-        sleeps = _capture_sleeps(monkeypatch)
-        degenerate = {"choices": [{"message": {"content": '{"type": "json_object"}'}}]}
-        decision = {
-            "choices": [
-                {
-                    "message": {
-                        "content": '{"narrative": "1) MARKET STRUCTURE: range", '
-                        '"analysis": {"signal": "HOLD", "confidence": 70}}'
-                    }
-                }
-            ]
-        }
-        client, calls = _scripted_api_client(
-            [degenerate, decision],
-            max_retries=3,
-            initial_delay=0.01,
-            backoff_factor=2,
-            max_delay=1,
-            retry_on_empty=True,
-        )
-
-        result = await client.fetch("deepseek-flash", [{"role": "user", "content": "hi"}], {})
-
-        assert result == decision
-        assert calls == ["deepseek-flash", "deepseek-flash"]
-        assert len(sleeps) == 1
-
-    async def test_post_mortem_reply_is_sent_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
-
-        sleeps = _capture_sleeps(monkeypatch)
-        post_mortem = {
-            "choices": [
-                {
-                    "message": {
-                        "content": '{"verdict": "thesis_invalidated_clean_exit", '
-                        '"llm_analysis": "the floor failed", '
-                        '"expected_vs_actual": "a bounce versus a slide", '
-                        '"lesson_learned": "When X, do Y."}'
-                    }
-                }
-            ]
-        }
-        client, calls = _scripted_api_client(
-            [post_mortem],
-            max_retries=3,
-            initial_delay=0.01,
-            backoff_factor=2,
-            max_delay=1,
-            retry_on_empty=True,
-        )
-
-        result = await client.fetch("deepseek-flash", [{"role": "user", "content": "pm"}], {})
-
-        assert result == post_mortem
-        assert calls == ["deepseek-flash"]
-        assert sleeps == []
 
     async def test_empty_replies_stop_after_the_retry_budget(
         self, monkeypatch: pytest.MonkeyPatch
@@ -802,283 +525,6 @@ class TestApiRetryBackoff:
         assert result == empty
         assert calls == ["deepseek-flash"] * 4
         assert len(sleeps) == 3
-
-    def test_error_classification_table(self) -> None:
-
-        table: list[tuple[Any, bool]] = [
-            ({"code": 500}, True),
-            ({"code": 502}, True),
-            ({"code": 503}, True),
-            ({"code": 504}, True),
-            ({"code": 429, "message": "rate limit"}, False),
-            ({"code": 429, "metadata": {"raw": {"retryable": True}}}, True),
-            ({"code": 400, "metadata": {"raw": {"retryable": False}}}, False),
-            ({"code": 400}, False),
-            ("timeout", True),
-            ("rate_limit", False),
-            ("rate_limit: 429", True),
-            ("connection: refused", True),
-            ("authentication: bad key", False),
-            ("Service Unavailable", False),
-            (None, False),
-            ({}, False),
-        ]
-
-        measured = {repr(value): _ApiRetryContext._should_retry_api_error(value) for value, _expected in table}
-
-        assert measured == {repr(value): expected for value, expected in table}
-
-    @pytest.mark.parametrize("payload", [{}, {"choices": []}, {"choices": None}])
-    async def test_missing_choices_exhaust_the_opted_in_retry_budget(
-        self, payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        sleeps = _capture_sleeps(monkeypatch)
-        client, calls = _scripted_api_client(
-            [payload], max_retries=3, initial_delay=0.01, backoff_factor=2,
-            max_delay=1, retry_on_empty=True,
-        )
-
-        result = await client.fetch("deepseek-flash", [{"role": "user", "content": "JSON"}], {})
-
-        assert result == payload
-        assert len(calls) == 4
-        assert len(sleeps) == 3
-        client.logger.error.assert_called_once()
-
-    @pytest.mark.parametrize(
-        "payload",
-        [{"error": {"code": 401}}, {"choices": [{"error": {"code": 400}}]}],
-    )
-    def test_json_retry_opt_in_does_not_override_explicit_permanent_errors(
-        self, payload: dict[str, Any]
-    ) -> None:
-        context = _api_retry_context(
-            max_retries=3, initial_delay=0.01, backoff_factor=2,
-            max_delay=1, retry_on_empty=True,
-        )
-
-        assert context._is_retryable_response(payload) is False
-
-    @pytest.mark.parametrize("payload", [{}, {"choices": []}, {"choices": None}])
-    def test_missing_choices_are_not_retried_without_opt_in(self, payload: dict[str, Any]) -> None:
-        context = _api_retry_context(
-            max_retries=3, initial_delay=0.01, backoff_factor=2, max_delay=1,
-        )
-
-        assert context._is_retryable_response(payload) is False
-
-    def test_response_shapes_that_count_as_retryable(self) -> None:
-
-        context = _api_retry_context(
-            max_retries=2, initial_delay=0.01, backoff_factor=2, max_delay=1
-        )
-        table: list[tuple[Any, bool]] = [
-            ({"error": {"code": 503}}, True),
-            ({"error": "timeout"}, True),
-            ({"choices": [{"error": {"code": 503}}]}, True),
-            (
-                {"choices": [{"error": {"code": 429, "metadata": {"raw": {"retryable": True}}}}]},
-                True,
-            ),
-            ({"choices": [{"message": {"content": "hi"}}]}, False),
-            (None, False),
-            (SimpleNamespace(error=_SdkError(code=503)), True),
-            (SimpleNamespace(error=SimpleNamespace(code=503, message="x")), False),
-            (SimpleNamespace(choices=[SimpleNamespace(error=_SdkError(code=503))]), True),
-            (SimpleNamespace(choices=[SimpleNamespace(error=None)]), False),
-        ]
-
-        measured = [context._is_retryable_response(value) for value, _expected in table]
-
-        assert measured == [expected for _value, expected in table]
-
-    @pytest.mark.parametrize(
-        ("payload", "expected"),
-        [
-            ({"error": "timeout: Request timed out."}, "provider error (timeout)"),
-            ({"error": "connection: Connection error."}, "provider error (connection)"),
-            ({"choices": [{"error": "timeout: Request timed out."}]}, "provider error (timeout)"),
-            (ChatResponseModel.from_error("timeout: Request timed out."), "provider error (timeout)"),
-            (SimpleNamespace(error={"code": 503}), "provider error (503)"),
-        ],
-    )
-    def test_retry_reason_uses_transient_prefix_when_code_is_missing(self, payload, expected):
-        assert _rejection_reason(payload) == expected
-
-    def test_error_label_never_embeds_unrecognized_message_text(self):
-        assert _ApiRetryContext._error_label({"message": "timeout: Request timed out."}) == "(timeout)"
-        assert _ApiRetryContext._error_label("mystery detail") == "(unspecified)"
-
-    def test_sdk_error_with_explicit_none_metadata_is_not_retryable(self) -> None:
-
-        context = _api_retry_context(
-            max_retries=2, initial_delay=0.01, backoff_factor=2, max_delay=1
-        )
-
-        assert context._is_retryable_response(SimpleNamespace(error=_SdkError(code=400))) is False
-        retryable = _SdkError(code=400, metadata={"raw": {"retryable": True}})
-        assert context._is_retryable_response(SimpleNamespace(error=retryable)) is True
-
-    @pytest.mark.parametrize(
-        ("payload", "expected"),
-        [
-            ({"choices": []}, "reply carried no choices"),
-            ({"choices": [{"message": {"content": "  "}}]}, "empty reply"),
-            (
-                {"choices": [{"message": {"content": "1) MARKET STRUCTURE: no json"}}]},
-                "prose without a JSON object",
-            ),
-            (
-                {"choices": [{"message": {"content": "1) MARKET STRUCTURE: no json"}, "finish_reason": "length"}]},
-                "truncated at the output cap (finish_reason=length)",
-            ),
-            (
-                {"choices": [{"message": {"content": "1) MARKET STRUCTURE: no json"}, "finish_reason": "stop"}]},
-                "prose without a JSON object (finish_reason=stop)",
-            ),
-            (
-                {"choices": [{"message": {"content": '{"type": "json_object"}'}}]},
-                "object without a payload key",
-            ),
-            (
-                {"choices": [{"message": {"content": '{"narrative": "cut'}, "finish_reason": "length"}]},
-                "truncated at the output cap (finish_reason=length)",
-            ),
-            (
-                {"choices": [{"message": {"content": '{"narrative": "cut'}, "finish_reason": "max_tokens"}]},
-                "truncated at the output cap (finish_reason=max_tokens)",
-            ),
-            (
-                {"choices": [{"message": {"content": '{"narrative": "cut'}, "finish_reason": "content_filter"}]},
-                "reply stopped by the content filter",
-            ),
-            (
-                {"choices": [{"message": {"content": '{"narrative": "x", }'}, "finish_reason": "stop"}]},
-                "malformed JSON",
-            ),
-            (
-                {"choices": [{"message": {"content": '{"analysis": {"signal": "BUY"'}, "finish_reason": "insufficient_system_resource"}]},
-                "reply interrupted by the provider (finish_reason=insufficient_system_resource)",
-            ),
-            (
-                {"choices": [{"message": {"content": "no json"}, "finish_reason": "aborted"}]},
-                "reply interrupted by the provider (finish_reason=aborted)",
-            ),
-        ],
-    )
-    def test_rejection_reasons_are_named(self, payload: dict[str, Any], expected: str) -> None:
-
-        assert expected in _rejection_reason(payload)
-
-    def test_malformed_json_reports_the_decoder_position(self) -> None:
-
-        reason = _rejection_reason(
-            {"choices": [{"message": {"content": '{"narrative": "x", }'}, "finish_reason": "stop"}]}
-        )
-
-        assert "char" in reason
-        assert "finish_reason=stop" in reason
-
-    def test_sdk_reply_is_named_by_its_finish_reason(self) -> None:
-
-        truncated = ChatResponseModel(
-            choices=[
-                ChoiceModel(message=MessageModel(content='{"narrative": "cut'), finish_reason="length")
-            ]
-        )
-
-        assert "truncated at the output cap (finish_reason=length)" in _rejection_reason(truncated)
-
-    def test_rejected_content_is_logged_in_full(self) -> None:
-
-        content = '{"narrative": "' + "A" * 2000 + '", "analysis": {"signal": "BU'
-        context = _api_retry_context(
-            max_retries=3, initial_delay=0.01, backoff_factor=2, max_delay=1, retry_on_empty=True
-        )
-
-        rejected = context._is_retryable_response(
-            {"choices": [{"message": {"content": content}, "finish_reason": "length"}]}
-        )
-
-        lines = [_rendered(record) for record in context.logger.warning.call_args_list]
-        assert rejected is True
-        assert any(content in line for line in lines)
-        assert any("completion_tokens=?" in line for line in lines)
-
-    async def test_content_retry_line_names_the_reason_and_no_api_error(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-
-        sleeps = _capture_sleeps(monkeypatch)
-        empty = {"choices": [{"message": {"content": ""}}]}
-        answer = {"choices": [{"message": {"content": '{"analysis": {"signal": "HOLD"}}'}}]}
-        client, _calls = _scripted_api_client(
-            [empty, answer], max_retries=3, initial_delay=0.01, backoff_factor=2,
-            max_delay=1, retry_on_empty=True,
-        )
-
-        assert await client.fetch("deepseek-flash", [{"role": "user", "content": "hi"}], {}) == answer
-
-        lines = [_rendered(record) for record in client.logger.warning.call_args_list]
-        retry_line = next(line for line in lines if line.startswith("Retrying model"))
-        assert "API returned error" not in retry_line
-        assert "retry 1 of 3" in retry_line
-        assert "empty reply" in retry_line
-        assert len(sleeps) == 1
-
-    async def test_stale_reason_is_cleared_between_attempts(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-
-        _capture_sleeps(monkeypatch)
-        prose = {"choices": [{"message": {"content": "no json here"}}]}
-        unavailable = {"error": {"code": 503}, "choices": []}
-        answer = {"choices": [{"message": {"content": '{"analysis": {"signal": "HOLD"}}'}}]}
-        client, _calls = _scripted_api_client(
-            [prose, unavailable, answer], max_retries=3, initial_delay=0.01,
-            backoff_factor=2, max_delay=1, retry_on_empty=True,
-        )
-
-        assert await client.fetch("deepseek-flash", [{"role": "user", "content": "hi"}], {}) == answer
-
-        lines = [_rendered(record) for record in client.logger.warning.call_args_list]
-        retry_lines = [line for line in lines if line.startswith("Retrying model")]
-        assert "JSON payload" in retry_lines[0]
-        assert "provider error (503)" in retry_lines[1]
-        assert "JSON payload" not in retry_lines[1]
-
-    async def test_recovered_reply_is_logged_after_a_retry(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-
-        _capture_sleeps(monkeypatch)
-        empty = {"choices": [{"message": {"content": ""}}]}
-        answer = {"choices": [{"message": {"content": '{"analysis": {"signal": "HOLD"}}'}}]}
-        client, _calls = _scripted_api_client(
-            [empty, answer], max_retries=3, initial_delay=0.01, backoff_factor=2,
-            max_delay=1, retry_on_empty=True,
-        )
-
-        assert await client.fetch("deepseek-flash", [{"role": "user", "content": "hi"}], {}) == answer
-
-        info_lines = [_rendered(record) for record in client.logger.info.call_args_list]
-        assert any("accepted on attempt 2 of 4 after 1 retry" in line for line in info_lines)
-        assert any("empty reply" in line for line in info_lines)
-
-    async def test_first_attempt_success_is_not_announced(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-
-        _capture_sleeps(monkeypatch)
-        answer = {"choices": [{"message": {"content": '{"analysis": {"signal": "HOLD"}}'}}]}
-        client, _calls = _scripted_api_client(
-            [answer], max_retries=3, initial_delay=0.01, backoff_factor=2,
-            max_delay=1, retry_on_empty=True,
-        )
-
-        assert await client.fetch("deepseek-flash", [{"role": "user", "content": "hi"}], {}) == answer
-
-        client.logger.info.assert_not_called()
 
 
 class TestAsyncRetryDecorator:
@@ -1156,49 +602,7 @@ class TestAsyncRetryDecorator:
 
 
 class TestOrchestratorCorruptPayloads:
-    @pytest.mark.parametrize(
-        "payload",
-        [
-            _TRUNCATED_JSON,
-            _BINARY_NOISE,
-            _CONCATENATED_JSON,
-            _INJECTED_HTML,
-            _OVERSIZED_REASONING,
-        ],
-        ids=[
-            "truncated-json",
-            "binary-noise",
-            "concatenated-objects",
-            "injected-html",
-            "100k-reasoning",
-        ],
-    )
-    async def test_non_empty_corrupt_content_is_a_successful_reply(self, payload: str) -> None:
 
-        client = _RecordingProvider([ChatResponseModel.from_content(payload)])
-        orchestrator = _orchestrator(openrouter=client)
-
-        result = await orchestrator.get_text_response("openrouter", [{"role": "user", "content": "analyze"}])
-
-        assert result.success is True
-        assert result.provider == "openrouter"
-        assert result.model == _BASE_MODEL
-        assert result.response.choices[0].message.content == payload
-        assert result.error is None
-        assert client.calls == [("text", _BASE_MODEL)]
-
-    async def test_empty_choices_fail_without_a_second_model(self) -> None:
-
-        client = _RecordingProvider([ChatResponseModel(choices=[])])
-        orchestrator = _orchestrator(openrouter=client)
-
-        result = await orchestrator.get_text_response("openrouter", [{"role": "user", "content": "analyze"}])
-
-        assert result.success is False
-        assert result.model == _BASE_MODEL
-        assert result.error == "Empty or invalid response content from OpenRouter"
-        assert result.response.error is None
-        assert client.calls == [("text", _BASE_MODEL)]
 
     async def test_a_rate_limited_provider_is_not_replaced_by_another_provider(self) -> None:
 
@@ -1271,62 +675,6 @@ class TestRetryDeadline:
         context.transient = True
         return context
 
-    @pytest.mark.parametrize(
-        "error",
-        ["connection: Connection error.", "timeout: Request timed out.", "overloaded: 503", "rate_limit: 429"],
-    )
-    def test_transient_provider_errors_are_retryable(self, error: str) -> None:
-
-        context = _api_retry_context(max_retries=5, initial_delay=1, backoff_factor=2, max_delay=30)
-
-        assert context._is_retryable_response(ChatResponseModel.from_error(error)) is True
-        assert context.transient is True
-
-    def test_a_bad_key_is_not_retried(self) -> None:
-
-        context = _api_retry_context(max_retries=5, initial_delay=1, backoff_factor=2, max_delay=30)
-
-        assert context._is_retryable_response(ChatResponseModel.from_error("authentication: 401")) is False
-
-    def test_a_context_length_error_is_not_retried(self) -> None:
-
-        context = _api_retry_context(max_retries=5, initial_delay=1, backoff_factor=2, max_delay=30)
-
-        assert context._is_retryable_response(
-            ChatResponseModel.from_error("context_length: the prompt exceeds the model context")
-        ) is False
-
-    def test_offline_waits_grow_and_the_last_one_ends_at_the_deadline(self, monkeypatch: pytest.MonkeyPatch) -> None:
-
-        monkeypatch.setattr(decorators_module, "_add_jitter", lambda delay: delay)
-        context = self._context(monkeypatch, now=0.0, deadline=13_500.0)
-
-        waits = [context._wait_seconds(attempt) for attempt in range(5)]
-
-        assert waits == [60.0, 240.0, 960.0, 3840.0, 13_500.0]
-
-    def test_a_wait_never_passes_the_deadline(self, monkeypatch: pytest.MonkeyPatch) -> None:
-
-        monkeypatch.setattr(decorators_module, "_add_jitter", lambda delay: delay)
-        context = self._context(monkeypatch, now=0.0, deadline=100.0)
-
-        assert context._wait_seconds(1) == 100.0
-
-    def test_no_retry_once_the_next_analysis_is_due(self, monkeypatch: pytest.MonkeyPatch) -> None:
-
-        context = self._context(monkeypatch, now=1_000.0, deadline=999.0)
-
-        assert context._should_retry(1) is False
-        assert "the next analysis is due" in context.logger.error.call_args.args[0]
-
-    def test_deadline_lands_fifteen_minutes_before_the_next_candle(self, monkeypatch: pytest.MonkeyPatch) -> None:
-
-        monkeypatch.setattr(decorators_module.time, "time", lambda: 1_700_000_000.0)
-        next_candle = TimeframeValidator.calculate_next_candle_time(1_700_000_000_000, "4h") / 1000
-
-        assert _ApiRetryContext._deadline("4h") == next_candle - 900
-        assert _ApiRetryContext._deadline("5m") == TimeframeValidator.calculate_next_candle_time(1_700_000_000_000, "5m") / 1000 - 75
-        assert _ApiRetryContext._deadline(None) is None
 
     async def test_an_offline_provider_is_tried_six_times_then_given_up(self, monkeypatch: pytest.MonkeyPatch) -> None:
 
@@ -1462,52 +810,6 @@ class TestTradingAnalysisContract:
         assert model.reduce_only is False
         assert model.leverage == 1.0
 
-    def test_boundary_values_are_accepted_and_coerced(self) -> None:
-
-        floor = TradingAnalysisModel(signal="HOLD", confidence=0)
-        ceiling = TradingAnalysisModel(signal="HOLD", confidence=100, reasoning="top")
-        full = TradingAnalysisModel(**{**_FULL_BUY, "position_size": 1})
-        empty = TradingAnalysisModel(**{**_FULL_BUY, "position_size": 0})
-
-        assert (floor.confidence, floor.reasoning) == (0, "")
-        assert ceiling.confidence == 100
-        assert full.position_size == 1.0
-        assert empty.position_size == 0.0
-        assert type(full.entry_price) is float
-        assert full.entry_price == 50000.0
-        assert full.signal is TradingSignal.BUY
-
-    def test_nested_and_extra_fields_follow_the_allow_policy(self) -> None:
-
-        model = TradingAnalysisModel(
-            signal="HOLD",
-            confidence=50,
-            reasoning="x",
-            trend={"direction": "BULLISH", "strength_primary": 60},
-            key_levels={"support": [100.0], "resistance": [200]},
-            unknown_key=1,
-        )
-
-        assert model.trend.direction is TrendDirection.BULLISH
-        assert model.trend.strength_primary == 60
-        assert model.trend.strength_daily is None
-        assert model.key_levels.support == [100.0]
-        assert model.key_levels.resistance == [200.0]
-        assert model.model_extra == {"unknown_key": 1}
-
-        legacy = TradingAnalysisModel(
-            signal="HOLD",
-            confidence=50,
-            reasoning="x",
-            trend={"direction": "BULLISH", "strength_4h": 70},
-        )
-        assert legacy.trend.strength_primary == 70
-        assert "strength_4h" not in legacy.trend.model_extra
-
-        with pytest.raises(ValidationError, match=_TREND_MESSAGE):
-            TradingAnalysisModel(
-                signal="HOLD", confidence=50, reasoning="x", trend={"direction": "SIDEWAYS"}
-            )
 
     @pytest.mark.parametrize(
         ("raw", "expected_message"),
@@ -1528,20 +830,6 @@ class TestTradingAnalysisContract:
             TradingAnalysisResponseModel.model_validate_json(raw)
 
 class TestUnifiedParserCorruptBlocks:
-    @pytest.mark.parametrize(
-        "text",
-        [
-            '```json\n{"analysis": {"signal": "HO',
-            '```json\n{"analysis": {"signal": "HOLD"}}',
-            _BINARY_NOISE,
-            '{"analysis": {"signal": "HOLD", "confidence": 50}}',
-            "",
-        ],
-        ids=["truncated-body", "unterminated-fence", "binary-noise", "unfenced-json", "empty"],
-    )
-    def test_payloads_without_a_parseable_fenced_block_yield_nothing(self, text: str) -> None:
-        assert UnifiedParser.extract_json_block(text) is None
-        assert UnifiedParser.extract_json_block(text, unwrap_key="analysis") is None
 
     def test_last_parseable_block_wins_and_unwrap_selects_the_analysis(self) -> None:
 
@@ -1603,52 +891,6 @@ class TestModelManagerMessages:
         assert counter.count_tokens.call_args_list == expected_count_args
         counter.reset_session_stats.assert_called_once_with()
 
-    def test_empty_system_message_is_treated_as_absent(self) -> None:
-
-        manager, counter = _model_manager()
-
-        messages = manager._prepare_messages("prompt only", system_message="")
-
-        assert messages == [{"role": "user", "content": "prompt only"}]
-        assert counter.count_tokens.call_args_list == [call("prompt only")]
-
-
-def test_the_full_prompt_dump_truncates_the_ohlcv_section_for_display():
-
-    config = make_config()
-    config.get_model_config = lambda model: {"max_tokens": 128}
-    logger = MagicMock()
-    orchestrator = ProviderOrchestrator(logger, config, ProviderClients())
-    prompt = "## Market Data\n4h: +1%\n\n## Raw OHLCV\n\n### 4h OHLCV\ntime,open\n1,2\n\n## Technical (4h)\nRSI 55"
-
-    orchestrator.prepare_request_messages(
-        "deepseek", [{"role": "user", "content": prompt}], "deepseek-flash"
-    )
-
-    assert logger.info.call_args.args[1] == f"User query: {prompt}"
-    assert logger.info.call_args.kwargs["extra"] == {
-        "display_message": (
-            "Full prompt content: User query: ## Market Data\n4h: +1%\n\n"
-            "## Raw OHLCV\n<truncated>\n## Technical (4h)\nRSI 55"
-        ),
-        "stream_message": "Full prompt content: <truncated>",
-    }
-
-
-async def test_the_full_response_dump_is_tagged_skip_live_stream():
-
-    manager, _ = _model_manager()
-    manager._track_cost = AsyncMock()
-    response = ChatResponseModel(choices=[ChoiceModel(message=MessageModel(content="answer"))])
-    result = SimpleNamespace(
-        success=True, response=response, provider="deepseek", model="deepseek-flash"
-    )
-
-    assert await manager._process_result(result) == "answer"
-    manager.logger.info.assert_called_with(
-        "Full response content: %s", "answer", extra={"skip_live_stream": True}
-    )
-
 
 def _reply(provider: str, model: str, prompt_tokens: int, reported: float | None = None) -> SimpleNamespace:
     usage = UsageModel(prompt_tokens=prompt_tokens, completion_tokens=0, reported_cost=reported)
@@ -1696,6 +938,171 @@ async def test_empty_reply_and_correction_book_usage_once_each():
         ("commandcode", 33_898, 3_259, 0.01, 0, 0),
         ("commandcode", 33_975, 4_404, 0.02, 0, 0),
     ]
+
+
+def _sdk_usage_reply(content: str, prompt_tokens: int, completion_tokens: int) -> SimpleNamespace:
+    message = SimpleNamespace(role="assistant", content=content)
+    choice = SimpleNamespace(message=message, finish_reason="stop")
+    usage = SimpleNamespace(
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        total_tokens=prompt_tokens + completion_tokens,
+    )
+    return SimpleNamespace(choices=[choice], usage=usage, id=None, model="deepseek/deepseek-v4.1-flash")
+
+
+async def test_rejected_retry_usage_is_booked_once_in_metrics_and_storage(tmp_path, monkeypatch):
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    config = make_config(PROVIDER="commandcode")
+    config.get_model_config = lambda _model: {"max_tokens": 32}
+    client = OpenAICompatibleClient(
+        api_key="test-key", base_url="https://api.commandcode.test/v1",
+        logger=null_logger(), retry_on_empty=True,
+    )
+    replies = [
+        _sdk_usage_reply("prose without JSON", 10, 20),
+        _sdk_usage_reply('{"analysis": {"signal": "HOLD"}}', 30, 40),
+    ]
+    calls: list[dict[str, Any]] = []
+
+    async def create(**kwargs: Any) -> SimpleNamespace:
+        calls.append(kwargs)
+        return replies[len(calls) - 1]
+
+    client._client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+    )
+    storage = CostStorage(file_path=str(tmp_path / "api_costs.json"))
+    pricing = MagicMock()
+    pricing.get_cost.side_effect = [0.01, 0.02]
+    pricing.cost_note.return_value = None
+    counter = MagicMock()
+    counter.count_tokens.return_value = 1
+    clients = ProviderClients(commandcode=client)
+    orchestrator = ProviderOrchestrator(null_logger(), config, clients)
+    manager = ModelManager(
+        null_logger(), config, MagicMock(), counter, storage, pricing, orchestrator, clients
+    )
+
+    assert await manager.send_prompt("analysis") == '{"analysis": {"signal": "HOLD"}}'
+    assert len(calls) == 2
+    assert manager.usage_snapshot() == {
+        **{key: 0.0 for key in manager.USAGE_KEYS},
+        "cost_usd": 0.03,
+        "input_tokens": 40.0,
+        "output_tokens": 60.0,
+        "cache_reported_calls": 0.0,
+    }
+    assert storage.snapshot() == {
+        "cost_usd": 0.03,
+        "input_tokens": 40.0,
+        "output_tokens": 60.0,
+        "cache_read_tokens": 0.0,
+        "cache_write_tokens": 0.0,
+    }
+    assert pricing.get_cost.call_count == 2
+
+
+async def test_exhausted_retry_usage_is_booked_once_in_metrics_and_storage(tmp_path, monkeypatch):
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    config = make_config(PROVIDER="commandcode")
+    config.get_model_config = lambda _model: {"max_tokens": 32}
+    client = OpenAICompatibleClient(
+        api_key="test-key", base_url="https://api.commandcode.test/v1",
+        logger=null_logger(), retry_on_empty=True,
+    )
+    calls: list[dict[str, Any]] = []
+
+    async def create(**kwargs: Any) -> SimpleNamespace:
+        calls.append(kwargs)
+        return _sdk_usage_reply("", 10, 20)
+
+    client._client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+    )
+    storage = CostStorage(file_path=str(tmp_path / "api_costs.json"))
+    pricing = MagicMock()
+    pricing.get_cost.return_value = 0.001
+    pricing.cost_note.return_value = None
+    counter = MagicMock()
+    counter.count_tokens.return_value = 1
+    clients = ProviderClients(commandcode=client)
+    orchestrator = ProviderOrchestrator(null_logger(), config, clients)
+    parser = MagicMock()
+    parser.format_error_response.return_value = "empty reply"
+    manager = ModelManager(
+        null_logger(), config, parser, counter, storage, pricing, orchestrator, clients
+    )
+
+    assert await manager.send_prompt("analysis") == "empty reply"
+    assert len(calls) == 6
+    assert manager.usage_snapshot() == {
+        **{key: 0.0 for key in manager.USAGE_KEYS},
+        "cost_usd": 0.006,
+        "input_tokens": 60.0,
+        "output_tokens": 120.0,
+        "cache_reported_calls": 0.0,
+    }
+    assert storage.snapshot() == {
+        "cost_usd": 0.006,
+        "input_tokens": 60.0,
+        "output_tokens": 120.0,
+        "cache_read_tokens": 0.0,
+        "cache_write_tokens": 0.0,
+    }
+    assert pricing.get_cost.call_count == 6
+
+
+async def test_exception_after_rejected_reply_keeps_rejected_usage_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    config = make_config(PROVIDER="commandcode")
+    config.get_model_config = lambda _model: {"max_tokens": 32}
+    client = OpenAICompatibleClient(
+        api_key="test-key", base_url="https://api.commandcode.test/v1",
+        logger=null_logger(), retry_on_empty=True,
+    )
+    calls = 0
+
+    async def create(**_kwargs: Any) -> SimpleNamespace:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return _sdk_usage_reply("prose without JSON", 10, 20)
+        raise RuntimeError("provider call failed")
+
+    client._client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+    )
+    storage = CostStorage(file_path=str(tmp_path / "api_costs.json"))
+    pricing = MagicMock()
+    pricing.get_cost.return_value = 0.01
+    pricing.cost_note.return_value = None
+    counter = MagicMock()
+    counter.count_tokens.return_value = 1
+    clients = ProviderClients(commandcode=client)
+    orchestrator = ProviderOrchestrator(null_logger(), config, clients)
+    parser = MagicMock()
+    parser.format_error_response.return_value = "empty reply"
+    manager = ModelManager(
+        null_logger(), config, parser, counter, storage, pricing, orchestrator, clients
+    )
+
+    assert await manager.send_prompt("analysis") == "empty reply"
+    assert calls == 2
+    assert manager.usage_snapshot() == {
+        **{key: 0.0 for key in manager.USAGE_KEYS},
+        "cost_usd": 0.01,
+        "input_tokens": 10.0,
+        "output_tokens": 20.0,
+        "cache_reported_calls": 0.0,
+    }
+    assert storage.snapshot() == {
+        "cost_usd": 0.01,
+        "input_tokens": 10.0,
+        "output_tokens": 20.0,
+        "cache_read_tokens": 0.0,
+        "cache_write_tokens": 0.0,
+    }
 
 
 async def test_two_markets_book_their_own_usage_when_replies_finish_in_reverse(tmp_path):

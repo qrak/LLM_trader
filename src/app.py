@@ -16,6 +16,7 @@ from src.analyzer.cycle_facts import CycleFacts
 from src.analyzer.ev_diagnostics import EVCalculator, EVInputs, EVScenarioExtractor
 from src.logger.logger import Logger
 from src.managers.cycle_metrics import DEFAULT_RELATIVE_PATH, append_cycle, load_cycles
+from src.managers.market_data_snapshot import MarketDataSlot, MarketDataSnapshotCache
 from src.managers.model_manager import ModelManager
 from src.managers.persistence_manager import PersistenceManager
 from src.platforms.ai_providers.response_models import ConfluenceFactorsModel
@@ -101,6 +102,7 @@ class BotServices:
     discord_task: asyncio.Task | None = None
     position_monitor_factory: Callable[[Any], PositionStatusMonitor] | None = None
     force_analysis_event: asyncio.Event | None = None
+    market_data_cache: MarketDataSnapshotCache | None = None
 
 
 class CryptoTradingBot:
@@ -140,6 +142,7 @@ class CryptoTradingBot:
         self.executor_handler = services.executor_handler
         self.ev_formatter = services.ev_formatter
         self.dashboard_state = services.dashboard_state
+        self.market_data_cache = services.market_data_cache
 
         self._recent_inference_costs: deque[float] = deque(maxlen=self.INFERENCE_COST_WINDOW)
         self._last_inference_cost: float | None = None
@@ -616,11 +619,43 @@ class CryptoTradingBot:
         protection_before = self._protection_snapshot()
         protection_version_before = await self._protection_version()
 
+        snapshot = None
+        analysis_error: Exception | None = None
+        analysis_ticker = current_ticker
+        analysis_price = current_price
+        if (
+            self.market_data_cache is not None
+            and self.current_exchange_id is not None
+            and self.current_symbol is not None
+            and self.current_timeframe is not None
+        ):
+            slot = MarketDataSlot.for_time(
+                self.current_exchange_id, self.current_symbol, self.current_timeframe
+            )
+            try:
+                snapshot = await self.market_data_cache.get(
+                    slot,
+                    lambda: self.market_analyzer.load_market_data_snapshot(slot, current_ticker),
+                )
+            except Exception as exc:  # noqa: BLE001
+                analysis_error = exc
+            else:
+                snapshot_price = ExitMonitor.ticker_price(snapshot.current_ticker)
+                if snapshot_price is not None:
+                    analysis_ticker = snapshot.current_ticker
+                    analysis_price = snapshot_price
+
         self.logger.info("Running market analysis...")
-        context_data = await self._build_analysis_context(current_price, current_ticker)
+        context_data = await self._build_analysis_context(analysis_price, analysis_ticker)
         ev_inputs = context_data.get("ev_inputs")
         stage_marks["context"] = time.perf_counter()
-        result = await self.market_analyzer.analyze_market(**context_data)
+        result: dict[str, Any]
+        if analysis_error is not None:
+            result = {"error": str(analysis_error)}
+        else:
+            if snapshot is not None:
+                context_data["market_data_snapshot"] = snapshot
+            result = await self.market_analyzer.analyze_market(**context_data)
         stage_marks["analysis"] = time.perf_counter()
         if "error" in result:
             self.logger.error("Analysis failed: %s", result["error"])

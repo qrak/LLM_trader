@@ -179,7 +179,11 @@ class DiscordNotifier(BaseNotifier):
         market = self.config.MARKET
         pair = symbol if symbol is not None else market.pair
         label_timeframe = timeframe if timeframe is not None else market.timeframe
-        return f"{pair} {label_timeframe} @ {market.exchange}"
+        label = f"{pair} {label_timeframe} @ {market.exchange}"
+        profile = getattr(market, "strategy_profile", "default") or "default"
+        if profile == "default":
+            return label
+        return f"{label} [{profile}]"
 
     async def shutdown(self) -> None:
 

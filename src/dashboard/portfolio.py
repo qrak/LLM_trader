@@ -132,6 +132,7 @@ class PortfolioProjection:
         report: dict[str, Any],
         quotes: dict[str, dict[str, Any]],
         costs_total: float | None = None,
+        profiles: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         account = report.get("account") or {}
         stats = report.get("stats") or {}
@@ -183,6 +184,9 @@ class PortfolioProjection:
                 "timeframe": pair.get("timeframe"),
                 "exchange": pair.get("exchange"),
                 "provider": pair.get("provider"),
+                "strategy_profile": pair.get("profile")
+                or pair.get("strategy_profile")
+                or (profiles or {}).get(market_id, "default"),
                 "active": pair.get("active", True),
                 "open": position is not None,
                 "side": position.get("side") if position is not None else None,

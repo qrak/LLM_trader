@@ -10,11 +10,15 @@ from src.utils.timeframe_validator import TimeframeValidator
 
 AUTO_EXCHANGE = "auto"
 DEFAULT_PROVIDER = "default"
+DEFAULT_STRATEGY_PROFILE = "default"
+STRATEGY_PROFILES: tuple[str, ...] = (DEFAULT_STRATEGY_PROFILE, "classic", "current", "minimal")
+PAPER_ONLY_STRATEGY_PROFILES: frozenset[str] = frozenset({"classic", "current", "minimal"})
 PAIRS_KEY = "crypto_pairs"
 TIMEFRAMES_KEY = "timeframes"
 EXCHANGES_KEY = "pair_exchanges"
 PROVIDERS_KEY = "pair_providers"
-MARKET_KEYS: tuple[str, ...] = (PAIRS_KEY, TIMEFRAMES_KEY, EXCHANGES_KEY, PROVIDERS_KEY)
+STRATEGY_PROFILES_KEY = "strategy_profiles"
+MARKET_KEYS: tuple[str, ...] = (PAIRS_KEY, TIMEFRAMES_KEY, EXCHANGES_KEY, PROVIDERS_KEY, STRATEGY_PROFILES_KEY)
 _PAIR_PATTERN = re.compile(r"^[A-Z0-9]{1,20}/[A-Z0-9]{1,20}(:[A-Z0-9]{1,20})?$")
 _EXCHANGE_PATTERN = re.compile(r"^[a-z0-9_]{1,40}$")
 
@@ -32,6 +36,7 @@ class MarketSpec:
     timeframe: str
     exchange: str
     provider: str
+    strategy_profile: str = DEFAULT_STRATEGY_PROFILE
 
     @property
     def timeframe_minutes(self) -> int:
@@ -44,18 +49,27 @@ class MarketSpec:
     def resolved_provider(self, default_provider: str) -> str:
         return default_provider.lower() if self.provider == DEFAULT_PROVIDER else self.provider
 
+    @property
+    def is_paper_only(self) -> bool:
+        return self.strategy_profile in PAPER_ONLY_STRATEGY_PROFILES
+
     def with_exchange(self, exchange_id: str) -> MarketSpec:
-        return MarketSpec(self.pair, self.timeframe, exchange_id, self.provider)
+        return MarketSpec(self.pair, self.timeframe, exchange_id, self.provider, self.strategy_profile)
 
     def market_id(self, market_type: str, sandbox: bool) -> str:
         if self.exchange == AUTO_EXCHANGE:
             raise MarketTableError(f"{self.pair} {self.timeframe}: exchange is not resolved yet")
         material = [self.exchange, self.pair, self.timeframe, market_type, bool(sandbox)]
+        if self.strategy_profile != DEFAULT_STRATEGY_PROFILE:
+            material.append(self.strategy_profile)
         encoded = json.dumps(material, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
 
     def label(self) -> str:
-        return f"{self.pair} {self.timeframe} @ {self.exchange}"
+        base = f"{self.pair} {self.timeframe} @ {self.exchange}"
+        if self.strategy_profile == DEFAULT_STRATEGY_PROFILE:
+            return base
+        return f"{base} [{self.strategy_profile}]"
 
 
 class MarketTable:
@@ -95,6 +109,7 @@ class MarketTable:
                 "timeframe": (columns[TIMEFRAMES_KEY] or [])[index],
                 "exchange": (columns[EXCHANGES_KEY] or [AUTO_EXCHANGE] * len(pairs))[index],
                 "provider": (columns[PROVIDERS_KEY] or [DEFAULT_PROVIDER] * len(pairs))[index],
+                "strategy_profile": (columns[STRATEGY_PROFILES_KEY] or [DEFAULT_STRATEGY_PROFILE] * len(pairs))[index],
             }
             for index in range(len(pairs))
         ]
@@ -112,19 +127,20 @@ class MarketTable:
         supported = [str(item).strip().lower() for item in supported_exchanges]
         known_providers = {str(item).lower() for item in providers}
         specs: list[MarketSpec] = []
-        seen: dict[tuple[str, str, str], int] = {}
+        seen: dict[tuple[str, str, str, str], int] = {}
         for index, row in enumerate(rows, start=1):
             spec = MarketSpec(
                 pair=cls._pair(row.get("pair"), index),
                 timeframe=cls._timeframe(row.get("timeframe"), index),
                 exchange=cls._exchange(row.get("exchange"), index, supported),
                 provider=cls._provider(row.get("provider"), index, known_providers),
+                strategy_profile=cls._strategy_profile(row.get("strategy_profile", DEFAULT_STRATEGY_PROFILE), index),
             )
-            key = (spec.pair, spec.timeframe, spec.exchange)
+            key = (spec.pair, spec.timeframe, spec.exchange, spec.strategy_profile)
             if key in seen:
                 raise MarketTableError(
                     f"Row {index} repeats row {seen[key]} ({spec.label()}); "
-                    "one exchange, pair and timeframe may run only once",
+                    "one exchange, pair, timeframe and strategy profile may run only once",
                     row=index,
                     field="pair",
                 )
@@ -139,6 +155,7 @@ class MarketTable:
             TIMEFRAMES_KEY: ", ".join(spec.timeframe for spec in specs),
             EXCHANGES_KEY: ", ".join(spec.exchange for spec in specs),
             PROVIDERS_KEY: ", ".join(spec.provider for spec in specs),
+            STRATEGY_PROFILES_KEY: ", ".join(spec.strategy_profile for spec in specs),
         }
 
     @staticmethod
@@ -194,3 +211,14 @@ class MarketTable:
                 field="provider",
             )
         return provider
+
+    @classmethod
+    def _strategy_profile(cls, value: object, index: int) -> str:
+        profile = cls._text(value, index, "strategy_profile").lower()
+        if profile not in STRATEGY_PROFILES:
+            raise MarketTableError(
+                f"Row {index}: strategy_profile {profile!r} is unknown ({', '.join(STRATEGY_PROFILES)})",
+                row=index,
+                field="strategy_profile",
+            )
+        return profile

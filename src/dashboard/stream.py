@@ -227,6 +227,8 @@ class DashboardStream:
                 "timeframe": panel.config.TIMEFRAME,
                 "exchange": panel.config.MARKET.exchange,
                 "provider": panel.config.PROVIDER,
+                "strategy_profile": self._market_profile(panel),
+                "label": panel.config.MARKET.label(),
                 "active": True,
             }
             for market_id in self._order
@@ -252,9 +254,21 @@ class DashboardStream:
             costs_total = costs.get("total_session_cost")
         except Exception:
             self._logger.debug("Dashboard costs unavailable", exc_info=True)
-        data = self._projection.build(report, self._quotes(), costs_total)
+        profiles = {
+            market_id: self._market_profile(self._panels[market_id])
+            for market_id in self._order
+        }
+        data = self._projection.build(report, self._quotes(), costs_total, profiles)
         data["server_now"] = self._now().isoformat()
         return data
+
+    @staticmethod
+    def _market_profile(panel) -> str:
+        return getattr(
+            panel.config,
+            "STRATEGY_PROFILE",
+            getattr(panel.config.MARKET, "strategy_profile", "default"),
+        )
 
     async def _report(self, *, force: bool = False) -> dict[str, Any]:
         if self._report_cache is not None and not force:

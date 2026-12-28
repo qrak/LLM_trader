@@ -443,6 +443,21 @@
     font-variant-numeric: tabular-nums;
 }
 
+.position-stat-sub {
+    font-size: 12px;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted);
+}
+
+.position-stat-sub.loss {
+    color: var(--accent-danger);
+}
+
+.position-stat-sub.profit {
+    color: var(--accent-success);
+}
+
 .position-pnl {
     font-size: 28px;
     font-weight: 500;

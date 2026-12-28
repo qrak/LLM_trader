@@ -1,9 +1,11 @@
 
+from dataclasses import fields
+from functools import partial
 from typing import TYPE_CHECKING
 
 from src.logger.logger import Logger
 from src.managers.provider_orchestrator import ProviderOrchestrator
-from src.managers.provider_types import ProviderClients
+from src.managers.provider_types import InvocationResult, ProviderClients
 from src.utils.token_counter import CostStorage, ModelPricing, TokenCounter
 
 if TYPE_CHECKING:
@@ -39,6 +41,11 @@ class ModelManager:
         self._clients = provider_clients
         self._orchestrator = orchestrator
         self._usage: dict[str, float] = dict.fromkeys(self.USAGE_KEYS, 0.0)
+        for field in fields(provider_clients):
+            client = getattr(provider_clients, field.name)
+            bind = getattr(client, "set_rejected_usage_handler", None)
+            if callable(bind):
+                bind(partial(self._track_rejected_usage, field.name))
 
     def usage_snapshot(self) -> dict[str, float]:
 
@@ -128,6 +135,11 @@ class ModelManager:
         self.logger.info("Full response content: %s", content, extra={"skip_live_stream": True})
         self.logger.debug("Response finish_reason: %s", response.choices[0].finish_reason)
         return content
+
+    async def _track_rejected_usage(self, provider: str, response, model: str) -> None:
+        content = response.choices[0].message.content if response.choices and response.choices[0].message else ""
+        result = InvocationResult(success=False, response=response, provider=provider, model=model)
+        await self._track_cost(result, response, content)
 
     async def _track_cost(self, result, response, content: str) -> None:
 

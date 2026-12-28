@@ -109,7 +109,7 @@ async def run_with_rule(enforcement):
     decision = await strategy._open_new_position(
         signal="BUY", confidence="HIGH", stop_loss=95.0, take_profit=110.0,
         position_size=0.05, current_price=100.0, symbol="BTC/USDC", reasoning="setup",
-        market_conditions=MarketConditions(trend_direction="BULLISH", adx=27.0),
+        market_conditions=MarketConditions(trend_direction="BULLISH", adx=27.0, atr=0.5),
     )
     return strategy, decision
 

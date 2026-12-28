@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from src.config.markets import DEFAULT_PROVIDER, MarketSpec
+from src.config.markets import DEFAULT_PROVIDER, DEFAULT_STRATEGY_PROFILE, MarketSpec
 from src.utils.market_registry import MarketRegistry
 
 DATA_ROOT = Path("data")
@@ -35,7 +35,8 @@ class MarketLocation:
     @property
     def spec(self) -> MarketSpec:
         exchange = str(self.info.get("exchange") or "auto")
-        return MarketSpec(self.pair, self.timeframe, exchange, DEFAULT_PROVIDER)
+        profile = str(self.info.get("strategy_profile") or DEFAULT_STRATEGY_PROFILE)
+        return MarketSpec(self.pair, self.timeframe, exchange, DEFAULT_PROVIDER, profile)
 
 
 class MarketPaths:

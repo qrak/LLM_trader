@@ -24,9 +24,14 @@ class MarketLogContext:
 
     @classmethod
     def identity(cls, config: Any) -> MarketLogIdentity:
+        spec = config.MARKET
+        profile = getattr(spec, "strategy_profile", "default") or "default"
+        label = f"{config.CRYPTO_PAIR} {config.TIMEFRAME}"
+        if profile != "default":
+            label = f"{label} [{profile}]"
         return MarketLogIdentity(
-            market_id=config.MARKET.market_id(config.MARKET_TYPE, config.EXCHANGE_SANDBOX),
-            label=f"{config.CRYPTO_PAIR} {config.TIMEFRAME}",
+            market_id=spec.market_id(config.MARKET_TYPE, config.EXCHANGE_SANDBOX),
+            label=label,
         )
 
     @classmethod

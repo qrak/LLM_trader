@@ -592,6 +592,8 @@ class VectorMemoryService(
                 "tp_below_entry": "Invalid TP (wrong side of entry)",
                 "sl_distance_max": "SL Too Far (max 10%)",
                 "sl_distance_min": "SL Too Tight (min 1%)",
+                "sl_initial_min": "Initial SL Too Tight (1 ATR / 1% / costs)",
+                "sl_technical_min": "SL Too Tight (technical minimum)",
                 "update_frequency": "Update Frequency Guard",
                 "sl_tightening": "Premature SL Tightening Guard",
                 "configured_symbol": "Configured Symbol Guard",

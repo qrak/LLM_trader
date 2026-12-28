@@ -23,6 +23,7 @@ class AccountMember:
     provider: str
     active: bool
     persistence: PersistenceManager
+    profile: str = "default"
 
 
 class TradingAccountService:
@@ -34,12 +35,14 @@ class TradingAccountService:
         market_type: str,
         sandbox: bool,
         initial_capital: float,
+        profile: str = "default",
     ) -> None:
         self.logger = logger
         self.exchange = exchange
         self.market_type = market_type
         self.sandbox = bool(sandbox)
         self.initial_capital = float(initial_capital)
+        self.profile = profile
         self._members: dict[str, AccountMember] = {}
         self._market_statistics: dict[str, TradingStatistics] = {}
         self._equity: list[dict[str, Any]] = []
@@ -60,6 +63,7 @@ class TradingAccountService:
         persistence: PersistenceManager,
         active: bool = True,
         recalculate: bool = True,
+        profile: str = "default",
     ) -> None:
         self._members[market_id] = AccountMember(
             market_id=market_id,
@@ -68,6 +72,7 @@ class TradingAccountService:
             provider=provider,
             active=active,
             persistence=persistence,
+            profile=profile,
         )
         if recalculate:
             self.recalculate()
@@ -272,6 +277,7 @@ class TradingAccountService:
                 "market_id": member.market_id,
                 "pair": member.pair,
                 "timeframe": member.timeframe,
+                "profile": member.profile,
                 "provider": member.provider,
                 "exchange": self.exchange,
                 "active": member.active,

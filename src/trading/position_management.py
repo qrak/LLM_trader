@@ -40,6 +40,7 @@ from .lifecycle import (
 from .order_lifecycle import OrderIntent, OrderLifecycle
 from .rr_policy import format_rr_floor, resolve_entry_rr_floor
 from .stop_loss_tightening_policy import PROFIT_LOCK_TIERS
+from .strategy_profile import StrategyProfilePolicy
 
 EV_SCENARIOS_UNSPECIFIED = object()
 
@@ -56,6 +57,7 @@ class PositionManagementMixin:
     portfolio_risk_policy: Any
     learned_rule_filter: Any
     _entry_ev_gate: EntryEVGate
+    _strategy_profile_policy: StrategyProfilePolicy
     current_position: Position | None
     _executor_has_position: Any
     _executor_query_available: Callable[[], bool]
@@ -435,14 +437,14 @@ class PositionManagementMixin:
         return resolve_entry_rr_floor(self.config, thresholds)
 
     def _technical_min_sl_fraction(
-        self, risk: RiskAssessment, market_microstructure: dict[str, Any] | None
+        self, decision_price: float, market_microstructure: dict[str, Any] | None
     ) -> float | None:
 
         from src.managers.risk_manager import compute_technical_min_sl_fraction
 
         try:
             return compute_technical_min_sl_fraction(
-                self.config, risk.entry_price, market_microstructure
+                self.config, decision_price, market_microstructure
             )
         except Exception as exc:  # noqa: BLE001
             self.logger.warning("Technical SL minimum calculation failed: %s", exc)
@@ -458,22 +460,70 @@ class PositionManagementMixin:
         reasoning: str,
         min_sl_fraction: float | None,
         min_rr_for_entry: float,
+        atr: Any,
     ) -> TradeDecision | None:
 
-        if min_sl_fraction is not None and (
-            min_sl_fraction <= 0 or risk.sl_distance_pct + 1e-12 >= min_sl_fraction
-        ):
-            return None
-
-        if min_sl_fraction is None:
-            reason = "technical SL minimum unavailable"
-            metadata = {"technical_min_unavailable": True}
+        try:
+            if isinstance(current_price, bool) or isinstance(atr, bool):
+                raise ValueError
+            decision_price = float(current_price)
+            atr_distance = float(atr)
+            if not math.isfinite(decision_price) or decision_price <= 0:
+                raise ValueError
+            if not math.isfinite(atr_distance) or atr_distance <= 0:
+                raise ValueError
+            actual_distance = abs(decision_price - risk.stop_loss)
+            if not math.isfinite(actual_distance):
+                raise ValueError
+        except (TypeError, ValueError, OverflowError):
+            reason = "initial SL minimum unavailable: ATR and decision price must be finite positive numbers"
+            metadata = {
+                "atr_unavailable": True,
+                "atr": atr,
+                "decision_price": current_price,
+                "binding_minimum": "atr_unavailable",
+            }
         else:
-            reason = (
-                f"SL {risk.sl_distance_pct * 100:.2f}% below technical minimum "
-                f"{min_sl_fraction * 100:.2f}%"
-            )
-            metadata = {"technical_min_sl_pct": min_sl_fraction}
+            if (
+                min_sl_fraction is None
+                or not math.isfinite(min_sl_fraction)
+                or min_sl_fraction < 0
+            ):
+                reason = "initial SL minimum unavailable: technical minimum unavailable"
+                metadata = {
+                    "technical_min_unavailable": True,
+                    "binding_minimum": "technical_unavailable",
+                }
+            else:
+                technical_distance = min_sl_fraction * decision_price
+                percent_distance = decision_price * 0.01
+                required_distance = max(atr_distance, percent_distance, technical_distance)
+                if required_distance == atr_distance:
+                    binding_minimum = "atr"
+                elif required_distance == percent_distance:
+                    binding_minimum = "percent"
+                else:
+                    binding_minimum = "technical"
+                metadata = {
+                    "binding_minimum": binding_minimum,
+                    "technical_min_sl_pct": min_sl_fraction,
+                    "technical_min_sl_distance": technical_distance,
+                    "atr": atr_distance,
+                    "decision_price": decision_price,
+                    "percent_min_sl_distance": percent_distance,
+                    "required_sl_distance": required_distance,
+                    "actual_sl_distance": actual_distance,
+                    "required_sl_pct": required_distance / decision_price,
+                }
+                if actual_distance + decision_price * 1e-12 >= required_distance:
+                    return None
+                reason = (
+                    f"SL distance {actual_distance:.4f} below initial SL minimum "
+                    f"{required_distance:.4f} (1 ATR={atr_distance:.4f}, "
+                    f"1% of decision price={percent_distance:.4f}, "
+                    f"technical minimum={technical_distance:.4f}, "
+                    f"binding minimum={binding_minimum})"
+                )
         self.logger.warning(
             "REJECTED entry: %s. Signal: %s, Confidence: %s",
             reason, intent.signal, confidence,
@@ -481,7 +531,7 @@ class PositionManagementMixin:
         try:
             await asyncio.to_thread(
                 self.brain_service.vector_memory.store_blocked_trade,
-                guard_type="sl_technical_min", direction=direction, confidence=confidence,
+                guard_type="sl_initial_min", direction=direction, confidence=confidence,
                 suggested_rr=risk.rr_ratio, required_rr=min_rr_for_entry,
                 suggested_sl_pct=risk.sl_distance_pct, suggested_tp_pct=risk.tp_distance_pct,
                 suggested_sl=risk.stop_loss, suggested_tp=risk.take_profit,
@@ -561,6 +611,7 @@ class PositionManagementMixin:
         if ev_scenarios is EV_SCENARIOS_UNSPECIFIED:
             return None, None
         paper_mode = bool(getattr(self.config, "PAPER_MODE", False))
+        policy = self._strategy_profile_policy
         result = None
         diagnostics: dict[str, Any] | None = None
         try:
@@ -582,9 +633,24 @@ class PositionManagementMixin:
                 entry_is_slipped=paper_mode,
             )
         except (EntryEVError, TypeError, ValueError) as exc:
+            if policy.ev_diagnostic_only:
+                self.logger.debug(
+                    "EV diagnostic unavailable (%s): %s",
+                    policy.name, exc,
+                )
+                return None, None
             reason = f"EV gate: {exc}"
         else:
             diagnostics = result.diagnostics(atr)
+            if policy.ev_diagnostic_only:
+                self.logger.debug(
+                    "EV diagnostic (%s, not blocking): %s p_win=%.4f net_ev=$%.4f "
+                    "p_be=%.4f margin_pp=%.2f gross_rr=%.4f net_rr=%.4f cost_atr=%s",
+                    policy.name, direction, result.p_win, result.net_ev, result.p_be,
+                    result.margin_pp, result.gross_rr, result.net_rr,
+                    diagnostics["round_trip_cost_atr"],
+                )
+                return None, diagnostics
             if result.passes and (
                 not paper_mode or self._entry_ev_gate.paper_margin_passes(result)
             ):
@@ -791,10 +857,10 @@ class PositionManagementMixin:
                         )
         await self._store_risk_frictions(risk, direction, confidence, current_price, min_rr_for_entry)
 
-        min_sl_fraction = self._technical_min_sl_fraction(risk, market_microstructure)
+        min_sl_fraction = self._technical_min_sl_fraction(current_price, market_microstructure)
         blocked = await self._check_technical_sl_min(
             risk, intent, direction, confidence, current_price, reasoning,
-            min_sl_fraction, min_rr_for_entry,
+            min_sl_fraction, min_rr_for_entry, market_conditions.atr,
         )
         if blocked is not None:
             return blocked

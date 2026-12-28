@@ -264,6 +264,31 @@ DECIDE ON THE LATEST CLOSED CANDLE (no staged/future entries):
 - Orders: THIS cycle only, market or limit. Prohibited: conditional/future entry orders and pre-staged triggers (e.g. "buy stop above resistance"). A reassessment level is permitted as a watch level, not a future trade decision.
 - If the latest closed candle does not confirm the setup, HOLD with no entry and no carried-forward intention. Re-evaluate fresh on the next cycle.
 
+STOP LOSS & TAKE PROFIT:
+- Drawdown evidence: <SAFE_MAE_RULE>
+- Structure first: choose entry, thesis-invalidating SL and qualifying TP from current structure before computing R/R or EV; use those same unchanged prices for R/R and ev_scenarios.
+- Execution limits (hard):
+  - For a new entry, compare fractions of the signal entry price: abs(entry − SL) / entry >= max(ATR / entry, 0.01, technical floor fraction), where technical floor fraction = max(2 × (fee + slippage) + spread, tick / entry). Entry is the signal price used in the decision; fee and slippage come from TRADING COSTS; spread and tick from live microstructure. This is the hard floor of 1× ATR, 1% of signal price and the technical minimum.
+  - If ATR(20) is missing, invalid or non-positive: HOLD on new BUY/SELL; never estimate ATR or substitute a fixed percentage.
+  - SL distance <= 10% of entry; clamp any larger value to 10%.
+  - TP distance <= 50% of entry; clamp any larger value to 50%.
+  - A new-entry SL below the hard floor: reject as HOLD; never widen it automatically to the floor and never tighten the setup to clear R/R or EV.
+- SL level:
+  - LONG: swing low or range support below entry. SHORT: swing high or range resistance above entry. Place the SL beyond the selected ladder level; that level's cross invalidates the thesis. If structure places the stop closer than the hard floor, choose a farther qualifying structural level or HOLD; do not move it to the floor.
+  - Excluded SL sources: SMA, VWAP, TWAP, Bollinger, Keltner, Parabolic SAR, Chandelier, Ichimoku, 1x ATR volatility rows.
+  - Report the selected ladder row's printed ATR distance; do not compute ATR.
+  - No structural level: fallback SL distance = ATR × the active risk profile ATR multiple ({sl_multiple_text}), capped at 10% of entry. The fallback must also satisfy the hard floor; if the capped stop cannot protect the thesis or meet the floor, HOLD.
+- TP level:
+  - Boundary mean-reversion (only when the ### Price Level Ladder "Boundary fade eligibility" line for that side says YES; the bot evaluates entry within 0.5000 ATR of the Donchian high or low on unrounded values and the regime RANGING or TRANSITIONAL (b)/(c) allows that side): TP = opposite Donchian boundary, or the 2× ATR level from live toward it when that boundary is farther than 2× ATR. A NO line forbids the exception. Use this TP in both analysis and ev_scenarios.
+  - All other entries and HOLD diagnostics: TP = nearest qualifying ladder row on the target side, LONG above live or SHORT below live, independent of its support/resistance label.
+  - Qualifying TP rows: retested support/resistance, classic or Fibonacci S/R pivots (central P alone excluded), Donchian high/low, window high/low. Excluded: SMA, VWAP, TWAP, Bollinger, Keltner, Parabolic SAR, Chandelier, Ichimoku, 1x ATR volatility rows.
+  - TP trend-waypoint exception (only if Step 1 classifies the regime as TRENDING): leading DI in the trade direction and latest closed candle closes above the previous high (LONG) or below the previous low (SHORT) on higher volume than the previous candle; then TP = first structural row (retested support/resistance, Donchian or window extreme) beyond live, not intervening pivot-only rows.
+  - Otherwise: TP = nearest qualifying row. No qualifying row: reject the side. The bot forces HOLD on any BUY/SELL whose take-profit skips the nearest qualifying row on its side without one of these exceptions.
+- SL reference: <SL_REFERENCE_TEXT>
+- Output: absolute SL and TP prices. Execution uses these prices; the limits above and the active R/R floor are applied; clamps are recorded as friction.
+- R/R: compute from the executable SL and TP after the limits; enforce the active R/R floor on those values.
+HARD RULE: BUY/SELL requires an SL that invalidates the thesis and a qualifying TP; fallback SL uses the active risk profile ATR multiple when no structural level exists. A new-entry SL whose fraction abs(entry − SL) / entry is below max(ATR / entry, 0.01, technical floor fraction), or with missing ATR, is HOLD, never auto-widened or tightened to clear the EV gate.
+
 RISK/REWARD GUIDELINES (enforce the floor only when active):
 <RR_GATE_RULES>
 
@@ -271,6 +296,7 @@ R/R: LONG/BUY reward = TP - entry, risk = entry - SL; SHORT/SELL reward = entry 
 {rr_check_rule}
 
 EV ENTRY GATE (new BUY/SELL):
+- Evaluate only after structure and the entry, SL and TP are fixed; never tighten SL or move TP to improve R/R or clear this gate.
 - The entry side's scenario must be in ev_scenarios with all six inputs; p_win is an honest forecast of reaching TP before SL, not a target.
 - Missing or invalid entry scenario, or net EV <= 0 after fees and slippage: HOLD on new entries.
 - Never raise p_win to clear the gate; if the honest estimate does not cover the costs, HOLD.
@@ -284,30 +310,143 @@ POSITION SIZING:
 MACRO CONFLICT:
 If 365D or Weekly trend conflicts with the chosen side, state the conflict in analysis.reasoning and weigh it.
 For BUY/SELL against the 365D trend, write "365D MACRO CONFLICT: [direction]" in analysis.reasoning.
+"""
+
+CLASSIC_DECISION_RULES = """## Decision Rules
+
+CONFLUENCE COUNT: a confluence is one independent indicator family agreeing with the trade direction on the latest closed candle — trend (ADX/DI, SMAs, Supertrend, cloud), momentum (RSI, MACD, Stochastic), volume/flow (CMF, OBV change, MFI, volume ratio), structure (a supplied level, swing structure, pattern) and higher timeframe (daily/weekly/365D). Count families, not indicators: three momentum oscillators agreeing are ONE confluence. The 0-100 confluence_factors scores are a separate rating, not this count. Name the supporting and opposing families in analysis.reasoning; weigh their evidence rather than requiring a fixed count.
+
+=== Trend Strength ===
+ADX < <ADX_WEAK>: weak trend — require an exceptional multi-family setup
+Developing trend band: <DEVELOPING_TREND_RULE>
+ADX >= <ADX_STRONG>: strong trend
+Regime classification follows the Decision Protocol table; this block sets entry quality, not the regime.
+
+SIGNALS:
+<ENTRY_RR_RULE>
+- Report confidence as your assessment of the evidence.{executor_confidence_note}
+- Follow the Decision Gate for flat and open positions.
+- UPDATE: {update_sl_rule}; TP/thesis updates require material structure change and closed-candle confirmation
+
+DECIDE ON THE LATEST CLOSED CANDLE (no staged/future entries):
+- Your decision and any confirmation is based on the LATEST CLOSED candle — the same closed candles all indicators are computed on. The current (real-time) price is the incomplete/intraday candle: use it only as the execution reference point for THIS cycle, NEVER as a confirmation or reason to act.
+- Flat and valid on the latest closed candle — emit BUY for a long or SELL for a short THIS cycle at the current price with a clear SL/TP.
+- Orders: THIS cycle only, market or limit. Prohibited: conditional/future entry orders and pre-staged triggers (e.g. "buy stop above resistance"). A reassessment level is permitted as a watch level, not a future trade decision.
+- If the latest closed candle does not confirm the setup, HOLD with no entry and no carried-forward intention. Re-evaluate fresh on the next cycle.
 
 STOP LOSS & TAKE PROFIT:
 - Drawdown evidence: <SAFE_MAE_RULE>
+- Structure first: choose entry, thesis-invalidating SL and qualifying TP from current structure before computing R/R; use those same unchanged prices for R/R and ev_scenarios.
 - Execution limits (hard):
-  - SL distance >= max(2 × (fee + slippage) + spread, tick / price). Fee and slippage come from TRADING COSTS; spread and tick from live microstructure.
+  - For a new entry, compare fractions of the signal entry price: abs(entry − SL) / entry >= max(ATR / entry, 0.01, technical floor fraction), where technical floor fraction = max(2 × (fee + slippage) + spread, tick / entry). Entry is the signal price used in the decision; fee and slippage come from TRADING COSTS; spread and tick from live microstructure. This is the hard floor of 1× ATR, 1% of signal price and the technical minimum.
+  - If ATR(20) is missing, invalid or non-positive: HOLD on new BUY/SELL; never estimate ATR or substitute a fixed percentage.
   - SL distance <= 10% of entry; clamp any larger value to 10%.
   - TP distance <= 50% of entry; clamp any larger value to 50%.
-  - SL distance below the technical floor: reject the entry (HOLD); do not widen the stop.
+  - A new-entry SL below the hard floor: reject as HOLD; never widen it automatically to the floor and never tighten the setup to clear R/R.
 - SL level:
-  - LONG: swing low or range support below entry. SHORT: swing high or range resistance above entry. Place the SL beyond the selected ladder level; that level's cross invalidates the thesis.
+  - LONG: swing low or range support below entry. SHORT: swing high or range resistance above entry. Place the SL beyond the selected ladder level; that level's cross invalidates the thesis. If structure places the stop closer than the hard floor, choose a farther qualifying structural level or HOLD; do not move it to the floor.
   - Excluded SL sources: SMA, VWAP, TWAP, Bollinger, Keltner, Parabolic SAR, Chandelier, Ichimoku, 1x ATR volatility rows.
   - Report the selected ladder row's printed ATR distance; do not compute ATR.
-  - No structural level: fallback SL distance = ATR × the active risk profile ATR multiple ({sl_multiple_text}), capped at 10% of entry. If the capped stop cannot protect the thesis, HOLD.
+  - No structural level: fallback SL distance = ATR × the active risk profile ATR multiple ({sl_multiple_text}), capped at 10% of entry. The fallback must also satisfy the hard floor; if the capped stop cannot protect the thesis or meet the floor, HOLD.
 - TP level:
-  - Boundary mean-reversion (only when the ### Price Level Ladder "Boundary fade eligibility" line for that side says YES; the bot evaluates entry within 0.5000 ATR of the Donchian high or low on unrounded values and the regime RANGING or TRANSITIONAL (b)/(c) allows that side): TP = opposite Donchian boundary, or the 2× ATR level from live toward it when that boundary is farther than 2× ATR. A NO line forbids the exception. Use this TP in both analysis and ev_scenarios.
-  - All other entries and HOLD diagnostics: TP = nearest qualifying ladder row on the target side, LONG above live or SHORT below live, independent of its support/resistance label.
-  - Qualifying TP rows: retested support/resistance, classic or Fibonacci S/R pivots (central P alone excluded), Donchian high/low, window high/low. Excluded: SMA, VWAP, TWAP, Bollinger, Keltner, Parabolic SAR, Chandelier, Ichimoku, 1x ATR volatility rows.
-  - TP trend-waypoint exception (only if Step 1 classifies the regime as TRENDING): leading DI in the trade direction and latest closed candle closes above the previous high (LONG) or below the previous low (SHORT) on higher volume than the previous candle; then TP = first structural row (retested support/resistance, Donchian or window extreme) beyond live, not intervening pivot-only rows.
-  - Otherwise: TP = nearest qualifying row. No qualifying row: reject the side. The bot forces HOLD on any BUY/SELL whose take-profit skips the nearest qualifying row on its side without one of these exceptions.
+  - Boundary mean-reversion (only when the ### Price Level Ladder "Boundary fade eligibility" line for that side says YES): TP = opposite Donchian boundary, or the 2× ATR level from live toward it when that boundary is farther than 2× ATR. A NO line forbids the exception. Use this TP in both analysis and ev_scenarios.
+  - Otherwise: TP at the next meaningful qualifying structural level on the target side (retested support/resistance, classic or Fibonacci S/R pivots, Donchian high/low, window high/low). Excluded: SMA, VWAP, TWAP, Bollinger, Keltner, Parabolic SAR, Chandelier, Ichimoku, 1x ATR volatility rows.
+  - In a TRENDING regime the nearest level is a waypoint, not a cap: set TP by measured move or the next higher-timeframe level instead of clipping the target at a level price is pushing through.
+  - Nearest-level mismatches are recorded as diagnostics only; this profile never forces HOLD for a farther target.
 - SL reference: <SL_REFERENCE_TEXT>
 - Output: absolute SL and TP prices. Execution uses these prices; the limits above and the active R/R floor are applied; clamps are recorded as friction.
 - R/R: compute from the executable SL and TP after the limits; enforce the active R/R floor on those values.
-HARD RULE: BUY/SELL requires an SL that invalidates the thesis and a qualifying TP; fallback SL uses the active risk profile ATR multiple when no structural level exists.
+HARD RULE: BUY/SELL requires an SL that invalidates the thesis and a qualifying TP; fallback SL uses the active risk profile ATR multiple when no structural level exists. A new-entry SL whose fraction abs(entry − SL) / entry is below max(ATR / entry, 0.01, technical floor fraction), or with missing ATR, is HOLD, never auto-widened or tightened to clear any gate.
+
+RISK/REWARD GUIDELINES (enforce the floor only when active):
+<RR_GATE_RULES>
+
+R/R: LONG/BUY reward = TP - entry, risk = entry - SL; SHORT/SELL reward = entry - TP, risk = SL - entry. Compute two positive distances from ONE explicit price triple, then divide reward by risk; multiply the ratio by risk to check it. Use null in JSON for HOLD/CLOSE. The bot recomputes the executable R/R after price/SL/TP normalization; your ratio is not the source of truth. Do not reuse R/R numbers from the previous analysis or quote an unverified ratio in other narrative sections/reasoning.
+{rr_check_rule}
+
+EV DIAGNOSTICS (not an entry gate for this profile):
+- Evaluate payoff after structure and the entry, SL and TP are fixed; never tighten SL or move TP to improve R/R.
+- The entry side's scenario in ev_scenarios is optional diagnostics: record all six inputs when you evaluate a side, with p_win as an honest forecast of reaching TP before SL.
+- A missing or incomplete scenario, or net EV <= 0 after fees and slippage, does not block an entry in this profile.
+- Never raise p_win to clear a diagnostic threshold; the 1.5x threshold is informational.
+
+POSITION SIZING:
+- Max position: active cap {profile_cap_text}{cap_note}; fallback {max_pos:.2f} ({max_pos_percent:.0f}%) if no profile. BUY/SELL: 0 < position_size <= cap; HOLD: position_size = 0.
+- MIXED alignment: −<MIXED_REDUCTION_PERCENT>%. DIVERGENT: −<DIVERGENT_REDUCTION_PERCENT>%.
+- Weak trend (ADX < <ADX_WEAK>): size ceiling = min(<MIN_POSITION_SIZE>, active profile cap); round down.
+
+MACRO CONFLICT:
+If 365D or Weekly trend conflicts with the chosen side, state the conflict in analysis.reasoning and weigh it.
+For BUY/SELL against the 365D trend, write "365D MACRO CONFLICT: [direction]" in analysis.reasoning.
 """
+
+MINIMAL_DECISION_RULES = """## Decision Rules
+
+This profile keeps the decision compact: direction, invalidation, risk and costs. No regime table, confluence quota, EV entry gate, nearest-TP block or transitional DI block applies.
+
+SIGNALS:
+<ENTRY_RR_RULE>
+- Report confidence as your assessment of the evidence.{executor_confidence_note}
+- Follow the Decision Gate for flat and open positions.
+- UPDATE: {update_sl_rule}; TP/thesis updates require material structure change and closed-candle confirmation
+- Every BUY/SELL names ONE thesis invalidation trigger; without a falsifiable trigger, HOLD.
+
+DECIDE ON THE LATEST CLOSED CANDLE (no staged/future entries):
+- Your decision and any confirmation is based on the LATEST CLOSED candle. The current (real-time) price is the incomplete candle: use it only as the execution reference point for THIS cycle.
+- Orders: THIS cycle only, market or limit. Prohibited: conditional/future entry orders and pre-staged triggers.
+- If the latest closed candle does not confirm the setup, HOLD with no entry and no carried-forward intention.
+
+STOP LOSS & TAKE PROFIT:
+- Structure first: choose entry, thesis-invalidating SL and TP from current structure; use those same prices for R/R and ev_scenarios.
+- Execution limits (hard):
+  - For a new entry, abs(entry − SL) / entry >= max(ATR / entry, 0.01, technical floor fraction), where technical floor fraction = max(2 × (fee + slippage) + spread, tick / entry). This is the hard floor of 1× ATR, 1% of signal price and the technical minimum.
+  - If ATR(20) is missing, invalid or non-positive: HOLD on new BUY/SELL; never estimate ATR or substitute a fixed percentage.
+  - SL distance <= 10% of entry; clamp any larger value to 10%.
+  - TP distance <= 50% of entry; clamp any larger value to 50%.
+  - A new-entry SL below the hard floor: reject as HOLD; never widen it automatically to the floor and never tighten the setup to clear R/R.
+- SL level: LONG below swing low or range support, SHORT above swing high or range resistance; place it beyond the structural level that invalidates the thesis. Excluded SL sources: SMA, VWAP, TWAP, Bollinger, Keltner, Parabolic SAR, Chandelier, Ichimoku, 1x ATR rows. No structural level: fallback ATR × the active risk profile ATR multiple ({sl_multiple_text}), capped at 10%.
+- TP level: a qualifying structural level on the target side (retested support/resistance, classic or Fibonacci pivots, Donchian or window high/low). Nearest-level mismatches are diagnostics only and never force HOLD.
+- R/R: compute reward/risk from ONE explicit entry, SL and TP triple; use null for HOLD/CLOSE. The bot recomputes executable R/R and enforces the active floor; your ratio is not the source of truth.
+{rr_check_rule}
+HARD RULE: BUY/SELL requires an SL that invalidates the thesis and a qualifying TP; fallback SL uses the active risk profile ATR multiple when no structural level exists. A new-entry SL whose fraction abs(entry − SL) / entry is below max(ATR / entry, 0.01, technical floor fraction), or with missing ATR, is HOLD, never auto-widened or tightened to clear any gate.
+
+RISK/REWARD GUIDELINES (enforce the floor only when active):
+<RR_GATE_RULES>
+
+EV DIAGNOSTICS (not an entry gate for this profile):
+- Record evaluated sides in ev_scenarios with all six inputs when available; p_win is an honest forecast of reaching TP before SL.
+- A missing or incomplete scenario, or net EV <= 0 after fees and slippage, does not block an entry in this profile.
+- Never raise p_win to clear a diagnostic threshold; the 1.5x threshold is informational.
+
+POSITION SIZING:
+- Max position: active cap {profile_cap_text}{cap_note}; fallback {max_pos:.2f} ({max_pos_percent:.0f}%) if no profile. BUY/SELL: 0 < position_size <= cap; HOLD: position_size = 0.
+- MIXED alignment: −<MIXED_REDUCTION_PERCENT>%. DIVERGENT: −<DIVERGENT_REDUCTION_PERCENT>%.
+
+MACRO CONFLICT:
+If 365D or Weekly trend conflicts with the chosen side, state the conflict in analysis.reasoning and weigh it.
+For BUY/SELL against the 365D trend, write "365D MACRO CONFLICT: [direction]" in analysis.reasoning.
+"""
+
+MINIMAL_DECISION_PROTOCOL_LINES: tuple[str, ...] = (
+    "## Decision Protocol",
+    "- Flat: decide direction from the latest closed candle evidence; BUY/SELL when the thesis, invalidation and risk are defined, otherwise HOLD.",
+    "- Open: CLOSE on confirmed invalidation; otherwise UPDATE for a permitted SL/TP change, else HOLD.",
+    "- No regime table, confluence quota, transitional DI block or EV gate applies in this profile.",
+    "- Closed-candle structure > sentiment > stale analysis. Resolve conflicts explicitly.",
+    "- UPDATE only to change SL or TP for an open position whose thesis still holds.",
+    "- CLOSE when original thesis is invalidated at candle close — don't wait for SL.",
+    "",
+)
+
+MINIMAL_ANALYSIS_STEPS = """## Analysis Steps (use findings to determine trading signal):
+
+**Decision Gate:** Flat: BUY or SELL only if direction, invalidation and risk pass; otherwise HOLD. Open: CLOSE on confirmed thesis invalidation; otherwise UPDATE only for a permitted SL/TP change, else HOLD.
+
+1. DIRECTION: read the supplied data and decide which side the latest closed candle evidence supports.
+2. INVALIDATION: name ONE price level or condition that proves the thesis wrong; without it, HOLD.
+3. RISK: set entry, SL and TP under the shared SL/TP and R/R rules; never widen or tighten only to clear a gate.
+4. COSTS: weigh fees, slippage and inference cost from the supplied costs section.
+5. DECISION: choose ONE signal; record evaluated sides in ev_scenarios as diagnostics."""
 
 RESPONSE_TEMPLATE = """## Response Format
 
@@ -319,7 +458,7 @@ provider output cap and always finish the complete decision JSON.
 {_narrative_label}
 {_narrative_section}
 
-For HOLD without a position, omit hypothetical numeric R/R and stop-distance multiples of ATR throughout the narrative (no "the 1-ATR stop sits far below"). Explain the trade-off in words and keep actionable watch levels. Any active entry R/R floor and the EV entry gate are mandatory: say which trade-off made you stand aside, and when a side has both a near level and a further target, apply the same TP rule including its exceptions. Keep hypothetical scenario numbers in ev_scenarios and analysis.reasoning. For an actual setup, quote R/R and stop-distance ATR multiples only when tied to the same entry, SL and TP; otherwise omit the ratios. This does not restrict market volatility or price-level distances.
+For HOLD without a position, omit hypothetical numeric R/R and stop-distance multiples of ATR throughout the narrative (no "the 1-ATR stop sits far below"). Explain the trade-off in words and keep actionable watch levels. {ev_narrative_rule} Keep hypothetical scenario numbers in ev_scenarios and analysis.reasoning. For an actual setup, quote R/R and stop-distance ATR multiples only when tied to the same entry, SL and TP; otherwise omit the ratios. This does not restrict market volatility or price-level distances.
 
 JSON rules: valid JSON only (no comments, $, %, arithmetic). analysis.reasoning is machine memory for the next cycle, not the narrative: keep it a decision-continuity summary with exact numbers allowed, never a repeat of the report. confidence/confluence = 0-100 integers. Price/size/ratio = numbers or null.
 
@@ -358,13 +497,13 @@ KEY LEVELS: Use current-cycle levels for watch conditions. Label older levels as
 SCENARIO INPUTS (top-level "ev_scenarios", beside "analysis"):
 - Only hypothetical NEW entries at this cycle's live price, even on HOLD with an open position. Evaluate the existing position separately in management; never copy its fill, SL or TP into a scenario. If no fresh side was evaluated, return an empty array. A new target does not change an existing order.
 - One entry per side you evaluated, at most one LONG and one SHORT, including a side you reject and a side evaluated while flat.
-- p_win is the chance of reaching TP before SL. Base it on confluences, regime and structure; Brain's historical win rate and sample size are not p_win.
+- p_win is the chance of reaching TP before SL. {pwin_basis_rule} Brain's historical win rate and sample size are not p_win.
 - Each entry carries ONLY the inputs: side, entry_price, stop_loss, take_profit, size_fraction (> 0 and <= 1 of capital), p_win (0-1).
 - Use the same entry, SL and TP in the assessment and ev_scenarios, including rejected sides and HOLD. Keep the actual target when R/R fails; never substitute a farther target to make a setup viable. Only the explicit TP exceptions apply. Omit a side entirely when you cannot supply all six inputs.
 - For an unmodified Price Level Ladder TP, copy its printed value exactly into take_profit without rounding.
-- These inputs are required for the EV entry gate. Keep p_win in ev_scenarios; the narrative and analysis.reasoning weigh payoff and costs in words.
+- {ev_scenario_requirement} Keep p_win in ev_scenarios; the narrative and analysis.reasoning weigh payoff and costs in words.
 - For a HOLD, state what is missing and what would change the decision.
-- A scenario is an entry-gate input, not an order; the executed decision remains "analysis".
+- {scenario_role}
 
 HOLD semantics: HOLD(no position) = no position and no pending/future order; if the entry isn't valid at the current price, stay flat. HOLD(open position) = no execution change and must not repeat stale SL/TP values. UPDATE is for an open position only. Do not propose a stop change only to trigger the automatic breakeven move — the bot rechecks it on a fresh price. Quote the supplied To bot SL and Remaining to TP lines as the distance to that level, never as the maximum loss: the bot books the observed market price, which can pass the level.
 
@@ -405,7 +544,7 @@ ANALYSIS_STEPS_TAIL = """
 
 8. GATES (Decision Rules): weigh supporting and opposing families in the ADX and macro context, check the position-sizing cap and alignment reduction, any CRITICAL FEEDBACK rejections supplied and the Profit Maximization rules for an open position.
 
-9. DEBATE & DECISION: argue the strongest bull case and the strongest bear case from steps 1-8, state "The bull case is STRONGER/WEAKER/EQUAL because ...", then evaluate the scenarios under the EV entry gate and choose ONE signal under the Decision Gate. Write the steps into the analysis.reasoning slots. Record the entry-side scenario inputs in ev_scenarios before the decision."""
+9. DEBATE & DECISION: argue the strongest bull case and the strongest bear case from steps 1-8, state "The bull case is STRONGER/WEAKER/EQUAL because ...", then {ev_decision_clause} Write the steps into the analysis.reasoning slots. Record the entry-side scenario inputs in ev_scenarios before the decision."""
 
 ANALYSIS_STEPS_RETESTED = """
 RETESTED S/R (when supplied): Confirmed swing lows/highs with at least 3 touches within +/-0.5% of a level over the last 120 candles. A level is not guaranteed to hold; use only the available side(s)."""

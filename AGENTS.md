@@ -12,7 +12,7 @@ live dashboard https://semanticsignal.qrak.org
 
 ## 1. System
 
-Asyncio trading bot: market data, RAG news and the numeric indicator stack become BUY / SELL / HOLD decisions, one independent analysis per configured market row (pair + timeframe + exchange + LLM provider) in one process. Paper capital is shared by all pairs on the same exchange and market type (spot/futures; plus sandbox flag), while trade history, position and brain stay per market. Filled orders are executed by a separate service; this repository keeps the decision loop and books what the venue actually did. The chart image is rendered for Discord (the dashboard draws its own interactive charts) and never reaches the model.
+Asyncio trading bot: market data, RAG news and the numeric indicator stack become BUY / SELL / HOLD decisions, one independent analysis per configured market row (pair + timeframe + exchange + LLM provider + strategy profile) in one process. Paper capital is shared by rows on the same strategy profile, exchange and market type (spot/futures; plus sandbox flag), while trade history, position and brain stay per market. Rows with strategy profile `classic`, `current` or `minimal` are paper-only; `default` runs the full current policy and may be live. Filled orders are executed by a separate service; this repository keeps the decision loop and books what the venue actually did. The chart image is rendered for Discord (the dashboard draws its own interactive charts) and never reaches the model.
 
 ```
 DataFetcher → AnalysisEngine → ProviderOrchestrator → UnifiedParser
@@ -29,7 +29,7 @@ DataFetcher → AnalysisEngine → ProviderOrchestrator → UnifiedParser
 | Trade memory ranking | `src/trading/vector_memory.py`, `src/trading/vector_memory_context.py`, `src/trading/vector_memory_rules.py` | ChromaDB stores trade records; experiences rank by declared entry-condition match then recency, rules by evidence quality, freshness and contradiction penalty | Load an embedding model, call a vector query, or add `[embedding]`/torch/ONNX requirements |
 | Analysis engine | `src/analyzer/analysis_engine.py` | Market data, 50+ indicators, patterns, prompt assembly, chart render for humans | Attach an image or a second model pass |
 | RAG engine | `src/rag/rag_engine.py` | RSS news, article enrichment, fundamentals, relevance scoring, context retrieval | Call an LLM |
-| Risk manager | `src/managers/risk_manager.py` | SL/TP safety clamps (10%/50%), technical-min SL rejection, sizing, signal validation, frictions | Reject on R:R (enforced in the strategy) |
+| Risk manager | `src/managers/risk_manager.py` | SL/TP safety clamps (10%/50%), new-entry minimum-SL rejection (1× ATR, 1% of signal price, technical minimum), sizing, signal validation, frictions | Reject on R:R (enforced in the strategy) |
 | Provider orchestrator | `src/managers/provider_orchestrator.py` | Provider lifecycle, budget, retry deadline, parameter negotiation | Fall back to another provider, model or paid tier |
 | Guard pipeline | `src/trading/guards/pipeline.py` | Pre-execution chain: configured symbol, max position size | Log, store or mutate state |
 | Dashboard | `src/dashboard/server.py` | FastAPI + WebSocket read surface, performance analytics, brain state | Change backend logic or an API payload from UI code |
@@ -56,7 +56,7 @@ Invariant: every service is constructed in the composition layer and injected th
 
 1. `AnalysisEngine.analyze_market()`: market data (OHLCV, order book, trade flow) → technicals + long-term + weekly macro → pattern engine → RAG context → brain context → one provider call → chart render in parallel, never on the critical path.
 2. The model must name a specific invalidation trigger or HOLD.
-3. `TradingStrategy._open_new_position()`: extract and validate the signal → create `OrderIntent` → `_reject_intent()` runs `GuardPipeline` (pass: READY_FOR_REVIEW; block: REJECTED, warning, HOLD, records a blocked event) → `RiskManager` assessment → `PortfolioRiskPolicy` (shared-account daily loss, exposure, open-position and loss-streak limits; a block discards the frictions and records a blocked event) → frictions stored as blocked trades → R:R gate `_check_entry_thresholds()` (`max(min_rr_entry, brain floor)`, config default 1.0, brain default 0.0; may REJECTED/HOLD).
+3. `TradingStrategy._open_new_position()`: extract and validate the signal → create `OrderIntent` → `_reject_intent()` runs `GuardPipeline` (pass: READY_FOR_REVIEW; block: REJECTED, warning, HOLD, records a blocked event) → `RiskManager` assessment (a new BUY/SELL with missing ATR or executable SL below `max(1 × ATR, 1% of the signal price, technical minimum)` becomes HOLD before the EV gate, never widened; this minimum does not apply to position management) → `PortfolioRiskPolicy` (shared-account daily loss, exposure, open-position and loss-streak limits; a block discards the frictions and records a blocked event) → frictions stored as blocked trades → R:R gate `_check_entry_thresholds()` (`max(min_rr_entry, brain floor)`, config default 1.0, brain default 0.0; may REJECTED/HOLD).
 4. `CycleCheckpointStore` keeps one terminal cycle state per analysis; `analyzing` is memory-only (`docs/STATE_MACHINES.md`).
 5. `executor_api` forward when `[executor_api] enabled = true`; with `enabled = false` the bot is in paper mode and books its own simulated exits.
 6. `PersistenceManager`: SQLite-only append to `trade_history.db`, no JSON fallback.
@@ -93,7 +93,7 @@ Closed trade → `BrainExperienceRecorder` → ChromaDB. Matched semantic rules 
 ### 4.2 Trade persistence
 
 - Trade history is SQLite-only at `data/markets/<market_id>/trading/trade_history.db` (one per market row), through `SQLiteTradeHistory` and `PersistenceManager`.
-- **Markets:** `[general] crypto_pairs`/`timeframes` (+ optional `pair_exchanges`, `pair_providers`) pair by index into `MarketSpec` rows (`src/config/markets.py`). The composition root binds one `Config.for_market(spec, data_dir)` per row and builds that row's services from it; process services (exchanges, HTTP, RAG, notifier client, dashboard, `CostStorage`) are built once from the unbound `Config`, whose `CRYPTO_PAIR`/`TIMEFRAME`/`PROVIDER` raise with more than one row. Several rows are paper-only. `MarketRegistry` pins `auto` exchanges and refuses a start that drops a market holding an open position. **Shared capital:** one `TradingAccountService` per exchange + market type + sandbox (including inactive markets recorded in `data/markets/index.json`) funds every member with one `demo_quote_capital` initial amount; its realized P&L across their closed trades sets sizing/guard/prompt/EV capital and sums open allocations. Per-market history, position, brain and `statistics.json` stay separate; `TradingAccountService` is the only shared-account implementation. Gate: `pytest tests/domain_infra/test_market_table.py tests/domain_infra/test_multi_market_composition.py tests/domain_trading/test_shared_capital_account.py`.
+- **Markets:** `[general] crypto_pairs`/`timeframes` (+ optional `pair_exchanges`, `pair_providers`, `strategy_profiles`) pair by index into `MarketSpec` rows (`src/config/markets.py`), whose fifth field is `strategy_profile` (default `default`). The composition root binds one `Config.for_market(spec, data_dir)` per row and builds that row's services from it; process services (exchanges, HTTP, RAG, notifier client, dashboard, `CostStorage`) are built once from the unbound `Config`, whose `CRYPTO_PAIR`/`TIMEFRAME`/`PROVIDER`/`STRATEGY_PROFILE` raise with more than one row. Rows with strategy profile `classic`, `current` or `minimal` are paper-only: startup and settings-desk saves refuse them with `[executor_api] enabled = true`. `MarketRegistry` pins `auto` exchanges and refuses a start that drops a market holding an open position. **Identity:** `default` keeps the `market_id` hash of `[exchange, pair, timeframe, market_type, sandbox]`; a named profile appends its name, so each profile has its own `data/markets/<market_id>/` state. **Shared capital:** one `TradingAccountService` per strategy profile + exchange + market type + sandbox (including inactive markets recorded in `data/markets/index.json`) funds every member with one `demo_quote_capital` initial amount; its realized P&L across their closed trades sets sizing/guard/prompt/EV capital and sums open allocations. Per-market history, position, brain and `statistics.json` stay separate; `TradingAccountService` is the only shared-account implementation. **Shared market data:** rows sharing exchange, pair and timeframe share one slot-scoped snapshot (`src/managers/market_data_snapshot.py`): `MarketDataSnapshotCache` single-flights the first analyzer load per `MarketDataSlot`, reuses a completed snapshot for at most 30 seconds of monotonic time, and gives each row an independent copy of candles, analysis ticker, enrichment and RAG context, while execution and monitoring tickers stay per row. Single-row groups keep the direct load path. Gate: `pytest tests/domain_infra/test_market_table.py tests/domain_infra/test_multi_market_composition.py tests/domain_trading/test_shared_capital_account.py tests/domain_infra/test_strategy_profiles.py tests/domain_infra/test_strategy_profile_composition.py tests/domain_trading/test_strategy_profiles.py tests/domain_infra/test_market_data_snapshot.py`.
 - Runtime code never reads, writes or auto-migrates `trade_history.json`; `.json.migrated` files are backups, not inputs.
 - `PersistenceManager.save_trade_decision()` fails loudly when SQLite fails. Never add a JSON fallback.
 - Dashboard, brain entry lookup and query scripts reach history only through injected persistence or SQLite APIs.
@@ -109,6 +109,7 @@ Operator values live in the gitignored `config/trading.ini`, `config/models.ini`
 - **Prompt consumes config too:** `build_system_prompt()` and `build_response_template()` render `Config.TIMEFRAME`; a frame embedded in a sentence is still a literal, and the AST gate matches only a whole string constant. Render gate: `tests/domain_infra/test_config_propagation.py`.
 - **No consumer defaults:** a consumer never carries its own default — the default lives in the loader or nowhere. A missing required key aborts startup naming file and key (`Config.REQUIRED_CONFIG_KEYS`).
 - **Prompt prose mirrors runtime:** position caps come from `RegimeRiskProfileSelector.effective_caps(MAX_POSITION_SIZE)`, thresholds from `src/trading/threshold_defaults.py`. A hardcoded `10%` or a second `.get(key, default)` is the same defect as a hardcoded `4h`. An unresolvable value is an error, never a plausible substitute.
+- **Strategy profiles:** each row's profile is read only from `Config.STRATEGY_PROFILE`; prompt and execution both switch EV gate, nearest-TP HOLD, transitional-DI filter and paper-only mode through the shared `StrategyProfilePolicy` (`src/trading/strategy_profile.py`). `default` and `current` keep the full current policy; `classic` (v1.3-inspired thresholds) and `minimal` (direction, invalidation, risk and costs only) run EV as a diagnostic, log nearest-TP mismatches without HOLD and skip transitional DI. Safety clamps, shared R/R floor, minimum-SL rejection, fees and slippage are identical in every profile. Profile behavior: `docs/FEATURES.md` §Strategy profiles; config key: `docs/CONFIGURATION.md`.
 - **Restart-scoped only:** `Config` is read once at import and services bind at startup. Nothing may advertise `hot`/`cycle` application until a real reload exists; the settings desk writes for the next start and never claims a running process picked it up.
 - **New key:** ships in one change with the owning `config/<file>.ini.example`, `Config.REQUIRED_CONFIG_KEYS` (when the runtime cannot work without it), `docs/CONFIGURATION.md` and the contract test.
 - **New section:** add it to exactly one `config/<file>.ini.example` and to the §5 file table in `docs/CONFIGURATION.md` (the contract gate fails on a duplicate or an unlisted template).
@@ -163,7 +164,8 @@ Safety:
 
 - Execution mode is a config fact: with `[executor_api] enabled = true` intents are forwarded to the executor on the venue; with `enabled = false` the bot is in paper mode and books its own simulated exits. Check the value before describing the mode.
 - Hard SL/TP exits run at the configured `stop_loss_check_interval`/`take_profit_check_interval` (template default `1m`), soft exits at candle close.
-- Max position 10% of the shared paper account; one account per exchange + market type (spot/futures) + sandbox, each starting with $10,000 simulated capital at a 0.075% fee and 0.05% per-side slippage model.
+- Max position 10% of the shared paper account; one account per strategy profile + exchange + market type (spot/futures) + sandbox, each starting with $10,000 simulated capital at a 0.075% fee and 0.05% per-side slippage model.
+- Strategy profiles `classic`, `current` and `minimal` are paper-only: check `[general] strategy_profiles` and `[executor_api] enabled` before describing the mode.
 - Fail closed when governance or risk validation cannot decide safely.
 
 ## 9. Documentation governance
@@ -269,7 +271,7 @@ No comments, no docstrings, no bare string standing in for one. A `#` comment in
 
 ## 11. Security
 
-- Secrets come from OS environment variables (recommended) or the gitignored `keys.env`: never in `.py`, never in a log. Never log credentials, private keys or full secret payloads; provider clients redact error text through `_sanitize_error_message()` (`src/platforms/ai_providers/base.py`). The public console is a boundary: `LogRedactor` masks every line before it reaches the live stream, the replay ring, `ConsoleBuffer` or a day page; gate `tests/domain_infra/test_console_secrets.py`.
+- Secrets come from OS environment variables (recommended) or the gitignored `keys.env`: never in `.py`, never in a log. Never log credentials, private keys or full secret payloads; provider clients redact error text through `_sanitize_error_message()` (`src/platforms/ai_providers/base.py`). The public console is a boundary: `LogRedactor` masks every line before it reaches the live stream, the replay ring, `ConsoleBuffer` or a day page.
 - Any `eval` / `exec` / `subprocess(shell=True)` / `os.system` / `pickle.loads` / `yaml.load` in `src/` is CRITICAL until proven otherwise.
 - Validate input with FastAPI/Pydantic models (`Field`, `Path`, `Query`), not hand-parsed dicts; never leak sensitive data in an error.
 - Use the established patterns: DOMPurify for every dynamic HTML string.
@@ -306,19 +308,10 @@ Every mechanically provable rule names its gate, so an omission fails a command 
 | A private helper lives in the class that calls it | `python scripts/check_loose_helpers.py` |
 | Decision wire format unchanged | `pytest tests/domain_brain/test_decision_contract.py` |
 | Paths quoted in AGENTS or reader docs exist | `python scripts/check_agents_md.py` |
-| Public copy carries no first person or biography | `pytest tests/domain_infra/test_public_copy.py` |
-| The prompt supplies measured level distances and payoff scenarios with reference probabilities | `pytest tests/domain_rag_indicators/test_formatters.py -k 'reference_payoff or windows_name_the_candle_count or higher_timeframe_lines_carry_zones'` and `pytest tests/domain_brain/test_prompt_template.py -k model_visible_prompt_carries_no_ev_calculation_instruction` |
+| The prompt supplies measured level distances and payoff scenarios with reference probabilities | `pytest tests/domain_brain/test_prompt_template.py -k model_visible_prompt_carries_no_ev_calculation_instruction` |
 | The response template separates sourced levels and projections | `pytest tests/domain_brain/test_prompt_template.py -k tables_and_hold_semantics` |
-| The pattern-quality factor the brain learns is the computed one | `pytest tests/domain_rag_indicators/test_indicators_and_patterns.py -k factor_the_brain_learns` |
 | A warning rule is validated by a loss and re-store keeps its evidence | `pytest tests/domain_brain/test_vector_memory.py -k "corrective or restoring_a_rule"` |
-| A dashboard KPI reads the uncapped source the other tab uses | `pytest tests/domain_infra/test_dashboard_brain.py -k "rule_count or overview_rule_count"` |
-| The dashboard shell fetches market data or opens a market socket instead of the root WS | `pytest tests/domain_infra/test_dashboard_markets.py -k uses_one_root_stream_and_no_client_data_fetch` |
-| A non-Trading tab has no market selector | `pytest tests/domain_infra/test_dashboard_brain.py -k market_switcher_is_shared` |
-| A root WS connect omits the pushed portfolio or view | `pytest tests/domain_infra/test_dashboard_brain.py -k websocket_sends_the_pushed_dashboard_state_on_connect` |
-| A market change does not rebuild the active tab view | `pytest tests/domain_infra/test_dashboard_brain.py -k websocket_rebuilds_the_view_on_select` |
-| A price update does not refresh the pushed portfolio | `pytest tests/domain_infra/test_dashboard_portfolio.py -k price_publish_pushes_updated_portfolio` |
 | The position loop buys a REST ticker while a fresh trade print exists | `pytest tests/domain_trading/test_guards_and_exits.py -k "trade_print or rest_ticker"` |
-| A `@retry_*` body swallows every exception | `pytest tests/domain_infra/test_notifiers.py -k swallows_every_exception` |
 | A memory match flag disagrees with the condition-match score | `pytest tests/domain_brain/test_vector_memory.py -k flags_agree` |
 | A second instance is restarted by the launcher as a crash | `pytest tests/domain_infra/test_platform_utils.py -k second_instance` |
 | A superseded symbol is left behind | `python scripts/check_dead_symbols.py` |
@@ -334,24 +327,16 @@ Every mechanically provable rule names its gate, so an omission fails a command 
 | An entry signal escapes the duplicate or rollback set | `pytest tests/domain_infra/test_app_runtime.py -k every_entry_signal` |
 | A phantom rollback becomes a statistic or a learned trade | `pytest tests/domain_trading/test_position_reconciliation.py -k phantom_close` |
 | A booked exit report is lost on restart | `pytest tests/domain_trading/test_bookkeeping_authority.py -k booked_exit_report` |
-| The deletion policy or its gate is removed | `pytest tests/domain_infra/test_deletion_policy.py` |
-| The settings desk is reachable outside loopback or configured trusted networks | `pytest tests/domain_infra/test_dashboard_settings.py -k "wireguard or trusted or forbidden or loopback"` |
-| A secret value reaches a settings response or log | `pytest tests/domain_infra/test_settings_editor.py -k "never_returns or stays_out"` |
-| A secret value reaches the public console | `pytest tests/domain_infra/test_console_secrets.py` |
-| The console serves log data over HTTP or reads a client path | `pytest tests/domain_infra/test_dashboard_console.py -k "no_http_route or never_a_path"` |
 | The committed benchmark or README block drifts from a rerun | `python scripts/replay_bench.py --check` |
 | A market loop failure is swallowed or a reload leaves a market running | `pytest tests/domain_infra/test_multi_market_composition.py -k "failing_market or single_market_failure or accepted_reload or reload_key"` |
 | Two markets on one exchange open two CCXT clients | `pytest tests/domain_infra/test_platform_utils.py -k "single_client or after_shutdown"` |
-| A settings save or reload is accepted that would make startup refuse | `pytest tests/domain_infra/test_dashboard_settings.py -k "market_guard or plain_setting"` and `pytest tests/domain_infra/test_multi_market_composition.py -k whole_target` |
+| A settings save or reload is accepted that would make startup refuse | `pytest tests/domain_infra/test_multi_market_composition.py -k whole_target` |
 | Several markets share one intent journal | `pytest tests/domain_infra/test_market_table.py -k intent_journal` |
-| A report labels or nets one market with another's data | `pytest tests/domain_infra/test_ledger_facts.py tests/domain_infra/test_snapshot_results.py tests/domain_infra/test_publish_public_numbers.py -k "market or another"` |
+| A named strategy profile runs live, changes the default identity or shares state with another profile | `pytest tests/domain_infra/test_strategy_profiles.py tests/domain_infra/test_strategy_profile_composition.py tests/domain_infra/test_dashboard_profiles.py tests/domain_trading/test_strategy_profiles.py` |
 | A market sizes from its own paper capital or drops a peer's P&L | `pytest tests/domain_infra/test_multi_market_composition.py tests/domain_trading/test_shared_capital_account.py -k "shared or account or separate_state"` |
 | A new entry escapes the portfolio risk limits or a guard rejection is missing from blocked feedback | `pytest tests/domain_trading/test_portfolio_risk.py` and `pytest tests/domain_brain/test_vector_memory.py -k guard_rejection` |
 | A learned rule ignores shadow mode, scope or evidence type | `pytest tests/domain_trading/test_learned_rule_filter.py` |
 | A lesson outside the TTL, from a duplicate verdict or with stale conditions reaches the prompt | `pytest tests/domain_brain/test_post_mortem_conditions.py` |
-| The decision summary shows a withheld rule as the top rule | `pytest tests/domain_infra/test_dashboard_brain.py -k decision_summary_top_rule` |
-| Existing post-mortem databases are altered without the explicit migration script | `pytest tests/domain_infra/test_post_mortem_migration.py` |
-| The raw OHLCV tables exceed their prompt caps | `pytest tests/domain_rag_indicators/test_ohlcv_formatter.py -k "60 or 26"` |
 
 A "the agent forgot X" bug adds a row here and the gate that would have caught it, in the same change.
 

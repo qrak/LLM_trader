@@ -23,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
 from src.config.loader import Config
+from src.logger.market_log_context import MarketLogContext
 
 from .client_ip import resolve_client_ip
 from .console_archive import ConsoleArchive
@@ -227,6 +228,14 @@ class DashboardServer:
             "size": position.size,
         }
 
+    @staticmethod
+    def _market_profile(panel: MarketPanel) -> str:
+        return getattr(
+            panel.config,
+            "STRATEGY_PROFILE",
+            getattr(panel.config.MARKET, "strategy_profile", "default"),
+        )
+
     def _markets_payload(self) -> dict:
 
         multi = len(self.markets) > 1
@@ -239,6 +248,8 @@ class DashboardServer:
                 "timeframe": panel.config.TIMEFRAME,
                 "exchange": panel.config.MARKET.exchange,
                 "provider": panel.config.PROVIDER,
+                "strategy_profile": self._market_profile(panel),
+                "label": panel.config.MARKET.label(),
                 "model": self._market_model(panel),
                 "next_check_utc": next_check.isoformat() if next_check is not None else None,
                 "current_price": panel.dashboard_state.current_price,
@@ -323,10 +334,7 @@ class DashboardServer:
             log_stream_handler=self.log_stream_manager.handler,
             logger=self.logger,
             connection_manager=console_connections,
-            market_labels={
-                panel.market_id: f"{panel.config.CRYPTO_PAIR} {panel.config.TIMEFRAME}"
-                for panel in self.markets
-            },
+            market_labels=self._console_market_labels(),
         )
         app.include_router(console_router.router)
         self._register_markets_route(app)
@@ -338,6 +346,12 @@ class DashboardServer:
         @app.get("/api/markets")
         async def get_markets() -> dict:
             return self._markets_payload()
+
+    def _console_market_labels(self) -> dict[str, str]:
+        return {
+            panel.market_id: MarketLogContext.identity(panel.config).label
+            for panel in self.markets
+        }
 
     def _register_market_required_routes(self, app: FastAPI) -> None:
 

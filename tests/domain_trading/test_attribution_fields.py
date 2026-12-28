@@ -156,7 +156,7 @@ class TestPositionAttribution:
             signal="BUY", confidence="HIGH", stop_loss=97.0, take_profit=105.0,
             position_size=0.05, current_price=100.0, symbol="BTC/USDC",
             reasoning="Breakout continuation",
-            market_conditions=make_market_conditions(adx=30.0),
+            market_conditions=make_market_conditions(adx=30.0, atr=0.5),
         ))
         position = strategy.current_position
         assert decision.action == "BUY" and position is not None
@@ -185,7 +185,7 @@ class TestPositionAttribution:
             signal="BUY", confidence="HIGH", stop_loss=97.0, take_profit=105.0,
             position_size=0.05, current_price=100.0, symbol="BTC/USDC",
             reasoning="Breakout continuation",
-            market_conditions=make_market_conditions(adx=30.0),
+            market_conditions=make_market_conditions(adx=30.0, atr=0.5),
         ))
         assert decision.action == "HOLD"
         assert strategy.current_position is None

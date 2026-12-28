@@ -4,14 +4,14 @@ import { initRulesPanel } from './modules/rules_panel.js?v=2.0';
 import { initLogViewer } from './modules/log_viewer.js?v=6.0';
 import { initVectorPanel } from './modules/vector_panel.js?v=7.3';
 import { initFullscreen } from './modules/fullscreen.js?v=5.5';
-import { initPositionPanel } from './modules/position_panel.js?v=5.4';
+import { initPositionPanel } from './modules/position_panel.js?v=5.5';
 import { initLifecyclePanel, updateLifecyclePanel } from './modules/lifecycle_panel.js?v=2.4';
 import { initUI } from './modules/ui.js?v=6.1';
-import { initStatisticsPanel } from './modules/statistics_panel.js?v=7.3';
+import { initStatisticsPanel } from './modules/statistics_panel.js?v=7.4';
 import { initNewsPanel } from './modules/news_panel.js?v=6.0';
 import { initLessonsPanel } from './modules/lessons_panel.js?v=2.4';
 import { initConsolePanel } from './modules/console_panel.js?v=2.0';
-import { initPortfolioPanel } from './modules/portfolio_panel.js?v=1.4';
+import { initPortfolioPanel } from './modules/portfolio_panel.js?v=1.6';
 import { initDashboardStream, startCountdownLoop } from './modules/dashboard_stream.js?v=1.3';
 
 const LIFECYCLE_LABELS = {

@@ -157,7 +157,7 @@ async def test_paper_entry_rr_gate_and_feedback_use_the_slippage_adjusted_fill(
         current_price=100.0,
         symbol="BTC/USDT",
         reasoning="setup",
-        market_conditions=MarketConditions(),
+        market_conditions=MarketConditions(atr=0.5),
     )
 
     rate = strategy.config.SLIPPAGE_PERCENT
@@ -207,7 +207,7 @@ async def test_paper_entry_uses_one_adjusted_risk_for_feedback_and_position(
         current_price=100.0,
         symbol="BTC/USDT",
         reasoning="setup",
-        market_conditions=MarketConditions(),
+        market_conditions=MarketConditions(atr=0.5),
     )
 
     rate = strategy.config.SLIPPAGE_PERCENT
@@ -245,7 +245,7 @@ async def test_live_entry_keeps_the_market_price_without_paper_slippage(tmp_path
         current_price=100.0,
         symbol="BTC/USDT",
         reasoning="setup",
-        market_conditions=MarketConditions(),
+        market_conditions=MarketConditions(atr=0.5),
     )
 
     assert decision is not None and decision.action == "BUY"

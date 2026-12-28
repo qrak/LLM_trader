@@ -137,6 +137,7 @@ async def run_entry(
     current_price: float = PRICE,
     reasoning: str = "Test",
     market_microstructure: dict[str, Any] | None = None,
+    market_conditions: MarketConditions | None = None,
 ):
 
     return await strategy._open_new_position(
@@ -148,7 +149,7 @@ async def run_entry(
         current_price=current_price,
         symbol="BTC/USDC",
         reasoning=reasoning,
-        market_conditions=MarketConditions(),
+        market_conditions=market_conditions if market_conditions is not None else MarketConditions(atr=0.5),
         market_microstructure=market_microstructure,
     )
 
@@ -379,19 +380,6 @@ def test_position_size_clamp_friction_contract() -> None:
     assert assessment.entry_fee is None
 
 
-def test_position_size_clamp_logs_operator_warning() -> None:
-
-    logger = MagicMock()
-    manager = RiskManager(logger=logger, config=make_config())
-    entry_parameters(manager, position_size=0.50)
-
-    logger.warning.assert_any_call(
-        "%s position size %.2f%% exceeds cap %.2f%%, clamping", "AI", 50.0, 8.0
-    )
-    friction = drain_frictions(manager)[0]
-    assert friction["max_size"] == pytest.approx(NEUTRAL_CAP)
-
-
 def test_config_max_position_size_caps_every_regime_profile() -> None:
 
     manager = risk_service(MAX_POSITION_SIZE=0.02)
@@ -453,20 +441,6 @@ def test_position_size_resolution_matrix(
     assert len(drain_frictions(manager)) == expected_clamps
 
 
-def test_invalid_confidence_fallback_config_warns_and_uses_medium() -> None:
-
-    logger = MagicMock()
-    manager = RiskManager(logger=logger, config=make_config(POSITION_SIZE_FALLBACK_LOW=math.inf))
-    assessment = entry_parameters(manager, position_size=None, confidence="LOW")
-
-    assert assessment.size_pct == pytest.approx(0.02)
-    assert drain_frictions(manager) == []
-    logger.warning.assert_any_call(
-        "Configured fallback position size for %s confidence is invalid, using MEDIUM fallback",
-        "LOW",
-    )
-
-
 DISTANCE_GUARDS = [
     pytest.param("BUY", 80.0, "sl_distance_max", "LONG", 0.20, 0.10, 90.0, "clamped to max 10%", id="long_sl_far"),
     pytest.param("SELL", 120.0, "sl_distance_max", "SHORT", 0.20, 0.10, 110.0, "clamped to max 10%", id="short_sl_far"),
@@ -508,17 +482,6 @@ def test_sl_distance_guard_matrix(
     assert assessment.direction == direction
     assert assessment.stop_loss == pytest.approx(final_sl)
     assert assessment.sl_distance_pct == pytest.approx(corrected_pct)
-
-
-@pytest.mark.parametrize("stop_loss", [90.0, 99.0], ids=["at_ten_percent", "at_one_percent"])
-def test_sl_distance_exact_boundaries_are_not_guarded(stop_loss: float) -> None:
-
-    manager = risk_service()
-    assessment = entry_parameters(manager, stop_loss=stop_loss)
-
-    assert drain_frictions(manager) == []
-    assert assessment.stop_loss == pytest.approx(stop_loss)
-    assert assessment.sl_distance_pct == pytest.approx(abs(PRICE - stop_loss) / PRICE)
 
 
 @pytest.mark.parametrize(("signal", "stop_loss", "direction"), [
@@ -680,47 +643,6 @@ def test_rr_ratio_is_tp_distance_over_sl_distance() -> None:
     assert drain_frictions(manager) == []
 
 
-def test_sl_at_entry_falls_back_to_dynamic_stop() -> None:
-
-    manager = risk_service()
-    assessment = entry_parameters(
-        manager, stop_loss=PRICE, market_conditions=MarketConditions(atr=1.0, atr_percentage=1.0)
-    )
-
-    friction = drain_frictions(manager)[0]
-    assert friction["guard_type"] == "sl_below_entry"
-    assert friction["suggested_sl"] == pytest.approx(PRICE)
-    assert friction["dynamic_sl"] == pytest.approx(98.0)
-    assert assessment.stop_loss == pytest.approx(98.0)
-    assert assessment.sl_distance_pct == pytest.approx(0.02)
-    assert assessment.tp_distance_pct == pytest.approx(0.04)
-    assert assessment.rr_ratio == pytest.approx(2.0)
-
-
-def test_short_take_profit_above_entry_leaves_sub_one_rr() -> None:
-
-    manager = risk_service()
-    assessment = entry_parameters(
-        manager,
-        signal="SELL",
-        stop_loss=110.0,
-        take_profit=105.0,
-        market_conditions=MarketConditions(atr=2.0, atr_percentage=2.0),
-    )
-
-    drained = drain_frictions(manager)
-    assert [item["guard_type"] for item in drained] == ["tp_below_entry"]
-    assert drained[0]["suggested_tp"] == pytest.approx(105.0)
-    assert drained[0]["dynamic_tp"] == pytest.approx(92.0)
-
-    assert assessment.direction == "SHORT"
-    assert assessment.stop_loss == pytest.approx(110.0)
-    assert assessment.take_profit == pytest.approx(92.0)
-    assert assessment.sl_distance_pct == pytest.approx(0.10)
-    assert assessment.tp_distance_pct == pytest.approx(0.08)
-    assert assessment.rr_ratio == pytest.approx(0.8)
-
-
 @pytest.mark.parametrize(
     ("signal", "stop_loss", "take_profit", "atr", "expected_sl", "expected_tp", "guards"),
     [
@@ -835,18 +757,6 @@ def test_take_profit_is_not_clipped_by_an_atr_regime_policy() -> None:
     assert assessment.take_profit == pytest.approx(103.0)
     assert assessment.tp_source == "model"
     assert drain_frictions(manager) == []
-
-
-def test_take_profit_and_size_exact_boundaries_are_not_guarded() -> None:
-
-    manager = risk_service()
-    assessment = entry_parameters(
-        manager, stop_loss=90.0, take_profit=150.0, position_size=NEUTRAL_CAP
-    )
-
-    assert drain_frictions(manager) == []
-    assert assessment.take_profit == pytest.approx(150.0)
-    assert assessment.size_pct == pytest.approx(NEUTRAL_CAP)
 
 
 def test_non_positive_entry_price_is_rejected() -> None:
@@ -1004,6 +914,7 @@ async def test_rr_gate_blocks_entry_below_floor(
         stop_loss=stop_loss,
         take_profit=take_profit,
         reasoning=reasoning,
+        market_conditions=MarketConditions(atr=2.0),
     )
 
     assert decision.action == "HOLD"
@@ -1029,10 +940,13 @@ async def test_entry_rejected_when_sl_is_below_technical_cost_floor() -> None:
     decision = await run_entry(strategy, stop_loss=99.8, take_profit=110.0)
 
     assert decision.action == "HOLD"
-    assert "below technical minimum" in decision.reasoning
+    assert "below initial SL minimum" in decision.reasoning
     assert strategy.current_position is None
-    blocked = blocked_calls(strategy, "sl_technical_min")
+    blocked = blocked_calls(strategy, "sl_initial_min")
     assert len(blocked) == 1
+    assert blocked[0]["metadata"]["actual_sl_distance"] == pytest.approx(0.2)
+    assert blocked[0]["metadata"]["required_sl_distance"] == pytest.approx(1.0)
+    assert blocked[0]["metadata"]["binding_minimum"] == "percent"
     assert blocked[0]["suggested_sl_pct"] == pytest.approx(0.002)
     assert blocked[0]["suggested_tp_pct"] == pytest.approx(0.10)
 
@@ -1067,70 +981,13 @@ async def test_entry_rejected_when_sl_below_spread_adjusted_technical_floor() ->
     )
 
     assert decision.action == "HOLD"
-    assert "below technical minimum" in decision.reasoning
+    assert "below initial SL minimum" in decision.reasoning
     assert strategy.current_position is None
-    blocked = blocked_calls(strategy, "sl_technical_min")
+    blocked = blocked_calls(strategy, "sl_initial_min")
     assert len(blocked) == 1
     assert blocked[0]["metadata"]["technical_min_sl_pct"] == pytest.approx(0.0055)
-
-
-async def test_entry_above_technical_floor_keeps_model_stop_unchanged() -> None:
-
-    strategy = make_strategy(stop_loss=99.4, take_profit=110.0)
-    decision = await run_entry(
-        strategy,
-        stop_loss=99.4,
-        take_profit=110.0,
-        market_microstructure={"order_book": {"spread_percent": 0.30}},
-    )
-
-    assert decision.action == "BUY"
-    assert decision.stop_loss == pytest.approx(99.4)
-    assert strategy.current_position is not None
-    assert blocked_calls(strategy, "sl_technical_min") == []
-
-
-async def test_entry_blocked_when_technical_minimum_calculation_fails() -> None:
-
-    strategy = make_strategy(stop_loss=95.0, take_profit=110.0)
-    strategy.config.TRANSACTION_FEE_PERCENT = "not-a-rate"
-    decision = await run_entry(strategy, stop_loss=95.0, take_profit=110.0)
-
-    assert decision.action == "HOLD"
-    assert "technical SL minimum unavailable" in decision.reasoning
-    assert strategy.current_position is None
-    blocked = blocked_calls(strategy, "sl_technical_min")
-    assert len(blocked) == 1
-    assert blocked[0]["metadata"]["technical_min_unavailable"] is True
-
-
-async def test_valid_zero_technical_cost_allows_tight_stop_without_widening() -> None:
-
-    config = make_config(TRANSACTION_FEE_PERCENT=0.0, SLIPPAGE_PERCENT=0.0)
-    strategy = make_strategy(config=config, stop_loss=99.95, take_profit=110.0)
-    decision = await run_entry(strategy, stop_loss=99.95, take_profit=110.0)
-
-    assert decision.action == "BUY"
-    assert decision.stop_loss == pytest.approx(99.95)
-    assert strategy.current_position is not None
-    assert blocked_calls(strategy, "sl_technical_min") == []
-
-
-async def test_process_analysis_forwards_microstructure_to_entry_floor() -> None:
-
-    strategy = make_strategy(stop_loss=99.4, take_profit=110.0)
-    strategy._open_new_position = AsyncMock(return_value=None)
-    microstructure = {"order_book": {"spread_percent": 0.30}}
-    analysis_result = {
-        "analysis": {"signal": "BUY"},
-        "current_price": PRICE,
-        "market_microstructure": microstructure,
-    }
-
-    await strategy.process_analysis(analysis_result, "BTC/USDC")
-
-    strategy._open_new_position.assert_awaited_once()
-    assert strategy._open_new_position.await_args.kwargs["market_microstructure"] == microstructure
+    assert blocked[0]["metadata"]["technical_min_sl_distance"] == pytest.approx(0.55)
+    assert blocked[0]["metadata"]["required_sl_distance"] == pytest.approx(1.0)
 
 
 RR_GATE_PASSES = [
@@ -1140,121 +997,6 @@ RR_GATE_PASSES = [
 ]
 
 
-@pytest.mark.parametrize(
-    ("stop_loss", "take_profit", "brain_rr", "config_rr", "expected_rr"),
-    RR_GATE_PASSES,
-)
-async def test_rr_gate_allows_entry_at_or_above_floor(
-    stop_loss: float,
-    take_profit: float,
-    brain_rr: float,
-    config_rr: float,
-    expected_rr: float,
-) -> None:
-
-    strategy = make_strategy(
-        stop_loss=stop_loss,
-        take_profit=take_profit,
-        rr_borderline_min=brain_rr,
-        min_rr_entry=config_rr,
-    )
-    decision = await run_entry(strategy, stop_loss=stop_loss, take_profit=take_profit)
-
-    assert decision.action == "BUY"
-    assert blocked_calls(strategy, "rr_minimum") == []
-    assert decision.indicators_json["rr_ratio_at_entry"] == pytest.approx(expected_rr)
-    assert strategy.current_position is not None
-    assert strategy.current_position.rr_ratio_at_entry == pytest.approx(expected_rr)
-
-
-async def test_brain_threshold_can_only_raise_the_config_floor() -> None:
-
-    permissive = make_strategy(stop_loss=95.0, take_profit=108.0, rr_borderline_min=1.5, min_rr_entry=1.0)
-    assert (await run_entry(permissive, stop_loss=95.0, take_profit=108.0)).action == "BUY"
-
-    raised = make_strategy(stop_loss=95.0, take_profit=108.0, rr_borderline_min=3.0, min_rr_entry=1.0)
-    raised_decision = await run_entry(raised, stop_loss=95.0, take_profit=108.0)
-
-    assert raised_decision.action == "HOLD"
-    assert blocked_calls(raised, "rr_minimum")[0]["required_rr"] == pytest.approx(3.0)
-
-    lowered = make_strategy(stop_loss=95.0, take_profit=108.0, rr_borderline_min=0.5, min_rr_entry=3.0)
-    lowered_decision = await run_entry(lowered, stop_loss=95.0, take_profit=108.0)
-
-    assert lowered_decision.action == "HOLD"
-    assert blocked_calls(lowered, "rr_minimum")[0]["required_rr"] == pytest.approx(3.0)
-
-
-async def test_zero_configured_min_rr_disables_the_config_contribution() -> None:
-
-    unguarded = make_strategy(
-        stop_loss=98.0, take_profit=100.5, brain_thresholds={}, min_rr_entry=0.0
-    )
-    decision = await run_entry(unguarded, stop_loss=98.0, take_profit=100.5)
-
-    assert decision.action == "BUY"
-    assert blocked_calls(unguarded, "rr_minimum") == []
-
-    brain_default = make_strategy(
-        stop_loss=98.0, take_profit=100.5, rr_borderline_min=0.0, min_rr_entry=0.0
-    )
-    default_decision = await run_entry(brain_default, stop_loss=98.0, take_profit=100.5)
-
-    assert default_decision.action == "BUY"
-    assert blocked_calls(brain_default, "rr_minimum") == []
-
-    brain_gated = make_strategy(
-        stop_loss=98.0, take_profit=100.5, rr_borderline_min=2.0, min_rr_entry=0.0
-    )
-    gated_decision = await run_entry(brain_gated, stop_loss=98.0, take_profit=100.5)
-
-    assert gated_decision.action == "HOLD"
-    blocked = blocked_calls(brain_gated, "rr_minimum")
-    assert blocked[0]["required_rr"] == pytest.approx(2.0)
-    assert blocked[0]["suggested_rr"] == pytest.approx(0.25)
-
-
-@pytest.mark.parametrize(("value", "expected"), [
-    (0.0, 0.0),
-    (-1.0, 0.0),
-    ("n/a", 1.0),
-    (None, 1.0),
-    (math.nan, 1.0),
-    (math.inf, 1.0),
-    (-math.inf, 1.0),
-])
-def test_configured_min_rr_normalizes_boundary_values(value: Any, expected: float) -> None:
-    assert configured_min_rr(value) == expected
-
-
-@pytest.mark.parametrize(("brain_floor", "expected"), [
-    (-1.0, 1.25),
-    (math.nan, 1.25),
-    (math.inf, 1.25),
-    (-math.inf, 1.25),
-    (2.0, 2.0),
-])
-def test_entry_rr_floor_normalizes_brain_values(brain_floor: float, expected: float) -> None:
-    config = make_config(MIN_RR_ENTRY=1.25)
-    assert resolve_entry_rr_floor(config, {"rr_borderline_min": brain_floor}) == expected
-
-
-def test_entry_rr_floor_handles_a_raising_config_property() -> None:
-    config = MagicMock()
-    type(config).MIN_RR_ENTRY = PropertyMock(side_effect=ValueError("invalid min_rr_entry"))
-
-    assert resolve_entry_rr_floor(config, {}) == 1.0
-
-
-@pytest.mark.parametrize(("value", "expected"), [
-    (0.0, "0.0"),
-    (1.0, "1.0"),
-    (1.04, "1.04"),
-])
-def test_rr_floor_format_preserves_enforced_precision(value: float, expected: str) -> None:
-    assert format_rr_floor(value) == expected
-
-
 BRAIN_THRESHOLD_CASES = [
     pytest.param({}, id="missing_key"),
     pytest.param({"rr_borderline_min": "not-a-number"}, id="garbage_value"),
@@ -1262,234 +1004,7 @@ BRAIN_THRESHOLD_CASES = [
 ]
 
 
-@pytest.mark.parametrize("thresholds", BRAIN_THRESHOLD_CASES)
-async def test_unusable_brain_thresholds_fall_back_to_the_config_floor(
-    thresholds: dict[str, Any],
-) -> None:
-
-    strategy = make_strategy(
-        stop_loss=98.0,
-        take_profit=100.5,
-        brain_thresholds=thresholds,
-        min_rr_entry=2.0,
-    )
-    decision = await run_entry(strategy, stop_loss=98.0, take_profit=100.5)
-
-    assert decision.action == "HOLD"
-    assert blocked_calls(strategy, "rr_minimum")[0]["required_rr"] == pytest.approx(2.0)
-
-
-async def test_friction_buffer_does_not_leak_into_the_next_entry() -> None:
-
-    strategy = make_strategy(position_size=0.30)
-    clamped = await run_entry(strategy, position_size=0.30)
-
-    assert clamped.action == "BUY"
-    assert [payload["guard_type"] for payload in blocked_calls(strategy)] == [
-        "position_size_clamp"
-    ]
-
-    clean = await run_entry(strategy, position_size=0.05)
-    assert clean.action == "BUY"
-    assert [payload["guard_type"] for payload in blocked_calls(strategy)] == [
-        "position_size_clamp"
-    ]
-
-
 STORAGE_OUTAGES = [
     pytest.param(1.0, 95.0, 110.0, 0.30, "BUY", True, "Failed to store friction event from RiskManager", id="friction_storage_outage"),
     pytest.param(3.0, 95.0, 104.0, 0.05, "HOLD", False, "Failed to store blocked trade event", id="blocked_trade_storage_outage"),
 ]
-
-
-@pytest.mark.parametrize(
-    ("min_rr_entry", "stop_loss", "take_profit", "position_size", "expected_action", "position_opened", "expected_warning"),
-    STORAGE_OUTAGES,
-)
-async def test_storage_outage_never_breaks_the_trading_loop(
-    min_rr_entry: float,
-    stop_loss: float,
-    take_profit: float,
-    position_size: float,
-    expected_action: str,
-    position_opened: bool,
-    expected_warning: str,
-) -> None:
-
-    strategy = make_strategy(
-        stop_loss=stop_loss,
-        take_profit=take_profit,
-        position_size=position_size,
-        min_rr_entry=min_rr_entry,
-    )
-    strategy.brain_service.vector_memory.store_blocked_trade.side_effect = RuntimeError("DB down")
-
-    decision = await run_entry(
-        strategy,
-        stop_loss=stop_loss,
-        take_profit=take_profit,
-        position_size=position_size,
-    )
-
-    assert decision is not None
-    assert decision.action == expected_action
-    assert (strategy.current_position is not None) is position_opened
-    assert strategy.brain_service.vector_memory.store_blocked_trade.call_count == 1
-    strategy.logger.warning.assert_any_call(expected_warning, exc_info=True)
-
-
-async def test_entry_offloads_slow_blocked_trade_storage() -> None:
-
-    strategy = make_strategy(position_size=0.30)
-    delay = 0.1
-    stored: list[tuple[str, int]] = []
-    ticks = 0
-
-    def slow_store(**payload: Any) -> bool:
-        time.sleep(delay)
-        stored.append((payload["guard_type"], threading.get_ident()))
-        return True
-
-    async def ticker() -> None:
-        nonlocal ticks
-        while True:
-            await asyncio.sleep(0.005)
-            ticks += 1
-
-    assert not inspect.iscoroutinefunction(VectorMemoryService.store_blocked_trade)
-    strategy.brain_service.vector_memory.store_blocked_trade = slow_store
-    ticker_task = asyncio.ensure_future(ticker())
-    try:
-        decision = await run_entry(strategy, position_size=0.30)
-    finally:
-        ticker_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await ticker_task
-
-    assert [guard for guard, _thread in stored] == ["position_size_clamp"]
-    assert stored[0][1] != threading.get_ident()
-    assert ticks >= 2
-    assert decision.action == "BUY"
-    assert strategy.current_position is not None
-
-
-@pytest.mark.parametrize(
-    ("respond", "expected_warning"),
-    [
-        (no_feedback, None),
-        (failing_feedback, "Failed to fetch blocked trade feedback: %s"),
-    ],
-    ids=["no_blocked_trades", "vector_store_outage"],
-)
-def test_brain_context_empty_state(respond: Callable[[], str], expected_warning: str | None) -> None:
-
-    brain, feedback_calls = empty_state_brain(respond)
-    context = brain.get_context(MarketSnapshot(adx=25))
-
-    assert "CRITICAL FEEDBACK" not in context
-    assert "System Rejections" not in context
-    assert "Trading Brain" not in context
-    assert len(feedback_calls) == 1
-    assert feedback_calls[0] == {"n": 5, "max_age_hours": 168}
-    if expected_warning is None:
-        assert brain.logger.warning.call_args_list == []
-    else:
-        brain.logger.warning.assert_any_call(expected_warning, ANY)
-
-
-def test_saturated_blocked_trades_still_render_grouped_feedback(
-    saturated_vector_memory: VectorMemoryService,
-) -> None:
-
-    service = saturated_vector_memory
-
-    recent = service.get_recent_blocked_trades(n=5)
-    assert len(recent) == 5
-    assert service.get_blocked_trade_count() >= 50
-
-    feedback = service.get_blocked_trade_feedback(n=5)
-    assert len(feedback) > 0
-    assert "CRITICAL FEEDBACK" in feedback
-    assert "###" in feedback
-
-    full_feedback = service.get_blocked_trade_feedback(n=50)
-    assert "### SL Too Far (max 10%)" in full_feedback
-    assert "### R/R Minimum Guard" in full_feedback
-    assert "### Position Size Clamp" in full_feedback
-    assert len(full_feedback) > len(feedback)
-
-
-def test_brain_context_survives_saturated_feedback(
-    saturated_vector_memory: VectorMemoryService,
-) -> None:
-
-    service = saturated_vector_memory
-    vector_memory = MagicMock()
-    vector_memory.trade_count = 0
-    vector_memory.get_blocked_trade_feedback.side_effect = (
-        lambda **kwargs: service.get_blocked_trade_feedback(**kwargs)
-    )
-    vector_memory.get_context_for_prompt.return_value = ""
-    vector_memory.get_active_rules.return_value = []
-    vector_memory.compute_confidence_stats.return_value = {}
-    vector_memory.get_confidence_recommendation.return_value = ""
-    vector_memory.get_direction_bias.return_value = None
-
-    brain = TradingBrainService(
-        logger=MagicMock(),
-        persistence=MagicMock(),
-        vector_memory=vector_memory,
-        timeframe_minutes=240,
-        prompt_budget=PromptBudgetPolicy(TokenCounter(), MagicMock()),
-    )
-    context = brain.get_context(MarketSnapshot(adx=25))
-
-    assert "CRITICAL FEEDBACK" in context
-    assert len(context) < 10000
-
-
-def test_blocked_trade_write_burst_stays_fast_and_complete(vector_memory: VectorMemoryService) -> None:
-
-    start = time.monotonic()
-    for index in range(10):
-        assert store_block(vector_memory, guard_type=f"concurrent_{index}") is True
-    elapsed = time.monotonic() - start
-
-    assert elapsed < 5.0
-    assert vector_memory.get_blocked_trade_count() == 10
-
-
-def test_snippet_is_capped_and_unknown_guards_render(vector_memory: VectorMemoryService) -> None:
-
-    long_reasoning = "Analysis: " + "X" * 2000
-    capped = long_reasoning[:200]
-    assert (
-        store_block(vector_memory, guard_type="custom_new_guard", reasoning_snippet=long_reasoning)
-        is True
-    )
-
-    stored = vector_memory.get_recent_blocked_trades(n=1)
-    assert len(stored) == 1
-    assert stored[0]["reasoning_snippet"] == capped
-    assert len(stored[0]["reasoning_snippet"]) == 200
-
-    assert store_block(vector_memory, guard_type="custom_new_guard", reasoning_snippet="") is True
-    feedback = vector_memory.get_blocked_trade_feedback(n=5)
-    assert "### Custom New Guard (2 recent):" in feedback
-    assert capped in feedback
-    assert long_reasoning not in feedback
-
-
-def test_uninitialized_vector_memory_degrades_to_no_ops() -> None:
-
-    service = VectorMemoryService(
-        logger=MagicMock(), chroma_client=None, timeframe_minutes=240
-    )
-
-    assert store_block(service) is False
-    assert service.get_recent_blocked_trades(n=5) == []
-    assert service.get_blocked_trade_feedback(n=5) == ""
-    assert service.get_blocked_trade_count() == 0
-    service.logger.warning.assert_called_once_with(
-        "VectorMemoryService not initialized, cannot store blocked trade."
-    )

@@ -41,9 +41,28 @@ function toNumber(value, fallback = 0) {
 }
 
 const usdFormat = new Intl.NumberFormat(navigator.language, { style: 'currency', currency: 'USD' });
+const qtyFormat = new Intl.NumberFormat(navigator.language, { maximumFractionDigits: 8 });
 
 function formatUsd(value) {
     return usdFormat.format(value);
+}
+
+function formatQty(value) {
+    const number = Number(value);
+    return Number.isFinite(number) ? qtyFormat.format(number) : '—';
+}
+
+function signedPct(fraction, sign) {
+    const number = Number(fraction);
+    return Number.isFinite(number) ? `${sign}${(Math.abs(number) * 100).toFixed(2)}%` : '—';
+}
+
+function levelDistance(level, entry) {
+    const levelPrice = Number(level);
+    const entryPrice = Number(entry);
+    return Number.isFinite(levelPrice) && Number.isFinite(entryPrice)
+        ? Math.abs(levelPrice - entryPrice)
+        : NaN;
 }
 
 function gaugeAlign(left) {
@@ -180,6 +199,35 @@ export function renderPosition(data, row = null) {
                 </div>
                 `;
 
+        const baseAsset = String(data.symbol || '').split('/')[0];
+        const quoteAmount = Number(data.quote_amount);
+        const sizePct = Number(data.size_pct);
+        const sizeMeta = [
+            Number.isFinite(quoteAmount) && quoteAmount > 0 ? formatUsd(quoteAmount) : null,
+            Number.isFinite(sizePct) && sizePct > 0 ? `${(sizePct * 100).toFixed(1)}% of capital` : null,
+        ].filter(Boolean).join(' · ') || '—';
+        const slDelta = levelDistance(data.stop_loss, data.entry_price);
+        const tpDelta = levelDistance(data.take_profit, data.entry_price);
+        const slDistance = Number.isFinite(slDelta) ? signedMoney(-slDelta) : '—';
+        const tpDistance = Number.isFinite(tpDelta) ? signedMoney(tpDelta) : '—';
+        const levelsHtml = `
+            <div class="position-stat" title="Position quantity, notional in quote currency and share of capital at entry">
+                <span class="label">Size</span>
+                <span class="value">${formatQty(data.size)}${baseAsset ? ' ' + escapeHtml(baseAsset) : ''}</span>
+                <span class="position-stat-sub">${escapeHtml(sizeMeta)}</span>
+            </div>
+            <div class="position-stat" title="Stop loss price and distance from entry">
+                <span class="label">Stop loss</span>
+                <span class="value">${Number.isFinite(Number(data.stop_loss)) ? formatUsd(Number(data.stop_loss)) : '—'}</span>
+                <span class="position-stat-sub loss">${signedPct(data.sl_distance_pct, '−')} · ${slDistance}</span>
+            </div>
+            <div class="position-stat" title="Take profit price and distance from entry">
+                <span class="label">Take profit</span>
+                <span class="value">${Number.isFinite(Number(data.take_profit)) ? formatUsd(Number(data.take_profit)) : '—'}</span>
+                <span class="position-stat-sub profit">${signedPct(data.tp_distance_pct, '+')} · ${tpDistance}</span>
+            </div>
+        `;
+
         const posHtml = `
             <div class="position-grid">
                 <div class="position-badge ${directionClass}">
@@ -199,6 +247,7 @@ export function renderPosition(data, row = null) {
                         ? `${escapeHtml(signedMoney(pnlQuote))} (${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%)`
                         : '—'}
                 </div>
+                ${levelsHtml}
                 ${formatRiskBadges(data.risk_management, exitManagement)}
                 ${proofLine}
                 ${phaseNotice}

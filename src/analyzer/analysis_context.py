@@ -6,12 +6,14 @@ from typing import Any
 
 import numpy as np
 
+from src.config.markets import DEFAULT_STRATEGY_PROFILE
 from src.utils.data_utils import SerializableMixin
 
 
 @dataclass
 class AnalysisContext(SerializableMixin):
     symbol: str
+    strategy_profile: str = DEFAULT_STRATEGY_PROFILE
     exchange: str | None = None
     timeframe: str | None = None
     ohlcv_candles: np.ndarray | None = None

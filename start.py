@@ -33,6 +33,7 @@ from src.composition.startup_support import (
 from src.config.loader import Config, config
 from src.logger.logger import Logger
 from src.logger.market_log_context import MarketLogContext
+from src.managers.market_data_snapshot import MarketDataSnapshotCache
 from src.platforms.ai_providers import CommandCodeRequestPacer
 from src.platforms.provider_session_store import ProviderSessionStore
 from src.trading import (
@@ -239,6 +240,8 @@ class CompositionRoot(ProvisioningMixin):
                 "cost_storage": CostStorage(
                     file_path=os.path.join(self.config.ROOT_DATA_DIR, "trading", "api_costs.json")
                 ),
+                "market_data_cache": MarketDataSnapshotCache(),
+                "shared_market_data_keys": self._shared_market_data_keys(resolved),
             }
             progress.update(task, completed=5)
 
@@ -457,6 +460,7 @@ class CompositionRoot(ProvisioningMixin):
                 discord_task=process["discord_task"] if index == 0 else None,
                 position_monitor_factory=_create_position_monitor,
                 force_analysis_event=market.get("force_analysis_event"),
+                market_data_cache=market.get("market_data_cache"),
             )
         )
         if bot.dashboard_state is not None:
@@ -480,6 +484,7 @@ class CompositionRoot(ProvisioningMixin):
                     "timeframe": bot.config.TIMEFRAME,
                     "exchange": bot.config.MARKET.exchange,
                     "provider": bot.config.PROVIDER,
+                    "strategy_profile": bot.config.STRATEGY_PROFILE,
                     "running": bot.running,
                 }
                 for bot in bots
@@ -491,6 +496,9 @@ class CompositionRoot(ProvisioningMixin):
     @staticmethod
     def _market_change_blocker(registry: MarketRegistry, candidate: Config) -> str | None:
 
+        profile_blocker = CompositionRoot._strategy_profile_blocker(candidate)
+        if profile_blocker is not None:
+            return profile_blocker
         target = MarketRegistry(
             candidate.ROOT_DATA_DIR, candidate.MARKET_TYPE, candidate.EXCHANGE_SANDBOX, candidate.SUPPORTED_EXCHANGES
         )
@@ -498,6 +506,19 @@ class CompositionRoot(ProvisioningMixin):
         if not blockers:
             return None
         return "Open position on a market the change removes: " + "; ".join(blockers)
+
+    @staticmethod
+    def _strategy_profile_blocker(candidate: Config) -> str | None:
+
+        if not candidate.EXECUTOR_API_ENABLED:
+            return None
+        paper_only = [spec.label() for spec in candidate.MARKETS if spec.is_paper_only]
+        if not paper_only:
+            return None
+        return (
+            "strategy profiles classic, current, minimal are paper mode only while [executor_api] "
+            "enabled = true: " + "; ".join(paper_only)
+        )
 
     async def _reload_from_keyboard(self, registry: MarketRegistry, primary: CryptoTradingBot) -> None:
 

@@ -14,7 +14,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from src.config.markets import (
     AUTO_EXCHANGE,
     DEFAULT_PROVIDER,
+    DEFAULT_STRATEGY_PROFILE,
     MARKET_KEYS,
+    STRATEGY_PROFILES,
     MarketSpec,
     MarketTable,
 )
@@ -189,7 +191,7 @@ def _key_status_text(used: tuple[str, ...], existing_keys: str, new_keys: dict[s
 
 
 def _print_market_table(markets: tuple[MarketSpec, ...], default_provider: str, indent: str = "") -> None:
-    headers = ("Row", "Pair", "Timeframe", "Exchange", "Provider", "Analyses/day")
+    headers = ("Row", "Pair", "Timeframe", "Exchange", "Provider", "Profile", "Analyses/day")
     rows = []
     for index, spec in enumerate(markets, start=1):
         per_day = MarketTable.analyses_per_day(spec)
@@ -199,6 +201,7 @@ def _print_market_table(markets: tuple[MarketSpec, ...], default_provider: str, 
             spec.timeframe,
             spec.exchange,
             spec.resolved_provider(default_provider),
+            spec.strategy_profile,
             f"{per_day:g}",
         ))
     widths = [max(len(row[column]) for row in [headers, *rows]) for column in range(len(headers))]
@@ -213,12 +216,19 @@ def _prompt_markets(root: Path, raw: dict[str, str]) -> tuple[MarketSpec, ...]:
     providers = list(PROVIDERS_BY_NAME)
     exchange_choices = ", ".join([AUTO_EXCHANGE, *supported])
     provider_choices = ", ".join([DEFAULT_PROVIDER, *providers])
+    profile_choices = ", ".join(STRATEGY_PROFILES)
     existing = MarketTable.parse(raw, supported, providers) if raw else ()
-    print("\nMarkets: one row = pair + timeframe + exchange + provider, paired by index (never a cross product).")
+    print(
+        "\nMarkets: one row = pair + timeframe + exchange + provider + profile, "
+        "paired by index (never a cross product)."
+    )
     if existing:
         print("Current rows:")
         for index, spec in enumerate(existing, start=1):
-            print(f"  {index}. {spec.pair} | {spec.timeframe} | {spec.exchange} | {spec.provider}")
+            print(
+                f"  {index}. {spec.pair} | {spec.timeframe} | {spec.exchange} | "
+                f"{spec.provider} | {spec.strategy_profile}"
+            )
     rows: list[dict[str, str]] = []
     for index, spec in enumerate(existing, start=1):
         pair = _ask(f"Row {index}: pair ('-' removes the row)", spec.pair)
@@ -227,7 +237,14 @@ def _prompt_markets(root: Path, raw: dict[str, str]) -> tuple[MarketSpec, ...]:
         timeframe = _ask(f"Row {index}: timeframe", spec.timeframe)
         exchange = _ask(f"Row {index}: exchange ({exchange_choices})", spec.exchange)
         provider = _ask(f"Row {index}: provider ({provider_choices})", spec.provider)
-        rows.append({"pair": pair, "timeframe": timeframe, "exchange": exchange, "provider": provider})
+        profile = _ask(f"Row {index}: strategy profile ({profile_choices})", spec.strategy_profile)
+        rows.append({
+            "pair": pair,
+            "timeframe": timeframe,
+            "exchange": exchange,
+            "provider": provider,
+            "strategy_profile": profile,
+        })
     while True:
         more = _ask("Add another row? [y/N]", "")
         if more.lower() not in ("y", "yes"):
@@ -240,12 +257,22 @@ def _prompt_markets(root: Path, raw: dict[str, str]) -> tuple[MarketSpec, ...]:
         timeframe = _ask(f"Row {index}: timeframe", "4h")
         exchange = _ask(f"Row {index}: exchange ({exchange_choices})", AUTO_EXCHANGE)
         provider = _ask(f"Row {index}: provider ({provider_choices})", DEFAULT_PROVIDER)
-        rows.append({"pair": pair, "timeframe": timeframe, "exchange": exchange, "provider": provider})
+        profile = _ask(
+            f"Row {index}: strategy profile ({profile_choices})", DEFAULT_STRATEGY_PROFILE
+        )
+        rows.append({
+            "pair": pair,
+            "timeframe": timeframe,
+            "exchange": exchange,
+            "provider": provider,
+            "strategy_profile": profile,
+        })
     table = {
         "crypto_pairs": ", ".join(row["pair"] for row in rows),
         "timeframes": ", ".join(row["timeframe"] for row in rows),
         "pair_exchanges": ", ".join(row["exchange"] for row in rows),
         "pair_providers": ", ".join(row["provider"] for row in rows),
+        "strategy_profiles": ", ".join(row["strategy_profile"] for row in rows),
     }
     return MarketTable.parse(table, supported, providers)
 
@@ -498,6 +525,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--timeframes", help="comma-separated timeframes, one per market row")
     parser.add_argument("--pair-exchanges", help="comma-separated exchange ids or auto, one per market row")
     parser.add_argument("--pair-providers", help="comma-separated provider names or default, one per market row")
+    parser.add_argument(
+        "--strategy-profiles",
+        help="comma-separated strategy profiles (default, classic, current, minimal), one per market row",
+    )
     parser.add_argument("--timezone")
     parser.add_argument(
         "--yes", action="store_true", help="do not ask for confirmation; a missing secret is not an error"

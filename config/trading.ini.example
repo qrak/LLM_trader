@@ -16,14 +16,18 @@
 # === General ===
 [general]
 # Markets: one row per position in the comma-separated lists, paired by index
-# (row 1 = first pair + first timeframe + first exchange + first provider). Never a
-# cross product. Each row is an independent analysis with its own position, history,
-# brain and costs; rows on the same exchange and market type share one paper capital account.
+# (row 1 = first pair + first timeframe + first exchange + first provider + first
+# strategy profile). Never a cross product. Each row is an independent analysis with
+# its own position, history, brain and costs; rows with the same strategy profile,
+# exchange and market type share one paper capital account.
 # Several rows run in paper mode only ([executor_api] enabled = false).
 # REQUIRED: crypto_pairs and timeframes. Optional: pair_exchanges (ccxt id from
 # [exchanges] supported, or auto) and pair_providers (an [ai_providers] provider name,
-# or default = [ai_providers] provider). An optional list must have exactly as many
-# entries as crypto_pairs. The settings desk (/admin/ → Markets) edits all four at once.
+# or default = [ai_providers] provider) and strategy_profiles (default, classic,
+# current or minimal; default keeps the current strategy and market_id; the other
+# profiles are paper-only and keep separate state). An optional list must have
+# exactly as many entries as crypto_pairs. The settings desk (/admin/ → Markets)
+# edits all five at once.
 # ⚠ CRYPTO IS VOLATILE — timeframes below 4h (1h, 15m, 5m, 1m) produce unreliable
 # signals with high noise, frequent false breakouts, and reduced win rates.
 # The bot was designed and tested for 4h+ swing/positional trading. Smaller
@@ -33,6 +37,8 @@ crypto_pairs = BTC/USDC
 timeframes = 4h
 # pair_exchanges = binance
 # pair_providers = default
+# strategy_profiles = default
+# Ready-to-copy BTC/USDC x3 block (classic, current, minimal): docs/CONFIGURATION.md#strategy-profiles
 # Zone used to print timestamps for humans (log lines, notifications, operator
 # messages). Trading itself always runs on UTC candles. Leave empty to follow the OS
 # zone; an IANA name keeps the labels — including the DST switch — correct no matter

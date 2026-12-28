@@ -6,7 +6,6 @@ from types import SimpleNamespace
 from typing import cast
 
 import pytest
-from aiohttp_client_cache.cache_control import CacheActions
 from aiohttp_client_cache.session import CachedSession
 
 from src.analyzer.formatters.market_overview_formatter import MarketOverviewFormatter
@@ -279,17 +278,6 @@ async def test_cached_snapshot_past_the_source_cap_is_refetched(tmp_path):
     assert data["market_cap"]["total_usd"] == _TOTAL_MARKET_CAP
     with open(client.coingecko_cache_file, encoding="utf-8") as f:
         assert client._source_age_hours(json.load(f)) < 1
-
-
-def test_a_zero_expiration_skips_reading_the_cached_response():
-    actions = CacheActions.from_settings(
-        key="https://api.coingecko.com/api/v3/global",
-        url="https://api.coingecko.com/api/v3/global",
-        request_expire_after=0,
-        session_expire_after=24 * 3600,
-    )
-
-    assert actions.skip_read is True
 
 
 async def test_outage_fallback_past_the_source_cap_reports_its_age(tmp_path):

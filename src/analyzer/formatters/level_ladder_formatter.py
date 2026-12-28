@@ -84,6 +84,8 @@ class PriceLevelLadderFormatter:
         ]
         if missing:
             lines.append(f"Retested S/R ({TechnicalCalculator.RETEST_WINDOW} bars): no {' or '.join(missing)} level this cycle")
+        if atr is None:
+            lines.append("ATR(20) unavailable — new BUY/SELL must HOLD.")
         return "\n".join(lines)
 
     def boundary_fade_eligibility(

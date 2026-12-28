@@ -289,7 +289,7 @@ async def test_portfolio_block_returns_hold_and_stores_guard_event_without_frict
     decision = await strategy._open_new_position(
         signal="BUY", confidence="HIGH", stop_loss=95.0, take_profit=110.0,
         position_size=0.05, current_price=100.0, symbol="BTC/USDC", reasoning="setup",
-        market_conditions=MarketConditions(),
+        market_conditions=MarketConditions(atr=0.5),
     )
     assert decision is not None and decision.action == "HOLD"
     assert "portfolio_daily_loss" in decision.reasoning
@@ -365,7 +365,7 @@ async def test_concurrent_entries_respect_the_shared_position_limit():
     strategies = [make_strategy(), make_strategy()]
     decisions = await asyncio.gather(*[
         strategy._open_new_position(
-            "BUY", "HIGH", 95.0, 110.0, 0.05, 100.0, "BTC/USDC", "setup", MarketConditions(),
+            "BUY", "HIGH", 95.0, 110.0, 0.05, 100.0, "BTC/USDC", "setup", MarketConditions(atr=0.5),
         )
         for strategy in strategies
     ])
@@ -396,7 +396,7 @@ async def test_guard_pipeline_rejection_is_recorded_by_the_caller():
     decision = await strategy._open_new_position(
         signal="BUY", confidence="HIGH", stop_loss=95.0, take_profit=110.0,
         position_size=0.05, current_price=100.0, symbol="ETH/USDC", reasoning="setup",
-        market_conditions=MarketConditions(),
+        market_conditions=MarketConditions(atr=0.5),
     )
     assert decision is not None and decision.action == "HOLD"
     stored = brain.vector_memory.store_guard_rejection.call_args.kwargs

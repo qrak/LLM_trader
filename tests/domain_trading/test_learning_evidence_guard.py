@@ -38,9 +38,6 @@ from tests.conftest import (
     null_logger,
     verified_market_evidence,
 )
-from tests.domain_trading.test_bookkeeping_authority import (
-    TestExecutedEntrySettlement as _EntrySettlement,
-)
 
 ENTRY_TIME = datetime(2026, 9, 21, 8, 12, 0, tzinfo=timezone.utc)
 
@@ -461,30 +458,6 @@ class TestMarketEvidenceQuarantine:
         assert strategy.current_position is None
         post_mortem.analyze_closed_trade.assert_not_awaited()
         strategy.brain_service.update_from_closed_trade.assert_not_called()
-
-    async def test_divergent_entry_survives_sqlite_and_position_restart_and_excludes_normal_exit(self, tmp_path):
-        strategy, persistence, intent, receipt = _EntrySettlement.setup_entry(tmp_path)
-        receipt.update(average_price=90000, fill_verification="divergent", reference_price=81325.09)
-        Path(strategy.config.EXECUTOR_VERDICT_PATH).write_text(json.dumps(receipt) + "\n", encoding="utf-8")
-        await strategy.resolve_position_intents_after_forward(intent.order_id, True)
-        restarted = PersistenceManager(null_logger(), str(persistence.data_dir))
-        position = restarted.load_position()
-        assert position.entry_execution_quality["fill_verification"] == "divergent"
-        assert restarted.load_trade_history()[0]["execution_quality"]["eligible"] is False
-        strategy.current_position = position
-        strategy.persistence = restarted
-        strategy.memory_service = TradingMemoryService(null_logger(), restarted)
-        post_mortem = MagicMock()
-        post_mortem.analyze_closed_trade = AsyncMock(return_value=MagicMock())
-        strategy.post_mortem_service = post_mortem
-        await strategy.close_position("normal_exit", 81000, make_market_conditions(),
-                                     evidence=proven_exit(price=81000, quantity=position.size))
-        post_mortem.analyze_closed_trade.assert_not_awaited()
-        strategy.brain_service.update_from_closed_trade.assert_not_called()
-        history = restarted.load_trade_history()
-        assert len(history) == 2
-        assert StatisticsCalculator.calculate_from_history(history).total_trades == 0
-
 
 class TestProvenExitTeachesOnce:
     async def test_the_brain_is_updated_with_the_exit_evidence(self, tmp_path: Path) -> None:

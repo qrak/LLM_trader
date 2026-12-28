@@ -68,7 +68,7 @@ def _strategy(tmp_path: Path, *, paper: bool = True, fee: float = FEE, slippage:
 
 def _short_scenario(p_win: float = 0.30) -> list[dict]:
     return [
-        {"side": "SHORT", "entry_price": 467.90, "stop_loss": 470.60,
+        {"side": "SHORT", "entry_price": 467.90, "stop_loss": 472.90,
          "take_profit": 458.60, "size_fraction": 0.015, "p_win": p_win},
         {"side": "LONG", "entry_price": 467.90, "stop_loss": 464.60,
          "take_profit": 468.183, "size_fraction": 0.015, "p_win": 0.80},
@@ -79,13 +79,13 @@ async def test_bnb_short_with_pwin_030_after_slippage_is_held(tmp_path: Path) ->
 
     strategy, persistence, brain = _strategy(tmp_path)
     strategy.risk_manager.calculate_entry_parameters.return_value = _risk(
-        "SHORT", 467.90, 470.60, 458.60, quote=150.22
+        "SHORT", 467.90, 472.90, 458.60, quote=150.22
     )
 
     decision = await strategy._open_new_position(
-        signal="SELL", confidence="MEDIUM", stop_loss=470.60, take_profit=458.60,
+        signal="SELL", confidence="MEDIUM", stop_loss=472.90, take_profit=458.60,
         position_size=0.015, current_price=467.90, symbol="BNB/USDT",
-        reasoning="boundary fade", market_conditions=MarketConditions(),
+        reasoning="boundary fade", market_conditions=MarketConditions(atr=0.4),
         ev_scenarios=_short_scenario(),
     )
 
@@ -124,7 +124,7 @@ async def test_ev_gate_handles_both_sides_and_signs(
     decision = await strategy._open_new_position(
         signal=signal, confidence="HIGH", stop_loss=stop, take_profit=take,
         position_size=0.05, current_price=100.0, symbol="BTC/USDT",
-        reasoning="setup", market_conditions=MarketConditions(),
+        reasoning="setup", market_conditions=MarketConditions(atr=0.4),
         ev_scenarios=scenarios,
     )
 
@@ -216,13 +216,13 @@ async def test_missing_or_invalid_structural_p_win_blocks(
 
     strategy, persistence, _ = _strategy(tmp_path)
     strategy.risk_manager.calculate_entry_parameters.return_value = _risk(
-        "SHORT", 467.90, 470.60, 458.60, quote=150.22
+        "SHORT", 467.90, 472.90, 458.60, quote=150.22
     )
 
     decision = await strategy._open_new_position(
-        signal="SELL", confidence="MEDIUM", stop_loss=470.60, take_profit=458.60,
+        signal="SELL", confidence="MEDIUM", stop_loss=472.90, take_profit=458.60,
         position_size=0.015, current_price=467.90, symbol="BNB/USDT",
-        reasoning="boundary fade", market_conditions=MarketConditions(),
+        reasoning="boundary fade", market_conditions=MarketConditions(atr=0.4),
         ev_scenarios=scenarios,
     )
 
@@ -241,7 +241,7 @@ async def test_absent_ev_scenarios_argument_keeps_non_model_entry_open(tmp_path:
     decision = await strategy._open_new_position(
         signal="BUY", confidence="HIGH", stop_loss=95.0, take_profit=110.0,
         position_size=0.05, current_price=100.0, symbol="BTC/USDT",
-        reasoning="setup", market_conditions=MarketConditions(),
+        reasoning="setup", market_conditions=MarketConditions(atr=0.4),
     )
 
     assert decision.action == "BUY"
@@ -257,7 +257,7 @@ async def test_process_analysis_passes_model_ev_scenarios_to_the_gate(tmp_path: 
     strategy.extractor.validate_signal.return_value = True
     strategy._conditions = MagicMock()
     strategy._conditions.extract_price.return_value = 100.0
-    strategy._conditions.extract_market_conditions.return_value = MarketConditions()
+    strategy._conditions.extract_market_conditions.return_value = MarketConditions(atr=0.4)
     strategy._conditions.extract_confluence_factors.return_value = ()
     strategy.risk_manager.calculate_entry_parameters.return_value = _risk(
         "LONG", 100.0, 95.0, 110.0
@@ -294,15 +294,15 @@ async def test_sol_short_pwin_040_paper_margin_blocks_with_diagnostics(
 
     strategy, persistence, brain = _strategy(tmp_path)
     strategy.risk_manager.calculate_entry_parameters.return_value = _risk(
-        "SHORT", 60.28, 60.60, 59.41, quote=150.22
+        "SHORT", 60.28, 60.91, 58.75, quote=150.22
     )
     scenarios = [{
-        "side": "SHORT", "entry_price": 60.28, "stop_loss": 60.60,
-        "take_profit": 59.41, "size_fraction": 0.015, "p_win": 0.40,
+        "side": "SHORT", "entry_price": 60.28, "stop_loss": 60.91,
+        "take_profit": 58.75, "size_fraction": 0.015, "p_win": 0.40,
     }]
 
     decision = await strategy._open_new_position(
-        signal="SELL", confidence="MEDIUM", stop_loss=60.60, take_profit=59.41,
+        signal="SELL", confidence="MEDIUM", stop_loss=60.91, take_profit=58.75,
         position_size=0.015, current_price=60.28, symbol="SOL/USDT",
         reasoning="boundary fade",
         market_conditions=MarketConditions(atr=0.396456, adx=22.22),
@@ -317,10 +317,10 @@ async def test_sol_short_pwin_040_paper_margin_blocks_with_diagnostics(
     metadata = blocked.kwargs["metadata"]
     assert metadata["net_ev"] > 0
     assert metadata["p_win"] == pytest.approx(0.40)
-    assert metadata["p_be"] == pytest.approx(0.3954)
-    assert metadata["margin_pp"] == pytest.approx(0.46)
-    assert metadata["gross_rr"] == pytest.approx(2.1295)
-    assert metadata["net_rr"] == pytest.approx(1.5292)
+    assert metadata["p_be"] == pytest.approx(0.3613)
+    assert metadata["margin_pp"] == pytest.approx(3.87)
+    assert metadata["gross_rr"] == pytest.approx(2.1293)
+    assert metadata["net_rr"] == pytest.approx(1.7674)
     assert metadata["round_trip_cost_atr"] == pytest.approx(0.3799)
     visible = (
         metadata["reason"], blocked.kwargs["reasoning_snippet"],
@@ -333,15 +333,15 @@ async def test_sol_short_pwin_040_live_still_passes_positive_ev(tmp_path: Path) 
 
     strategy, persistence, _ = _strategy(tmp_path, paper=False)
     strategy.risk_manager.calculate_entry_parameters.return_value = _risk(
-        "SHORT", 60.28, 60.60, 59.41, quote=150.22
+        "SHORT", 60.28, 60.91, 58.75, quote=150.22
     )
     scenarios = [{
-        "side": "SHORT", "entry_price": 60.28, "stop_loss": 60.60,
-        "take_profit": 59.41, "size_fraction": 0.015, "p_win": 0.40,
+        "side": "SHORT", "entry_price": 60.28, "stop_loss": 60.91,
+        "take_profit": 58.75, "size_fraction": 0.015, "p_win": 0.40,
     }]
 
     decision = await strategy._open_new_position(
-        signal="SELL", confidence="MEDIUM", stop_loss=60.60, take_profit=59.41,
+        signal="SELL", confidence="MEDIUM", stop_loss=60.91, take_profit=58.75,
         position_size=0.015, current_price=60.28, symbol="SOL/USDT",
         reasoning="boundary fade",
         market_conditions=MarketConditions(atr=0.396456, adx=22.22),
@@ -351,23 +351,23 @@ async def test_sol_short_pwin_040_live_still_passes_positive_ev(tmp_path: Path) 
     assert decision.action == "SELL"
     assert strategy.current_position is not None
     persistence.async_save_position.assert_awaited_once()
-    assert decision.indicators_json["margin_pp"] == pytest.approx(0.46)
-    assert decision.indicators_json["p_be"] == pytest.approx(0.3954)
+    assert decision.indicators_json["margin_pp"] == pytest.approx(3.87)
+    assert decision.indicators_json["p_be"] == pytest.approx(0.3613)
 
 
 async def test_sol_short_live_still_blocks_negative_ev(tmp_path: Path) -> None:
 
     strategy, persistence, brain = _strategy(tmp_path, paper=False)
     strategy.risk_manager.calculate_entry_parameters.return_value = _risk(
-        "SHORT", 60.28, 60.60, 59.41, quote=150.22
+        "SHORT", 60.28, 60.91, 58.75, quote=150.22
     )
     scenarios = [{
-        "side": "SHORT", "entry_price": 60.28, "stop_loss": 60.60,
-        "take_profit": 59.41, "size_fraction": 0.015, "p_win": 0.39,
+        "side": "SHORT", "entry_price": 60.28, "stop_loss": 60.91,
+        "take_profit": 58.75, "size_fraction": 0.015, "p_win": 0.35,
     }]
 
     decision = await strategy._open_new_position(
-        signal="SELL", confidence="MEDIUM", stop_loss=60.60, take_profit=59.41,
+        signal="SELL", confidence="MEDIUM", stop_loss=60.91, take_profit=58.75,
         position_size=0.015, current_price=60.28, symbol="SOL/USDT",
         reasoning="boundary fade",
         market_conditions=MarketConditions(atr=0.396456, adx=22.22),
@@ -385,7 +385,7 @@ async def test_sol_short_live_still_blocks_negative_ev(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("signal", "direction", "entry", "stop", "take", "quote", "atr"),
     [
-        pytest.param("SELL", "SHORT", 60.28, 60.60, 59.41, 150.22, 0.396456, id="sol-short"),
+        pytest.param("SELL", "SHORT", 60.28, 60.91, 58.75, 150.22, 0.396456, id="sol-short"),
         pytest.param("BUY", "LONG", 100.0, 95.0, 110.0, 500.0, 1.0, id="long"),
     ],
 )

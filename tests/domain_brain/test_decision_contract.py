@@ -113,4 +113,3 @@ def test_position_size_above_one_is_refused():
     })
 
     assert any("position_size" in problem for problem in problems)
-

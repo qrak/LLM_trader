@@ -12,9 +12,13 @@ from src.analyzer.prompts.prompt_text import (
     ANALYSIS_STEPS_RETESTED,
     ANALYSIS_STEPS_TAIL,
     ANALYTICAL_FRAMEWORK_LINES,
+    CLASSIC_DECISION_RULES,
     DATA_DICTIONARY_LINES,
     DECISION_RULES,
     FULL_REPORT_SECTIONS,
+    MINIMAL_ANALYSIS_STEPS,
+    MINIMAL_DECISION_PROTOCOL_LINES,
+    MINIMAL_DECISION_RULES,
     RESPONSE_TEMPLATE,
 )
 from src.logger.logger import Logger
@@ -24,6 +28,10 @@ from src.trading.position_time_decay_policy import PositionTimeDecayPolicy
 from src.trading.regime_risk_profile import RegimeRiskProfile, RegimeRiskProfileSelector
 from src.trading.rr_policy import format_rr_floor, resolve_entry_rr_floor
 from src.trading.stop_loss_tightening_policy import StopLossTighteningPolicy
+from src.trading.strategy_profile import (
+    normalize_strategy_profile,
+    strategy_profile_policy,
+)
 from src.trading.threshold_defaults import apply_defaults
 from src.utils.format_utils import FormatUtils
 from src.utils.indicator_classifier import resolve_primary_trend_strength
@@ -37,7 +45,7 @@ if TYPE_CHECKING:
 
 
 class TemplateManager:
-    PROMPT_VERSION = "trading-analysis-prompt-v2.72"
+    PROMPT_VERSION = "trading-analysis-prompt-v2.73"
     RESPONSE_CONTRACT_VERSION = "trading-analysis-response-v1"
     PROMPT_VARIANT = "decision-gated"
     NARRATIVE_TARGET_TOKENS = {  # noqa: RUF012
@@ -51,6 +59,10 @@ class TemplateManager:
         "(4) context: macro, news, microstructure, (5) history: Brain rules and lessons applied "
         "or discarded, (6) setup, SL, TP and thesis invalidation, (7) payoff and trading costs, (8) gates, "
         "(9) bull vs bear verdict, decision and what to watch next."
+    )
+    MINIMAL_REASONING_SLOTS = (
+        "(1) thesis and key drivers, (2) invalidation trigger, (3) payoff and costs, "
+        "(4) what to watch next."
     )
     PREVIOUS_REASONING_LINE_PATTERN = re.compile(r"^\d\)\s+[A-Z0-9 &/]+:")
     PREVIOUS_PROMPT_SECTION_MARKERS = (
@@ -93,6 +105,11 @@ class TemplateManager:
 
         self.logger = logger
         self.config = config
+        profile_value = getattr(config, "STRATEGY_PROFILE", None)
+        self.strategy_profile = normalize_strategy_profile(
+            profile_value if isinstance(profile_value, str) else None
+        )
+        self.strategy_policy = strategy_profile_policy(self.strategy_profile)
         self.timeframe_validator = timeframe_validator
         self.format_utils = format_utils if format_utils is not None else FormatUtils()
 
@@ -133,6 +150,7 @@ class TemplateManager:
             "response_contract_version": self.RESPONSE_CONTRACT_VERSION,
             "prompt_variant": self.PROMPT_VARIANT,
             "model_verbosity": self.config.MODEL_VERBOSITY,
+            "strategy_profile": self.strategy_profile,
         }
 
     def _build_exit_execution_guidance(self, timeframe: str | None = None) -> str:
@@ -469,6 +487,45 @@ class TemplateManager:
                     parts.append(f"{label}: {', '.join(str(v) for v in values[:2])}")
         return parts
 
+    def _decision_protocol_lines(self, paper_prompt: bool) -> list[str]:
+        if self.strategy_policy.name == "minimal":
+            return list(MINIMAL_DECISION_PROTOCOL_LINES)
+        transitional_rule = (
+            "- TRANSITIONAL: not an automatic HOLD. (a) ADX >= S with one DI leading by > 5 points and price closing on the leader's side of SMA20: treat as an early/developing trend and trade WITH it (weigh payoff and costs in Decision Rules). (b) A < S with D <= 5: the tape is undecided — HOLD in the middle of the recent range, but at a range boundary a mean-reversion entry against that boundary is valid (SL just beyond the boundary, TP per the boundary-fade rule in Decision Rules). "
+            + (
+                "(c) A < S with D > 5: a developing bias, not a trend — HOLD in the middle of the range. At a boundary, a new entry WITH the leading DI may be taken on its own merits; when −DI leads, BUY/LONG is blocked; when +DI leads, SELL/SHORT is blocked. The blocked side is HOLD on new entries: do not reduce its size or reverse it to bypass the block. "
+                if paper_prompt and self.strategy_policy.transitional_di_enabled
+                else "(c) A < S with D > 5: a developing bias, not a trend — location rules of (b) apply (HOLD in the middle of the range), but at a boundary an entry WITH the leading DI is the primary setup, and a mean-reversion entry against it counts that dominance as counter-evidence in the debate and the p_win estimate. "
+            )
+            + "The branch follows the printed ADX level, not its slope: ADX >= S is never (b) or (c), even while it is falling."
+        )
+        return [
+            "## Decision Protocol",
+            "- Classify regime first using the exhaustive table below. C = Choppiness(14), A = ADX(14), S = <ADX_STRONG> for this market and cycle, D = the printed absolute leading-DI gap. Use the primary timeframe's printed values; missing or invalid values are unavailable. Read rows top to bottom; the first matching row wins.",
+            "- Regime table (first matching row wins):",
+            "  1. C unavailable -> UNCLEAR (no boundary-fade exception).",
+            "  2. C > 61.80 -> RANGING (boundary-fade exception allowed).",
+            "  3. Otherwise A or S unavailable -> UNCLEAR (no exception).",
+            "  4. C < 38.20 and A >= S -> TRENDING (trade with trend; only the trend waypoint exception in Decision Rules applies).",
+            "  5. C < 38.20 and A < S -> UNCLEAR (unconfirmed trend; no exception).",
+            "  6. 38.20 <= C <= 61.80 and D unavailable -> UNCLEAR (no exception).",
+            "  7. 38.20 <= C <= 61.80, A < S and D <= 5.00 -> TRANSITIONAL (b) (boundary-fade exception allowed).",
+            "  8. 38.20 <= C <= 61.80, A < S and D > 5.00 -> TRANSITIONAL (c) (boundary-fade exception allowed).",
+            "  9. 38.20 <= C <= 61.80, A >= S, D > 5.00 and the last close is on the leading DI's side of SMA20 -> TRANSITIONAL (a) (no boundary-fade exception). A missing DI or an ambiguous printed close-vs-SMA20 comparison does not satisfy this row.",
+            "  10. All other cases -> UNCLEAR (no exception).",
+            "- Entry rules below apply only while flat. With an open position the Decision Gate takes precedence: CLOSE on confirmed invalidation, otherwise permitted UPDATE or HOLD. TRENDING: trade with trend only when the edge passes.",
+            transitional_rule,
+        "- RANGING: DO NOT treat as a no-trade zone. Range boundaries provide natural entry/exit levels — mean-reversion trades at support/resistance are VALID. SL beyond the boundary and sized to ATR, TP per the boundary-fade rule in Decision Rules. Weigh the payoff and costs in Decision Rules in every regime. When price is in range middle: HOLD (no edge).",
+            "- UNCLEAR: the regime is not resolved by the table. It is not a trade signal and allows no TP exception; flat positions follow the Decision Gate and open positions keep HOLD/UPDATE/CLOSE rules.",
+            "- BREAKOUT/REVERSAL: setup types, not regime rows; they require volume + closed-candle confirmation and do not bypass the regime table or its TP exceptions. HOLD if unconfirmed or false breakout.",
+            "- HOLD: flat when no setup passes; open when the thesis holds and no update is permitted.",
+            "- Closed-candle structure > sentiment > stale analysis. Resolve conflicts explicitly.",
+            "- Copy period highs/lows from current user-data period summaries, not prior analysis. Label older levels as historical, never as current 24h/7d extremes.",
+            "- UPDATE only to change SL or TP for an open position whose thesis still holds, under the position management rules.",
+            "- CLOSE when original thesis is invalidated at candle close — don't wait for SL.",
+            "",
+        ]
+
     def build_system_prompt(self, timeframe: str | None = None,
                             dynamic_thresholds: dict[str, Any] | None = None,
                             model_verbosity: str | None = None,
@@ -506,15 +563,6 @@ class TemplateManager:
                 "Do NOT use Markdown headings (#, ##, ###, ####) in your answer; "
                 "prompt headings are organizational only."
             )
-        transitional_rule = (
-            "- TRANSITIONAL: not an automatic HOLD. (a) ADX >= S with one DI leading by > 5 points and price closing on the leader's side of SMA20: treat as an early/developing trend and trade WITH it (weigh payoff and costs in Decision Rules). (b) A < S with D <= 5: the tape is undecided — HOLD in the middle of the recent range, but at a range boundary a mean-reversion entry against that boundary is valid (SL just beyond the boundary, TP per the boundary-fade rule in Decision Rules). "
-            + (
-                "(c) A < S with D > 5: a developing bias, not a trend — HOLD in the middle of the range. At a boundary, a new entry WITH the leading DI may be taken on its own merits; when −DI leads, BUY/LONG is blocked; when +DI leads, SELL/SHORT is blocked. The blocked side is HOLD on new entries: do not reduce its size or reverse it to bypass the block. "
-                if paper_prompt
-                else "(c) A < S with D > 5: a developing bias, not a trend — location rules of (b) apply (HOLD in the middle of the range), but at a boundary an entry WITH the leading DI is the primary setup, and a mean-reversion entry against it counts that dominance as counter-evidence in the debate and the p_win estimate. "
-            )
-            + "The branch follows the printed ADX level, not its slope: ADX >= S is never (b) or (c), even while it is falling."
-        )
         header_lines = [
             (
                 "You are an Institutional-Grade Crypto Trading Analyst managing the symbol and primary "
@@ -526,30 +574,7 @@ class TemplateManager:
             *ANALYTICAL_FRAMEWORK_LINES,
             _output_rule,
             "",
-            "## Decision Protocol",
-            "- Classify regime first using the exhaustive table below. C = Choppiness(14), A = ADX(14), S = <ADX_STRONG> for this market and cycle, D = the printed absolute leading-DI gap. Use the primary timeframe's printed values; missing or invalid values are unavailable. Read rows top to bottom; the first matching row wins.",
-            "- Regime table (first matching row wins):",
-            "  1. C unavailable -> UNCLEAR (no boundary-fade exception).",
-            "  2. C > 61.80 -> RANGING (boundary-fade exception allowed).",
-            "  3. Otherwise A or S unavailable -> UNCLEAR (no exception).",
-            "  4. C < 38.20 and A >= S -> TRENDING (trade with trend; only the trend waypoint exception in Decision Rules applies).",
-            "  5. C < 38.20 and A < S -> UNCLEAR (unconfirmed trend; no exception).",
-            "  6. 38.20 <= C <= 61.80 and D unavailable -> UNCLEAR (no exception).",
-            "  7. 38.20 <= C <= 61.80, A < S and D <= 5.00 -> TRANSITIONAL (b) (boundary-fade exception allowed).",
-            "  8. 38.20 <= C <= 61.80, A < S and D > 5.00 -> TRANSITIONAL (c) (boundary-fade exception allowed).",
-            "  9. 38.20 <= C <= 61.80, A >= S, D > 5.00 and the last close is on the leading DI's side of SMA20 -> TRANSITIONAL (a) (no boundary-fade exception). A missing DI or an ambiguous printed close-vs-SMA20 comparison does not satisfy this row.",
-            "  10. All other cases -> UNCLEAR (no exception).",
-            "- Entry rules below apply only while flat. With an open position the Decision Gate takes precedence: CLOSE on confirmed invalidation, otherwise permitted UPDATE or HOLD. TRENDING: trade with trend only when the edge passes.",
-            transitional_rule,
-        "- RANGING: DO NOT treat as a no-trade zone. Range boundaries provide natural entry/exit levels — mean-reversion trades at support/resistance are VALID. SL beyond the boundary and sized to ATR, TP per the boundary-fade rule in Decision Rules. Weigh the payoff and costs in Decision Rules in every regime. When price is in range middle: HOLD (no edge).",
-            "- UNCLEAR: the regime is not resolved by the table. It is not a trade signal and allows no TP exception; flat positions follow the Decision Gate and open positions keep HOLD/UPDATE/CLOSE rules.",
-            "- BREAKOUT/REVERSAL: setup types, not regime rows; they require volume + closed-candle confirmation and do not bypass the regime table or its TP exceptions. HOLD if unconfirmed or false breakout.",
-            "- HOLD: flat when no setup passes; open when the thesis holds and no update is permitted.",
-            "- Closed-candle structure > sentiment > stale analysis. Resolve conflicts explicitly.",
-            "- Copy period highs/lows from current user-data period summaries, not prior analysis. Label older levels as historical, never as current 24h/7d extremes.",
-            "- UPDATE only to change SL or TP for an open position whose thesis still holds, under the position management rules.",
-            "- CLOSE when original thesis is invalidated at candle close — don't wait for SL.",
-            "",
+            *self._decision_protocol_lines(paper_prompt),
         ]
 
         header_lines.extend(self._build_timeframe_context().splitlines())
@@ -592,8 +617,7 @@ class TemplateManager:
                 "- REJECTION AWARENESS: If the prompt contains 'CRITICAL FEEDBACK: System Rejections', "
                 "perform a pre-flight check. Compare your proposed SL/TP/RR against the rejection patterns "
                 "before finalizing and apply the current Decision Rules. "
-                "If the active R/R floor (<R_R_FLOOR>) is positive and your setup is below it, use valid structural "
-                "levels or output HOLD."
+                "If the active R/R floor (<R_R_FLOOR>) is positive and your setup is below it, use a valid structural setup that meets it or output HOLD; never tighten SL or move TP just to clear the floor."
             ),
             "",
             *ADVERSARIAL_AND_TERMINOLOGY_LINES,
@@ -819,7 +843,13 @@ class TemplateManager:
                 "Invalid entry levels block the entry; a misquoted ratio is corrected."
             )
         max_pos_percent = max_pos * 100
-        rules = DECISION_RULES.format(
+        if self.strategy_policy.name == "classic":
+            template = CLASSIC_DECISION_RULES
+        elif self.strategy_policy.name == "minimal":
+            template = MINIMAL_DECISION_RULES
+        else:
+            template = DECISION_RULES
+        rules = template.format(
             update_sl_rule=update_sl_rule,
             rr_check_rule=rr_check_rule,
             profile_cap_text=profile_cap_text,
@@ -1075,6 +1105,8 @@ class TemplateManager:
                 "3) ACTION: same signal as analysis.signal, the one-sentence reason and the main counter-argument; with no open position describe the payoff in words (for example 'the stop sits wider than the remaining move'), never as a ratio - no '1:1', '0.68 reward-to-risk' or '2.4:1'"
             )
             _reasoning_example = "(1) thesis and key drivers, (2) invalidation trigger, (3) what to watch next."
+        if self.strategy_policy.name == "minimal":
+            _reasoning_example = self.MINIMAL_REASONING_SLOTS
 
         is_json_object_output = self.config.PROVIDER.strip().lower() == "deepseek"
 
@@ -1161,6 +1193,33 @@ class TemplateManager:
             _json_example = f'{{\n{_ev_scenarios_object}\n{_analysis_object}\n}}'
 
         narrative_budget = self.NARRATIVE_TARGET_TOKENS[verbosity]
+        if self.strategy_policy.ev_gate_enabled:
+            ev_narrative_rule = (
+                "Any active entry R/R floor and the EV entry gate are mandatory: say which trade-off "
+                "made you stand aside, and when a side has both a near level and a further target, "
+                "apply the same TP rule including its exceptions."
+            )
+            ev_scenario_requirement = "These inputs are required for the EV entry gate."
+            scenario_role = (
+                'A scenario is an entry-gate input, not an order; the executed decision remains "analysis".'
+            )
+        else:
+            ev_narrative_rule = (
+                "Any active entry R/R floor is mandatory; EV is diagnostic only in this profile. "
+                "Say which trade-off made you stand aside, and when a side has both a near level and "
+                "a further target, apply this profile's TP rule."
+            )
+            ev_scenario_requirement = (
+                "These inputs are optional diagnostics in this profile; a missing side never blocks an entry."
+            )
+            scenario_role = (
+                'A scenario is a diagnostic input, not an order; the executed decision remains "analysis".'
+            )
+        pwin_basis_rule = (
+            "Base it on direction, structure and invalidation;"
+            if self.strategy_policy.name == "minimal"
+            else "Base it on confluences, regime and structure;"
+        )
         response_template = RESPONSE_TEMPLATE.format(
             _output_header=_output_header,
             narrative_budget=narrative_budget,
@@ -1171,14 +1230,26 @@ class TemplateManager:
             leverage_rule=leverage_rule,
             active_timeframe="<PRIMARY_TIMEFRAME>",
             _alignment_rule=_alignment_rule,
+            ev_narrative_rule=ev_narrative_rule,
+            ev_scenario_requirement=ev_scenario_requirement,
+            scenario_role=scenario_role,
+            pwin_basis_rule=pwin_basis_rule,
         )
 
         return response_template
 
     def build_analysis_steps(self) -> str:
 
+        if self.strategy_policy.name == "minimal":
+            return MINIMAL_ANALYSIS_STEPS
+        ev_decision_clause = (
+            "evaluate the scenarios under the EV entry gate and choose ONE signal under the Decision Gate."
+            if self.strategy_policy.ev_gate_enabled
+            else "weigh the scenarios as diagnostics and choose ONE signal under the Decision Gate."
+        )
         analysis_steps = ANALYSIS_STEPS.format(
-            timeframe_desc="Analyze the supplied windows: <SUPPLIED_WINDOWS>"
+            timeframe_desc="Analyze the supplied windows: <SUPPLIED_WINDOWS>",
         )
         analysis_steps += "\n   - When the symbol is not BTC, compare performance relative to BTC (correlation/divergence)"
-        return analysis_steps + ANALYSIS_STEPS_TAIL + ANALYSIS_STEPS_RETESTED
+        tail = ANALYSIS_STEPS_TAIL.format(ev_decision_clause=ev_decision_clause)
+        return analysis_steps + tail + ANALYSIS_STEPS_RETESTED

@@ -40,6 +40,7 @@ from src.app import POSITION_UPDATE_INTERVAL
 from src.composition.startup_support import (
     print_summary_table,
 )
+from src.config.markets import DEFAULT_STRATEGY_PROFILE
 from src.dashboard.dashboard_state import DashboardState
 from src.dashboard.market_panel import MarketPanel
 from src.dashboard.server import DashboardServer
@@ -113,6 +114,7 @@ from src.trading.position_status_monitor import (
 )
 from src.trading.post_mortem import PostMortemService
 from src.trading.stop_loss_tightening_policy import StopLossTighteningPolicy
+from src.trading.strategy_profile import StrategyProfilePolicy, strategy_profile_policy
 from src.trading.vector_memory import VectorMemoryService, brain_store_path
 from src.utils.format_utils import FormatUtils
 from src.utils.indicator_classifier import build_exit_execution_context_from_config
@@ -190,19 +192,36 @@ class ProvisioningMixin:
         registry.record_active([spec for spec, _ in resolved])
         return registry, resolved
 
+    @staticmethod
+    def _strategy_profile_policy(config: "Config") -> StrategyProfilePolicy:
+        policy = strategy_profile_policy(config.STRATEGY_PROFILE)
+        if policy.paper_only and config.EXECUTOR_API_ENABLED:
+            raise RuntimeError(
+                f"{config.MARKET.label()}: strategy profile {policy.name} is paper mode only; "
+                "set [executor_api] enabled = false or use strategy_profile = default"
+            )
+        return policy
+
+    @staticmethod
+    def _shared_market_data_keys(resolved: list[tuple["MarketSpec", str]]) -> set[tuple[str, str, str]]:
+        keys = [(spec.exchange, spec.pair, spec.timeframe) for spec, _ in resolved]
+        return {key for key in keys if keys.count(key) > 1}
+
     def _capital_account_for(self, config: "Config", shared: dict) -> TradingAccountService:
 
         accounts = shared.setdefault("capital_accounts", {})
-        key = (config.MARKET.exchange, config.MARKET_TYPE, bool(config.EXCHANGE_SANDBOX))
+        profile = config.STRATEGY_PROFILE
+        key = (profile, config.MARKET.exchange, config.MARKET_TYPE, bool(config.EXCHANGE_SANDBOX))
         account = accounts.get(key)
         if account is not None:
             return account
         account = TradingAccountService(
             self.logger,
-            exchange=key[0],
-            market_type=key[1],
-            sandbox=key[2],
+            exchange=key[1],
+            market_type=key[2],
+            sandbox=key[3],
             initial_capital=float(config.DEMO_QUOTE_CAPITAL),
+            profile=profile,
         )
         registry = MarketRegistry(
             self.config.ROOT_DATA_DIR,
@@ -214,9 +233,10 @@ class ProvisioningMixin:
             if not isinstance(info, dict):
                 continue
             if (
-                str(info.get("exchange", "")).lower() != key[0]
-                or str(info.get("market_type", "")).lower() != key[1]
-                or bool(info.get("sandbox")) != key[2]
+                str(info.get("strategy_profile") or DEFAULT_STRATEGY_PROFILE) != profile
+                or str(info.get("exchange", "")).lower() != key[1]
+                or str(info.get("market_type", "")).lower() != key[2]
+                or bool(info.get("sandbox")) != key[3]
             ):
                 continue
             try:
@@ -233,12 +253,13 @@ class ProvisioningMixin:
                 persistence=persistence,
                 active=False,
                 recalculate=False,
+                profile=profile,
             )
         account.recalculate()
         accounts[key] = account
         self.logger.info(
-            "Capital account %s %s (sandbox=%s): initial capital $%s",
-            key[0], key[1], key[2], f"{account.initial_capital:,.2f}",
+            "Capital account %s %s (sandbox=%s, profile=%s): initial capital $%s",
+            key[1], key[2], key[3], profile, f"{account.initial_capital:,.2f}",
         )
         return account
 
@@ -253,6 +274,13 @@ class ProvisioningMixin:
     ) -> dict:
 
         config = self.config.for_market(spec, data_dir=str(market_dir))
+        self._strategy_profile_policy(config)
+        snapshot_key = (spec.exchange, spec.pair, spec.timeframe)
+        market_data_cache = (
+            shared.get("market_data_cache")
+            if snapshot_key in shared.get("shared_market_data_keys", ())
+            else None
+        )
         for sub in ("trading", "charts"):
             os.makedirs(market_dir / sub, exist_ok=True)
         os.makedirs(brain_store_path(config.DATA_DIR, spec.pair, spec.timeframe), exist_ok=True)
@@ -269,6 +297,7 @@ class ProvisioningMixin:
             "models": models,
             "analyzer": analyzer,
             "trading": trading,
+            "market_data_cache": market_data_cache,
         }
 
     async def _provision_infrastructure(self) -> dict:
@@ -350,6 +379,8 @@ class ProvisioningMixin:
             session=infra["session"],
             cache_dir="cache",
             update_interval_hours=self.config.RAG_DEFILLAMA_UPDATE_INTERVAL_HOURS,
+            fetch_timeout_seconds=20.0,
+            max_stale_hours=6.0,
         )
 
         alternative_me = AlternativeMeAPI(
@@ -658,6 +689,7 @@ class ProvisioningMixin:
         market_id: str | None = None,
     ) -> dict:
 
+        policy = self._strategy_profile_policy(config)
         persistence = PersistenceManager(
             self.logger, data_dir=os.path.join(config.DATA_DIR, "trading")
         )
@@ -669,6 +701,7 @@ class ProvisioningMixin:
                 provider=config.PROVIDER,
                 persistence=persistence,
                 active=True,
+                profile=config.STRATEGY_PROFILE,
             )
             self.logger.info(
                 "Market %s %s shares %s %s capital account: current $%s, allocated $%s",
@@ -747,13 +780,10 @@ class ProvisioningMixin:
         statistics_service = TradingStatisticsService(self.logger, persistence, account=account)
         exit_monitor = ExitMonitor(config, timeframe, POSITION_UPDATE_INTERVAL, logger=self.logger)
         exit_monitor.validate()
-        guard_pipeline = GuardPipeline(
-            [
-                ConfiguredSymbolGuard(),
-                MaxPositionSizeGuard(),
-                TransitionalDiGuard(brain_service.get_dynamic_thresholds),
-            ]
-        )
+        guards = [ConfiguredSymbolGuard(), MaxPositionSizeGuard()]
+        if policy.transitional_di_enabled:
+            guards.append(TransitionalDiGuard(brain_service.get_dynamic_thresholds))
+        guard_pipeline = GuardPipeline(guards)
         self.logger.info(
             "Order guard pipeline active: %s", ", ".join(guard_pipeline.guard_names)
         )
@@ -885,11 +915,13 @@ class ProvisioningMixin:
         for index, market in enumerate(markets, start=1):
             config = market["config"]
             summary_stats[f"Market {index}"] = (
-                f"{config.CRYPTO_PAIR} {config.TIMEFRAME} @ {config.MARKET.exchange} · {config.PROVIDER}"
+                f"{config.CRYPTO_PAIR} {config.TIMEFRAME} @ {config.MARKET.exchange} · "
+                f"{config.PROVIDER} · {config.STRATEGY_PROFILE}"
             )
             with MarketLogContext.bind(MarketLogContext.identity(config)):
                 self.logger.info(
                     "Effective configuration: market=%s pair=%s timeframe=%s (%s min/candle) exchange=%s provider=%s "
+                    "strategy_profile=%s "
                     "chart_candles=%s candle_limit=%s data_dir=%s",
                     index,
                     config.CRYPTO_PAIR,
@@ -897,6 +929,7 @@ class ProvisioningMixin:
                     config.TIMEFRAME_MINUTES,
                     config.MARKET.exchange,
                     config.PROVIDER,
+                    config.STRATEGY_PROFILE,
                     config.AI_CHART_CANDLE_LIMIT,
                     config.CANDLE_LIMIT,
                     config.DATA_DIR,

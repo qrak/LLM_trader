@@ -808,7 +808,8 @@ function sameMarketRow(first, second) {
     return String(first.pair) === String(second.pair)
         && String(first.timeframe) === String(second.timeframe)
         && String(first.exchange) === String(second.exchange)
-        && String(first.provider) === String(second.provider);
+        && String(first.provider) === String(second.provider)
+        && String(first.strategy_profile || 'default') === String(second.strategy_profile || 'default');
 }
 
 function normalizeMarketRow(item) {
@@ -817,6 +818,7 @@ function normalizeMarketRow(item) {
         timeframe: item && item.timeframe ? String(item.timeframe) : '4h',
         exchange: item && item.exchange ? String(item.exchange) : 'auto',
         provider: item && item.provider ? String(item.provider) : 'default',
+        strategy_profile: item && item.strategy_profile ? String(item.strategy_profile) : 'default',
     };
 }
 
@@ -871,6 +873,9 @@ function marketChipText(row) {
     }
     const parts = [row.pair, row.timeframe, row.exchange, row.provider]
         .filter((item) => item !== undefined && item !== null && item !== '');
+    if (row.strategy_profile && row.strategy_profile !== 'default') {
+        parts.push(row.strategy_profile);
+    }
     if (row.status) {
         parts.push(row.status);
     }
@@ -991,7 +996,7 @@ function createMarketSelect(field, value, choices, ariaLabel) {
 }
 
 function applyMarketRowLabels(tr, row, index) {
-    const names = { pair: 'Para', timeframe: 'Interwał', exchange: 'Giełda', provider: 'Provider LLM' };
+    const names = { pair: 'Para', timeframe: 'Interwał', exchange: 'Giełda', provider: 'Provider LLM', strategy_profile: 'Profil strategii' };
     for (const control of tr.querySelectorAll('[data-field]')) {
         const field = control.dataset.field;
         control.setAttribute('aria-label', (names[field] || field) + ' w wierszu ' + (index + 1));
@@ -1070,6 +1075,23 @@ function createMarketRow(row, index) {
     );
     providerCell.append(providerSelect);
 
+    const profileCell = node('td', '');
+    profileCell.dataset.label = 'Profil';
+    const profileChoices = (Array.isArray(options.strategy_profiles) ? options.strategy_profiles : []).map((item) => {
+        if (item && typeof item === 'object') {
+            return { value: String(item.value), label: String(item.label) };
+        }
+        const value = String(item);
+        return { value, label: value === 'default' ? value : value + ' (paper only)' };
+    });
+    const profileSelect = createMarketSelect(
+        'strategy_profile',
+        row.strategy_profile || 'default',
+        profileChoices,
+        'Profil strategii w wierszu ' + (index + 1),
+    );
+    profileCell.append(profileSelect);
+
     const analysesCell = node('td', 'market-analyses', analysesLabel(row.timeframe));
     analysesCell.dataset.label = 'Analizy/dobę';
 
@@ -1093,7 +1115,7 @@ function createMarketRow(row, index) {
     removeButton.addEventListener('click', () => removeMarketRow(row.uid));
     actionsCell.append(upButton, downButton, removeButton);
 
-    tr.append(pairCell, timeframeCell, exchangeCell, providerCell, analysesCell, actionsCell);
+    tr.append(pairCell, timeframeCell, exchangeCell, providerCell, profileCell, analysesCell, actionsCell);
     applyMarketRowLabels(tr, row, index);
 
     const bindControl = (control) => {
@@ -1117,6 +1139,7 @@ function createMarketRow(row, index) {
     bindControl(timeframeSelect);
     bindControl(exchangeSelect);
     bindControl(providerSelect);
+    bindControl(profileSelect);
     return tr;
 }
 
@@ -1160,6 +1183,7 @@ function addMarketRow() {
         timeframe: '4h',
         exchange: 'auto',
         provider: 'default',
+        strategy_profile: 'default',
     };
     markets.rows.push(row);
     renderMarketsRows(row.uid, '.market-pair');
@@ -1213,7 +1237,7 @@ function setMarketsLoading() {
     if (tbody) {
         const tr = document.createElement('tr');
         const td = document.createElement('td');
-        td.colSpan = 6;
+        td.colSpan = 7;
         td.append(node('p', 'settings-muted', 'Ładowanie rynków…'));
         tr.append(td);
         tbody.replaceChildren(tr);
@@ -1235,7 +1259,7 @@ function renderMarketsFailure(error) {
     if (tbody) {
         const tr = document.createElement('tr');
         const td = document.createElement('td');
-        td.colSpan = 6;
+        td.colSpan = 7;
         td.append(errorBlock(error.message, () => loadMarkets(true)));
         tr.append(td);
         tbody.replaceChildren(tr);
@@ -1303,7 +1327,7 @@ function markMarketError(payload, message) {
         showMarketsError(message);
         return;
     }
-    const allowedFields = ['pair', 'timeframe', 'exchange', 'provider'];
+    const allowedFields = ['pair', 'timeframe', 'exchange', 'provider', 'strategy_profile'];
     if (payload && Number.isInteger(payload.row) && payload.row >= 1 && payload.row <= markets.rows.length) {
         const tr = tbody.children[payload.row - 1];
         if (tr) {
@@ -1341,6 +1365,7 @@ async function saveMarkets() {
         timeframe: row.timeframe,
         exchange: row.exchange,
         provider: row.provider,
+        strategy_profile: row.strategy_profile || 'default',
     }));
     const base = markets.etag;
     try {

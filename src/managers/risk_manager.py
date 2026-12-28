@@ -244,8 +244,12 @@ class RiskManager:
         sl_source = "model" if model_sl is not None else "policy"
         tp_source = "model" if model_tp is not None else "policy"
 
-        atr = mc.atr if mc and mc.atr > 0 else current_price * RegimeRiskProfileSelector.UNMEASURED_ATR_PCT / 100
-        atr_pct = mc.atr_percentage if mc and mc.atr_percentage > 0 else (atr / current_price) * 100
+        atr = _positive_fraction(mc.atr) if mc else 0.0
+        if atr <= 0:
+            atr = current_price * RegimeRiskProfileSelector.UNMEASURED_ATR_PCT / 100
+        atr_pct = _positive_fraction(mc.atr_percentage) if mc else 0.0
+        if atr_pct <= 0:
+            atr_pct = (atr / current_price) * 100
 
         if atr_pct > 3:
             volatility_level = "HIGH"

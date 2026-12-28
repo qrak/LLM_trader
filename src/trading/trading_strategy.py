@@ -55,6 +55,11 @@ from .position_management import PositionManagementMixin
 from .position_time_decay_policy import PositionTimeDecayPolicy
 from .statistics import TradingStatisticsService
 from .stop_loss_tightening_policy import StopLossTighteningPolicy, TighteningEvaluation
+from .strategy_profile import (
+    StrategyProfilePolicy,
+    normalize_strategy_profile,
+    strategy_profile_policy,
+)
 
 if TYPE_CHECKING:
     from src.config.loader import Config
@@ -94,6 +99,19 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         self.memory_service = memory_service
         self.risk_manager = risk_manager
         self.config = config
+        self.strategy_profile = normalize_strategy_profile(
+            getattr(config, "STRATEGY_PROFILE", None)
+        )
+        self._strategy_profile_policy: StrategyProfilePolicy = strategy_profile_policy(
+            self.strategy_profile
+        )
+        if self._strategy_profile_policy.paper_only and not bool(
+            getattr(config, "PAPER_MODE", False)
+        ):
+            raise ValueError(
+                f"Strategy profile '{self.strategy_profile}' is paper-only; "
+                "disable the executor or use profile 'default'"
+            )
         self.extractor = position_extractor
         self.dashboard_state = dashboard_state
 

@@ -153,7 +153,7 @@ Every new position records the v1 attribution contract (`TRADE_POLICY_VERSION = 
 `profit_lock_events` for tier changes, `exit_source`/`exit_reason`
 and `shadow_rule_id` when a shadow learned rule matched. Persistence round-trips these fields;
 positions without them load as `unknown`/`None` (missing data, not zero). RiskManager keeps the model's SL/TP
-and only clamps the 10% SL / 50% TP safety limits; position updates and profit lock update the
+within the 10% SL / 50% TP safety limits and rejects a new entry below the minimum-SL floor; position updates and profit lock update the
 source and event fields.
 
 Closed-trade experience metadata carries the same contract plus `original_sl`/`original_tp`,
@@ -208,13 +208,13 @@ Model claims are cross-checked against computed indicators: reported trend stren
 with the actual ADX, and pattern quality is replaced by a deterministic scorer — the corrected
 score is written both into the returned analysis and into the `confluence_factors` entry the
 closed trade teaches the brain. A **TRADING COSTS** section — the round-trip fee line — sits next
-to the closed-trade performance statistics. New model entries require a matching `ev_scenarios`
+to the closed-trade performance statistics. In the `default` and `current` profiles, new model entries require a matching `ev_scenarios`
 forecast and positive expected value at executable levels after fees and slippage, in addition to
-the stricter of the configured R/R floor and the brain's learned threshold. Paper trading also
+the stricter of the configured R/R floor and the brain's learned threshold. Paper trading on those profiles also
 rejects entries against the leading DI in TRANSITIONAL (c) and requires the forecast to exceed
-break-even by at least five percentage points. The margin is an experimental paper filter, not
+break-even by at least five percentage points. In `classic` and `minimal`, EV is diagnostic only: the forecast requirement, the margin and the transitional-DI filter are not enforced. The margin is an experimental paper filter, not
 a calibrated probability. Gross and net reward/risk and round-trip cost relative to ATR are diagnostics.
-A new entry that skips the nearest qualifying target without a valid exception becomes HOLD.
+A new entry that skips the nearest qualifying target without a valid exception becomes HOLD in `default` and `current`; `classic` and `minimal` log the mismatch without blocking.
 Boundary eligibility uses the unrounded distance, not the displayed ATR multiple. These checks
 do not change open positions.
 
@@ -240,7 +240,24 @@ floor; the brain can only raise it, never lower it.
 
 `src/analyzer/prompts/template_manager.py`, `src/analyzer/formatters/level_ladder_formatter.py`, `src/analyzer/nearest_level_validator.py`
 
-The Decision Protocol classifies a market with one exhaustive, first-match table over Choppiness, ADX (`ADX_STRONG` from the active thresholds) and the printed leading-DI gap. Cases the table does not resolve are `UNCLEAR`: that is not a trade signal and grants no take-profit exception; `BREAKOUT` and `REVERSAL` are setups, not regime rows. The price-level ladder marks the first qualifying row above and below live with a suffix, using the same helper as the post-response validator. Only retested support/resistance, classic and Fibonacci pivots, Donchian and window highs/lows qualify; moving averages, VWAP/TWAP, bands, SAR, Chandelier, Ichimoku and 1x ATR stop floors do not. A boundary-fade target is exempt from the nearest-row diagnostic only under the table's RANGING or TRANSITIONAL (b)/(c) rows, with valid Donchian bounds and live within 0.5 ATR of the entry boundary. The validator compares structured `ev_scenarios` and BUY/SELL take-profits, logs mismatches and records `nearest_level_check`; it never changes the decision or rewrites model prices.
+The Decision Protocol classifies a market with one exhaustive, first-match table over Choppiness, ADX (`ADX_STRONG` from the active thresholds) and the printed leading-DI gap. Cases the table does not resolve are `UNCLEAR`: that is not a trade signal and grants no take-profit exception; `BREAKOUT` and `REVERSAL` are setups, not regime rows. The price-level ladder marks the first qualifying row above and below live with a suffix, using the same helper as the post-response validator. Only retested support/resistance, classic and Fibonacci pivots, Donchian and window highs/lows qualify; moving averages, VWAP/TWAP, bands, SAR, Chandelier, Ichimoku and 1× ATR volatility-reference rows do not. A boundary-fade target is exempt from the nearest-row diagnostic only under the table's RANGING or TRANSITIONAL (b)/(c) rows, with valid Donchian bounds and live within 0.5 ATR of the entry boundary. The validator compares structured `ev_scenarios` and BUY/SELL take-profits, logs mismatches and records `nearest_level_check`; it never changes the decision or rewrites model prices.
+
+## Strategy profiles
+
+`src/trading/strategy_profile.py`, `src/config/markets.py`, `src/config/loader.py`, `src/analyzer/prompts/template_manager.py`, `src/analyzer/prompts/prompt_text.py`, `src/analyzer/analysis_result_processor.py`, `src/analyzer/nearest_level_validator.py`, `src/trading/trading_strategy.py`, `src/trading/position_management.py`, `src/trading/guards/transitional_di.py`
+
+An optional `[general] strategy_profiles` column pairs row-by-row with `crypto_pairs`; an omitted value resolves to `default`. Each row binds `Config.STRATEGY_PROFILE`; prompt and execution both read the shared `StrategyProfilePolicy` from `src/trading/strategy_profile.py`. The rendered prompt carries no literal profile name; its JSON `prompt_metadata` carries `strategy_profile`. The profile is part of the row identity: `default` keeps the existing `market_id` hash and data directory, while a named profile appends its name to the hash and keeps its own directory under `data/markets/<market_id>/` — trade history, position, intents, metrics, brain and paper capital account. `classic`, `current` and `minimal` are paper-only: startup and settings-desk saves refuse them with `[executor_api] enabled = true`, and `TradingStrategy` refuses live mode.
+
+| Profile | Prompt policy | Entry EV | Nearest qualifying TP | Transitional DI | Mode |
+|---|---|---|---|---|---|
+| `default` | full current policy | gate can reject | mismatch becomes HOLD | paper block | paper/live |
+| `current` | full current policy | gate can reject | mismatch becomes HOLD | paper block | paper only |
+| `classic` | v1.3-inspired ADX thresholds, confluence evidence and R/R rules | diagnostic only | logged, no HOLD | not applied | paper only |
+| `minimal` | direction, invalidation, risk and costs; no regime table or confidence thresholds | diagnostic only | logged, no HOLD | not applied | paper only |
+
+Common to every profile: the configured-symbol and max-position guards, shared-account portfolio limits, the stricter of the configured R/R floor and the brain's learned threshold, the ATR/1%/technical minimum-SL rejection, the 10% SL and 50% TP safety clamps, risk fees and slippage, and learned-rule filtering. `classic` and `minimal` compute and log EV as a diagnostic and never block on it; `ev_scenarios` is not required for entry there, and execution indicators still carry `p_be`, `margin_pp`, `gross_rr`, `net_rr` and `round_trip_cost_atr` when computable. The profiles do not change the decision JSON schema; the prompt metadata and market rows carry `strategy_profile`.
+
+Each profile has its own `TradingAccountService` keyed by profile + exchange + market type + sandbox and its own row state, so sibling profiles of the same pair and timeframe do not share capital, positions, intents, brain, prompts or per-row cycle cost metrics (`trading/metrics/cycles.jsonl`). The shared `CostStorage` (`data/trading/api_costs.json`) and the dashboard Model spend are session-global across all rows, profiles and providers. The dashboard exposes `strategy_profile` and the labelled market name (`PAIR TF @ EXCHANGE [profile]` for named profiles) in `/api/markets`, the WebSocket bootstrap and portfolio rows.
 
 ## RAG news engine
 
@@ -259,10 +276,11 @@ with a coin-presence multiplier (0.1 absent, 0.35 body-only, 1.0 in the title). 
 collapse within 2h; the top `RAG_NEWS_LIMIT` (5) candidates prefer full bodies and fit
 `max_tokens` (5000). The Brain tab's News panel shows the pushed news snapshot preview (the same payload `/m/{id}/api/monitor/news` returns, cached per panel for 1h), not that per-pair ranking.
 
-External calls are shared and cached. One DeFiLlama snapshot spends five requests (stablecoins,
-chains, DEX volumes, fees, options) and both macro and DeFi fundamentals are read from it, behind one
-`update_interval_hours` cache; the Alternative.me 7-day Fear & Greed history is cached for the same
-window and persisted, so a 4-hour cycle does not refetch it; the perpetual funding rate rides the
+Concurrent markets share one DeFiLlama refresh (stablecoins, chains, DEX volumes, fees, options).
+Each parallel component has a 20-second fetch limit. On failure, a cached value keeps its original
+timestamp and is eligible for up to six hours. The market overview labels stale data and its age.
+Alternative.me caches and persists its seven-day Fear & Greed series for `update_interval_hours`,
+so a 4-hour cycle does not refetch it within that window; the perpetual funding rate rides the
 bot's shared ccxt Binance client instead of a fresh one, and once a position is open the position
 monitor reads the public Binance trade stream rather than calling `fetch_ticker` every ten seconds.
 
@@ -270,12 +288,13 @@ monitor reads the public Binance trade stream rather than calling `fetch_ticker`
 
 `src/trading/account.py`, `src/trading/statistics.py`, `src/composition/provisioners.py`
 
-Markets on the same exchange, market type (spot/futures) and sandbox share one paper capital
-account. The account starts with `demo_quote_capital` once, not once per pair. Its current
-capital is that initial amount plus realized P&L from every closed trade in every market of the
-group, including inactive markets still recorded in `data/markets/index.json`; a different
-exchange, market type or sandbox starts a separate account with its own initial capital. Trade
-histories, open positions, brains, prompts, exchange clients and providers stay per market.
+Markets on the same strategy profile, exchange, market type (spot/futures) and sandbox share one
+paper capital account. The account starts with `demo_quote_capital` once, not once per pair. Its
+current capital is that initial amount plus realized P&L from every closed trade in every market
+of the group, including inactive markets still recorded in `data/markets/index.json`; a different
+strategy profile, exchange, market type or sandbox starts a separate account with its own initial
+capital. Trade histories, open positions, brains, prompts, exchange clients and providers stay
+per market.
 
 Sizing, guard evaluation, the prompt's **Capital Status** (total capital, allocated across every
 open position in the group and available), EV inputs and portfolio P&L all read this one account.
@@ -306,8 +325,9 @@ market keeps the original unprefixed HTTP routes (`/api/brain/*`, `/api/monitor/
 `400 {"detail":"market required","markets":[…]}`. `/ws` is process-global in both modes. Each
 market has its own `DashboardState`, caches and routers, so data never mixes; markets on the same
 exchange, market type and sandbox share one paper capital account. `GET /api/markets` is public and
-`no-store`: rows in configured order with `market_id`, pair, timeframe, exchange, provider, model,
-next check, current price, a safe position summary, analyses per day and `path_prefix`. Settings and
+`no-store`: rows in configured order with `market_id`, pair, timeframe, exchange, provider,
+`strategy_profile`, `label`, model, next check, current price, a safe position summary, analyses per
+day and `path_prefix`. Settings and
 `/api/console/live` stay unprefixed; the console stream is scoped by its validated `?market=<id>`
 query.
 
@@ -368,7 +388,7 @@ the bot's SL/TP gauge, venue backstop, entry R:R and the execution-proof line; u
 never filled in.
 
 **Account performance** shows the account metric table (Sharpe, Sortino,
-average/best/worst trade, model spend) and the ten latest closed trades, then plots the shared
+average/best/worst trade, session-wide model spend across all markets and providers) and the ten latest closed trades, then plots the shared
 account's realized equity and underwater drawdown below as `BaselineSeries` charts with 7D/30D/90D/All windows. The server attaches
 `return_pct` to each equity point and computes the drawdown series; the browser only draws and
 formats them. Dates on the x axis use UTC; each legend follows the crosshair. On phones the KPI strip
@@ -462,10 +482,11 @@ for any model signal (HOLD/BUY/SELL/CLOSE); the prompt's position context presen
 conditional on the trend-flip exception until the analysis verifies it. The prompt selects SL and TP
 from structure, falling back to the active profile's ATR multiple when no structural SL level exists;
 the Risk Manager applies the 10% SL and 50% TP safety clamps, and the R/R gate runs on the executable
-levels. A technical minimum SL distance
-`max(2 × (fee + slippage) + spread, tick / price)` (spread and tick from market microstructure when
-available) is never enforced by widening: an entry whose SL is below it is rejected as
-`sl_technical_min`. The Brain audits closed trades four closed candles after exit, records
+levels. A new BUY/SELL entry requires an available ATR and an executable SL distance of at least
+`max(1 × ATR, 1% of the signal price, max(2 × (fee + slippage) + spread, tick / price))`
+(spread and tick from market microstructure when available); missing ATR or a smaller SL produces HOLD
+before the EV gate, and the SL is never widened. This minimum does not apply to position management.
+The Brain audits closed trades four closed candles after exit, records
 `post_exit_mfe_r`/`post_exit_mae_r`/`post_exit_tp_reached`/`post_exit_wider_stop_tp`, completes the
 audit only when all four consecutive expected candles exist (otherwise `insufficient_data` with no
 metrics; a lesson retry preserves the audit), and synthesizes one scoped `stop_policy` rule per
@@ -548,6 +569,7 @@ whole manual.
 | `src/trading/executor_handler.py` | Forwards decisions to the executor over HTTP, JSON file fallback, dead-letter queue |
 | `src/trading/executor_reconciliation.py` | Compares bot state with the executor's, resolves positions and late receipts |
 | `src/analyzer/analysis_engine.py` | Market analysis orchestration — indicators, RAG, LLM call, dashboard chart |
+| `src/trading/strategy_profile.py` | `StrategyProfilePolicy` — shared EV, nearest-TP, transitional-DI and paper-only switches per profile |
 | `src/managers/provider_orchestrator.py` | Single-provider routing, prompt budget and response validation |
 | `src/managers/risk_manager.py` | Dynamic SL/TP, position sizing, friction tracking |
 | `src/managers/post_mortem_repository.py` | Stores model-written post-mortems with entry conditions; the brain includes up to five condition-ranked ones (90-day TTL); existing databases need `scripts/migrate_post_mortem_conditions.py` |
