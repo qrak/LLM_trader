@@ -1,7 +1,7 @@
 
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
 import chromadb
@@ -37,7 +37,6 @@ from src.trading.data_models import (
 )
 from src.trading.executor_reconciliation import ExitEvidence
 from src.trading.market_conditions_extractor import MarketConditionsExtractor
-from src.trading.regime_risk_profile import RegimeRiskProfileSelector
 from src.trading.stop_loss_tightening_policy import (
     StopLossTighteningPolicy,
     TighteningEvaluation,
@@ -97,7 +96,7 @@ EXIT_HARD_SOFT = {
 }
 
 ENTRY_DECISION = TradeDecision(
-    timestamp=datetime(2026, 9, 17, tzinfo=timezone.utc),
+    timestamp=datetime(2026, 9, 17, tzinfo=UTC),
     symbol="BTC/USDT",
     action="BUY",
     confidence="HIGH",
@@ -374,7 +373,7 @@ def test_closed_trades_round_trip_through_chroma_to_dashboard_and_prompt(tmp_pat
     )
     assert brain.get_dynamic_thresholds()["safe_mae_pct"] == 0
     assert brain.get_dynamic_thresholds()["safe_mae_sample_count"] == 0
-    entry = datetime(2026, 9, 17, tzinfo=timezone.utc)
+    entry = datetime(2026, 9, 17, tzinfo=UTC)
     for index, drawdown in enumerate(drawdowns):
         position = make_position(
             direction=direction, entry_time=entry + timedelta(minutes=index),
@@ -954,7 +953,7 @@ def test_sl_decay_chroma_round_trip_expires_to_config_and_updates_prompt(tmp_pat
     config = make_config(TIMEFRAME="4h")
     policy = StopLossTighteningPolicy.from_config(config)
     brain = TradingBrainService(logger, MagicMock(), memory, timeframe_minutes=240, tightening_policy=policy)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for index in range(10):
         position = make_position(
             direction=direction, entry_time=now - timedelta(days=2, minutes=index),
@@ -973,7 +972,7 @@ def test_sl_decay_chroma_round_trip_expires_to_config_and_updates_prompt(tmp_pat
             position, current, "analysis_signal", make_market_conditions(),
         )
     clock = [1000.0]
-    wall = [datetime.now(timezone.utc)]
+    wall = [datetime.now(UTC)]
     monkeypatch.setattr("src.trading.brain_context.monotonic", lambda: clock[0])
     monkeypatch.setattr("src.trading.vector_memory_analytics.datetime", MagicMock(now=lambda *_: wall[0]))
     first = brain.get_dynamic_thresholds()

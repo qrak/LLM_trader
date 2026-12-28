@@ -250,8 +250,9 @@ def check_site(site: Path, claims: dict) -> list[str]:
 
 
 def main() -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(reconfigure):
+        reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="Fail when a public text disagrees with claims.json.")
     parser.add_argument("--root", default=str(ROOT), type=Path)
     parser.add_argument("--claims", default=None, type=Path)

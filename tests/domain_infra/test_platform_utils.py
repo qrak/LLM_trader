@@ -5,16 +5,16 @@ import asyncio
 import json
 import os
 import sqlite3
-import sys
 import types
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-import src.platforms.exchange_manager as exchange_manager_module
 import src.platforms.ai_providers.base as provider_base_module
+import src.platforms.exchange_manager as exchange_manager_module
 from scripts.check_requirements import find_missing, resolve_constraints_path
 from src.analyzer.analysis_context import AnalysisContext
 from src.analyzer.formatters import (
@@ -96,7 +96,7 @@ async def attempted_exchanges(manager: ExchangeManager, loader: AsyncMock) -> li
 
 def test_trade_history_store_contract_and_query_guards(tmp_path):
     store = make_history(tmp_path)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     assert store.count() == 0
     assert store.query() == []
@@ -723,7 +723,7 @@ class SilentlyDeadNotifier:
 
 
 class StillConnectingNotifier:
-    created: list[asyncio.Task] = []
+    created: ClassVar[list[asyncio.Task]] = []
 
     def __init__(self, *_args, **_kwargs) -> None:
         pass

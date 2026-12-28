@@ -1,23 +1,18 @@
 
 import asyncio
 import json
-import os
 from types import SimpleNamespace
 from typing import Any, Self
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
-from google.genai import errors
 
 import src.platforms.ai_providers.anthropic_compatible as anthropic_module
-import src.platforms.ai_providers.base as base_module
 import src.platforms.ai_providers.openai_compatible as openai_compatible_module
 import src.platforms.ai_providers.openrouter as openrouter_module
-from src.config import loader as loader_module
 from src.config.loader import VALID_PROVIDERS, Config
 from src.config.markets import MarketSpec
-from src.logger.market_log_context import MarketLogContext, MarketLogIdentity
 from src.managers.provider_orchestrator import ProviderOrchestrator
 from src.managers.provider_types import ProviderClients
 from src.platforms.ai_providers.anthropic_compatible import AnthropicCompatibleClient

@@ -7,7 +7,8 @@ import json
 import os
 import sqlite3
 import threading
-from datetime import datetime, timedelta, timezone
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -43,7 +44,7 @@ from tests.conftest import (
     verified_market_evidence,
 )
 
-ENTRY_TIME = datetime(2026, 9, 21, 8, 12, 0, tzinfo=timezone.utc)
+ENTRY_TIME = datetime(2026, 9, 21, 8, 12, 0, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)
@@ -1126,20 +1127,18 @@ class TestConcurrentPositionWrites:
             renamed.set()
 
         def save(position: Position) -> None:
-            try:
-                persistence.save_position(position, strict=True)
-            except BaseException as exc:
-                failures.append(exc)
+            persistence.save_position(position, strict=True)
 
         with (
             patch("src.managers.persistence_manager.json.dump", synced_dump),
             patch("os.replace", ordered_replace),
         ):
-            threads = [threading.Thread(target=save, args=(position,)) for position in positions]
-            for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join(timeout=10)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures = [pool.submit(save, position) for position in positions]
+            for future in futures:
+                exc = future.exception()
+                if exc is not None:
+                    failures.append(exc)
 
         assert failures == []
         assert len(set(sources)) == 2
@@ -1233,7 +1232,7 @@ class TestAccountGuardAndCapContext:
         account.get_allocated_capital.return_value = 0.0
         account.consecutive_losses.return_value = 5
         account.latest_closed_trade_time.return_value = (
-            datetime.now(timezone.utc) - timedelta(hours=1)
+            datetime.now(UTC) - timedelta(hours=1)
         )
         strategy.account = account
         strategy.portfolio_risk_policy = PortfolioRiskPolicy()
@@ -1246,7 +1245,7 @@ class TestAccountGuardAndCapContext:
         assert "latest loss" in context
 
         account.latest_closed_trade_time.return_value = (
-            datetime.now(timezone.utc) - timedelta(hours=5)
+            datetime.now(UTC) - timedelta(hours=5)
         )
         context = strategy.get_position_context()
         assert "State: CLEAR — 5 consecutive losses (limit 3)" in context

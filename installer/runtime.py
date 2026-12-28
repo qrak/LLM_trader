@@ -5,7 +5,7 @@ import shutil
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 Log = Callable[[str], None]
@@ -71,7 +71,7 @@ def commit_venv(root: Path, plan: VenvPlan, log: Log = print) -> Path:
         return plan.target
     backup: Path | None = None
     if plan.target.exists():
-        backup = root / ".installer" / "replaced" / datetime.now(timezone.utc).strftime("venv-%Y%m%d-%H%M%S-%f")
+        backup = root / ".installer" / "replaced" / datetime.now(UTC).strftime("venv-%Y%m%d-%H%M%S-%f")
         backup.parent.mkdir(parents=True, exist_ok=True)
         os.replace(plan.target, backup)
     try:

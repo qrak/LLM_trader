@@ -351,7 +351,7 @@ class DeadSymbolChecker:
                         if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
                             dynamic.append(argument.value)
             for node in strings:
-                if id(node) in skipped:
+                if id(node) in skipped or not isinstance(node.value, str):
                     continue
                 for token in IDENTIFIER.findall(node.value):
                     target[token] += 1

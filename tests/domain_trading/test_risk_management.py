@@ -2,29 +2,19 @@
 
 from __future__ import annotations
 
-import asyncio
-import inspect
 import math
-import threading
-import time
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
-from contextlib import suppress
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import ANY, AsyncMock, MagicMock, PropertyMock
+from unittest.mock import MagicMock
 
 import chromadb
 import pytest
 
 from src.managers.risk_manager import RiskManager, compute_technical_min_sl_fraction
 from src.trading.brain import TradingBrainService
-from src.trading.data_models import MarketConditions, MarketSnapshot
-from src.trading.rr_policy import (
-    configured_min_rr,
-    format_rr_floor,
-    resolve_entry_rr_floor,
-)
+from src.trading.data_models import MarketConditions
 from src.trading.trading_strategy import TradingStrategy
 from src.trading.vector_memory import VectorMemoryService
 from src.utils.prompt_budget import PromptBudgetPolicy
@@ -277,7 +267,7 @@ def saturated_vector_memory() -> VectorMemoryService:
     ]
     collection = service._blocked_collection
     embedding = service._placeholder_embedding(collection)
-    base_time = datetime.now(timezone.utc)
+    base_time = datetime.now(UTC)
     ids: list[str] = []
     documents: list[str] = []
     metadatas: list[dict[str, Any]] = []

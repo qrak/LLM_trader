@@ -10,7 +10,13 @@ import pytest
 from src.managers.persistence_manager import PersistenceManager
 from src.trading.executor_reconciliation import position_identity
 from src.trading.trading_strategy import TradingStrategy
-from tests.conftest import make_config, make_position, mock_brain, mock_statistics, null_logger
+from tests.conftest import (
+    make_config,
+    make_position,
+    mock_brain,
+    mock_statistics,
+    null_logger,
+)
 
 
 def _persistence(tmp_path: Path) -> PersistenceManager:

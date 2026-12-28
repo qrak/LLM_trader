@@ -6,6 +6,7 @@ import sqlite3
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -47,7 +48,7 @@ class PostMortemConditionMigrator:
 
     def apply(self) -> dict[str, object]:
         report = self.inspect()
-        missing = report["missing"]
+        missing = cast(list[str], report["missing"])
         if not report["table"] or not missing:
             report["changed"] = False
             return report

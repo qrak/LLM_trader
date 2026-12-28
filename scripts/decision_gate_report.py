@@ -11,7 +11,6 @@ import sys
 import urllib.request
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 
@@ -20,6 +19,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.market_paths import MarketPaths
+from src.analyzer.analysis_context import AnalysisContext
 from src.analyzer.decision_gate import DecisionGate, DecisionsClient
 from src.analyzer.technical_calculator import TechnicalCalculator
 from src.config.loader import config as live_config
@@ -168,7 +168,7 @@ class GateReport:
             pairs.append({"entry": entry, "close": close})
         return pairs
 
-    def state_for(self, entry: dict) -> tuple[dict, SimpleNamespace, dict]:
+    def state_for(self, entry: dict) -> tuple[dict, AnalysisContext, dict]:
 
         entry_time = utc(entry["timestamp"])
         entry_ms = int(entry_time.timestamp() * 1000)
@@ -203,7 +203,7 @@ class GateReport:
             "reasoning": entry["reasoning"],
             "trend": {"direction": stored.get("trend_direction_at_entry")},
         }
-        context = SimpleNamespace(
+        context = AnalysisContext(
             symbol=self.pair,
             timeframe=self.timeframe,
             current_price=entry["price"],
@@ -227,6 +227,9 @@ class GateReport:
 
     async def replay(self, limit: int | None, dry_run: bool) -> int:
 
+        if self.gate is None:
+            print("decision gate is not configured")
+            return 1
         pairs = self.closed_pairs()
         if limit:
             pairs = pairs[-limit:]
@@ -428,8 +431,9 @@ def build_gate(args: argparse.Namespace, logger: logging.Logger, journal_path: P
 def main() -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(reconfigure):
+        reconfigure(encoding="utf-8", errors="replace")
 
     parser = argparse.ArgumentParser(
         description="Score closed trades and the shadow journal with the decisions gate.",

@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event
 from typing import Any, ClassVar
@@ -13,19 +12,17 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from src.dashboard.routers.performance import PerformanceRouter
-from src.managers.persistence_manager import PersistenceManager
 from src.trading.data_models import (
     FILL_DIVERGENCE_MARKER,
     MAX_MARKET_REFERENCE_WINDOW_SECONDS,
     market_verification_is_verified,
 )
 from src.trading.executor_reconciliation import (
-    ExitRecords,
-    ExitEvidence,
     LESSON_SKIPPED_FILL_DIVERGENCE,
     LESSON_SKIPPED_NO_EVIDENCE,
+    ExitEvidence,
+    ExitRecords,
 )
-from src.trading.memory import TradingMemoryService
 from src.trading.statistics_calculator import StatisticsCalculator
 from src.trading.trading_strategy import TradingStrategy
 from tests.conftest import (
@@ -39,7 +36,7 @@ from tests.conftest import (
     verified_market_evidence,
 )
 
-ENTRY_TIME = datetime(2026, 9, 21, 8, 12, 0, tzinfo=timezone.utc)
+ENTRY_TIME = datetime(2026, 9, 21, 8, 12, 0, tzinfo=UTC)
 
 
 def proven_exit(**overrides: Any) -> ExitEvidence:
@@ -265,7 +262,7 @@ class TestDivergentFillMeansNoLesson:
         strategy.brain_service.update_from_closed_trade.assert_called_once()
 
 
-FILL_AT = datetime(2026, 10, 22, 0, 0, 33, 281000, tzinfo=timezone.utc)
+FILL_AT = datetime(2026, 10, 22, 0, 0, 33, 281000, tzinfo=UTC)
 
 
 def _market_evidence(age_seconds: float, window_seconds: float | None) -> dict[str, Any]:

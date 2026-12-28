@@ -273,11 +273,11 @@ def test_previous_reasoning_has_no_separate_cap_and_is_independent_of_verbosity(
 def test_update_gating_wording_has_no_competing_percentage_thresholds(config):
 
     manager = manager_for(config)
-    combined = "\n".join([
-        manager.build_system_prompt(),
-        manager.build_decision_rules(),
-        manager.build_response_template(),
-    ])
+    combined = (
+        f"{manager.build_system_prompt()}\n"
+        f"{manager.build_decision_rules()}\n"
+        f"{manager.build_response_template()}"
+    )
 
     assert ">40%" not in combined
     assert "50%+ of the entry-to-TP distance" not in combined

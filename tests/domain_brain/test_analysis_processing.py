@@ -4,7 +4,7 @@ import asyncio
 import io
 import json
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -738,7 +738,7 @@ async def test_decision_summary_reports_open_position(brain_config):
         stop_loss=67000.0,
         take_profit=71000.0,
         size=0.01,
-        entry_time=datetime.now(timezone.utc),
+        entry_time=datetime.now(UTC),
         confidence="HIGH",
         direction="LONG",
         symbol="BTC/USDC",

@@ -14,7 +14,6 @@ from src.analyzer.formatters import OhlcvTableFormatter, truncate_ohlcv_section
 from src.analyzer.prompts.template_manager import TemplateManager
 from src.utils.format_utils import FormatUtils
 from src.utils.timeframe_validator import TimeframeValidator
-from src.utils.token_counter import TokenCounter
 from tests.conftest import make_config, null_logger
 from tests.domain_brain.test_prompt_contracts import make_builder
 
@@ -598,8 +597,10 @@ def test_response_template_tables_and_hold_semantics():
         "Any active entry R/R floor and the EV entry gate are mandatory",
         "apply the same TP rule including its exceptions",
         "quote ages exactly as the supplied lines state them",
-        '("closed N hours ago", "closed N days ago", the UTC timestamp); never round an age up, '
-        'and never shorten a supplied age to a vaguer one.',
+        (
+            '("closed N hours ago", "closed N days ago", the UTC timestamp); never round an age up, '
+            'and never shorten a supplied age to a vaguer one.'
+        ),
         ("JSON rules: valid JSON only (no comments, $, %, arithmetic). "
         "analysis.reasoning is machine memory for the next cycle, not the narrative: "
         "keep it a decision-continuity summary with exact numbers allowed, never a repeat of the report. "
@@ -884,8 +885,8 @@ def test_previous_response_continuation_contract(previous_response, expected, fo
 
 
 def _earlier(hours_ago: int, signal: str, confidence: int, **analysis: Any) -> dict[str, Any]:
-    from datetime import datetime, timedelta, timezone
-    stamp = (datetime.now(timezone.utc) - timedelta(hours=hours_ago, minutes=1)).isoformat()
+    from datetime import datetime, timedelta
+    stamp = (datetime.now(UTC) - timedelta(hours=hours_ago, minutes=1)).isoformat()
     body = {"signal": signal, "confidence": confidence, **analysis}
     return {"timestamp": stamp, "response": "```json\n" + json.dumps({"analysis": body}) + "\n```"}
 

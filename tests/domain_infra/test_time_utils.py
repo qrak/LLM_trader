@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -33,8 +33,8 @@ def warsaw(monkeypatch):
 def test_a_zone_name_follows_the_iana_dst_rules():
     zone = resolve_timezone("Europe/Warsaw")
 
-    assert datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc).astimezone(zone).utcoffset() == timedelta(hours=2)
-    assert datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc).astimezone(zone).utcoffset() == timedelta(hours=1)
+    assert datetime(2026, 7, 1, 12, 0, tzinfo=UTC).astimezone(zone).utcoffset() == timedelta(hours=2)
+    assert datetime(2026, 1, 15, 12, 0, tzinfo=UTC).astimezone(zone).utcoffset() == timedelta(hours=1)
 
 
 def test_an_unset_zone_falls_back_to_the_operating_system_clock():
@@ -49,11 +49,11 @@ def test_an_unknown_zone_name_fails_loudly():
 @pytest.mark.parametrize(
     ("zone_name", "moment", "expected"),
     [
-        pytest.param("Europe/Warsaw", datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc), "+02:00", id="summer"),
-        pytest.param("Europe/Warsaw", datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc), "+01:00", id="winter"),
-        pytest.param("Asia/Kolkata", datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc), "+05:30", id="half-hour"),
-        pytest.param("America/St_Johns", datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc), "-03:30", id="negative"),
-        pytest.param("UTC", datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc), "+00:00", id="utc"),
+        pytest.param("Europe/Warsaw", datetime(2026, 7, 1, 12, 0, tzinfo=UTC), "+02:00", id="summer"),
+        pytest.param("Europe/Warsaw", datetime(2026, 1, 15, 12, 0, tzinfo=UTC), "+01:00", id="winter"),
+        pytest.param("Asia/Kolkata", datetime(2026, 7, 1, 12, 0, tzinfo=UTC), "+05:30", id="half-hour"),
+        pytest.param("America/St_Johns", datetime(2026, 1, 15, 12, 0, tzinfo=UTC), "-03:30", id="negative"),
+        pytest.param("UTC", datetime(2026, 7, 1, 12, 0, tzinfo=UTC), "+00:00", id="utc"),
     ],
 )
 def test_offsets_are_rendered_as_hh_mm(zone_name, moment, expected):
@@ -63,8 +63,8 @@ def test_offsets_are_rendered_as_hh_mm(zone_name, moment, expected):
 
 def test_the_repeated_autumn_hour_stays_distinguishable():
 
-    summer = utc_and_local(datetime(2026, 10, 25, 0, 30, tzinfo=timezone.utc), ZoneInfo("Europe/Warsaw"))
-    winter = utc_and_local(datetime(2026, 10, 25, 1, 30, tzinfo=timezone.utc), ZoneInfo("Europe/Warsaw"))
+    summer = utc_and_local(datetime(2026, 10, 25, 0, 30, tzinfo=UTC), ZoneInfo("Europe/Warsaw"))
+    winter = utc_and_local(datetime(2026, 10, 25, 1, 30, tzinfo=UTC), ZoneInfo("Europe/Warsaw"))
 
     assert summer == "2026-10-25 00:30:00 UTC / 2026-10-25 02:30:00 CEST"
     assert winter == "2026-10-25 01:30:00 UTC / 2026-10-25 02:30:00 CET"
@@ -72,7 +72,7 @@ def test_the_repeated_autumn_hour_stays_distinguishable():
 
 def test_the_display_day_follows_the_configured_zone(warsaw):
 
-    assert day_stamp(datetime(2026, 10, 24, 22, 30, tzinfo=timezone.utc)) == "2026_10_25"
+    assert day_stamp(datetime(2026, 10, 24, 22, 30, tzinfo=UTC)) == "2026_10_25"
 
 
 def test_a_log_line_carries_the_offset_of_the_configured_zone(tmp_path, warsaw):

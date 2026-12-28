@@ -33,15 +33,14 @@ class ConfigContractChecker:
             return ()
         tree = ast.parse(self.loader_path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
-            is_config_files = (
-                isinstance(node, ast.AnnAssign)
-                and isinstance(node.target, ast.Name)
-                and node.target.id == "CONFIG_FILES"
-            )
-            if not is_config_files and isinstance(node, ast.Assign):
+            if isinstance(node, ast.AnnAssign):
+                is_config_files = isinstance(node.target, ast.Name) and node.target.id == "CONFIG_FILES"
+            elif isinstance(node, ast.Assign):
                 is_config_files = any(
                     isinstance(target, ast.Name) and target.id == "CONFIG_FILES" for target in node.targets
                 )
+            else:
+                continue
             if not is_config_files:
                 continue
             value = node.value
@@ -60,7 +59,7 @@ class ConfigContractChecker:
 
     def _read_ini(self, path: Path) -> dict[str, set[str]]:
         parser = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=("#", ";"))
-        parser.optionxform = lambda option: option
+        parser.optionxform = lambda optionstr: optionstr
         parser.read(path, encoding="utf-8")
         return {
             section: {
@@ -246,7 +245,11 @@ class ConfigContractChecker:
             if node.func.attr != "get_config" or len(node.args) < 3:
                 continue
             section, key, default = node.args[0], node.args[1], node.args[2]
-            if not all(isinstance(part, ast.Constant) for part in (section, key, default)):
+            if not isinstance(section, ast.Constant):
+                continue
+            if not isinstance(key, ast.Constant):
+                continue
+            if not isinstance(default, ast.Constant):
                 continue
             value = default.value
             if isinstance(value, bool) or not isinstance(value, (str, int, float)):

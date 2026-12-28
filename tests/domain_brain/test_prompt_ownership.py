@@ -5,7 +5,7 @@ import re
 import pytest
 
 from tests.conftest import make_config
-from tests.domain_brain.test_prompt_template import SYMBOL, assert_absent, make_manager
+from tests.domain_brain.test_prompt_template import assert_absent, make_manager
 
 OWNED_RULE_FRAGMENTS = (
     "quantity = (available_capital",

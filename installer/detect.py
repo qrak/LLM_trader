@@ -182,7 +182,8 @@ def detect_environment() -> Environment:
         "proot" in _read("/proc/version").lower() or bool(os.environ.get("PROOT_DISTRO"))
         or (Path("/data/data/com.termux").exists() and "debian" in _distro_name().lower())
     )
-    is_root = hasattr(os, "geteuid") and os.geteuid() == 0
+    geteuid = getattr(os, "geteuid", None)
+    is_root = callable(geteuid) and geteuid() == 0
     supported, profile, reason = classify(system=platform.system(), family=family, architecture=architecture,
                                             is_wsl=is_wsl, is_proot=is_proot, is_termux=is_termux,
                                             is_root=is_root, libc=libc or "musl")

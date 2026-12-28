@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -244,7 +244,7 @@ def make_position(**overrides: Any):
         "stop_loss": 49000.0,
         "take_profit": 52000.0,
         "size": 0.01,
-        "entry_time": datetime(2026, 9, 17, tzinfo=timezone.utc),
+        "entry_time": datetime(2026, 9, 17, tzinfo=UTC),
         "conditions_at_entry": make_market_conditions(),
     }
     values.update(overrides)

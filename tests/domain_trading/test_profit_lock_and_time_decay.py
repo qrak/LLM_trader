@@ -7,8 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from src.managers.risk_manager import RiskManager
-from src.trading.data_models import MarketConditions, Position
+from src.trading.data_models import Position
 from src.trading.position_extractor import PositionExtractor
 from src.trading.position_time_decay_policy import PositionTimeDecayPolicy
 from src.trading.stop_loss_tightening_policy import StopLossTighteningPolicy

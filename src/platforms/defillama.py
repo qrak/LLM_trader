@@ -2,9 +2,9 @@
 import asyncio
 import json
 import os
-from datetime import UTC, datetime, timedelta
 from collections.abc import Callable
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import Any, ClassVar, cast
 
 import aiohttp
 from pydantic import BaseModel, Field
@@ -73,7 +73,7 @@ class DefiLlamaClient:
 
     DEFILLAMA_CACHE_FILE = "defillama_fundamentals.json"
     COMPONENT_NAMES = ("macro", "dex_volumes", "fees", "options")
-    _COMPONENT_TYPES = {
+    _COMPONENT_TYPES: ClassVar[dict[str, type[BaseModel]]] = {
         "macro": MacroMarketData,
         "dex_volumes": DexVolumeData,
         "fees": FeesData,
@@ -382,10 +382,10 @@ class DefiLlamaClient:
         if "macro" not in values:
             return None
         return DeFiFundamentalsData(
-            macro=values["macro"],
-            dex_volumes=values.get("dex_volumes"),
-            fees=values.get("fees"),
-            options=values.get("options"),
+            macro=cast(MacroMarketData, values["macro"]),
+            dex_volumes=cast(DexVolumeData | None, values.get("dex_volumes")),
+            fees=cast(FeesData | None, values.get("fees")),
+            options=cast(OptionsData | None, values.get("options")),
             component_age_seconds=ages,
             stale_components=stale,
         )

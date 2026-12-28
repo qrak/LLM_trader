@@ -1,31 +1,22 @@
 
 
 import asyncio
-import io
-import json
-import logging
-import os
 import signal
-import sys
 import tempfile
 from collections import deque
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
-from zoneinfo import ZoneInfo
 
 import numpy as np
 import pytest
-from rich.console import Console
 
 from src.analyzer.analysis_context import AnalysisContext
 from src.analyzer.formatters.ev_formatter import EVFrameworkFormatter
 from src.app import BotServices, CryptoTradingBot
-from src.logger.logger import Logger
-from src.managers.cycle_metrics import append_cycle, load_cycles
-from src.managers.persistence_manager import PersistenceManager
+from src.managers.cycle_metrics import load_cycles
 from src.platforms.binance_trade_stream import MarketPrint
 from src.trading.cycle_state import hash_decision
 from src.trading.data_models import TradeDecision
@@ -35,9 +26,7 @@ from src.trading.lifecycle import INTENT_ACTION_ENTRY, INTENT_PENDING, CycleStat
 from src.utils.format_utils import FormatUtils
 from src.utils.graceful_shutdown_manager import GracefulShutdownManager
 from src.utils.keyboard_handler import KeyboardHandler
-from src.utils.time_utils import day_stamp
-from src.utils.timeframe_validator import TimeframeValidator
-from tests.conftest import make_config, null_logger
+from tests.conftest import make_config
 
 
 class NaiveUtcDateTime(datetime):
@@ -197,7 +186,7 @@ def trading_check_bot(**overrides: Any) -> SimpleNamespace:
     persistence = MagicMock()
     persistence.data_dir = Path(tempfile.mkdtemp(prefix="llm_trader_bot_state_"))
     persistence.async_save_last_analysis_time = AsyncMock()
-    persistence.get_last_analysis_time = MagicMock(return_value=datetime.now(timezone.utc))
+    persistence.get_last_analysis_time = MagicMock(return_value=datetime.now(UTC))
     persistence.async_load_previous_response = AsyncMock(return_value={})
     trading_strategy = MagicMock()
     trading_strategy.position_intents = MagicMock(
@@ -301,7 +290,7 @@ async def test_local_exit_recommendation_is_forwarded_never_closed_locally() -> 
     executor_handler.handle = AsyncMock(return_value=True)
     harness = trading_check_bot(executor_handler=executor_handler)
     decision = TradeDecision(
-        timestamp=datetime.now(timezone.utc),
+        timestamp=datetime.now(UTC),
         symbol="BTC/USDC",
         action="CLOSE",
         confidence="HIGH",
@@ -429,7 +418,7 @@ def entry_signal_harness(
         "quantity": 0.01,
     }
     decision = TradeDecision(
-        timestamp=datetime.now(timezone.utc),
+        timestamp=datetime.now(UTC),
         symbol="BTC/USDC",
         action=signal,
         confidence="HIGH",
@@ -566,7 +555,7 @@ async def test_failed_forward_rolls_back_every_entry_signal(signal: str):
 async def test_every_entry_signal_starts_the_position_monitor(signal: str):
     harness = trading_check_bot()
     decision = TradeDecision(
-        timestamp=datetime.now(timezone.utc), symbol="BTC/USDC", action=signal, confidence="HIGH", price=100.0
+        timestamp=datetime.now(UTC), symbol="BTC/USDC", action=signal, confidence="HIGH", price=100.0
     )
 
     await harness.bot._handle_new_position(decision, 100.0)
@@ -577,9 +566,12 @@ async def test_every_entry_signal_starts_the_position_monitor(signal: str):
 @pytest.mark.parametrize("signal", ["BUY", "SELL", "LONG", "SHORT"])
 def test_every_rejected_entry_signal_is_patched_to_hold(signal: str):
     harness = trading_check_bot()
-    result = {"raw_response": '```json\n{"analysis": {"signal": "%s"}}\n```' % signal, "analysis": {"signal": signal}}
+    result = {
+        "raw_response": f'```json\n{{"analysis": {{"signal": "{signal}"}}}}\n```',
+        "analysis": {"signal": signal},
+    }
     decision = TradeDecision(
-        timestamp=datetime.now(timezone.utc), symbol="BTC/USDC", action="HOLD", confidence="HIGH",
+        timestamp=datetime.now(UTC), symbol="BTC/USDC", action="HOLD", confidence="HIGH",
         price=100.0, reasoning="R/R below floor",
     )
 
@@ -736,7 +728,7 @@ async def test_save_analysis_data_persists_the_system_prompt() -> None:
 
 def test_build_cycle_facts_records_candle_indicators_prompt_and_outcome() -> None:
     harness = trading_check_bot()
-    stamp_ms = int(datetime(2026, 12, 22, 10, tzinfo=timezone.utc).timestamp() * 1000)
+    stamp_ms = int(datetime(2026, 12, 22, 10, tzinfo=UTC).timestamp() * 1000)
     rows = []
     for index in range(21):
         rows.append([stamp_ms - (20 - index) * 3_600_000, 0.0476, 0.0481, 0.0474, 0.0480, 15_000_000.0])
@@ -757,7 +749,7 @@ def test_build_cycle_facts_records_candle_indicators_prompt_and_outcome() -> Non
     facts = harness.bot._build_cycle_facts(
         result,
         TradeDecision(
-            timestamp=datetime(2026, 12, 22, 10, tzinfo=timezone.utc),
+            timestamp=datetime(2026, 12, 22, 10, tzinfo=UTC),
             symbol="BTC/USDT",
             action="HOLD",
             confidence="HIGH",
@@ -977,7 +969,7 @@ async def test_the_market_stream_starts_only_for_a_production_binance_exchange()
 async def test_a_trade_print_updates_the_price_and_publishes_at_most_once_a_second() -> None:
     bot = wait_bot()
     bot.config.EXCHANGE_SANDBOX = False
-    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    now_ms = int(datetime.now(UTC).timestamp() * 1000)
     bot.dashboard_state = MagicMock()
     bot.dashboard_state.update_price = AsyncMock()
     bot.dashboard_state.broadcast_price = AsyncMock()
@@ -1003,7 +995,7 @@ async def test_the_reference_take_profit_prefers_a_fresh_trade_print() -> None:
     bot.current_symbol = "BTC/USDC"
     bot.current_exchange = MagicMock()
     bot.current_exchange.fetch_trades = AsyncMock()
-    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    now_ms = int(datetime.now(UTC).timestamp() * 1000)
     bot._market_stream = MagicMock()
     bot._market_stream.latest = MagicMock(
         return_value=MarketPrint(price=71234.5, timestamp_ms=now_ms)

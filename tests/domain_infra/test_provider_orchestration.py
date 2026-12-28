@@ -16,8 +16,8 @@ from src.analyzer.prompts.template_manager import TemplateManager
 from src.managers.model_manager import ModelManager
 from src.managers.provider_orchestrator import ProviderOrchestrator
 from src.managers.provider_types import ProviderClients
-from src.platforms.ai_providers.openai_compatible import OpenAICompatibleClient
 from src.parsing.unified_parser import UnifiedParser
+from src.platforms.ai_providers.openai_compatible import OpenAICompatibleClient
 from src.platforms.ai_providers.response_models import (
     ChatResponseModel,
     ChoiceModel,
@@ -25,17 +25,14 @@ from src.platforms.ai_providers.response_models import (
     TradingAnalysisModel,
     TradingAnalysisResponseModel,
     TradingSignal,
-    TrendDirection,
     UsageModel,
 )
 from src.utils.decorators import (
-    _add_jitter,
     _ApiRetryContext,
     retry_api_call,
     retry_async,
 )
 from src.utils.prompt_budget import PromptBudgetExceeded, PromptBudgetPolicy
-from src.utils.timeframe_validator import TimeframeValidator
 from src.utils.token_counter import CostStorage, TokenCounter
 from tests.conftest import make_config, null_logger
 
@@ -539,7 +536,7 @@ class TestAsyncRetryDecorator:
             ),
             (lambda: ccxt.RateLimitExceeded("DDoS protection triggered"), 2),
             (lambda: ccxt.OperationFailed('binance {"code":-1001,"msg":"Internal error"}'), 3),
-            (lambda: asyncio.TimeoutError("slow"), 2),
+            (lambda: TimeoutError("slow"), 2),
         ],
         ids=["connector-error", "exchange-rate-limit", "exchange-operation-failed", "timeout"],
     )

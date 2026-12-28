@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import math
 import tempfile
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -18,17 +17,16 @@ import pytest
 from src.parsing.unified_parser import UnifiedParser
 from src.platforms.binance_trade_stream import MarketPrint
 from src.trading.data_models import Position
-from src.trading.lifecycle import INTENT_ACTION_CLOSE, INTENT_ACTION_UPDATE
 from src.trading.exit_monitor import ExitMonitor
 from src.trading.guards import GuardResult
 from src.trading.guards.configured_symbol import ConfiguredSymbolGuard
 from src.trading.guards.max_position_size import MaxPositionSizeGuard
 from src.trading.guards.pipeline import GuardPipeline
+from src.trading.lifecycle import INTENT_ACTION_CLOSE
 from src.trading.market_conditions_extractor import MarketConditionsExtractor
 from src.trading.order_lifecycle import OrderIntent, OrderLifecycle
 from src.trading.position_extractor import PositionExtractor
 from src.trading.position_status_monitor import (
-    HARD_EXIT_MISSING_PRICE_RETRY_SECONDS,
     PositionStatusMonitor,
 )
 from src.trading.stop_loss_tightening_policy import StopLossTighteningPolicy
@@ -47,7 +45,7 @@ from tests.conftest import (
 
 CAPITAL = 10000.0
 CONFIG_PAIR = "BTC/USDC"
-NOW = datetime(2026, 4, 30, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 4, 30, 12, 0, tzinfo=UTC)
 PARSER = UnifiedParser(logger=null_logger(), format_utils=FormatUtils())
 EXTRACTOR = PositionExtractor()
 

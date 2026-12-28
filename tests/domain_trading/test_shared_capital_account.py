@@ -7,7 +7,14 @@ from src.managers.risk_manager import RiskManager
 from src.trading.account import TradingAccountService
 from src.trading.statistics import TradingStatisticsService
 from src.trading.trading_strategy import TradingStrategy
-from tests.conftest import make_config, make_position, mock_brain, mock_extractor, mock_persistence, mock_statistics
+from tests.conftest import (
+    make_config,
+    make_position,
+    mock_brain,
+    mock_extractor,
+    mock_persistence,
+    mock_statistics,
+)
 
 
 class FakePersistence:

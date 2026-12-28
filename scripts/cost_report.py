@@ -83,7 +83,7 @@ def build_report(data_dir: Path) -> dict[str, Any] | None:
     gross_pnl = _finite_number(statistics.get("total_pnl_quote"))
     raw_trades = statistics.get("total_trades")
     closed_trades = 0
-    if not isinstance(raw_trades, bool):
+    if raw_trades is not None and not isinstance(raw_trades, bool):
         try:
             closed_trades = max(0, int(raw_trades))
         except (TypeError, ValueError):

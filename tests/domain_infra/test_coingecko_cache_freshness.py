@@ -1,7 +1,9 @@
 
+import asyncio
 import json
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
@@ -116,7 +118,7 @@ def test_stale_source_data_is_reported(tmp_path):
 @pytest.mark.parametrize(
     "processed_global",
     [
-        {"source_updated_at": (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()},
+        {"source_updated_at": (datetime.now(UTC) - timedelta(hours=2)).isoformat()},
         {"source_updated_at": "not-a-timestamp"},
         {},
     ],
@@ -146,7 +148,7 @@ def test_entry_without_an_expiry_is_reported_once_per_endpoint(tmp_path):
 def test_entry_with_an_expiry_stays_silent(tmp_path):
     logger = null_logger()
     client = make_client(tmp_path, logger)
-    response = SimpleNamespace(expires=datetime.now(timezone.utc), from_cache=True)
+    response = SimpleNamespace(expires=datetime.now(UTC), from_cache=True)
 
     client._warn_if_response_has_no_expiry(response, "coins/list")
 
@@ -198,7 +200,7 @@ def test_market_overview_block_marks_a_stale_source(format_utils):
 
 def test_market_overview_block_keeps_a_fresh_source_unmarked(format_utils):
     formatter = MarketOverviewFormatter(logger=null_logger(), format_utils=format_utils)
-    fresh_ts = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    fresh_ts = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
 
     text = formatter.format_market_overview({"source_updated_at": fresh_ts})
 
@@ -207,7 +209,7 @@ def test_market_overview_block_keeps_a_fresh_source_unmarked(format_utils):
 
 
 def write_cache(client: CoinGeckoAPI, hours_old: float) -> None:
-    source_ts = (datetime.now(timezone.utc) - timedelta(hours=hours_old)).isoformat()
+    source_ts = (datetime.now(UTC) - timedelta(hours=hours_old)).isoformat()
     payload = {
         "timestamp": source_ts,
         "data": {"source_updated_at": source_ts, "market_cap": {"total_usd": _TOTAL_MARKET_CAP}},
@@ -253,7 +255,7 @@ class FakeSession:
 async def test_cached_snapshot_within_the_source_cap_is_served_without_a_fetch(tmp_path):
     client = make_client(tmp_path)
     write_cache(client, 2)
-    client.last_update = datetime.now(timezone.utc) - timedelta(hours=2)
+    client.last_update = datetime.now(UTC) - timedelta(hours=2)
     session = FakeSession(global_payload())
     client.session = cast(CachedSession, session)
 
@@ -266,8 +268,8 @@ async def test_cached_snapshot_within_the_source_cap_is_served_without_a_fetch(t
 async def test_cached_snapshot_past_the_source_cap_is_refetched(tmp_path):
     client = make_client(tmp_path)
     write_cache(client, 20)
-    client.last_update = datetime.now(timezone.utc) - timedelta(hours=20)
-    fresh_epoch = int((datetime.now(timezone.utc) - timedelta(minutes=5)).timestamp())
+    client.last_update = datetime.now(UTC) - timedelta(hours=20)
+    fresh_epoch = int((datetime.now(UTC) - timedelta(minutes=5)).timestamp())
     session = FakeSession(global_payload(updated_at=fresh_epoch))
     client.session = cast(CachedSession, session)
 
@@ -276,15 +278,15 @@ async def test_cached_snapshot_past_the_source_cap_is_refetched(tmp_path):
     assert {kwargs["expire_after"] for _, kwargs in session.calls} == {0}
     assert len(session.calls) == 3
     assert data["market_cap"]["total_usd"] == _TOTAL_MARKET_CAP
-    with open(client.coingecko_cache_file, encoding="utf-8") as f:
-        assert client._source_age_hours(json.load(f)) < 1
+    content = await asyncio.to_thread(Path(client.coingecko_cache_file).read_text, encoding="utf-8")
+    assert client._source_age_hours(json.loads(content)) < 1
 
 
 async def test_outage_fallback_past_the_source_cap_reports_its_age(tmp_path):
     logger = null_logger()
     client = make_client(tmp_path, logger)
     write_cache(client, 20)
-    client.last_update = datetime.now(timezone.utc) - timedelta(hours=20)
+    client.last_update = datetime.now(UTC) - timedelta(hours=20)
     client.session = cast(CachedSession, FakeSession({}))
 
     data = await client.get_global_market_data()

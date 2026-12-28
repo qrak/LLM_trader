@@ -3,25 +3,19 @@
 from __future__ import annotations
 
 import json
-import math
 import tempfile
-from datetime import datetime, timezone, tzinfo
+from datetime import UTC, datetime
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from src.analyzer.prompts.template_manager import TemplateManager
-from src.dashboard.dashboard_state import DashboardState
 from src.parsing.unified_parser import UnifiedParser
 from src.trading.data_models import (
-    RiskAssessment,
-    MarketConditions,
     Position,
+    RiskAssessment,
     TradeDecision,
-    TradingMemory,
 )
 from src.trading.executor_reconciliation import ExitEvidence
 from src.trading.market_conditions_extractor import MarketConditionsExtractor
@@ -264,7 +258,7 @@ def _enable_learning(strategy: Any, persistence: MagicMock) -> MagicMock:
 def _decision(**overrides: Any) -> TradeDecision:
 
     values: dict[str, Any] = {
-        "timestamp": datetime(2026, 4, 14, 0, 0, tzinfo=timezone.utc),
+        "timestamp": datetime(2026, 4, 14, 0, 0, tzinfo=UTC),
         "symbol": "BTC/USDC",
         "action": "HOLD",
         "confidence": "HIGH",

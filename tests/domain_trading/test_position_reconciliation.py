@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import tempfile
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -18,24 +18,17 @@ from src.trading.data_models import MarketConditions, TradeDecision
 from src.trading.executor_reconciliation import (
     EXECUTOR_TRACKER_EVIDENCE,
     EXECUTOR_VENUE_EVIDENCE,
-    ExitRecords,
     LocalPositionReconciliation,
     position_identity,
 )
 from src.trading.exit_monitor import ExitMonitor
 from src.trading.lifecycle import (
-    INTENT_ACTION_CLOSE,
     INTENT_ACTION_ENTRY,
     INTENT_CONFIRMED,
-    INTENT_PENDING,
-    INTENT_REFUSED,
-    INTENT_UNKNOWN,
     RECONCILE_DIVERGENCE,
     RECONCILE_EXIT_BOOKED,
-    RECONCILE_NO_POSITION,
     RECONCILE_OPEN_EXECUTOR_REPORTED,
     RECONCILE_UNVERIFIED,
-    VERIFICATION_PAPER,
     LifecycleProjection,
     PositionPhase,
 )
@@ -53,7 +46,7 @@ from tests.conftest import (
     null_logger,
 )
 
-ENTRY_TIME = datetime(2026, 9, 21, 9, 4, 12, tzinfo=timezone.utc)
+ENTRY_TIME = datetime(2026, 9, 21, 9, 4, 12, tzinfo=UTC)
 
 
 def _decision(action: str, stop_loss: float | None = None) -> SimpleNamespace:
@@ -222,7 +215,7 @@ def outcome(state: str, **overrides: Any) -> LocalPositionReconciliation:
     values: dict[str, Any] = {
         "state": state,
         "symbol": "BTC/USDC",
-        "checked_at": datetime.now(timezone.utc),
+        "checked_at": datetime.now(UTC),
     }
     values.update(overrides)
     return LocalPositionReconciliation(**values)
@@ -363,7 +356,7 @@ def pending_entry_journal(
 ) -> Path:
 
     path = tmp_path / "bot_position_intents.jsonl"
-    created = (datetime.now(timezone.utc) - timedelta(minutes=minutes_old)).isoformat()
+    created = (datetime.now(UTC) - timedelta(minutes=minutes_old)).isoformat()
     path.write_text(
         json.dumps(
             {
@@ -753,7 +746,7 @@ class TestMonitorIndependentSync:
 
     async def test_sync_books_the_exit_without_any_ticker_or_llm(self) -> None:
 
-        subject = position(entry_time=datetime.now(timezone.utc) - timedelta(hours=3))
+        subject = position(entry_time=datetime.now(UTC) - timedelta(hours=3))
         strategy_double = MagicMock()
         strategy_double.current_position = subject
         strategy_double.take_executor_side_exit_reason = MagicMock(return_value="Executor confirmed flat: take_profit_filled @ 84500.0")
@@ -804,7 +797,7 @@ class TestMonitorIndependentSync:
 
 
     async def test_no_open_card_after_the_sync_detected_the_final_exit(self) -> None:
-        subject = position(entry_time=datetime.now(timezone.utc) - timedelta(hours=3))
+        subject = position(entry_time=datetime.now(UTC) - timedelta(hours=3))
         strategy_double = MagicMock()
         strategy_double.current_position = subject
         strategy_double.take_executor_side_exit_reason = MagicMock(return_value="Executor confirmed flat: take_profit_filled @ 84500.0")
@@ -816,7 +809,7 @@ class TestMonitorIndependentSync:
             strategy_double.current_position = None
             return outcome(RECONCILE_EXIT_BOOKED, exit_booked=True)
 
-        state = {"last_status_sent_at": datetime.now(timezone.utc).isoformat()}
+        state = {"last_status_sent_at": datetime.now(UTC).isoformat()}
         instance, _ = monitor(
             trading_strategy=strategy_double,
             notifier=notifier,

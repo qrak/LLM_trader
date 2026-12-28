@@ -1,7 +1,7 @@
 
 import asyncio
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -10,7 +10,7 @@ from aiohttp.test_utils import TestServer
 
 from src.platforms.binance_trade_stream import BinanceTradeStream, MarketPrint
 
-NOW = datetime(2026, 12, 6, 12, 0, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 6, 12, 0, 0, tzinfo=UTC)
 
 
 def test_stream_url_targets_production_and_testnet():

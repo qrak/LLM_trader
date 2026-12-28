@@ -64,7 +64,7 @@ async def test_a_fresh_production_binance_print_supplies_the_price() -> None:
 @pytest.mark.parametrize(
     "build_trades",
     [
-        pytest.param(lambda: [], id="no-trades"),
+        pytest.param(list, id="no-trades"),
         pytest.param(
             lambda: [trade(50_000.0, age_seconds=REFERENCE_TARGET_MAX_AGE_SECONDS + 1)],
             id="stale-print",

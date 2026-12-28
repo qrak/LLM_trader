@@ -1,6 +1,6 @@
 
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -10,7 +10,7 @@ from src.managers.post_mortem_repository import PostMortemRepository
 from src.parsing.unified_parser import UnifiedParser
 from src.trading.post_mortem import PostMortemResult, PostMortemService
 
-ENTRY_TIME = datetime(2026, 6, 17, 8, 0, 0, tzinfo=timezone.utc)
+ENTRY_TIME = datetime(2026, 6, 17, 8, 0, 0, tzinfo=UTC)
 EXIT_TIME = ENTRY_TIME + timedelta(hours=16)
 
 LOGGED_RESPONSE = (

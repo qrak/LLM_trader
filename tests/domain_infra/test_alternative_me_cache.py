@@ -1,5 +1,5 @@
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
 from src.platforms.alternative_me import AlternativeMeAPI
@@ -36,7 +36,7 @@ class _FakeSession:
 
 
 def _history_payload(limit: int = 7) -> dict:
-    now = int(datetime.now(timezone.utc).timestamp())
+    now = int(datetime.now(UTC).timestamp())
     return {
         "data": [
             {
@@ -71,7 +71,7 @@ async def test_history_is_refetched_after_the_cache_window(tmp_path):
     session = _FakeSession(_history_payload())
     client = _client(tmp_path, session)
     await client.get_historical_fear_greed(days=7)
-    client.history_update = datetime.now(timezone.utc) - timedelta(hours=13)
+    client.history_update = datetime.now(UTC) - timedelta(hours=13)
 
     await client.get_historical_fear_greed(days=7)
 
@@ -93,7 +93,7 @@ async def test_a_failed_fetch_keeps_the_previous_history(tmp_path):
     session = _FakeSession(_history_payload())
     client = _client(tmp_path, session)
     cached = await client.get_historical_fear_greed(days=7)
-    client.history_update = datetime.now(timezone.utc) - timedelta(hours=13)
+    client.history_update = datetime.now(UTC) - timedelta(hours=13)
     session.status = 500
 
     fallback = await client.get_historical_fear_greed(days=7)
@@ -116,7 +116,7 @@ async def test_history_from_a_previous_utc_day_is_refetched(tmp_path):
 
 
 async def test_current_index_from_a_previous_utc_day_is_refetched(tmp_path):
-    yesterday = int(datetime.now(timezone.utc).timestamp()) - 86_400
+    yesterday = int(datetime.now(UTC).timestamp()) - 86_400
     session = _FakeSession({"data": [{"value": "5", "value_classification": "Extreme Fear", "timestamp": str(yesterday)}]})
     client = _client(tmp_path, session)
 

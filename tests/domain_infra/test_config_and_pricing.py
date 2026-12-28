@@ -6,7 +6,7 @@ import math
 import os
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -21,8 +21,6 @@ from src.trading.data_models import MarketConditions, Position, TradeDecision
 from src.trading.statistics_calculator import StatisticsCalculator, TradingStatistics
 from src.utils.data_utils import (
     SerializableMixin,
-    get_last_n_valid,
-    get_last_valid_value,
     serialize_for_json,
 )
 from src.utils.peak_rates import PeakRates
@@ -397,7 +395,7 @@ def test_position_and_trade_decision_round_trip_through_json():
         stop_loss=49000.0,
         take_profit=52000.0,
         size=0.001,
-        entry_time=datetime(2026, 5, 25, 12, 0, 0, tzinfo=timezone.utc),
+        entry_time=datetime(2026, 5, 25, 12, 0, 0, tzinfo=UTC),
         entry_fee=3.75,
         size_pct=0.05,
         tp_distance_pct=4.0,
@@ -418,7 +416,7 @@ def test_position_and_trade_decision_round_trip_through_json():
     assert all(type(factor) is tuple for factor in restored.confluence_factors)
 
     decision = TradeDecision(
-        timestamp=datetime(2026, 5, 25, 12, 0, 0, tzinfo=timezone.utc),
+        timestamp=datetime(2026, 5, 25, 12, 0, 0, tzinfo=UTC),
         symbol="BTC/USDC",
         action="HOLD",
         confidence="MEDIUM",
@@ -435,10 +433,10 @@ def test_position_and_trade_decision_round_trip_through_json():
     assert restored_decision.action == "HOLD"
 
 
-WEDNESDAY_PEAK = datetime(2026, 9, 23, 2, 0, tzinfo=timezone.utc)
-WEDNESDAY_OFF_PEAK = datetime(2026, 9, 23, 5, 0, tzinfo=timezone.utc)
-WEDNESDAY_LATE = datetime(2026, 9, 23, 12, 0, tzinfo=timezone.utc)
-SATURDAY_NIGHT = datetime(2026, 9, 26, 2, 0, tzinfo=timezone.utc)
+WEDNESDAY_PEAK = datetime(2026, 9, 23, 2, 0, tzinfo=UTC)
+WEDNESDAY_OFF_PEAK = datetime(2026, 9, 23, 5, 0, tzinfo=UTC)
+WEDNESDAY_LATE = datetime(2026, 9, 23, 12, 0, tzinfo=UTC)
+SATURDAY_NIGHT = datetime(2026, 9, 26, 2, 0, tzinfo=UTC)
 BILLING_WINDOW_MODEL = ("opencode", "deepseek-v4.1-flash")
 PRICING_FILE = Path(__file__).resolve().parents[2] / "config" / "model_pricing.json"
 
@@ -478,18 +476,18 @@ def test_model_pricing_scales_rates_by_the_active_billing_window(tmp_path):
 @pytest.mark.parametrize(
     "moment,multiplier",
     [
-        (datetime(2026, 9, 21, 0, 59, tzinfo=timezone.utc), 1.0),
-        (datetime(2026, 9, 23, 0, 59, tzinfo=timezone.utc), 1.0),
-        (datetime(2026, 9, 23, 1, 0, tzinfo=timezone.utc), 2.0),
-        (datetime(2026, 9, 23, 3, 59, tzinfo=timezone.utc), 2.0),
-        (datetime(2026, 9, 23, 4, 0, tzinfo=timezone.utc), 1.0),
-        (datetime(2026, 9, 23, 5, 59, tzinfo=timezone.utc), 1.0),
-        (datetime(2026, 9, 23, 6, 0, tzinfo=timezone.utc), 2.0),
-        (datetime(2026, 9, 23, 9, 59, tzinfo=timezone.utc), 2.0),
-        (datetime(2026, 9, 23, 10, 0, tzinfo=timezone.utc), 1.0),
-        (datetime(2026, 9, 25, 10, 0, tzinfo=timezone.utc), 1.0),
-        (datetime(2026, 9, 26, 2, 0, tzinfo=timezone.utc), 1.0),
-        (datetime(2026, 9, 27, 23, 59, tzinfo=timezone.utc), 1.0),
+        (datetime(2026, 9, 21, 0, 59, tzinfo=UTC), 1.0),
+        (datetime(2026, 9, 23, 0, 59, tzinfo=UTC), 1.0),
+        (datetime(2026, 9, 23, 1, 0, tzinfo=UTC), 2.0),
+        (datetime(2026, 9, 23, 3, 59, tzinfo=UTC), 2.0),
+        (datetime(2026, 9, 23, 4, 0, tzinfo=UTC), 1.0),
+        (datetime(2026, 9, 23, 5, 59, tzinfo=UTC), 1.0),
+        (datetime(2026, 9, 23, 6, 0, tzinfo=UTC), 2.0),
+        (datetime(2026, 9, 23, 9, 59, tzinfo=UTC), 2.0),
+        (datetime(2026, 9, 23, 10, 0, tzinfo=UTC), 1.0),
+        (datetime(2026, 9, 25, 10, 0, tzinfo=UTC), 1.0),
+        (datetime(2026, 9, 26, 2, 0, tzinfo=UTC), 1.0),
+        (datetime(2026, 9, 27, 23, 59, tzinfo=UTC), 1.0),
     ],
     ids=[
         "monday-before",
@@ -529,7 +527,7 @@ def test_billing_window_label_carries_the_utc_clock_of_the_request(tmp_path):
     match = re.fullmatch(r"(peak x2|off-peak x1) @ (\d\d):(\d\d) UTC", label or "")
 
     assert match
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     assert abs(int(match.group(2)) * 60 + int(match.group(3)) - (now.hour * 60 + now.minute)) <= 1
 
 

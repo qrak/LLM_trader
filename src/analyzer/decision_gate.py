@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import time
 from dataclasses import asdict, dataclass
@@ -14,7 +15,6 @@ import httpx
 
 if TYPE_CHECKING:
     from src.analyzer.analysis_context import AnalysisContext
-    from src.logger.logger import Logger
 
 
 @dataclass
@@ -87,7 +87,7 @@ class DecisionGate:
 
     def __init__(
         self,
-        logger: Logger,
+        logger: logging.Logger,
         client: DecisionsClient,
         mode: str,
         min_confidence_pct: float,

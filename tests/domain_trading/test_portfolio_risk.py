@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -40,13 +40,13 @@ def risk(quote_amount=100.0):
 
 def test_policy_passes_when_every_limit_is_within_bounds():
     result = PortfolioRiskPolicy().check(
-        intent(), risk(), account_stub(), make_config(), now=datetime(2026, 12, 20, tzinfo=timezone.utc),
+        intent(), risk(), account_stub(), make_config(), now=datetime(2026, 12, 20, tzinfo=UTC),
     )
     assert result.passed is True
 
 
 def test_policy_blocks_daily_loss_at_the_configured_fraction():
-    now = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 20, tzinfo=UTC)
     result = PortfolioRiskPolicy().check(
         intent(), risk(), account_stub(daily_pnl=-200.0), make_config(), now=now,
     )
@@ -83,7 +83,7 @@ def test_policy_blocks_same_direction_limit():
 
 
 def test_policy_blocks_loss_streak_during_cooldown_and_allows_after_it():
-    now = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 20, 12, tzinfo=UTC)
     policy = PortfolioRiskPolicy()
     config = make_config()
     blocked = policy.check(
@@ -98,7 +98,7 @@ def test_policy_blocks_loss_streak_during_cooldown_and_allows_after_it():
 
 
 def test_loss_streak_state_reports_active_expired_disabled_and_unreadable():
-    now = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 20, 12, tzinfo=UTC)
     policy = PortfolioRiskPolicy()
     config = make_config()
 
@@ -237,7 +237,7 @@ def test_shared_account_open_positions_and_loss_methods_aggregate_members():
         entry_fee = 0.2
         paper = True
 
-    now = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 20, 12, tzinfo=UTC)
     history = [
         {"timestamp": "2026-12-20T10:00:00+00:00", "symbol": "BTC/USDC", "action": "BUY",
          "price": 100.0, "quantity": 1.0, "quote_amount": 100.0,
@@ -260,7 +260,7 @@ def test_shared_account_open_positions_and_loss_methods_aggregate_members():
     }]
     assert account.daily_realized_pnl(now) == pytest.approx(-10.0)
     assert account.consecutive_losses() == 1
-    assert account.latest_closed_trade_time() == datetime(2026, 12, 20, 11, tzinfo=timezone.utc)
+    assert account.latest_closed_trade_time() == datetime(2026, 12, 20, 11, tzinfo=UTC)
 
 
 async def test_portfolio_block_returns_hold_and_stores_guard_event_without_frictions():

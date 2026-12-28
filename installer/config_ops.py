@@ -4,7 +4,7 @@ import os
 import re
 import shutil
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 CONFIG_NAMES = ("trading.ini", "models.ini", "research.ini", "app.ini")
@@ -61,7 +61,7 @@ def backup_file(root: Path, path: Path, backup_root: Path) -> Path:
         relative = path.resolve().relative_to(root.resolve())
     except ValueError as exc:
         raise ConfigWriteError(f"File is outside the repository: {path}") from exc
-    destination = backup_root / datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f") / relative
+    destination = backup_root / datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f") / relative
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(path, destination)
     return destination

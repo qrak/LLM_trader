@@ -9,7 +9,6 @@ import pytest
 
 from src.analyzer.decision_gate import DecisionGate, DecisionsClient
 
-
 ANALYSIS = {
     "signal": "SELL",
     "confidence": 65,

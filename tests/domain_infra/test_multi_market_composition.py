@@ -2,14 +2,14 @@ import asyncio
 import json
 import os
 import shutil
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-import src.composition.provisioners as provisioners
+from src.composition import provisioners
 from src.config import loader
 from src.config.loader import Config
 from src.config.markets import MarketSpec
@@ -159,12 +159,12 @@ async def test_two_markets_on_one_exchange_get_separate_state(tmp_path, monkeypa
     reg.record_active([config.MARKETS[0], eth_spec])
     seed = PersistenceManager(root.logger, data_dir=str(reg.market_dir(reg.market_id(config.MARKETS[0])) / "trading"))
     seed.save_trade_decision(TradeDecision(
-        timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc), symbol="BTC/USDC", action="BUY",
+        timestamp=datetime(2026, 1, 1, tzinfo=UTC), symbol="BTC/USDC", action="BUY",
         confidence="HIGH", price=100.0, quantity=1.0, quote_amount=100.0,
         execution_quality={"eligible": True, "paper": False},
     ))
     seed.save_trade_decision(TradeDecision(
-        timestamp=datetime(2026, 1, 1, 1, tzinfo=timezone.utc), symbol="BTC/USDC", action="CLOSE",
+        timestamp=datetime(2026, 1, 1, 1, tzinfo=UTC), symbol="BTC/USDC", action="CLOSE",
         confidence="HIGH", price=110.0, quantity=1.0, fee=0.0, reasoning="close",
         execution_quality={"eligible": True, "paper": False},
     ))

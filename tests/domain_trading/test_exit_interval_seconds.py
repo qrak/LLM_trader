@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -14,7 +14,7 @@ from tests.conftest import make_config, make_position
 from tests.domain_brain.test_prompt_template import make_manager
 from tests.domain_infra.test_config_propagation import write_config
 
-NOW = datetime(2026, 12, 5, 21, 0, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 5, 21, 0, 0, tzinfo=UTC)
 OLD = NOW - timedelta(hours=1)
 
 
@@ -37,7 +37,7 @@ def test_periods_parse_into_seconds(period, seconds) -> None:
 
 def _load(tmp_path: Path, timeframe: str, interval: str) -> loader.Config:
 
-    ini = write_config(tmp_path, timeframe, interval=interval)
+    write_config(tmp_path, timeframe, interval=interval)
     with patch.object(loader, "CONFIG_DIR", tmp_path), patch.object(loader, "CONFIG_FILES", ("config.ini",)), patch.object(
         loader, "KEYS_ENV_PATH", tmp_path / "missing.env"
     ), patch.dict(os.environ, {}, clear=True):

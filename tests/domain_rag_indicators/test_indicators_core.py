@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import numpy as np
-import pytest
 
 from src.analyzer.pattern_engine.indicator_patterns.macd_patterns import (
     get_macd_histogram_trend_numba,

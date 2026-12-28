@@ -1,11 +1,11 @@
 
 
+import logging
 import math
 import os
 from datetime import UTC, datetime
 from typing import Any
 
-from src.logger.logger import Logger
 from src.utils.data_utils import serialize_for_json
 from src.utils.format_utils import FormatUtils
 from src.utils.indicator_classifier import build_exit_execution_context
@@ -85,7 +85,7 @@ class VectorMemoryService(
 
     def __init__(
         self,
-        logger: Logger,
+        logger: logging.Logger,
         chroma_client: Any,
         timeframe_minutes: int | None = None,
     ):

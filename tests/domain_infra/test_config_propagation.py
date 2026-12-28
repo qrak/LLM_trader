@@ -75,7 +75,7 @@ def build_config(tmp_path, monkeypatch):
         max_position_size: str | None = None,
         pair: str = "BTC/USDC",
     ) -> Config:
-        ini = write_config(tmp_path, timeframe, interval, max_position_size, pair)
+        write_config(tmp_path, timeframe, interval, max_position_size, pair)
         monkeypatch.setattr(loader, "CONFIG_DIR", tmp_path)
         monkeypatch.setattr(loader, "CONFIG_FILES", ("config.ini",))
         monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")
@@ -247,7 +247,7 @@ def test_period_metrics_refuse_a_context_without_a_frame():
 
 
 def test_an_exit_interval_longer_than_the_frame_is_rejected_at_load(tmp_path, monkeypatch):
-    ini = write_config(tmp_path, "1h", interval="4h")
+    write_config(tmp_path, "1h", interval="4h")
     monkeypatch.setattr(loader, "CONFIG_DIR", tmp_path)
     monkeypatch.setattr(loader, "CONFIG_FILES", ("config.ini",))
     monkeypatch.setattr(loader, "KEYS_ENV_PATH", tmp_path / "missing.env")

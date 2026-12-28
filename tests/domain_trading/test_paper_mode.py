@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -13,7 +13,6 @@ from src.trading.data_models import (
     MarketConditions,
     RiskAssessment,
     TradeDecision,
-    TradingMemory,
 )
 from src.trading.executor_reconciliation import (
     ExitRecords,
@@ -32,7 +31,7 @@ from tests.conftest import (
     verified_market_evidence,
 )
 
-ENTRY_TIME = datetime(2026, 12, 5, 20, 2, 43, tzinfo=timezone.utc)
+ENTRY_TIME = datetime(2026, 12, 5, 20, 2, 43, tzinfo=UTC)
 
 
 def _paper_config(tmp_path: Path, **overrides):

@@ -465,7 +465,7 @@ class PositionManagementMixin:
 
         try:
             if isinstance(current_price, bool) or isinstance(atr, bool):
-                raise ValueError
+                raise TypeError
             decision_price = float(current_price)
             atr_distance = float(atr)
             if not math.isfinite(decision_price) or decision_price <= 0:

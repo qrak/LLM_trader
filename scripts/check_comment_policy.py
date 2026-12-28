@@ -128,7 +128,10 @@ class CommentPolicyChecker:
         for node in bare_strings:
             if id(node) in docstrings:
                 continue
-            violations.append(f"STRING {relative}:{node.lineno} {node.value.value.strip()[:60]!r}")
+            value = node.value
+            if not isinstance(value, ast.Constant) or not isinstance(value.value, str):
+                continue
+            violations.append(f"STRING {relative}:{node.lineno} {value.value.strip()[:60]!r}")
         return violations
 
     @staticmethod

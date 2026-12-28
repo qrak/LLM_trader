@@ -1,21 +1,14 @@
 
 
-import threading
-import time
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import numpy as np
 import pytest
 
-from src.trading.brain_exit_profiles import ExitProfileResolver
-from src.trading.brain_patterns import TradePatternAnalyzer
-from src.trading.data_models import ExitExecutionContext, VectorSearchResult
-from src.trading.vector_memory import VectorMemoryService, brain_store_path
-from src.trading.vector_memory_context import VectorMemoryContextMixin
-from src.utils.indicator_classifier import classify_rsi_label
+from src.trading.data_models import VectorSearchResult
+from src.trading.vector_memory import VectorMemoryService
 from tests.conftest import null_logger
 
 
@@ -259,7 +252,7 @@ def raw_snapshot(updates: list[dict], closes: list[dict]) -> dict:
 def sl_tightening_cases(count: int, outcome: str, pnl: float) -> tuple[list[dict], list[dict]]:
 
     trade_ids = [f"trade_pos{index}" for index in range(count)]
-    timestamp = datetime.now(timezone.utc).isoformat()
+    timestamp = datetime.now(UTC).isoformat()
     updates = [
         {
             "action_type": "SL_TRAIL",
@@ -375,7 +368,7 @@ def test_guard_rejection_feedback_renders_system_block():
         "reason": "symbol blocked",
         "reasoning_snippet": "symbol blocked",
         "feedback_kind": "guard_rejection",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
     }
     service._blocked_collection.count.return_value = 1
     service._blocked_collection.get.return_value = {
@@ -447,7 +440,7 @@ def test_experience_exists_reads_only_the_requested_trade_id():
 def test_retrieve_orders_experiences_by_recency_when_conditions_are_not_comparable():
     service = make_service()
     service._collection.count.return_value = 10
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     older = (now - timedelta(days=max(2, service._max_age_days - 1))).isoformat()
     newer = (now - timedelta(days=1)).isoformat()
     service._collection.get.return_value = {
@@ -466,7 +459,7 @@ def test_retrieve_orders_experiences_by_recency_when_conditions_are_not_comparab
 def test_retrieve_excludes_experiences_beyond_max_age():
     service = make_service()
     service._collection.count.return_value = 10
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     service._collection.get.return_value = {
         "ids": ["fresh", "too-old"],
         "documents": ["doc-1", "doc-2"],
@@ -600,7 +593,7 @@ def test_restoring_a_rule_keeps_the_evidence_and_retirement_it_accumulated():
 def test_get_active_rules_downweights_stale_rule():
     service = make_service()
     service._semantic_rules_collection.count.return_value = 2
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     stale = {
         "rule_type": "best_practice",
         "timestamp": (now - timedelta(days=90)).isoformat(),
@@ -626,7 +619,7 @@ def test_get_active_rules_downweights_stale_rule():
 def test_update_rule_validation_feedback_updates_support_and_contradiction_counts():
     service = make_service()
     service._semantic_rules_collection.count.return_value = 2
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     service._semantic_rules_collection.get.return_value = {
         "ids": ["rule-best", "rule-avoid"],
         "metadatas": [
@@ -661,7 +654,7 @@ def test_a_loss_confirms_a_corrective_rule_instead_of_contradicting_it():
         "metadatas": [
             {
                 "rule_type": "corrective",
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
                 "contradiction_count": 1,
             }
         ],
@@ -763,7 +756,7 @@ def test_compute_optimal_thresholds_raises_rr_floor_after_losses_without_wins():
 
 def test_prune_removes_aged_experiences_and_blocked_trades():
     service = make_service()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     old = (now - timedelta(days=200)).isoformat()
     fresh = (now - timedelta(days=5)).isoformat()
     service._collection = MemoryCollection(
@@ -794,7 +787,7 @@ def test_prune_removes_aged_experiences_and_blocked_trades():
 
 def test_prune_preserves_active_semantic_rules_even_when_old():
     service = make_service()
-    old = (datetime.now(timezone.utc) - timedelta(days=250)).isoformat()
+    old = (datetime.now(UTC) - timedelta(days=250)).isoformat()
     service._collection = MemoryCollection([])
     service._blocked_collection = MemoryCollection([])
     service._semantic_rules_collection = MemoryCollection(
@@ -815,7 +808,7 @@ def test_prune_preserves_active_semantic_rules_even_when_old():
 
 
 def sl_decay_snapshot(ages: list[float], pnls: list[float]) -> dict:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     updates, closes = sl_tightening_cases(len(ages), "WIN", 1.0)
     for update, close, age, pnl in zip(updates, closes, ages, pnls, strict=True):
         timestamp = (now - timedelta(days=age)).isoformat()

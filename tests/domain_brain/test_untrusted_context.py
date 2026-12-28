@@ -9,7 +9,6 @@ from src.analyzer.prompts.untrusted_context import (
     wrap_untrusted,
 )
 from src.utils.prompt_budget import PromptBudgetPolicy
-from tests.domain_brain.test_prompt_contracts import make_builder
 
 
 def test_instruction_line_is_replaced_and_counted():

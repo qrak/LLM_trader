@@ -2,7 +2,7 @@
 
 import os
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -34,7 +34,7 @@ CORRECTED_LESSON = (
 
 PARSE_FAILURE_LOG = "Post-mortem: failed to parse LLM response (reason=%s) | preview: %s"
 
-ENTRY_TIME = datetime(2026, 6, 17, 8, 0, 0, tzinfo=timezone.utc)
+ENTRY_TIME = datetime(2026, 6, 17, 8, 0, 0, tzinfo=UTC)
 EXIT_TIME = ENTRY_TIME + timedelta(hours=20)
 
 POST_MORTEM_PAYLOAD = {

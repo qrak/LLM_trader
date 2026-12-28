@@ -78,8 +78,10 @@ class BrainRuleStore:
     def reactivate(self, rule_ids: list[str], dry_run: bool = False) -> bool:
 
         stored = self.collection.get(include=["documents", "metadatas"])
+        documents = stored["documents"] or []
+        metadatas = stored["metadatas"] or []
         entries = {
-            rule_id: (stored["documents"][index], stored["metadatas"][index])
+            rule_id: (documents[index], metadatas[index])
             for index, rule_id in enumerate(stored["ids"])
         }
         results = []
@@ -142,8 +144,9 @@ def _print_prompt_block(store: BrainRuleStore) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(reconfigure):
+        reconfigure(encoding="utf-8", errors="replace")
 
     parser = argparse.ArgumentParser(
         description="List, inspect and retire the semantic rules of a trading brain.",

@@ -2,31 +2,24 @@
 
 from __future__ import annotations
 
-import asyncio
-import dataclasses
 import json
-import socket
 import tempfile
 from contextlib import ExitStack
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import chromadb
-import httpx
 import pytest
 
 from src.managers.persistence_manager import PersistenceManager
 from src.trading.data_models import MarketConditions, Position, TradeDecision
-from src.trading.executor_handler import ACTIONABLE_SIGNALS, ExecutorHandler
-from src.trading.executor_reconciliation import LocalPositionReconciliation, position_identity
+from src.trading.executor_handler import ExecutorHandler
 from src.trading.lifecycle import (
     INTENT_ACTION_CLOSE,
-    INTENT_ACTION_UPDATE,
     INTENT_PENDING,
-    INTENT_UNKNOWN,
 )
 from src.trading.position_extractor import PositionExtractor
 from src.trading.stop_loss_tightening_policy import StopLossTighteningPolicy
@@ -67,7 +60,7 @@ def _handler(
 def _decision(**overrides: Any) -> TradeDecision:
 
     values: dict[str, Any] = {
-        "timestamp": datetime(2026, 4, 30, 12, 0, tzinfo=timezone.utc),
+        "timestamp": datetime(2026, 4, 30, 12, 0, tzinfo=UTC),
         "symbol": "BTC/USDC",
         "action": "BUY",
         "confidence": "HIGH",
@@ -88,7 +81,7 @@ def _wire(payload: dict[str, Any]) -> dict[str, Any]:
 
 def _fresh_stamp(seconds_ago: int = 0) -> str:
 
-    return (datetime.now(timezone.utc) - timedelta(seconds=seconds_ago)).isoformat()
+    return (datetime.now(UTC) - timedelta(seconds=seconds_ago)).isoformat()
 
 
 def _response(status_code: int, text: str = "executor down") -> MagicMock:
@@ -510,7 +503,7 @@ class TestPositionPersistence:
             stop_loss=62720.0,
             take_profit=64000.0,
             size=1.0,
-            entry_time=datetime(2026, 8, 13, 12, 6, tzinfo=timezone.utc),
+            entry_time=datetime(2026, 8, 13, 12, 6, tzinfo=UTC),
             atr_at_entry=451.47,
             atr_percentage_at_entry=0.71,
             stop_loss_type_at_entry="hard",
@@ -755,7 +748,7 @@ class TestEntryRollback:
 
 
 class TestExecutorSideExitBooking:
-    ENTRY_TIME = datetime(2026, 9, 20, 12, 4, 12, tzinfo=timezone.utc)
+    ENTRY_TIME = datetime(2026, 9, 20, 12, 4, 12, tzinfo=UTC)
 
     def _position(self, **overrides: Any) -> Position:
         values: dict[str, Any] = {
@@ -965,7 +958,7 @@ class TestBookedFillQuantity:
         strategy.persistence = SimpleNamespace(
             sqlite_history=SimpleNamespace(query=lambda **_: [{
                 "action": "CLOSE_LONG",
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
                 "price": 0.04797,
             }])
         )

@@ -283,8 +283,9 @@ def render_numbers(claims: dict) -> str:
 
 
 def main() -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(reconfigure):
+        reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="Write claims.json and the generated numbers sheet used by every public text.")
     parser.add_argument("--data-dir", default=None, type=Path)
     parser.add_argument("--market", default=None, help="market id prefix or label; default: the only active market")

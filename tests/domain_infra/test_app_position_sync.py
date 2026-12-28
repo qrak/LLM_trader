@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -11,7 +11,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 from src.app import BotServices, CryptoTradingBot
 from src.trading.data_models import TradeDecision
-from src.trading.executor_reconciliation import LocalPositionReconciliation, PositionIntentLedger
+from src.trading.executor_reconciliation import (
+    LocalPositionReconciliation,
+    PositionIntentLedger,
+)
 from src.trading.lifecycle import (
     RECONCILE_EXIT_BOOKED,
     RECONCILE_OPEN_EXECUTOR_REPORTED,
@@ -142,7 +145,7 @@ def open_outcome(state: str = RECONCILE_OPEN_EXECUTOR_REPORTED, **overrides: Any
     values: dict[str, Any] = {
         "state": state,
         "symbol": "BTC/USDC",
-        "checked_at": datetime.now(timezone.utc),
+        "checked_at": datetime.now(UTC),
     }
     values.update(overrides)
     return LocalPositionReconciliation(**values)
@@ -150,7 +153,7 @@ def open_outcome(state: str = RECONCILE_OPEN_EXECUTOR_REPORTED, **overrides: Any
 
 def update_decision(**overrides: Any) -> TradeDecision:
     values: dict[str, Any] = {
-        "timestamp": datetime(2026, 9, 21, 12, 4, tzinfo=timezone.utc),
+        "timestamp": datetime(2026, 9, 21, 12, 4, tzinfo=UTC),
         "symbol": "BTC/USDC",
         "action": "UPDATE",
         "confidence": "MEDIUM",

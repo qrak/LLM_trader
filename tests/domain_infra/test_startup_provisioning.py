@@ -11,19 +11,6 @@ import start as start_module
 from start import CompositionRoot
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
 def _probe(name: str, daemon: bool) -> threading.Thread:
     stop = threading.Event()
     thread = threading.Thread(target=stop.wait, name=name, daemon=daemon)

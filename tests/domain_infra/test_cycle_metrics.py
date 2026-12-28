@@ -1,10 +1,10 @@
 
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from src.managers.cycle_metrics import append_cycle, load_cycles, percentile, summarize
 
-NOW = datetime(2026, 10, 18, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 10, 18, 12, 0, tzinfo=UTC)
 
 
 def test_append_and_load_roundtrip(tmp_path):
@@ -108,7 +108,7 @@ async def test_dashboard_endpoint_summarizes_the_journal(tmp_path):
     append_cycle(
         tmp_path / "metrics" / "cycles.jsonl",
         {"signal": "HOLD", "latency_ms": 10.0, "inference_cost_usd": 0.125},
-        now=datetime.now(timezone.utc),
+        now=datetime.now(UTC),
     )
 
     summary = await router.get_cycle_metrics(days=1)

@@ -4,7 +4,12 @@ import math
 
 import pytest
 
-from src.analyzer.ev_diagnostics import EVCalculator, EVInputs, EVScenario, EVScenarioExtractor
+from src.analyzer.ev_diagnostics import (
+    EVCalculator,
+    EVInputs,
+    EVScenario,
+    EVScenarioExtractor,
+)
 
 CAPITAL = 10070.78
 ENTRY = 61595.56

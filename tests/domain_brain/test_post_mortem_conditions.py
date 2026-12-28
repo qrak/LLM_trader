@@ -1,8 +1,6 @@
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
-
-import pytest
 
 from src.managers.post_mortem_repository import PostMortemRepository
 from src.trading.brain_context import BrainContextProvider
@@ -49,7 +47,7 @@ def set_created(repository, post_id, stamp):
 
 def test_relevant_lessons_use_conditions_ttl_and_dedupe(tmp_path):
     repository = make_repository(tmp_path)
-    now = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 20, 12, tzinfo=UTC)
     matching = repository.insert_post_mortem(**payload("repeat_breakout"))
     set_created(repository, matching, (now - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"))
     duplicate = repository.insert_post_mortem(**payload("repeat_breakout", lesson="Newest duplicate"))
@@ -75,7 +73,7 @@ def test_relevant_lessons_use_conditions_ttl_and_dedupe(tmp_path):
 
 def test_relevant_lessons_fall_back_to_recency_without_conditions(tmp_path):
     repository = make_repository(tmp_path)
-    now = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 20, 12, tzinfo=UTC)
     newest = repository.insert_post_mortem(**payload("newest"))
     older = repository.insert_post_mortem(**payload("older"))
     set_created(repository, newest, (now - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S"))
