@@ -41,6 +41,7 @@ from .order_lifecycle import OrderIntent, OrderLifecycle
 from .rr_policy import format_rr_floor, resolve_entry_rr_floor
 from .stop_loss_tightening_policy import PROFIT_LOCK_TIERS
 from .strategy_profile import StrategyProfilePolicy
+from .threshold_defaults import apply_defaults
 
 EV_SCENARIOS_UNSPECIFIED = object()
 
@@ -592,6 +593,53 @@ class PositionManagementMixin:
             reasoning=f"Entry blocked: R/R {risk.rr_ratio:.2f} below minimum {min_rr_text}.{detail}",
         )
 
+    def _diagnostic_entry_telemetry(
+        self,
+        market_conditions: MarketConditions,
+        nearest_level_check: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+
+        if not self._strategy_profile_policy.ev_diagnostic_only:
+            return {}
+        try:
+            threshold = apply_defaults(
+                self.brain_service.get_dynamic_thresholds()
+            )["adx_strong_threshold"]
+        except Exception:  # noqa: BLE001
+            threshold = None
+        mismatches = None
+        if isinstance(nearest_level_check, dict):
+            raw = nearest_level_check.get("mismatches")
+            if isinstance(raw, list):
+                mismatches = [
+                    item for item in raw
+                    if isinstance(item, dict) and item.get("origin") == "analysis"
+                ]
+        return {
+            "transitional_di_inputs": {
+                key: self._printed_float(getattr(market_conditions, key, None))
+                for key in ("choppiness", "adx", "plus_di", "minus_di")
+            } | {"adx_strong_threshold": self._finite_float(threshold)},
+            "nearest_level_check": (
+                {"mismatches": mismatches} if mismatches is not None else None
+            ),
+        }
+
+    @staticmethod
+    def _finite_float(value: Any) -> float | None:
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        return number if math.isfinite(number) else None
+
+    @classmethod
+    def _printed_float(cls, value: Any) -> float | None:
+        number = cls._finite_float(value)
+        return round(number, 2) if number is not None else None
+
     async def _check_entry_ev(
         self,
         risk,
@@ -721,6 +769,7 @@ class PositionManagementMixin:
         decision_hash: str | None = None,
         market_microstructure: dict[str, Any] | None = None,
         ev_scenarios: Any = EV_SCENARIOS_UNSPECIFIED,
+        nearest_level_check: dict[str, Any] | None = None,
     ) -> TradeDecision:
 
         if self.account is None:
@@ -730,6 +779,7 @@ class PositionManagementMixin:
                 confluence_factors, decision_hash=decision_hash,
                 market_microstructure=market_microstructure,
                 ev_scenarios=ev_scenarios,
+                nearest_level_check=nearest_level_check,
             )
         async with self.account.entry_lock:
             return await self._open_new_position_impl(
@@ -738,6 +788,7 @@ class PositionManagementMixin:
                 confluence_factors, decision_hash=decision_hash,
                 market_microstructure=market_microstructure,
                 ev_scenarios=ev_scenarios,
+                nearest_level_check=nearest_level_check,
             )
 
     async def _open_new_position_impl(
@@ -755,6 +806,7 @@ class PositionManagementMixin:
         decision_hash: str | None = None,
         market_microstructure: dict[str, Any] | None = None,
         ev_scenarios: Any = EV_SCENARIOS_UNSPECIFIED,
+        nearest_level_check: dict[str, Any] | None = None,
     ) -> TradeDecision:
 
         direction = entry_direction(signal)
@@ -1046,6 +1098,7 @@ class PositionManagementMixin:
                 "rr_ratio_at_entry": rr_ratio_at_entry,
                 "trend_direction_at_entry": mc.trend_direction,
                 **(ev_diagnostics or {}),
+                **(self._diagnostic_entry_telemetry(mc, nearest_level_check) if paper_mode else {}),
             },
             order_id=order_id,
         )

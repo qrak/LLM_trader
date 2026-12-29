@@ -126,7 +126,7 @@ def test_prompt_metadata_exposes_strategy_profile():
     assert manager.build_prompt_metadata()["strategy_profile"] == "classic"
 
 
-def test_profile_resolution_and_policy_flags():
+def test_profile_resolution_and_policy_flags(tmp_path):
     assert normalize_strategy_profile("minimal") == "minimal"
     assert normalize_strategy_profile(None) == "default"
     assert strategy_profile_policy("default").nearest_tp_enforcement is True
@@ -136,6 +136,7 @@ def test_profile_resolution_and_policy_flags():
         assert policy.ev_gate_enabled is False
         assert policy.nearest_tp_enforcement is False
         assert policy.transitional_di_enabled is False
+    _assert_gate_comparison_report(tmp_path)
 
 
 def nearest_context(profile: str) -> AnalysisContext:
@@ -234,3 +235,75 @@ def test_rr_safety_validator_still_runs_for_relaxed_profiles(profile):
     assert result["analysis"]["signal"] == "HOLD"
     asserter.assert_called_once()
     model_manager.send_prompt.assert_awaited_once()
+
+
+def _assert_gate_comparison_report(tmp_path):
+    import json
+    import sqlite3
+
+    from scripts.gate_comparison import GateComparisonReport
+
+    quality = json.dumps({"eligible": True, "paper": True})
+    di_inputs = {
+        "choppiness": 50.0, "adx": 22.0, "plus_di": 30.0, "minus_di": 20.0,
+        "adx_strong_threshold": 25.0,
+    }
+
+    def add_pair(market_id: str, index: int, action: str, close_action: str, close_price: float, indicators: dict) -> None:
+        directory = tmp_path / "markets" / market_id
+        (directory / "trading").mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(directory / "trading" / "trade_history.db")
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS trade_history (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "timestamp TEXT, symbol TEXT, action TEXT, price REAL, stop_loss REAL, take_profit REAL, "
+            "position_size REAL, quote_amount REAL, quantity REAL, fee REAL, reasoning TEXT, "
+            "indicators_json TEXT, execution_quality TEXT)"
+        )
+        for timestamp, row_action, price, fee, payload in (
+            (f"2026-01-0{index}T00:00:00+00:00", action, 100.0, 0.1, json.dumps(indicators)),
+            (f"2026-01-0{index}T04:00:00+00:00", close_action, close_price, 0.1, None),
+        ):
+            connection.execute(
+                "INSERT INTO trade_history (timestamp, symbol, action, price, stop_loss, take_profit, "
+                "position_size, quote_amount, quantity, fee, reasoning, indicators_json, execution_quality) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (timestamp, "BTC/USDC", row_action, price, 0.0, 0.0, 0.06, 100.0, 1.0, fee, "", payload, quality),
+            )
+        connection.commit()
+        connection.close()
+
+    add_pair("classic-active", 1, "SELL", "CLOSE_SHORT", 110.0, {
+        "margin_pp": 1.0, "transitional_di_inputs": di_inputs,
+        "nearest_level_check": {"mismatches": [{"origin": "analysis"}]},
+    })
+    add_pair("classic-active", 2, "BUY", "CLOSE_LONG", 106.0, {
+        "margin_pp": 7.0, "transitional_di_inputs": di_inputs,
+        "nearest_level_check": {"mismatches": [{"origin": "ev_scenarios"}]},
+    })
+    add_pair("classic-active", 3, "SELL", "CLOSE_SHORT", 104.0, {"margin_pp": 6.0})
+    add_pair("classic-inactive", 1, "BUY", "CLOSE_LONG", 200.0, {"margin_pp": 1.0})
+    add_pair("classic-kucoin", 1, "BUY", "CLOSE_LONG", 200.0, {"margin_pp": 1.0})
+    markets = {
+        market_id: {
+            "exchange": "kucoin" if market_id == "classic-kucoin" else "binance",
+            "pair": "BTC/USDC", "timeframe": "4h",
+            "strategy_profile": "classic" if market_id != "minimal-active" else "minimal",
+        }
+        for market_id in ("classic-active", "classic-inactive", "classic-kucoin", "minimal-active")
+    }
+    (tmp_path / "markets").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "markets" / "index.json").write_text(
+        json.dumps({"active": ["classic-active", "classic-kucoin", "minimal-active"], "markets": markets}),
+        encoding="utf-8",
+    )
+
+    report = GateComparisonReport(tmp_path).render()
+
+    assert "Zamknięte wejścia: 3" in report
+    assert "classic-inactive" not in report
+    assert "classic-kucoin" not in report
+    assert "| EV | 3 | 1 | 0 | $-8.60 | $+1.60 | $+10.20 |" in report
+    assert report.count("| Transitional DI | 2 | 1 | 1 | $-4.40 | $+5.80 | $+10.20 |") == 1
+    assert report.count("| nearest TP | 2 | 1 | 1 | $-4.40 | $+5.80 | $+10.20 |") == 1
+    assert report.count("Zamknięte wejścia: 0") == 1
+    assert "brak danych" in report

@@ -128,14 +128,24 @@ async def test_diagnostic_ev_never_blocks_either_direction_in_paper(
     tmp_path: Path, profile: str, signal: str, side: str, stop: float, take: float,
 ) -> None:
     strategy, persistence, brain = _strategy(tmp_path, profile=profile)
+    brain.get_dynamic_thresholds.return_value = THRESHOLDS
     strategy.risk_manager.calculate_entry_parameters.return_value = _risk(
         side, 100.0, stop, take
+    )
+    conditions = MarketConditions(
+        atr=0.4, choppiness=48.08, adx=10.49, plus_di=25.93, minus_di=18.49,
     )
 
     decision = await strategy._open_new_position(
         signal=signal, confidence="HIGH", stop_loss=stop, take_profit=take,
         position_size=0.05, current_price=100.0, symbol="BTC/USDT",
-        reasoning="setup", market_conditions=MarketConditions(atr=0.4),
+        reasoning="setup", market_conditions=conditions,
+        nearest_level_check={"mismatches": [
+            {"side": side, "origin": "analysis", "claimed_tp": take,
+             "nearest": 101.0, "sources": ["support"]},
+            {"side": side, "origin": "ev_scenarios", "claimed_tp": take,
+             "nearest": 101.0, "sources": ["support"]},
+        ]},
         ev_scenarios=_scenario(side, stop, take),
     )
 
@@ -146,6 +156,17 @@ async def test_diagnostic_ev_never_blocks_either_direction_in_paper(
     assert decision.indicators_json["p_be"] > 0
     assert decision.indicators_json["margin_pp"] < 0
     assert decision.indicators_json["net_rr"] > 0
+    assert decision.indicators_json["transitional_di_inputs"] == {
+        "choppiness": 48.08,
+        "adx": 10.49,
+        "plus_di": 25.93,
+        "minus_di": 18.49,
+        "adx_strong_threshold": 25.0,
+    }
+    assert decision.indicators_json["nearest_level_check"] == {"mismatches": [
+        {"side": side, "origin": "analysis", "claimed_tp": take,
+         "nearest": 101.0, "sources": ["support"]},
+    ]}
 
 
 @pytest.mark.parametrize("profile", ["classic", "minimal"])
@@ -161,6 +182,7 @@ async def test_diagnostic_ev_missing_scenarios_do_not_block_paper(
         signal="BUY", confidence="HIGH", stop_loss=95.0, take_profit=110.0,
         position_size=0.05, current_price=100.0, symbol="BTC/USDT",
         reasoning="setup", market_conditions=MarketConditions(atr=0.4),
+        nearest_level_check={"mismatches": []},
         ev_scenarios=[],
     )
 
@@ -168,6 +190,7 @@ async def test_diagnostic_ev_missing_scenarios_do_not_block_paper(
     assert strategy.current_position is not None
     persistence.async_save_position.assert_awaited_once()
     brain.vector_memory.store_blocked_trade.assert_not_called()
+    assert decision.indicators_json["nearest_level_check"] == {"mismatches": []}
 
 
 @pytest.mark.parametrize("profile", ["default", "current"])

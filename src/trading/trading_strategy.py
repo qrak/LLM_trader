@@ -1139,6 +1139,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                     market_conditions, confluence_factors,
                     decision_hash=hash_decision(signal, symbol, analysis),
                     market_microstructure=analysis_result.get("market_microstructure"),
+                    nearest_level_check=analysis.get("nearest_level_check"),
                     **ev_kwargs,
                 )
 
