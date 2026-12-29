@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import math
 import time
 from dataclasses import dataclass
@@ -89,7 +90,7 @@ class JevClient:
         started = time.perf_counter()
         payload = {"model": self.model, "state": state, "questions": questions}
         try:
-            async with httpx.AsyncClient(
+            async with asyncio.timeout(self.timeout_seconds), httpx.AsyncClient(
                 timeout=self.timeout_seconds, transport=self._transport
             ) as client:
                 response = await client.post(
@@ -97,6 +98,8 @@ class JevClient:
                     json=payload,
                     headers={"Authorization": f"Bearer {self.api_key}"},
                 )
+        except (TimeoutError, httpx.TimeoutException) as exc:
+            raise JevError("jev request timeout") from exc
         except httpx.HTTPError as exc:
             raise JevError(f"jev request failed: {exc}") from exc
         if response.status_code != httpx.codes.OK:

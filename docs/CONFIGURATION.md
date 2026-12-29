@@ -246,7 +246,7 @@ provider's API key missing, provisioning logs a warning and leaves both classifi
 |---|---|
 | `enabled` | `true` turns both Jev classifiers on |
 | `provider` | `commandcode`, `opencode` or `openrouter`; picks the endpoint, model and API key below |
-| `url` / `model` | Optional override; leave unset so `provider` picks the endpoint/model. A value equal to another provider's default is rejected |
+| `url` / `model` | Optional override; leave unset so `provider` picks the endpoint/model. Use trusted HTTPS endpoints without credentials. Another provider's registered host or default model is rejected |
 | `timeout_seconds` | Positive hard limit in seconds on one call; a timeout fails open |
 | `input_cost_per_million` | Optional fallback price per million input tokens when the response has no `usage.cost`; unset uses the provider's default |
 

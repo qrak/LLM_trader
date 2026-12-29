@@ -78,7 +78,7 @@ is rejected with `422`; use **Rynki**.
 The **Rynki** tab is a table with one row per independent analysis cycle:
 **Para** (pair input), **Interwał** (timeframe select), **Giełda** (exchange select: `auto` or a
 supported exchange), **Provider LLM** (provider select showing the configured model and whether its
-key is available), **Profil** (strategy-profile select: `default`, `classic`, `current` or
+key is available), **Profil** (strategy-profile select: `default`, `classic`, `current`, `current+` or
 `minimal`; named options are marked `(paper only)`), **Analizy/dobę** (1440 / timeframe minutes;
 `1w` is shown as `1/tydz.`) and **Akcje**. One row is one pair + timeframe + exchange + provider +
 strategy profile; rows are never a cross product. The same pair, timeframe and exchange may appear

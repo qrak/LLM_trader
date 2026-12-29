@@ -103,7 +103,8 @@ class RagEngine:
             if self.news_manager.get_database_size() < 10:  # type: ignore[reportOptionalMemberAccess]
                 await self.refresh_market_data()
                 self.last_update = datetime.now(UTC)
-            self._schedule_news_classification()
+            else:
+                self._schedule_news_classification()
         except Exception:
             self.logger.exception("Error initializing RAG engine")
 
@@ -166,8 +167,8 @@ class RagEngine:
             updated = await asyncio.to_thread(self._update_news_database, articles)
             if updated:
                 self._build_indices()
-                self._schedule_news_classification()
                 self.logger.debug("News database updated; rebuilt indices")
+        self._schedule_news_classification()
 
     def _update_news_database(self, articles: list) -> bool:
         with self._news_lock:
@@ -185,13 +186,18 @@ class RagEngine:
     async def _classify_news(self) -> None:
         if not self.jev_news_classifier or not self.news_manager:
             return
+        retries = 0
         try:
             while True:
                 with self._news_lock:
                     live = list(self.news_manager.news_database)
                     snapshot = [dict(article) for article in live]
                 try:
-                    await self.jev_news_classifier.classify(snapshot)
+                    remaining = sum(not isinstance(a.get("jev"), dict) for a in snapshot)
+                    limit = min(remaining, self.jev_news_classifier.batch_limit)
+                    if limit <= 0:
+                        break
+                    labelled = await self.jev_news_classifier.classify(snapshot)
                 except asyncio.CancelledError:
                     self._merge_classified_news(live, snapshot)
                     raise
@@ -199,6 +205,14 @@ class RagEngine:
                     self.logger.warning("Jev news classification failed: %s", e)
                 else:
                     await asyncio.to_thread(self._merge_classified_news, live, snapshot)
+                    if labelled == limit:
+                        retries = 0
+                        if remaining > limit:
+                            continue
+                    elif retries < 2:
+                        await asyncio.sleep(2 ** retries)
+                        retries += 1
+                        continue
                 if self._is_closed or not self._news_classification_pending:
                     break
                 self._news_classification_pending = False

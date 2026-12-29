@@ -859,15 +859,13 @@ class Config:
         provider = self.JEV_PROVIDER
         if not raw:
             return JEV_PROVIDERS[provider][0]
-        for name, defaults in JEV_PROVIDERS.items():
-            if name != provider and raw == defaults[0]:
-                raise ValueError(
-                    f"[jev] url is the {name} default but provider is {provider}; "
-                    f"remove url or set the {provider} endpoint"
-                )
         parsed = urlparse(raw)
-        if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None:
             raise ValueError("[jev] url must be an https URL without credentials")
+        host = parsed.hostname.rstrip(".")
+        for name, defaults in JEV_PROVIDERS.items():
+            if name != provider and host == urlparse(defaults[0]).hostname:
+                raise ValueError(f"[jev] url uses the {name} host but provider is {provider}")
         return raw
 
     @property

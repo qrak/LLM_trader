@@ -339,6 +339,39 @@ async def test_rag_engine_drops_label_when_body_changes_during_classification(tm
     assert "jev" not in articles[0]
 
 
+@pytest.mark.asyncio
+async def test_news_backlog_drains_after_transient_error(tmp_path, monkeypatch):
+    client = FakeJevClient(error_at=1)
+    articles = [make_article(i) for i in range(60)]
+    classifier = JevNewsClassifier(MagicMock(), client, tmp_path / "j.jsonl", "m")
+    engine = make_engine(FakeNewsManager(articles), classifier)
+    delay = AsyncMock()
+    monkeypatch.setattr("src.rag.rag_engine.asyncio.sleep", delay)
+    await engine.initialize()
+    await engine._news_classification_task
+    assert all("jev" in item for item in articles)
+    assert len(client.calls) == 61
+    delay.assert_awaited_once()
+
+
+def test_news_update_persists_immediately_after_label_save(tmp_path, monkeypatch):
+    from src.rag.file_handler import RagFileHandler
+    from src.rag.news_manager import NewsManager
+
+    monkeypatch.setattr(RagFileHandler, "_resolve_base_dir", lambda *args: str(tmp_path))
+    parser = MagicMock()
+    parser.format_utils.parse_timestamp.return_value = 4102444800.0
+    files = RagFileHandler(MagicMock(), MagicMock(DATA_DIR="data"), parser)
+    processor = MagicMock()
+    processor.get_article_timestamp.return_value = 4102444800.0
+    manager = NewsManager(MagicMock(), files, processor, min_body_chars=50)
+    manager.news_database = [dict(make_article(1), jev={"relevant": 0.9})]
+    files.save_news_articles(manager.news_database, True)
+    assert len(files.load_news_articles()) == 1
+    assert manager.update_news_database([make_article(2)])
+    assert {item["id"] for item in files.load_news_articles()} == {"article-1", "article-2"}
+
+
 def test_news_manager_clears_jev_when_body_is_replaced():
     from src.rag.news_manager import NewsManager
 

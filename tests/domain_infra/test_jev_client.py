@@ -1,3 +1,4 @@
+import asyncio
 import configparser
 import json
 from pathlib import Path
@@ -188,6 +189,23 @@ def test_jev_provider_selects_endpoint_model_cost_and_key():
 def test_jev_rejects_an_unknown_provider():
     with pytest.raises(ValueError, match="provider"):
         _ = make_config({"provider": "unknown"}).JEV_PROVIDER
+
+
+@pytest.mark.asyncio
+async def test_jev_deadline_covers_entire_request():
+    async def slow(request):
+        await asyncio.sleep(0.1)
+        return httpx.Response(200, json=ANSWERS)
+
+    client = make_client(slow)
+    client.timeout_seconds = 0.01
+    with pytest.raises(JevError, match="timeout"):
+        await client.ask({}, {"relevant": {"type": "noul"}})
+
+
+def test_jev_rejects_foreign_host_with_custom_path():
+    with pytest.raises(ValueError, match="commandcode"):
+        _ = make_config({"provider": "opencode", "url": "https://API.CommandCode.ai.:443/custom"}).JEV_URL
 
 
 def test_jev_rejects_unknown_boolean_invalid_overrides_and_foreign_defaults():

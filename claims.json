@@ -9,16 +9,16 @@
     "stars": 143,
     "forks": 49,
     "open_issues": 0,
-    "commits": 719,
+    "commits": 720,
     "releases": 14,
     "measured_at": "2026-12-29",
     "source": "carried from previous claims.json"
   },
   "tests": {
-    "collected": 1698,
-    "runnable": 1698,
+    "collected": 1702,
+    "runnable": 1702,
     "deselected": 0,
-    "suite_seconds": 66,
+    "suite_seconds": 79,
     "command_full": "python -m pytest tests -q",
     "command_ci": "python -m pytest tests -q -m \"not integration\"",
     "measured_at": "2026-12-29"

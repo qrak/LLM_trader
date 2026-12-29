@@ -125,7 +125,7 @@ class NewsManager:
         combined = self.news_database + unique
         combined.sort(key=self.article_processor.get_article_timestamp, reverse=True)
         self.news_database = self.file_handler.filter_articles_by_age(combined, max_age_seconds=86400)
-        self.file_handler.save_news_articles(self.news_database)
+        self.file_handler.save_news_articles(self.news_database, True)
         if self.news_archive is not None:
             self.news_archive.append(self.news_database)
 
