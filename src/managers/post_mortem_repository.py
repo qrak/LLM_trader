@@ -1,5 +1,6 @@
 
 
+import json
 import math
 import sqlite3
 import threading
@@ -17,6 +18,7 @@ class PostMortemRepository:
         "volatility_level",
         "choppiness_at_entry",
     )
+    MIGRATION_COLUMNS = (*CONDITION_COLUMNS, "jev_classification")
     LESSON_MAX_AGE_DAYS = 90
     ADX_MATCH_TOLERANCE = 5.0
     RSI_MATCH_TOLERANCE = 7.0
@@ -60,13 +62,14 @@ class PostMortemRepository:
                         atr_percentage_at_entry REAL,
                         volatility_level   TEXT,
                         choppiness_at_entry REAL,
+                        jev_classification TEXT,
                         created_at         TEXT NOT NULL DEFAULT (datetime('now'))
                     );
                     CREATE INDEX IF NOT EXISTS idx_pm_created_at ON trade_post_mortem(created_at DESC);
                     CREATE INDEX IF NOT EXISTS idx_pm_symbol ON trade_post_mortem(symbol);
                 """)
                 columns = {row[1] for row in conn.execute("PRAGMA table_info(trade_post_mortem)")}
-                missing = [column for column in self.CONDITION_COLUMNS if column not in columns]
+                missing = [column for column in self.MIGRATION_COLUMNS if column not in columns]
                 if missing:
                     raise RuntimeError(
                         "trade_post_mortem is missing columns " + ", ".join(missing)
@@ -107,6 +110,7 @@ class PostMortemRepository:
         pnl_pct: float | None,
         close_reason: str | None,
         conditions: dict[str, Any] | None = None,
+        jev_classification: dict[str, Any] | None = None,
     ) -> int:
 
         with self._lock:
@@ -121,12 +125,14 @@ class PostMortemRepository:
                         (trade_id, symbol, direction, verdict, llm_analysis,
                          expected_vs_actual, lesson_learned, pnl_pct, close_reason,
                          trend_direction, adx_at_entry, rsi_at_entry,
-                         atr_percentage_at_entry, volatility_level, choppiness_at_entry)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         atr_percentage_at_entry, volatility_level, choppiness_at_entry,
+                         jev_classification)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (trade_id, symbol, direction, verdict, llm_analysis,
                      expected_vs_actual, lesson_learned, pnl_pct, close_reason,
-                     *condition_values),
+                     *condition_values,
+                     json.dumps(jev_classification) if jev_classification is not None else None),
                 )
                 post_mortem_id = cursor.lastrowid
                 conn.execute(
@@ -150,7 +156,7 @@ class PostMortemRepository:
                 rows = conn.execute(
                     """
                     SELECT id, symbol, direction, verdict, lesson_learned,
-                           llm_analysis, pnl_pct, close_reason, created_at
+                           llm_analysis, pnl_pct, close_reason, jev_classification, created_at
                     FROM trade_post_mortem
                     ORDER BY created_at DESC
                     LIMIT ?
@@ -241,7 +247,7 @@ class PostMortemRepository:
         cutoff = current_time - timedelta(days=age_days)
         selected_columns = [
             "id", "symbol", "direction", "verdict", "lesson_learned",
-            "pnl_pct", "close_reason", "created_at",
+            "pnl_pct", "close_reason", "jev_classification", "created_at",
             *self.CONDITION_COLUMNS,
         ]
         cutoff_text = cutoff.strftime("%Y-%m-%d %H:%M:%S")

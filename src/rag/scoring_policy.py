@@ -10,6 +10,9 @@ if TYPE_CHECKING:
 
 FIELD_WEIGHTS = {"title": 10, "body": 3, "categories": 5, "tags": 4}
 
+JEV_PENALIZED_EVENT_TYPES = {"price_commentary", "rumor", "other"}
+JEV_BOOSTED_EVENT_TYPES = {"regulation", "security_exploit", "listing_delisting", "fundamental", "macro"}
+
 
 @dataclass(frozen=True)
 class ArticleScore:
@@ -22,6 +25,7 @@ class ArticleScore:
     coin_relevance_mult: float
     recency: float
     source_mult: float
+    jev_multiplier: float = 1.0
 
 
 class ArticleScoringPolicy:
@@ -57,8 +61,9 @@ class ArticleScoringPolicy:
 
         density_mult = self.calculate_density_modifier(article)
         source_mult = self._source_weight(article)
+        jev_multiplier = self.calculate_jev_multiplier(article)
 
-        final_score = base_score * density_mult * coin_relevance_mult * recency * source_mult
+        final_score = base_score * density_mult * coin_relevance_mult * recency * source_mult * jev_multiplier
 
         return ArticleScore(
             score=final_score,
@@ -70,7 +75,45 @@ class ArticleScoringPolicy:
             coin_relevance_mult=coin_relevance_mult,
             recency=recency,
             source_mult=source_mult,
+            jev_multiplier=jev_multiplier,
         )
+
+    @staticmethod
+    def calculate_jev_multiplier(article: dict[str, Any]) -> float:
+        jev = article.get("jev")
+        if not isinstance(jev, dict):
+            return 1.0
+
+        multiplier = 1.0
+        relevant = ArticleScoringPolicy._as_float(jev.get("relevant"))
+        if relevant is not None:
+            multiplier *= 0.5 + relevant
+        novelty = ArticleScoringPolicy._as_float(jev.get("novelty"))
+        if novelty is not None:
+            multiplier *= 0.75 + 0.5 * novelty
+        materiality = ArticleScoringPolicy._as_float(jev.get("materiality"))
+        if materiality is not None:
+            multiplier *= 0.75 + 0.25 * (materiality / 3.0)
+
+        event_type = jev.get("event_type")
+        confidence = ArticleScoringPolicy._as_float(jev.get("event_type_confidence"))
+        if confidence is not None and confidence >= 0.6:
+            if event_type in JEV_PENALIZED_EVENT_TYPES:
+                multiplier *= 0.75
+            elif event_type in JEV_BOOSTED_EVENT_TYPES:
+                multiplier *= 1.15
+
+        return min(2.0, max(0.25, multiplier))
+
+    @staticmethod
+    def _as_float(value: Any) -> float | None:
+        if value is None:
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        return number if math.isfinite(number) else None
 
     def _source_weight(self, article: dict[str, Any]) -> float:
 

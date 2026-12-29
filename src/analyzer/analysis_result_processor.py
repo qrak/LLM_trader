@@ -27,7 +27,6 @@ from src.utils.timeframe_validator import TimeframeValidator
 
 if TYPE_CHECKING:
     from src.analyzer.analysis_context import AnalysisContext
-    from src.analyzer.decision_gate import DecisionGate
     from src.managers.model_manager import ModelManager
 
 
@@ -41,7 +40,6 @@ class AnalysisResultProcessor:
         quality_scorer: PatternQualityScorer,
         risk_reward_validator: RiskRewardValidator,
         *,
-        decision_gate: DecisionGate | None = None,
         ev_scenario_extractor: EVScenarioExtractor | None = None,
         nearest_level_validator: NearestLevelValidator | None = None,
     ):
@@ -53,7 +51,6 @@ class AnalysisResultProcessor:
         self._trend_validator = trend_validator
         self._quality_scorer = quality_scorer
         self._risk_reward_validator = risk_reward_validator
-        self._decision_gate = decision_gate
         self._ev_scenario_extractor = ev_scenario_extractor or EVScenarioExtractor()
         self._nearest_level_validator = nearest_level_validator
 
@@ -156,8 +153,6 @@ class AnalysisResultProcessor:
         self._extract_ev_scenarios(parsed_response)
         self._validate_nearest_levels(parsed_response, adx_strong_threshold)
         self._log_analysis_result(parsed_response)
-        if self._decision_gate is not None:
-            await self._decision_gate.review(parsed_response, self.context)
 
         return self._format_analysis_response(parsed_response, cleaned_response)
 

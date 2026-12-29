@@ -80,7 +80,7 @@ def test_minimal_response_reasoning_and_pwin_are_neutral(verbosity):
     assert '"ev_scenarios"' in prompt
 
 
-@pytest.mark.parametrize("profile", ["default", "classic", "current"])
+@pytest.mark.parametrize("profile", ["default", "classic", "current", "current+"])
 def test_full_and_classic_profiles_keep_existing_reasoning_and_pwin(profile):
     prompt = render(profile)
 
@@ -88,7 +88,7 @@ def test_full_and_classic_profiles_keep_existing_reasoning_and_pwin(profile):
     assert "Base it on confluences, regime and structure;" in prompt
 
 
-@pytest.mark.parametrize("profile", ["default", "classic", "current", "minimal"])
+@pytest.mark.parametrize("profile", ["default", "classic", "current", "current+", "minimal"])
 def test_every_profile_shares_safety_rr_costs_and_json(profile):
     prompt = render(profile)
 
@@ -107,7 +107,7 @@ def test_every_profile_shares_safety_rr_costs_and_json(profile):
         assert shared in prompt
 
 
-@pytest.mark.parametrize("profile", ["default", "classic", "current", "minimal"])
+@pytest.mark.parametrize("profile", ["default", "classic", "current", "current+", "minimal"])
 def test_every_profile_resolves_placeholders_and_active_parameters(profile):
     prompt = render(profile)
 

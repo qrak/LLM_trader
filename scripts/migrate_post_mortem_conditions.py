@@ -33,7 +33,7 @@ class PostMortemConditionMigrator:
             if table is None:
                 return {"database": str(self.database), "table": False, "missing": [], "rows": 0}
             columns = {row[1] for row in conn.execute(f"PRAGMA table_info({self.TABLE})")}
-            missing = [column for column in PostMortemRepository.CONDITION_COLUMNS if column not in columns]
+            missing = [column for column in PostMortemRepository.MIGRATION_COLUMNS if column not in columns]
             rows = int(conn.execute(f"SELECT COUNT(*) FROM {self.TABLE}").fetchone()[0])
             fingerprint = hashlib.sha256(
                 f"{self.database}|{sorted(columns)}|{missing}|{rows}".encode()
@@ -94,7 +94,7 @@ class PostMortemConditionMigrationCli:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Add structured entry conditions to trade_post_mortem.",
+        description="Add missing trade_post_mortem columns (entry conditions and Jev classification).",
         epilog="Stop the bot before --apply; run without --apply first to review the dry-run report.",
     )
     parser.add_argument("--db", action="append", default=[], help="Explicit trade_history.db path")

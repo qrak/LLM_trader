@@ -812,7 +812,6 @@ async def test_analyzer_provisioning_injects_format_utils_into_the_pattern_engin
     root = object.__new__(CompositionRoot)
     root.config = make_config(DATA_DIR="data", TIMEFRAME="1h", CRYPTO_PAIR="BTC/USDC")
     root.logger = MagicMock()
-    root._build_decision_gate = MagicMock(return_value=None)
     format_utils = FormatUtils()
     utils = {
         "format_utils": format_utils,

@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import threading
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -45,6 +46,7 @@ class RagEngine:
         category_processor=None,
         ticker_manager=None,
         context_builder=None,
+        jev_news_classifier=None,
     ):
 
 
@@ -59,6 +61,7 @@ class RagEngine:
         self.category_processor = category_processor
         self.ticker_manager = ticker_manager
         self.context_builder = context_builder
+        self.jev_news_classifier = jev_news_classifier
 
         self.coingecko_api = coingecko_api
 
@@ -67,6 +70,9 @@ class RagEngine:
         self.update_interval = timedelta(hours=config.RAG_UPDATE_INTERVAL_HOURS)
 
         self._periodic_update_task: asyncio.Task[None] | None = None
+        self._news_classification_task: asyncio.Task[None] | None = None
+        self._news_classification_pending = False
+        self._news_lock = threading.Lock()
 
         self._update_lock = asyncio.Lock()
 
@@ -97,6 +103,7 @@ class RagEngine:
             if self.news_manager.get_database_size() < 10:  # type: ignore[reportOptionalMemberAccess]
                 await self.refresh_market_data()
                 self.last_update = datetime.now(UTC)
+            self._schedule_news_classification()
         except Exception:
             self.logger.exception("Error initializing RAG engine")
 
@@ -156,10 +163,75 @@ class RagEngine:
         )
 
         if isinstance(articles, list) and articles:
-            updated = await asyncio.to_thread(self.news_manager.update_news_database, articles)  # type: ignore[reportOptionalMemberAccess]
+            updated = await asyncio.to_thread(self._update_news_database, articles)
             if updated:
                 self._build_indices()
+                self._schedule_news_classification()
                 self.logger.debug("News database updated; rebuilt indices")
+
+    def _update_news_database(self, articles: list) -> bool:
+        with self._news_lock:
+            return self.news_manager.update_news_database(articles)  # type: ignore[reportOptionalMemberAccess]
+
+    def _schedule_news_classification(self) -> None:
+        if self._is_closed or not self.jev_news_classifier or not self.news_manager:
+            return
+        if self._news_classification_task and not self._news_classification_task.done():
+            self._news_classification_pending = True
+            return
+        self._news_classification_pending = False
+        self._news_classification_task = asyncio.create_task(self._classify_news())
+
+    async def _classify_news(self) -> None:
+        if not self.jev_news_classifier or not self.news_manager:
+            return
+        try:
+            while True:
+                with self._news_lock:
+                    live = list(self.news_manager.news_database)
+                    snapshot = [dict(article) for article in live]
+                try:
+                    await self.jev_news_classifier.classify(snapshot)
+                except asyncio.CancelledError:
+                    self._merge_classified_news(live, snapshot)
+                    raise
+                except Exception as e:  # noqa: BLE001
+                    self.logger.warning("Jev news classification failed: %s", e)
+                else:
+                    await asyncio.to_thread(self._merge_classified_news, live, snapshot)
+                if self._is_closed or not self._news_classification_pending:
+                    break
+                self._news_classification_pending = False
+        finally:
+            self._news_classification_task = None
+            if self._news_classification_pending and not self._is_closed:
+                self._news_classification_pending = False
+                self._schedule_news_classification()
+
+    def _merge_classified_news(
+        self, live: list[dict[str, Any]], snapshot: list[dict[str, Any]]
+    ) -> None:
+        with self._news_lock:
+            changed = False
+            for article, labelled in zip(live, snapshot, strict=True):
+                if not isinstance(labelled.get("jev"), dict):
+                    continue
+                if article.get("body") != labelled.get("body"):
+                    continue
+                article["jev"] = labelled["jev"]
+                changed = True
+            if changed:
+                self._save_classified_news_locked()
+
+    def _save_classified_news_locked(self) -> None:
+        if not self.news_manager or not hasattr(self.news_manager, "file_handler"):
+            return
+        if not any(isinstance(article.get("jev"), dict) for article in self.news_manager.news_database):
+            return
+        try:
+            self.news_manager.file_handler.save_news_articles(self.news_manager.news_database, True)
+        except Exception as e:  # noqa: BLE001
+            self.logger.warning("Saving Jev news labels failed: %s", e)
 
     async def _safe_fetch_news(self) -> list:
 
@@ -457,6 +529,13 @@ class RagEngine:
             self._periodic_update_task.cancel()
             try:
                 await self._periodic_update_task
+            except asyncio.CancelledError:
+                pass
+
+        if self._news_classification_task and not self._news_classification_task.done():
+            self._news_classification_task.cancel()
+            try:
+                await self._news_classification_task
             except asyncio.CancelledError:
                 pass
 

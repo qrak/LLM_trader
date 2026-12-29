@@ -94,12 +94,12 @@ class RagFileHandler:
 
         return filtered_articles
 
-    def save_news_articles(self, articles: list[dict]):
+    def save_news_articles(self, articles: list[dict], force: bool = False):
         if not articles:
             return
 
         current_time = time.time()
-        if current_time - self._last_news_save_time < 1:
+        if not force and current_time - self._last_news_save_time < 1:
             self.logger.debug("Skipping news save, too soon after previous save")
             return
 
@@ -254,4 +254,3 @@ class RagFileHandler:
         except Exception as e:
             self.logger.error("Error loading RAG priorities: %s", e, exc_info=True)  # noqa: G201
             return None
-

@@ -15,7 +15,6 @@ from src.analyzer.analysis_context import AnalysisContext
 from src.analyzer.analysis_engine import AnalysisEngine
 from src.analyzer.analysis_result_processor import AnalysisResultProcessor
 from src.analyzer.decision_contract import validate_decision_payload
-from src.analyzer.decision_gate import DecisionGate
 from src.analyzer.pattern_quality_scorer import PatternQualityScorer
 from src.analyzer.risk_reward_validator import RiskRewardValidator
 from src.analyzer.trend_validator import TrendValidator
@@ -159,7 +158,7 @@ def test_sl_atr_distance_is_computed_by_python():
     assert "sl_atr_distance" not in no_atr
 
 
-def make_json_parser_processor(first_response: str, decision_gate=None):
+def make_json_parser_processor(first_response: str):
     model_manager = MagicMock()
     model_manager.send_prompt = AsyncMock(return_value=first_response)
     processor = AnalysisResultProcessor(
@@ -169,7 +168,6 @@ def make_json_parser_processor(first_response: str, decision_gate=None):
         trend_validator=TrendValidator(),
         quality_scorer=PatternQualityScorer(),
         risk_reward_validator=RiskRewardValidator(),
-        decision_gate=decision_gate,
     )
     return processor, model_manager
 
@@ -506,42 +504,6 @@ async def test_hold_clears_stale_execution_fields_and_blocked_buy_rewrites_mediu
         assert analysis["position_size"] == 0.0
         assert "5) ACTION & NEXT CHECK: BUY" not in result["raw_response"]
         assert model.send_prompt.await_count == expected_calls
-
-
-class GateClient:
-    api_key = "key"
-    model = "openai/gpt-6-luna-decisions"
-
-    async def ask(self, state, questions):
-        return {
-            "answers": {
-                "edge_now": {"noul": 0.35},
-                "direction": {"choice": "short", "confidence": 0.8},
-                "quality": {"score": 0.2, "confidence": 0.8},
-            },
-            "usage": {"input_tokens": 640, "output_tokens": 0, "cost": 0.00006},
-        }
-
-
-async def test_the_gate_line_lands_above_the_narrative_and_the_block_still_parses(tmp_path):
-
-    gate = DecisionGate(
-        logger=MagicMock(),
-        client=GateClient(),
-        mode="size",
-        min_confidence_pct=20,
-        journal_path=tmp_path / "gate.jsonl",
-    )
-    processor, _ = make_json_parser_processor(json_object_reply("BUY"), decision_gate=gate)
-
-    result = await processor.process_analysis(system_prompt="system", prompt="prompt")
-
-    assert result["raw_response"].startswith("Decision gate (independent model, size only):")
-    assert NARRATIVE_ONLY in result["raw_response"]
-    assert result["analysis"]["position_size"] == 0.04
-    block = result["raw_response"].split("```json", 1)[1].rsplit("```", 1)[0]
-    assert json.loads(block)["analysis"]["position_size"] == 0.04
-    assert result["decision_gate"]["multiplier"] == 0.5
 
 
 async def test_reply_without_a_json_block_falls_back_without_a_second_request():

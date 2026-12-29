@@ -17,6 +17,9 @@ ALLOWLIST: dict[str, str] = {
     "general.pair_providers": "optional per-row market list; absent means default for every row, commented in the template",
     "general.strategy_profiles": "optional per-row strategy profile list; absent means default for every row, commented in the template",
     "dashboard.trusted_networks": "optional CIDR allowlist; absent means loopback only, commented in the template",
+    "jev.url": "optional override; absent uses the provider endpoint, commented in the template",
+    "jev.model": "optional override; absent uses the provider model, commented in the template",
+    "jev.input_cost_per_million": "optional override; absent uses the provider price, commented in the template",
 }
 
 

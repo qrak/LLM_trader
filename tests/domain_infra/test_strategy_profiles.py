@@ -42,14 +42,14 @@ def test_default_profile_keeps_the_old_id_and_label():
 
 def test_named_profiles_get_new_ids_labels_and_are_paper_only():
     specs = parse(
-        crypto_pairs="BTC/USDC,BTC/USDC,BTC/USDC,BTC/USDC",
-        timeframes="4h,4h,4h,4h",
-        pair_exchanges="binance,binance,binance,binance",
-        strategy_profiles="default,classic,current,minimal",
+        crypto_pairs="BTC/USDC,BTC/USDC,BTC/USDC,BTC/USDC,BTC/USDC",
+        timeframes="4h,4h,4h,4h,4h",
+        pair_exchanges="binance,binance,binance,binance,binance",
+        strategy_profiles="default,classic,current,current+,minimal",
     )
     assert [spec.strategy_profile for spec in specs] == list(STRATEGY_PROFILES)
     ids = [spec.market_id("spot", False) for spec in specs]
-    assert len(set(ids)) == 4
+    assert len(set(ids)) == len(STRATEGY_PROFILES)
     assert ids[0] == legacy_market_id(specs[0])
     for spec in specs[1:]:
         material = [spec.exchange, spec.pair, spec.timeframe, "spot", False, spec.strategy_profile]

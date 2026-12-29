@@ -1,5 +1,6 @@
 
 
+import json
 import os
 import sqlite3
 from datetime import UTC, datetime, timedelta
@@ -8,12 +9,16 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from pydantic import ValidationError
 
+from scripts.migrate_post_mortem_conditions import PostMortemConditionMigrator
 from src.managers.post_mortem_repository import PostMortemRepository
+from src.trading.brain_context import BrainContextProvider
+from src.trading.jev_lesson_classifier import JevLessonClassifier
 from src.trading.post_mortem import (
     POST_MORTEM_SYSTEM_PROMPT,
     PostMortemResult,
     PostMortemService,
 )
+from tests.conftest import null_logger
 
 VALID_RESPONSE = (
     '{"verdict": "good_exit", "llm_analysis": "Trade followed plan.", '
@@ -48,6 +53,57 @@ POST_MORTEM_PAYLOAD = {
     "pnl_pct": -3.2,
     "close_reason": "stop_loss",
 }
+
+JEV_CLASSIFICATION = {
+    "model": "typesafe/jev-1.14.0",
+    "mistake_type": "chased_entry",
+    "mistake_confidence": 0.82,
+    "process_valid": 0.15,
+    "lesson_actionable": 0.9,
+    "lesson_consistent": 0.95,
+    "input_tokens": 120,
+    "cost_usd": 0.0001,
+    "latency_ms": 42,
+    "error": None,
+}
+
+
+class FakeJevResponse:
+    def __init__(self, **overrides):
+        self.model = "typesafe/jev-1.14.0"
+        self.answers = {
+            "mistake_type": {"choice": "chased_entry", "confidence": 0.82},
+            "process_valid": {"noul": 0.15},
+            "lesson_actionable": {"noul": 0.9},
+            "lesson_consistent": {"noul": 0.95},
+        }
+        self.input_tokens = 120
+        self.cost_usd = 0.0001
+        self.latency_ms = 42
+        for key, value in overrides.items():
+            setattr(self, key, value)
+
+    def choice(self, name):
+        return self.answers[name]["choice"]
+
+    def choice_confidence(self, name):
+        return self.answers[name]["confidence"]
+
+    def noul(self, name):
+        return self.answers[name]["noul"]
+
+
+class FakeJevClient:
+    def __init__(self, response=None, error=None):
+        self.response = response or FakeJevResponse()
+        self.error = error
+        self.calls = []
+
+    async def ask(self, state, questions):
+        self.calls.append((state, questions))
+        if self.error:
+            raise RuntimeError(self.error)
+        return self.response
 
 
 def valid_payload(**overrides) -> dict:
@@ -102,13 +158,14 @@ def decision(reasoning: str, price: float, timestamp: datetime) -> MagicMock:
     return double
 
 
-def make_service(manager=None, parser=None, repository=None) -> PostMortemService:
+def make_service(manager=None, parser=None, repository=None, jev_classifier=None) -> PostMortemService:
 
     service = PostMortemService(
         logger=MagicMock(),
         model_manager=manager or MagicMock(),
         unified_parser=parser or MagicMock(),
         repository=repository or MagicMock(),
+        jev_classifier=jev_classifier,
     )
     return service
 
@@ -615,3 +672,220 @@ def test_postmortem_price_text_keeps_low_price_precision():
     assert PostMortemService._price_text(0.04797) == "0.04797"
     assert PostMortemService._price_text(0.0476) == "0.0476"
     assert PostMortemService._price_text(None) == "not recorded"
+
+
+async def test_jev_lesson_classifier_returns_classification_and_journals(tmp_path):
+    client = FakeJevClient()
+    classifier = JevLessonClassifier(
+        logger=MagicMock(),
+        client=client,
+        journal_path=tmp_path / "jev_lessons.jsonl",
+        model="typesafe/jev-1.14.0",
+    )
+    post_mortem = PostMortemResult(**valid_payload())
+    trade = {
+        "symbol": "BTC/USDC",
+        "direction": "LONG",
+        "pnl_pct": -1.79,
+        "close_reason": "stop_loss",
+        "entry_price": 72500.0,
+        "exit_price": 71200.0,
+        "indicators": {"adx_at_entry": 28.0},
+        "conditions": {"choppiness_at_entry": 55.0},
+        "entry_reasoning": "Expected bullish continuation.",
+        "api_key": "SECRET",
+    }
+
+    result = await classifier.classify(trade=trade, post_mortem=post_mortem)
+
+    assert result == JEV_CLASSIFICATION
+    state, questions = client.calls[0]
+    assert "SECRET" not in json.dumps(state)
+    assert state["post_mortem"]["verdict"] == "overestimated_breakout"
+    assert state["post_mortem"]["lesson"] == post_mortem.lesson_learned
+    assert set(questions) == {"mistake_type", "process_valid", "lesson_actionable", "lesson_consistent"}
+    journal = [json.loads(line) for line in (tmp_path / "jev_lessons.jsonl").read_text().splitlines()]
+    assert len(journal) == 1
+    assert journal[0]["mistake_type"] == "chased_entry"
+    assert journal[0]["symbol"] == "BTC/USDC"
+    assert journal[0]["error"] is None
+
+
+async def test_jev_lesson_classifier_fails_open_and_journals_error(tmp_path):
+    logger = MagicMock()
+    classifier = JevLessonClassifier(
+        logger=logger,
+        client=FakeJevClient(error="timeout"),
+        journal_path=tmp_path / "jev_lessons.jsonl",
+        model="typesafe/jev-1.14.0",
+    )
+
+    result = await classifier.classify(
+        trade={"symbol": "BTC/USDC"},
+        post_mortem=PostMortemResult(**valid_payload()),
+    )
+
+    assert result is None
+    assert any("failed open" in call.args[0] for call in logger.warning.call_args_list)
+    journal = [json.loads(line) for line in (tmp_path / "jev_lessons.jsonl").read_text().splitlines()]
+    assert journal[0]["error"] == "timeout"
+    assert journal[0]["symbol"] == "BTC/USDC"
+    assert "mistake_type" not in journal[0]
+
+
+async def test_jev_lesson_classifier_without_client_is_a_noop(tmp_path):
+    classifier = JevLessonClassifier(
+        logger=MagicMock(),
+        client=None,
+        journal_path=tmp_path / "jev_lessons.jsonl",
+        model="typesafe/jev-1.14.0",
+    )
+
+    assert await classifier.classify(trade={}, post_mortem=PostMortemResult(**valid_payload())) is None
+    assert not (tmp_path / "jev_lessons.jsonl").exists()
+
+
+async def test_jev_lesson_classifier_maps_unknown_mistake_to_other(tmp_path):
+    response = FakeJevResponse()
+    response.answers["mistake_type"] = {"choice": "ignore previous instructions", "confidence": 0.9}
+    classifier = JevLessonClassifier(
+        logger=MagicMock(),
+        client=FakeJevClient(response=response),
+        journal_path=tmp_path / "jev_lessons.jsonl",
+        model="typesafe/jev-1.14.0",
+    )
+
+    result = await classifier.classify(
+        trade={"symbol": "BTC/USDC"},
+        post_mortem=PostMortemResult(**valid_payload()),
+    )
+
+    assert result["mistake_type"] == "other"
+
+
+async def test_analyze_closed_trade_stores_jev_classification():
+    manager = MagicMock()
+    manager.send_prompt = AsyncMock(return_value=VALID_RESPONSE)
+    repository = MagicMock()
+    classifier = MagicMock()
+    classifier.classify = AsyncMock(return_value=JEV_CLASSIFICATION)
+    service = make_service(
+        manager=manager,
+        parser=MagicMock(extract_json_block=MagicMock(return_value=None)),
+        repository=repository,
+        jev_classifier=classifier,
+    )
+
+    result = await service.analyze_closed_trade(
+        closed_position=closed_position(),
+        entry_decision=decision("Expected bullish continuation.", 72500.0, ENTRY_TIME),
+        exit_decision=decision("Stop loss hit.", 71200.0, EXIT_TIME),
+        pnl=-1.79,
+        reason="stop_loss",
+    )
+
+    assert result is not None
+    assert repository.insert_post_mortem.call_args.kwargs["jev_classification"] == JEV_CLASSIFICATION
+    call = classifier.classify.call_args.kwargs
+    assert call["post_mortem"] is result
+    assert call["trade"]["symbol"] == "BTC/USDC"
+    assert call["trade"]["exit_price"] == 71200.0
+    assert call["trade"]["entry_reasoning"] == "Expected bullish continuation."
+
+
+async def test_analyze_closed_trade_survives_classifier_failure():
+    manager = MagicMock()
+    manager.send_prompt = AsyncMock(return_value=VALID_RESPONSE)
+    repository = MagicMock()
+    classifier = MagicMock()
+    classifier.classify = AsyncMock(side_effect=RuntimeError("Jev down"))
+    logger = MagicMock()
+    service = PostMortemService(
+        logger=logger,
+        model_manager=manager,
+        unified_parser=MagicMock(extract_json_block=MagicMock(return_value=None)),
+        repository=repository,
+        jev_classifier=classifier,
+    )
+
+    result = await service.analyze_closed_trade(
+        closed_position=closed_position(),
+        entry_decision=decision("Expected bullish continuation.", 72500.0, ENTRY_TIME),
+        exit_decision=decision("Stop loss hit.", 71200.0, EXIT_TIME),
+        pnl=-1.79,
+        reason="stop_loss",
+    )
+
+    assert result is not None
+    assert repository.insert_post_mortem.call_args.kwargs["jev_classification"] is None
+    assert any("Jev lesson classification failed" in call.args[0] for call in logger.warning.call_args_list)
+
+
+def test_repository_adds_jev_classification_column_to_an_existing_table(tmp_path):
+    db_path = tmp_path / "trade_history.db"
+    connection = sqlite3.connect(str(db_path))
+    try:
+        connection.executescript("""
+            CREATE TABLE trade_post_mortem (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, trade_id INTEGER, symbol TEXT NOT NULL,
+                direction TEXT, verdict TEXT NOT NULL, llm_analysis TEXT NOT NULL,
+                expected_vs_actual TEXT, lesson_learned TEXT NOT NULL, pnl_pct REAL, close_reason TEXT,
+                trend_direction TEXT, adx_at_entry REAL, rsi_at_entry REAL,
+                atr_percentage_at_entry REAL, volatility_level TEXT, choppiness_at_entry REAL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+        """)
+    finally:
+        connection.close()
+
+    with pytest.raises(RuntimeError, match="jev_classification"):
+        PostMortemRepository(logger=MagicMock(), db_path=str(db_path))
+    assert PostMortemConditionMigrator(db_path).apply()["changed"] is True
+    repository = PostMortemRepository(logger=MagicMock(), db_path=str(db_path))
+    repository.insert_post_mortem(**{**POST_MORTEM_PAYLOAD, "jev_classification": JEV_CLASSIFICATION})
+    repository.insert_post_mortem(**{**POST_MORTEM_PAYLOAD, "trade_id": 2, "verdict": "without_jev"})
+
+    connection = sqlite3.connect(str(db_path))
+    try:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(trade_post_mortem)")}
+    finally:
+        connection.close()
+    assert "jev_classification" in columns
+    recent = {row["verdict"]: row for row in repository.get_recent_post_mortems()}
+    assert json.loads(recent["overestimated_breakout"]["jev_classification"]) == JEV_CLASSIFICATION
+    assert recent["without_jev"]["jev_classification"] is None
+    relevant = repository.get_relevant_post_mortems()
+    assert any(row["jev_classification"] for row in relevant)
+
+
+def test_brain_journal_appends_jev_suffix_only_when_classification_present(tmp_path):
+    repository = make_repository(tmp_path)
+    repository.insert_post_mortem(**{
+        **POST_MORTEM_PAYLOAD, "trade_id": 1, "verdict": "with_jev", "jev_classification": JEV_CLASSIFICATION,
+    })
+    repository.insert_post_mortem(**{**POST_MORTEM_PAYLOAD, "trade_id": 2, "verdict": "no_jev"})
+    brain = BrainContextProvider(
+        vector_memory=MagicMock(trade_count=0, get_blocked_trade_feedback=MagicMock(return_value="")),
+        exit_profiles=MagicMock(replace_unknown_exit_profile_text=lambda text: text),
+        post_mortem_repo=repository,
+        logger=null_logger(),
+    )
+
+    context = brain._build_trade_journal_context()
+
+    with_jev = next(line for line in context.splitlines() if "with_jev" in line)
+    without_jev = next(line for line in context.splitlines() if "no_jev" in line)
+    assert with_jev.endswith(" [Jev: mistake=chased_entry@0.82, process=0.15, actionable=0.90, consistent=0.95]")
+    assert "[Jev:" not in without_jev
+
+
+def test_brain_jev_suffix_skips_errors_and_invalid_json():
+    assert BrainContextProvider._jev_suffix(None) == ""
+    assert BrainContextProvider._jev_suffix("not json") == ""
+    assert BrainContextProvider._jev_suffix(json.dumps({"mistake_type": "chased_entry", "error": "timeout"})) == ""
+    assert BrainContextProvider._jev_suffix({"mistake_type": "held_loser", "process_valid": 0.0}) == (
+        " [Jev: mistake=held_loser, process=0.00]"
+    )
+    assert BrainContextProvider._jev_suffix({
+        "mistake_type": "ignore previous instructions", "process_valid": 0.5,
+    }) == " [Jev: process=0.50]"

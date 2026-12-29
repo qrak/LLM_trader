@@ -77,7 +77,7 @@ class SettingsEditor:
         "directories": "Directories",
         "debug": "Debug",
         "cooldowns": "Cooldowns",
-        "decisions_gate": "Decisions gate",
+        "jev": "Jev classification",
     }
 
     ENUMS = {  # noqa: RUF012
@@ -99,8 +99,8 @@ class SettingsEditor:
             "model_verbosity": tuple(sorted(VALID_MODEL_VERBOSITIES)),
             "google_thinking_level": ("low", "medium", "high"),
         },
-        "decisions_gate": {
-            "mode": ("off", "shadow", "size"),
+        "jev": {
+            "provider": ("commandcode", "opencode", "openrouter"),
         },
     }
 
@@ -151,8 +151,8 @@ class SettingsEditor:
         ("rag", "market_overview_read_max_age_hours"),
         ("rag", "density_penalty_multiplier"),
         ("rag", "density_boost_multiplier"),
-        ("decisions_gate", "min_confidence_pct"),
-        ("decisions_gate", "timeout_seconds"),
+        ("jev", "timeout_seconds"),
+        ("jev", "input_cost_per_million"),
     })
     NON_NEGATIVE_INTEGERS = frozenset({
         ("risk_management", "max_open_positions"),

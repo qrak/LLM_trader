@@ -11,7 +11,7 @@ their links open on GitHub.
 | Page | What it covers |
 |------|----------------|
 | [Setup](SETUP.md) | Requirements, quick start, platform launchers, secrets, runtime controls |
-| [Configuration](CONFIGURATION.md) | Core settings, prompt budget, billing windows, decision gate and executor handoff |
+| [Configuration](CONFIGURATION.md) | Core settings, prompt budget, billing windows, Jev classification and executor handoff |
 | [Settings panel](SETTINGS_PANEL.md) | The localhost settings desk: access, tabs, validation, restart, troubleshooting |
 
 ## Reference

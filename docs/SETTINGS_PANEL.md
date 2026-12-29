@@ -108,7 +108,7 @@ The API contract:
     (`[]` when none is wired), each row carrying `strategy_profile`;
   - `market_options`: `{timeframes, exchanges, strategy_profiles, providers}` where `timeframes` is
     `TimeframeValidator.SUPPORTED_TIMEFRAMES`, `exchanges` is `["auto", *SUPPORTED_EXCHANGES]`,
-    `strategy_profiles` is `["default", "classic", "current", "minimal"]` and `providers` starts
+    `strategy_profiles` is `["default", "classic", "current", "current+", "minimal"]` and `providers` starts
     with `{name: "default", label, model, ready}` followed by one entry per provider from
     `src/config/provider_catalog.py`. `model` is read from `[ai_providers]` for the
     provider's `model_key`; `ready` says whether `api_key_env` is set in the environment or

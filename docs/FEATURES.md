@@ -214,7 +214,7 @@ the stricter of the configured R/R floor and the brain's learned threshold. Pape
 rejects entries against the leading DI in TRANSITIONAL (c) and requires the forecast to exceed
 break-even by at least five percentage points. In `classic` and `minimal`, EV is diagnostic only: the forecast requirement, the margin and the transitional-DI filter are not enforced. The margin is an experimental paper filter, not
 a calibrated probability. Gross and net reward/risk and round-trip cost relative to ATR are diagnostics.
-A new entry that skips the nearest qualifying target without a valid exception becomes HOLD in `default` and `current`; `classic` and `minimal` log the mismatch without blocking.
+A new entry that skips the nearest qualifying target without a valid exception becomes HOLD in `default`, `current` and `current+`; `classic` and `minimal` log the mismatch without blocking.
 Boundary eligibility uses the unrounded distance, not the displayed ATR multiple. These checks
 do not change open positions.
 
@@ -246,12 +246,13 @@ The Decision Protocol classifies a market with one exhaustive, first-match table
 
 `src/trading/strategy_profile.py`, `src/config/markets.py`, `src/config/loader.py`, `src/analyzer/prompts/template_manager.py`, `src/analyzer/prompts/prompt_text.py`, `src/analyzer/analysis_result_processor.py`, `src/analyzer/nearest_level_validator.py`, `src/trading/trading_strategy.py`, `src/trading/position_management.py`, `src/trading/guards/transitional_di.py`
 
-An optional `[general] strategy_profiles` column pairs row-by-row with `crypto_pairs`; an omitted value resolves to `default`. Each row binds `Config.STRATEGY_PROFILE`; prompt and execution both read the shared `StrategyProfilePolicy` from `src/trading/strategy_profile.py`. The rendered prompt carries no literal profile name; its JSON `prompt_metadata` carries `strategy_profile`. The profile is part of the row identity: `default` keeps the existing `market_id` hash and data directory, while a named profile appends its name to the hash and keeps its own directory under `data/markets/<market_id>/` — trade history, position, intents, metrics, brain and paper capital account. `classic`, `current` and `minimal` are paper-only: startup and settings-desk saves refuse them with `[executor_api] enabled = true`, and `TradingStrategy` refuses live mode.
+An optional `[general] strategy_profiles` column pairs row-by-row with `crypto_pairs`; an omitted value resolves to `default`. Each row binds `Config.STRATEGY_PROFILE`; prompt and execution both read the shared `StrategyProfilePolicy` from `src/trading/strategy_profile.py`. The rendered prompt carries no literal profile name; its JSON `prompt_metadata` carries `strategy_profile`. The profile is part of the row identity: `default` keeps the existing `market_id` hash and data directory, while a named profile appends its name to the hash and keeps its own directory under `data/markets/<market_id>/` — trade history, position, intents, metrics, brain and paper capital account. `classic`, `current`, `current+` and `minimal` are paper-only: startup and settings-desk saves refuse them with `[executor_api] enabled = true`, and `TradingStrategy` refuses live mode.
 
 | Profile | Prompt policy | Entry EV | Nearest qualifying TP | Transitional DI | Mode |
 |---|---|---|---|---|---|
 | `default` | full current policy | gate can reject | mismatch becomes HOLD | paper block | paper/live |
 | `current` | full current policy | gate can reject | mismatch becomes HOLD | paper block | paper only |
+| `current+` | full current policy, independent paper copy of `current` | gate can reject | mismatch becomes HOLD | paper block | paper only |
 | `classic` | v1.3-inspired ADX thresholds, confluence evidence and R/R rules | diagnostic only | logged, no HOLD | not applied | paper only |
 | `minimal` | direction, invalidation, risk and costs; no regime table or confidence thresholds | diagnostic only | logged, no HOLD | not applied | paper only |
 
@@ -277,6 +278,14 @@ body, categories and detected coins, category importance, density, 24h recency a
 with a coin-presence multiplier (0.1 absent, 0.35 body-only, 1.0 in the title). Story duplicates
 collapse within 2h; the top `RAG_NEWS_LIMIT` (5) candidates prefer full bodies and fit
 `max_tokens` (5000). The Brain tab's News panel shows the pushed news snapshot preview (the same payload `/m/{id}/api/monitor/news` returns, cached per panel for 1h), not that per-pair ranking.
+
+When `[jev]` is enabled, `JevNewsClassifier` labels new articles (relevant, event type, sentiment,
+materiality, novelty) through the shared Jev client. Classification runs as a background task, so
+startup and analysis do not wait for it. The labels are cached on the article, logged to
+`<data_dir>/jev_news.jsonl`, and applied as a bounded multiplier in `ArticleScoringPolicy`:
+relevant news and material event types rank higher, price commentary, rumor and noise rank lower.
+Without a label the multiplier is 1.0; classification failures leave the deterministic ranking
+unchanged.
 
 Concurrent markets share one DeFiLlama refresh (stablecoins, chains, DEX volumes, fees, options).
 Each parallel component has a 20-second fetch limit. On failure, a cached value keeps its original
@@ -502,17 +511,20 @@ measures freshness from `evidence_latest_at` rather than created_at or reflectio
 matching scoped `stop_policy` rules render in `### Learned Stop/TP Width Evidence`; global
 stop-width rules are withheld and retired, and the section never overrides the model.
 
-## Decisions gate
+## Jev classification
 
-`src/analyzer/decision_gate.py`, `scripts/decision_gate_report.py`
+`src/utils/jev_client.py`, `src/rag/jev_news_classifier.py`, `src/trading/jev_lesson_classifier.py`
 
-A second, independent model scores the decision after the Python validators and before the response
-is rendered: a `score` for the entry location, a `choice` for the next three candles and a `noul`
-expectancy bit. In `size` mode, quality sets the entry-size multiplier — 0–1 halves the size,
-2 takes three quarters, 3 leaves it alone — and a disagreeing direction multiplies it by 0.75 again,
-with an overall floor of 0.5. The expectancy bit is recorded, not used for sizing. `shadow` calls
-and journals the gate without changing the decision fields. The gate does not veto an entry;
-downstream execution checks still apply.
+One shared Jev 1.14 client, selected by `[jev]` provider (`commandcode`, `opencode` or
+`openrouter`), supplies typed probabilities to two classifiers. News articles are classified for
+relevance, event type, sentiment, materiality and novelty; the result is stored on the article
+and folded into `ArticleScoringPolicy` as a bounded `jev_multiplier` (0.25–2.0). Post-mortem
+results are classified for mistake type, process validity, lesson actionability and consistency;
+the JSON is stored on the post-mortem row and rendered as a compact `[Jev: ...]` suffix in the
+Brain lesson block. Every call appends to a JSONL journal (`<data_dir>/jev_news.jsonl` or
+`<data_dir>/trading/jev_lessons.jsonl`). A missing key, timeout or malformed answer fails open:
+the article stays unclassified and the post-mortem is stored without a Jev label. Neither
+classifier changes a trade signal, entry size, stop or target.
 
 ## Provider routing and retries
 

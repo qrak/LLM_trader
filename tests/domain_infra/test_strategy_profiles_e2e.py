@@ -23,9 +23,9 @@ from src.utils.market_registry import MarketRegistry
 from src.utils.token_counter import CostStorage
 from start import CompositionRoot
 
-PROFILES = ("classic", "current", "minimal")
-BASE_PRICES = {"classic": 100.0, "current": 200.0, "minimal": 300.0}
-PROFIT_PCT = {"classic": 0.05, "current": 0.10, "minimal": 0.15}
+PROFILES = ("classic", "current", "current+", "minimal")
+BASE_PRICES = {"classic": 100.0, "current": 200.0, "current+": 400.0, "minimal": 300.0}
+PROFIT_PCT = {"classic": 0.05, "current": 0.10, "current+": 0.12, "minimal": 0.15}
 LEGACY_MARKER_PRICE = 77777.0
 
 
@@ -37,11 +37,11 @@ def _profile_config(tmp_path: Path) -> Config:
     trading = config_dir / "trading.ini"
     lines = trading.read_text(encoding="utf-8").splitlines()
     replacements = {
-        "crypto_pairs = BTC/USDC": "crypto_pairs = BTC/USDC, BTC/USDC, BTC/USDC",
-        "timeframes = 4h": "timeframes = 4h, 4h, 4h",
-        "# pair_exchanges = binance": "pair_exchanges = binance, binance, binance",
-        "# pair_providers = default": "pair_providers = default, default, default",
-        "# strategy_profiles = default": "strategy_profiles = classic, current, minimal",
+        "crypto_pairs = BTC/USDC": "crypto_pairs = BTC/USDC, BTC/USDC, BTC/USDC, BTC/USDC",
+        "timeframes = 4h": "timeframes = 4h, 4h, 4h, 4h",
+        "# pair_exchanges = binance": "pair_exchanges = binance, binance, binance, binance",
+        "# pair_providers = default": "pair_providers = default, default, default, default",
+        "# strategy_profiles = default": "strategy_profiles = classic, current, current+, minimal",
     }
     trading.write_text(
         "\n".join(replacements.get(line, line) for line in lines) + "\n",
@@ -189,6 +189,7 @@ async def test_three_btc_usdc_4h_profiles_keep_own_long_short_flat_and_brain_acr
     assert [spec.label() for spec in config.MARKETS] == [
         "BTC/USDC 4h @ binance [classic]",
         "BTC/USDC 4h @ binance [current]",
+        "BTC/USDC 4h @ binance [current+]",
         "BTC/USDC 4h @ binance [minimal]",
     ]
     legacy_id, legacy_dir = _seed_legacy_default(tmp_path)
@@ -221,9 +222,9 @@ async def test_three_btc_usdc_4h_profiles_keep_own_long_short_flat_and_brain_acr
         assert market["trading"]["account"].profile == profile
         brain = Path(brain_store_path(str(reg.market_dir(market_id)), "BTC/USDC", "4h"))
         assert brain.is_dir() and brain.parent == reg.market_dir(market_id) / "trading"
-    assert len({row["id"] for row in markets.values()}) == 3
+    assert len({row["id"] for row in markets.values()}) == len(PROFILES)
     assert legacy_id not in {row["id"] for row in markets.values()}
-    assert len({id(row["market"]["trading"]["account"]) for row in markets.values()}) == 3
+    assert len({id(row["market"]["trading"]["account"]) for row in markets.values()}) == len(PROFILES)
     active = {mid: info for mid, info in reg.known_markets().items()}
     assert {active[mid]["strategy_profile"] for mid in active} == set(PROFILES)
 

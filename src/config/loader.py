@@ -10,6 +10,7 @@ import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from dotenv import dotenv_values
 
@@ -33,6 +34,26 @@ VALID_PROVIDERS = set(PROVIDER_KEYS)
 VALID_CUSTOM_PROTOCOLS = {"openai", "anthropic"}
 VALID_EXIT_TYPES = {"soft", "hard"}
 VALID_MODEL_VERBOSITIES = {"low", "medium", "high", "full"}
+JEV_PROVIDERS: dict[str, tuple[str, str, float, str]] = {
+    "commandcode": (
+        "https://api.commandcode.ai/provider/v1/systemone",
+        "typesafe/jev-1.14.0",
+        0.04,
+        "COMMANDCODE_API_KEY",
+    ),
+    "opencode": (
+        "https://opencode.ai/inference/go/systemone/v1/systemone",
+        "jev-1.14",
+        0.042,
+        "OPENCODE_API_KEY",
+    ),
+    "openrouter": (
+        "https://openrouter.ai/api/v1/decisions",
+        "typesafe/jev-1.14",
+        0.042,
+        "OPENROUTER_API_KEY",
+    ),
+}
 MIN_REFERENCE_EXIT_CHECK_SECONDS = 2.0
 MAX_REFERENCE_EXIT_CHECK_SECONDS = 120.0
 MIN_HARD_EXIT_INTERVAL_SECONDS = 5
@@ -65,6 +86,7 @@ class Config:
         self._build_model_configs()
         self._validate_model_verbosity()
         self._validate_prompt_budget()
+        self._validate_jev()
 
     @staticmethod
     def resolve_config_paths(config_paths: str | Path | Sequence[str | Path] | None = None) -> list[Path]:
@@ -205,6 +227,16 @@ class Config:
     def _validate_prompt_budget(self) -> None:
         _ = (self.BRAIN_MAX_TOKENS, self.PROMPT_MAX_TOKENS, self.PROMPT_SAFETY_MARGIN_PERCENT,
              self.MODEL_CONTEXT_WINDOWS)
+
+    def _validate_jev(self) -> None:
+        _ = (
+            self.JEV_ENABLED,
+            self.JEV_PROVIDER,
+            self.JEV_URL,
+            self.JEV_MODEL,
+            self.JEV_TIMEOUT_SECONDS,
+            self.JEV_INPUT_COST_PER_MILLION,
+        )
 
     def _parse_markets(self) -> tuple[MarketSpec, ...]:
 
@@ -799,50 +831,99 @@ class Config:
         return bool(self.get_config("research_team", "enabled", False))
 
     @property
-    def DECISION_GATE_MODE(self) -> str:
-
-        return self._normalize_gate_mode(self.get_config("decisions_gate", "mode", "off"))
-
-    @staticmethod
-    def _normalize_gate_mode(value: Any) -> str:
-
-        if isinstance(value, bool):
-            if value:
-                raise ValueError(
-                    "[decisions_gate] mode must be off, shadow or size; on/true/yes/1 mean nothing here"
-                )
-            return "off"
-        return str(value).strip().lower()
+    def JEV_ENABLED(self) -> bool:
+        raw = self.get_config("jev", "enabled", False)
+        if isinstance(raw, bool):
+            return raw
+        if isinstance(raw, str):
+            lowered = raw.strip().lower()
+            if lowered in ("true", "yes", "on", "1"):
+                return True
+            if lowered in ("false", "no", "off", "0", ""):
+                return False
+        raise ValueError("[jev] enabled must be a boolean")
 
     @property
-    def DECISION_GATE_URL(self) -> str:
-
-        return str(
-            self.get_config(
-                "decisions_gate", "url", "https://openrouter.ai/api/alpha/decisions"
+    def JEV_PROVIDER(self) -> str:
+        raw = self.get_config("jev", "provider")
+        provider = str(raw if raw not in (None, "") else "commandcode").strip().lower()
+        if provider not in JEV_PROVIDERS:
+            raise ValueError(
+                f"[jev] provider must be one of {', '.join(JEV_PROVIDERS)}, got {provider!r}"
             )
-        )
+        return provider
 
     @property
-    def DECISION_GATE_MODEL(self) -> str:
-
-        return str(self.get_config("decisions_gate", "model", "openai/gpt-6-luna-decisions"))
+    def JEV_URL(self) -> str:
+        raw = str(self.get_config("jev", "url", "") or "").strip()
+        provider = self.JEV_PROVIDER
+        if not raw:
+            return JEV_PROVIDERS[provider][0]
+        for name, defaults in JEV_PROVIDERS.items():
+            if name != provider and raw == defaults[0]:
+                raise ValueError(
+                    f"[jev] url is the {name} default but provider is {provider}; "
+                    f"remove url or set the {provider} endpoint"
+                )
+        parsed = urlparse(raw)
+        if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+            raise ValueError("[jev] url must be an https URL without credentials")
+        return raw
 
     @property
-    def DECISION_GATE_MIN_CONFIDENCE_PCT(self) -> float:
+    def JEV_MODEL(self) -> str:
+        raw = str(self.get_config("jev", "model", "") or "").strip()
+        provider = self.JEV_PROVIDER
+        if not raw:
+            return JEV_PROVIDERS[provider][1]
+        for name, defaults in JEV_PROVIDERS.items():
+            if name != provider and raw == defaults[1]:
+                raise ValueError(
+                    f"[jev] model is the {name} default but provider is {provider}; "
+                    f"remove model or set the {provider} model"
+                )
+        return raw
 
+    @property
+    def JEV_TIMEOUT_SECONDS(self) -> float:
+        raw = self.get_config("jev", "timeout_seconds", 20)
+        if isinstance(raw, bool):
+            raise ValueError("[jev] timeout_seconds must be a positive number")  # noqa: TRY004
         try:
-            return float(self.get_config("decisions_gate", "min_confidence_pct", 20))
-        except (TypeError, ValueError):
-            return 20.0
+            value = float(raw)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("[jev] timeout_seconds must be a positive number") from exc
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("[jev] timeout_seconds must be a positive number")
+        return max(1.0, value)
 
     @property
-    def DECISION_GATE_TIMEOUT_SECONDS(self) -> float:
+    def JEV_INPUT_COST_PER_MILLION(self) -> float:
+        raw = self.get_config("jev", "input_cost_per_million", None)
+        if raw in (None, ""):
+            value = JEV_PROVIDERS[self.JEV_PROVIDER][2]
+        else:
+            if isinstance(raw, bool):
+                raise ValueError(
+                    "[jev] input_cost_per_million must be a non-negative number"
+                )
+            try:
+                value = float(raw)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(
+                    "[jev] input_cost_per_million must be a non-negative number"
+                ) from exc
+        if not math.isfinite(value) or value < 0:
+            raise ValueError("[jev] input_cost_per_million must be a non-negative number")
+        return value
 
-        try:
-            return max(1.0, float(self.get_config("decisions_gate", "timeout_seconds", 20)))
-        except (TypeError, ValueError):
-            return 20.0
+    @property
+    def JEV_API_KEY_ENV(self) -> str:
+        return JEV_PROVIDERS[self.JEV_PROVIDER][3]
+
+    @property
+    def JEV_API_KEY(self):
+        return self.get_env(self.JEV_API_KEY_ENV)
 
     @property
     def RAG_UPDATE_INTERVAL_HOURS(self):

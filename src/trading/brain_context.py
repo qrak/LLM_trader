@@ -1,5 +1,6 @@
 
 
+import json
 from collections.abc import Callable
 from datetime import UTC, datetime
 from time import monotonic
@@ -19,6 +20,7 @@ from .brain_patterns import (
     rule_scope_matches,
 )
 from .data_models import MarketSnapshot
+from .jev_lesson_classifier import MISTAKE_TYPES
 from .prompt_safety import PromptTextSanitizer
 from .regime_risk_profile import RegimeRiskProfileSelector
 from .threshold_defaults import apply_defaults
@@ -393,14 +395,46 @@ class BrainContextProvider:
                 lesson = PromptTextSanitizer.one_line(str(pm.get("lesson_learned") or ""))
                 if not lesson:
                     continue
+                jev_suffix = self._jev_suffix(pm.get("jev_classification"))
                 lines.append(
-                    f"— {verdict} ({created_at[:10]}, {symbol}): {lesson}{pnl_str}"
+                    f"— {verdict} ({created_at[:10]}, {symbol}): {lesson}{pnl_str}{jev_suffix}"
                 )
             return "\n".join(lines)
         except Exception as e:  # noqa: BLE001
             if self.logger:
                 self.logger.warning("Failed to retrieve post-mortem lessons for brain context: %s", e)
             return ""
+
+    @staticmethod
+    def _jev_suffix(raw: Any) -> str:
+
+        if not raw:
+            return ""
+        if isinstance(raw, str):
+            try:
+                data = json.loads(raw)
+            except ValueError:
+                return ""
+        elif isinstance(raw, dict):
+            data = raw
+        else:
+            return ""
+        if not isinstance(data, dict) or data.get("error"):
+            return ""
+        parts: list[str] = []
+        mistake = data.get("mistake_type")
+        if isinstance(mistake, str) and mistake in MISTAKE_TYPES:
+            confidence = data.get("mistake_confidence")
+            if isinstance(confidence, (int, float)) and not isinstance(confidence, bool):
+                parts.append(f"mistake={mistake}@{confidence:.2f}")
+            else:
+                parts.append(f"mistake={mistake}")
+        for key, label in (("process_valid", "process"), ("lesson_actionable", "actionable"),
+                           ("lesson_consistent", "consistent")):
+            value = data.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                parts.append(f"{label}={value:.2f}")
+        return " [Jev: " + ", ".join(parts) + "]" if parts else ""
 
     def _build_regime_risk_profile_context(self, choppiness: float | None, atr_percentage: float) -> str:
 

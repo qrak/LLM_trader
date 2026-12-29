@@ -8,7 +8,7 @@ truth for key names and validation — if this page and the loader disagree, the
 
 | File | Sections |
 |------|----------|
-| `config/trading.ini` | `[general]`, `[risk_management]`, `[executor_api]`, `[demo_trading]`, `[exchanges]`, `[decisions_gate]` |
+| `config/trading.ini` | `[general]`, `[risk_management]`, `[executor_api]`, `[demo_trading]`, `[exchanges]`, `[jev]` |
 | `config/models.ini` | `[ai_providers]`, `[model_config]`, `[prompt_budget]`, `[model_context_windows]` |
 | `config/research.ini` | `[rag]`, `[research_team]` |
 | `config/app.ini` | `[dashboard]`, `[directories]`, `[debug]`, `[cooldowns]` |
@@ -43,7 +43,7 @@ log stream stay at INFO and above. Set the flag to `false` and restart to stop r
 | `timeframes` | required | Analysis candle timeframe per row, same length as `crypto_pairs` (`4h, 1h`). Startup aborts naming the key when it is missing. Exit check intervals are validated against every row's frame. The prompt's trend labels and the brain's decay/freshness/reflection windows derive from the row's frame. |
 | `pair_exchanges` | absent = `auto` for every row | Optional. ccxt id from `[exchanges] supported` per row, or `auto`. Several rows may share one exchange. `auto` picks the first supported exchange that lists the pair and pins it in `data/markets/index.json`; a pinned exchange never changes on restart or outage. When present, the list has exactly as many entries as `crypto_pairs`. |
 | `pair_providers` | absent = `default` for every row | Optional. `[ai_providers]` provider name per row, or `default` (= `[ai_providers] provider`). Several rows may share one provider and call it concurrently; the model and its keys come from that provider's settings, and only providers a row uses need their API key. When present, the list has exactly as many entries as `crypto_pairs`. |
-| `strategy_profiles` | absent = `default` for every row | Optional. Strategy profile per row: `default`, `classic`, `current` or `minimal` (values are normalized to lowercase). When present, the list has exactly as many entries as `crypto_pairs`. `default` keeps the current policy and its existing `market_id`; `classic`, `current` and `minimal` are paper-only (startup and every settings-desk save refuse them with `[executor_api] enabled = true`) and each keeps its own state, capital account and `market_id`. What each profile changes: [FEATURES.md](FEATURES.md#strategy-profiles). |
+| `strategy_profiles` | absent = `default` for every row | Optional. Strategy profile per row: `default`, `classic`, `current`, `current+` or `minimal` (values are normalized to lowercase). When present, the list has exactly as many entries as `crypto_pairs`. `default` keeps the current policy and its existing `market_id`; `classic`, `current`, `current+` and `minimal` are paper-only (startup and every settings-desk save refuse them with `[executor_api] enabled = true`) and each keeps its own state, capital account and `market_id`. What each profile changes: [FEATURES.md](FEATURES.md#strategy-profiles). |
 
 `market_id` is the SHA-256 of `[exchange, pair, timeframe, market_type, sandbox]` for the `default` profile; a named profile appends its name as a sixth element. The provider and the row position are not part of it, so reordering rows or switching a row's provider keeps its history, and `default` keeps the id and data directory it had. One exchange + pair + timeframe may run once per strategy profile, so the same market can run under `default` and a named profile side by side, each with its own state under `data/markets/<market_id>/`.
 
@@ -65,7 +65,7 @@ log stream stay at INFO and above. Set the flag to `false` and restart to stop r
 | `take_profit_check_interval` | configured timeframe (template: 1m) | Same as `stop_loss_check_interval`, for the take-profit leg |
 | `stop_loss_confirm_seconds` | 0 | Anti-wick guard for hard stops: require consecutive valid observations beyond the stop spanning this many seconds (`0` = first breach). A missing or invalid quote, a gap of at least two polling intervals, or a changed level resets confirmation. Polling does not prove what happened between samples |
 | `take_profit_confirm_seconds` | 0 | Same as `stop_loss_confirm_seconds`, for the take-profit level |
-| `enabled` (`[executor_api]`) | `false` | `false` = **paper mode**: no orders leave the bot; entries and SL/TP/CLOSE exits are simulated at the observed market price moved adversely by `slippage_percent`, charged `transaction_fee_percent` and booked into history, statistics and the Brain. `true` forwards orders; a row whose strategy profile is `classic`, `current` or `minimal` refuses `true` at startup and on settings-desk saves |
+| `enabled` (`[executor_api]`) | `false` | `false` = **paper mode**: no orders leave the bot; entries and SL/TP/CLOSE exits are simulated at the observed market price moved adversely by `slippage_percent`, charged `transaction_fee_percent` and booked into history, statistics and the Brain. `true` forwards orders; a row whose strategy profile is `classic`, `current`, `current+` or `minimal` refuses `true` at startup and on settings-desk saves |
 | `sl_breakeven_progress` | 0.5 | Fraction of the entry-to-TP distance required to move the SL to breakeven; the price must also be at least one entry buffer away. The breakeven level is the entry adjusted for the entry fee, the estimated exit fee and `slippage_percent` (never below cost for the side). The bot does not widen the stop back (`0` disables that automatic move). It is evaluated only during a successful analysis cycle and only against a freshly fetched ticker price, and the bot applies it whichever decision the model sends: a worse proposal is clamped to the floor, a proposal the tightening policy rejects still leaves the floor in force. `0` does not permit widening a stop that already sits at or beyond the entry |
 | `sl_profit_lock_enabled` | true | Deterministic profit lock monitored on every live-reference or paper hard-exit price check. It protects peak unrealized profit in initial-risk multiples: 0.75R moves the stop to breakeven after fees and slippage, 1R protects 25% of peak profit, 1.5R protects 40%, 2R protects 60%, and 3R protects 70%. The stop only tightens and a live executor UPDATE is forwarded on each change. When false only the model/analysis-cycle floors remain active |
 
@@ -87,10 +87,10 @@ crypto_pairs = BTC/USDC, BTC/USDC, BTC/USDC
 timeframes = 4h, 4h, 4h
 pair_exchanges = binance, binance, binance
 pair_providers = default, default, default
-strategy_profiles = classic, current, minimal
+strategy_profiles = classic, current, current+, minimal
 ```
 
-`classic`, `current` and `minimal` are paper-only and get their own state and paper capital account; `default` keeps the current policy and is the only profile allowed with `[executor_api] enabled = true`. Profile behavior and prompt differences: [FEATURES.md](FEATURES.md#strategy-profiles).
+`classic`, `current`, `current+` and `minimal` are paper-only and get their own state and paper capital account; `default` keeps the current policy and is the only profile allowed with `[executor_api] enabled = true`. `current+` is an independent paper copy of `current`. Profile behavior and prompt differences: [FEATURES.md](FEATURES.md#strategy-profiles).
 
 ## Sampling per provider
 
@@ -236,25 +236,30 @@ change:
 | `peak_windows_utc` | Peak windows. `days` takes single names or inclusive ranges (`["mon-fri"]`, `["sat","sun"]`); clock values are UTC, start-inclusive and end-exclusive |
 | `_default` | Entry used for providers and models nobody listed (multiplier `1.0` = flat rates) |
 
-## Decisions gate
+## Jev classification
 
-`[decisions_gate]` asks a second model — OpenAI GPT-6 Luna Decisions through OpenRouter's alpha
-`/api/alpha/decisions` path — to score the decision the bot just produced. It runs after the Python
-validators and before the response is rendered, and it may only shrink the position size.
+`[jev]` drives the shared Jev 1.14 client used by news classification/RAG ranking and post-mortem
+lesson classification. `enabled = false` makes no requests; with `enabled = true` and the
+provider's API key missing, provisioning logs a warning and leaves both classifiers off.
 
 | Key | Meaning |
 |---|---|
-| `mode` | `off` makes no call at all; `shadow` calls the gate and writes the journal while the decision stays byte-identical; `size` additionally multiplies `position_size` |
-| `url` / `model` | The endpoint and the decisions model; the alpha path is the only Decisions shape the configured `OPENROUTER_API_KEY` reaches, so a move to the GA `/v1/decisions` changes these two values and the client |
-| `min_confidence_pct` | Below this confidence in its own answer the gate leaves the size alone |
-| `timeout_seconds` | Hard limit on one gate call; a timeout fails open |
+| `enabled` | `true` turns both Jev classifiers on |
+| `provider` | `commandcode`, `opencode` or `openrouter`; picks the endpoint, model and API key below |
+| `url` / `model` | Optional override; leave unset so `provider` picks the endpoint/model. A value equal to another provider's default is rejected |
+| `timeout_seconds` | Positive hard limit in seconds on one call; a timeout fails open |
+| `input_cost_per_million` | Optional fallback price per million input tokens when the response has no `usage.cost`; unset uses the provider's default |
 
-The state is compact on purpose (~1k tokens against the 19.5k-token analysis prompt): the decision
-without its `confidence`, the entry snapshot's indicators, the last 20 candles and the
-`direction / regime / ADX bucket` triple the brain's rules declare. Every call appends one line to
-`<data_dir>/trading/decisions_gate.jsonl` — mode, answers, multiplier, latency, tokens and the API's own
-`usage.cost`; nothing in that file reaches the public snapshot. A refusal, timeout or malformed body
-leaves the decision and the size untouched and logs one warning.
+| Provider | Endpoint | Model | Key | Default cost / 1M input tokens |
+|---|---|---|---|---|
+| `commandcode` | `https://api.commandcode.ai/provider/v1/systemone` | `typesafe/jev-1.14.0` | `COMMANDCODE_API_KEY` | 0.04 |
+| `opencode` | `https://opencode.ai/inference/go/systemone/v1/systemone` | `jev-1.14` | `OPENCODE_API_KEY` | 0.042 |
+| `openrouter` | `https://openrouter.ai/api/v1/decisions` | `typesafe/jev-1.14` | `OPENROUTER_API_KEY` | 0.042 |
+
+Every call is one `POST {model, state, questions}` with `Authorization: Bearer <key>`. News
+calls append to `<data_dir>/jev_news.jsonl` and post-mortem calls to
+`<data_dir>/trading/jev_lessons.jsonl`; an error fails open and leaves the article or lesson
+unclassified.
 
 ## Executor handoff
 

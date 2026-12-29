@@ -11,8 +11,8 @@ from src.utils.timeframe_validator import TimeframeValidator
 AUTO_EXCHANGE = "auto"
 DEFAULT_PROVIDER = "default"
 DEFAULT_STRATEGY_PROFILE = "default"
-STRATEGY_PROFILES: tuple[str, ...] = (DEFAULT_STRATEGY_PROFILE, "classic", "current", "minimal")
-PAPER_ONLY_STRATEGY_PROFILES: frozenset[str] = frozenset({"classic", "current", "minimal"})
+STRATEGY_PROFILES: tuple[str, ...] = (DEFAULT_STRATEGY_PROFILE, "classic", "current", "current+", "minimal")
+PAPER_ONLY_STRATEGY_PROFILES: frozenset[str] = frozenset({"classic", "current", "current+", "minimal"})
 PAIRS_KEY = "crypto_pairs"
 TIMEFRAMES_KEY = "timeframes"
 EXCHANGES_KEY = "pair_exchanges"

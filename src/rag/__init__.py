@@ -5,6 +5,7 @@ from .category_processor import CategoryProcessor
 from .context_builder import ContextBuilder
 from .file_handler import RagFileHandler
 from .index_manager import IndexManager
+from .jev_news_classifier import JevNewsClassifier
 from .local_taxonomy import LocalTaxonomyProvider
 from .market_data_manager import MarketDataManager
 from .news_ingestion import RSSNewsProvider
@@ -19,6 +20,7 @@ __all__ = [
     "CategoryProcessor",
     "ContextBuilder",
     "IndexManager",
+    "JevNewsClassifier",
     "LocalTaxonomyProvider",
     "MarketDataManager",
     "NewsManager",

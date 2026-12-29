@@ -107,6 +107,7 @@ class NewsManager:
                         article_id = existing.get("id")
                         existing.update(a)
                         existing["body"] = new_body
+                        existing.pop("jev", None)
                         if article_id:
                             existing["id"] = article_id
                         self._normalize(existing)
@@ -146,4 +147,3 @@ class NewsManager:
         source_info = article.get("source_info")
         if source_info and source_info.get("name"):
             source_info["name"] = str(source_info["name"]).strip().lower()
-

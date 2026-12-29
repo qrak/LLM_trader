@@ -20,7 +20,7 @@ from src.utils.token_counter import CostStorage
 from start import CompositionRoot
 from tests.conftest import make_config, make_position
 
-NAMED_PROFILES = ("classic", "current", "minimal")
+NAMED_PROFILES = ("classic", "current", "current+", "minimal")
 
 
 def profile_config(tmp_path: Path, profiles: tuple[str, ...] = NAMED_PROFILES, *, executor: bool = False) -> Config:
@@ -176,7 +176,7 @@ async def test_reload_key_refuses_named_profiles_with_the_executor_enabled(tmp_p
     assert "paper mode only" in root.logger.warning.call_args.args[1]
 
 
-async def test_three_profile_markets_keep_brain_history_wallets_and_guards_separate(tmp_path, monkeypatch):
+async def test_named_profile_markets_keep_brain_history_wallets_and_guards_separate(tmp_path, monkeypatch):
     config = profile_config(tmp_path)
     root = root_for(config)
     resolved = prepare_provisioning(monkeypatch, tmp_path, root, None)
@@ -204,28 +204,28 @@ async def test_three_profile_markets_keep_brain_history_wallets_and_guards_separ
 
     markets = await provision_markets(root, resolved, shared)
 
-    assert [market["config"].STRATEGY_PROFILE for market in markets] == ["classic", "current", "minimal"]
+    assert [market["config"].STRATEGY_PROFILE for market in markets] == list(NAMED_PROFILES)
     assert shared["shared_market_data_keys"] == {("binance", "BTC/USDC", "4h")}
     assert all(market["market_data_cache"] is shared["market_data_cache"] for market in markets)
     chroma_paths = [entry.kwargs["path"] for entry in provisioners.chromadb.PersistentClient.call_args_list]
-    assert len(chroma_paths) == len(set(chroma_paths)) == 3
+    assert len(chroma_paths) == len(set(chroma_paths)) == len(NAMED_PROFILES)
     assert all(
         Path(path).resolve().is_relative_to(reg.market_dir(market_id).resolve())
         for path, (_, market_id) in zip(chroma_paths, resolved, strict=True)
     )
     persistence_dirs = [market["trading"]["persistence"].data_dir for market in markets]
-    assert len(set(persistence_dirs)) == 3
+    assert len(set(persistence_dirs)) == len(NAMED_PROFILES)
 
     accounts = {market["config"].STRATEGY_PROFILE: market["trading"]["account"] for market in markets}
     assert all(account is not None and account.profile == profile for profile, account in accounts.items())
-    assert len({id(account) for account in accounts.values()}) == 3
+    assert len({id(account) for account in accounts.values()}) == len(NAMED_PROFILES)
     assert "default" not in accounts
     assert all(legacy.market_id("spot", False) not in account.report()["account"].get("open_positions", []) for account in accounts.values())
     assert accounts["classic"].get_current_capital() == pytest.approx(10010.0)
     assert accounts["classic"].get_allocated_capital() == pytest.approx(1000.0)
     assert accounts["classic"].get_available_capital() == pytest.approx(9010.0)
     assert len(accounts["classic"].open_positions()) == 1
-    for peer in ("current", "minimal"):
+    for peer in ("current", "current+", "minimal"):
         assert accounts[peer].get_current_capital() == pytest.approx(10000.0)
         assert accounts[peer].get_allocated_capital() == 0.0
         assert accounts[peer].get_available_capital() == pytest.approx(10000.0)
@@ -239,12 +239,14 @@ async def test_three_profile_markets_keep_brain_history_wallets_and_guards_separ
     }
     assert statistics["classic"].get_current_capital(10000.0) == pytest.approx(10010.0)
     assert statistics["current"].get_current_capital(10000.0) == pytest.approx(10000.0)
+    assert statistics["current+"].get_current_capital(10000.0) == pytest.approx(10000.0)
     assert statistics["minimal"].get_current_capital(10000.0) == pytest.approx(10000.0)
 
     guards = {market["config"].STRATEGY_PROFILE: market["trading"]["strategy"].guard_pipeline.guard_names for market in markets}
     assert guards["classic"] == ["configured_symbol", "max_position_size"]
     assert guards["minimal"] == ["configured_symbol", "max_position_size"]
     assert guards["current"] == ["configured_symbol", "max_position_size", "transitional_di"]
+    assert guards["current+"] == ["configured_symbol", "max_position_size", "transitional_di"]
     assert all(market["trading"]["strategy"].account is accounts[market["config"].STRATEGY_PROFILE] for market in markets)
 
     assert (default_dir / "trading" / "trade_history.db").exists()

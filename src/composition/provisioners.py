@@ -19,7 +19,6 @@ from src.analyzer import (
     TechnicalFormatter,
 )
 from src.analyzer.analysis_engine import AnalysisEngine
-from src.analyzer.decision_gate import DecisionGate, DecisionsClient
 from src.analyzer.formatters import (
     EVFrameworkFormatter,
     LongTermFormatter,
@@ -82,6 +81,7 @@ from src.rag import (
 )
 from src.rag.article_processor import ArticleProcessor
 from src.rag.collision_resolver import CategoryCollisionResolver
+from src.rag.jev_news_classifier import JevNewsClassifier
 from src.rag.local_taxonomy import LocalTaxonomyProvider
 from src.rag.market_components import (
     MarketDataCache,
@@ -106,6 +106,7 @@ from src.trading.guards.configured_symbol import ConfiguredSymbolGuard
 from src.trading.guards.max_position_size import MaxPositionSizeGuard
 from src.trading.guards.pipeline import GuardPipeline
 from src.trading.guards.transitional_di import TransitionalDiGuard
+from src.trading.jev_lesson_classifier import JevLessonClassifier
 from src.trading.learned_rules import LearnedRuleFilter
 from src.trading.portfolio_risk import PortfolioRiskPolicy
 from src.trading.position_status_monitor import (
@@ -118,6 +119,7 @@ from src.trading.strategy_profile import StrategyProfilePolicy, strategy_profile
 from src.trading.vector_memory import VectorMemoryService, brain_store_path
 from src.utils.format_utils import FormatUtils
 from src.utils.indicator_classifier import build_exit_execution_context_from_config
+from src.utils.jev_client import JevClient
 
 # pylint: disable=wrong-import-position
 from src.utils.keyboard_handler import KeyboardHandler
@@ -455,6 +457,17 @@ class ProvisioningMixin:
         category_processor = CategoryProcessor(
             self.logger, utils["collision_resolver"], utils["parser"], file_handler
         )
+        jev_client = self._build_jev_client(self.config)
+        jev_news_classifier = (
+            JevNewsClassifier(
+                logger=self.logger,
+                client=jev_client,
+                journal_path=Path(self.config.DATA_DIR) / "jev_news.jsonl",
+                model=self.config.JEV_MODEL,
+            )
+            if jev_client is not None
+            else None
+        )
         engine = RagEngine(
             logger=self.logger,
             config=self.config,
@@ -478,6 +491,7 @@ class ProvisioningMixin:
                 article_processor,
                 symbol_name_map=symbol_name_map,
             ),
+            jev_news_classifier=jev_news_classifier,
         )
         await engine.initialize()
         db_size = engine.news_manager.get_database_size() if engine.news_manager is not None else 0
@@ -647,7 +661,6 @@ class ProvisioningMixin:
                 TrendValidator(),
                 PatternQualityScorer(),
                 RiskRewardValidator(),
-                decision_gate=self._build_decision_gate(config),
                 nearest_level_validator=NearestLevelValidator(ladder_formatter),
             ),
             ChartGenerator(
@@ -661,23 +674,27 @@ class ProvisioningMixin:
 
         return {"engine": engine, "ev_formatter": ev_fmt}
 
-    def _build_decision_gate(self, config: "Config") -> DecisionGate | None:
+    def _build_jev_client(self, config: "Config") -> JevClient | None:
 
-        mode = config.DECISION_GATE_MODE
-        if mode == "off":
+        if not getattr(config, "JEV_ENABLED", False):
             return None
-        self.logger.info("  -> Decisions gate ready (mode: %s)", mode)
-        return DecisionGate(
-            logger=self.logger,
-            client=DecisionsClient(
-                url=config.DECISION_GATE_URL,
-                model=config.DECISION_GATE_MODEL,
-                api_key=config.OPENROUTER_API_KEY or "",
-                timeout_seconds=config.DECISION_GATE_TIMEOUT_SECONDS,
-            ),
-            mode=mode,
-            min_confidence_pct=config.DECISION_GATE_MIN_CONFIDENCE_PCT,
-            journal_path=Path(config.DATA_DIR) / "trading" / "decisions_gate.jsonl",
+        provider = config.JEV_PROVIDER
+        api_key = config.JEV_API_KEY
+        model = config.JEV_MODEL
+        if not api_key:
+            self.logger.warning(
+                "Jev provider %s is enabled but %s is missing; Jev classification is disabled",
+                provider,
+                config.JEV_API_KEY_ENV,
+            )
+            return None
+        self.logger.info("  -> Jev ready (%s, %s)", provider, model)
+        return JevClient(
+            url=config.JEV_URL,
+            model=model,
+            api_key=api_key,
+            timeout_seconds=config.JEV_TIMEOUT_SECONDS,
+            input_cost_per_million=config.JEV_INPUT_COST_PER_MILLION,
         )
 
     def _provision_trading_layer(
@@ -788,11 +805,23 @@ class ProvisioningMixin:
             "Order guard pipeline active: %s", ", ".join(guard_pipeline.guard_names)
         )
 
+        jev_client = self._build_jev_client(config)
+        jev_classifier = (
+            JevLessonClassifier(
+                logger=self.logger,
+                client=jev_client,
+                journal_path=Path(config.DATA_DIR) / "trading" / "jev_lessons.jsonl",
+                model=config.JEV_MODEL,
+            )
+            if jev_client is not None
+            else None
+        )
         post_mortem_service = PostMortemService(
             logger=self.logger,
             model_manager=models["manager"],
             unified_parser=utils["parser"],
             repository=post_mortem_repo,
+            jev_classifier=jev_classifier,
         )
 
         strategy = TradingStrategy(

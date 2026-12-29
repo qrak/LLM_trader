@@ -126,12 +126,14 @@ class PostMortemService:
         model_manager: Any,
         unified_parser: UnifiedParser,
         repository: PostMortemRepository,
+        jev_classifier: Any | None = None,
     ) -> None:
 
         self.logger = logger
         self.model_manager = model_manager
         self.unified_parser = unified_parser
         self.repository = repository
+        self.jev_classifier = jev_classifier
         self._last_parse_failure_reason = ""
 
     async def analyze_closed_trade(
@@ -168,6 +170,35 @@ class PostMortemService:
                 )
                 return None
 
+            jev_classification = None
+            if self.jev_classifier is not None:
+                try:
+                    jev_classification = await self.jev_classifier.classify(
+                        trade={
+                            "symbol": closed_position.symbol,
+                            "direction": closed_position.direction,
+                            "pnl_pct": pnl,
+                            "close_reason": reason,
+                            "entry_price": closed_position.entry_price,
+                            "exit_price": exit_decision.price,
+                            "indicators": {
+                                "adx_at_entry": closed_position.adx_at_entry,
+                                "rsi_at_entry": closed_position.rsi_at_entry,
+                                "trend_direction_at_entry": closed_position.trend_direction_at_entry,
+                                "volatility_level": closed_position.volatility_level,
+                                "confidence": closed_position.confidence,
+                            },
+                            "conditions": {
+                                "atr_percentage_at_entry": closed_position.atr_percentage_at_entry,
+                                "choppiness_at_entry": closed_position.conditions_at_entry.choppiness,
+                            },
+                            "entry_reasoning": entry_decision.reasoning,
+                        },
+                        post_mortem=result,
+                    )
+                except Exception:
+                    self.logger.warning("Post-mortem: Jev lesson classification failed", exc_info=True)
+
             await asyncio.to_thread(
                 self.repository.insert_post_mortem,
                 trade_id=trade_id,
@@ -187,6 +218,7 @@ class PostMortemService:
                     "volatility_level": closed_position.volatility_level,
                     "choppiness_at_entry": closed_position.conditions_at_entry.choppiness,
                 },
+                jev_classification=jev_classification,
             )
             self.logger.info(
                 "Post-mortem stored: %s %s verdict=%s pnl=%.2f%%",

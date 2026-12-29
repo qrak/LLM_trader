@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-29 — Jev 1.14 classification and current+ profile
+
+- **Jev:** the shared Jev client supports Command Code GOAT, OpenCode Go and OpenRouter through `[jev]`; news articles receive typed relevance/event/sentiment/materiality/novelty labels that feed `ArticleScoringPolicy`, and post-mortem lessons receive typed mistake/process/actionability/consistency labels stored on the lesson row. Calls are journaled and fail open.
+- **Strategy:** `current+` is an independent paper-only copy of `current`, with its own account, history, positions and Brain.
+- **Removed:** the old entry-size Decisions gate, its config section, report script and tests.
+- **Verification:** full suite 1698 passed; live Command Code Jev 1.14 calls for news and post-mortem; OpenCode 403 fails open; ruff, pyright and repository gates clean.
+
 ## 2026-12-28 — AGENTS.md alignment, path gate and DOMPurify fallback
 
 - **Docs:** AGENTS.md now matches the code: Command Code pacing 0.1 s, settings-desk Origin/Referer hostname comparison, config keys instead of hardcoded deployment values, §11 security rules marked review-only, §4.1 details linked to `src/trading/AGENTS.md`, and the §2 component table corrected.
