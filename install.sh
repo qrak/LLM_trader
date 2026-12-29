@@ -39,7 +39,7 @@ if [ -z "$PYTHON" ]; then
     archive="$tools/$asset"
     url="https://github.com/astral-sh/uv/releases/download/$UV_VERSION/$asset"
     echo "Downloading project-local uv $UV_VERSION into .installer/tools..."
-    if command -v curl >/dev/null 2>&1; then curl -fL --retry 2 -o "$archive" "$url";
+    if command -v curl >/dev/null 2>&1; then curl -fL --retry 5 --retry-delay 2 --retry-all-errors -o "$archive" "$url";
     elif command -v wget >/dev/null 2>&1; then wget -O "$archive" "$url";
     else echo "Neither curl nor wget is available; cannot download uv." >&2; exit 2; fi
     if command -v sha256sum >/dev/null 2>&1; then actual=$(sha256sum "$archive" | awk '{print $1}');
