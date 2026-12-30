@@ -292,8 +292,8 @@ Each parallel component has a 20-second fetch limit. On failure, a cached value 
 timestamp and is eligible for up to six hours. The market overview labels stale data and its age.
 Alternative.me caches and persists its seven-day Fear & Greed series for `update_interval_hours`,
 so a 4-hour cycle does not refetch it within that window; the perpetual funding rate rides the
-bot's shared ccxt Binance client instead of a fresh one, and once a position is open the position
-monitor reads the public Binance trade stream rather than calling `fetch_ticker` every ten seconds.
+row's ccxt exchange client and falls back across the other supported exchanges, and once a position
+is open the position monitor reads the public Binance trade stream rather than calling `fetch_ticker` every ten seconds.
 
 ## Shared paper capital
 
@@ -521,7 +521,10 @@ relevance, event type, sentiment, materiality and novelty; the result is stored 
 and folded into `ArticleScoringPolicy` as a bounded `jev_multiplier` (0.25–2.0). Post-mortem
 results are classified for mistake type, process validity, lesson actionability and consistency;
 the JSON is stored on the post-mortem row and rendered as a compact `[Jev: ...]` suffix in the
-Brain lesson block. Every call appends to a JSONL journal (`<data_dir>/jev_news.jsonl` or
+Brain lesson block. Jev receives the initial and final stops, recorded adjustments and stop origin.
+Brain shows `stop_too_tight` only when the model set the active stop. For automated stops or
+records without a known origin, Brain marks the attribution as unconfirmed and keeps the lesson.
+Every call appends to a JSONL journal (`<data_dir>/jev_news.jsonl` or
 `<data_dir>/trading/jev_lessons.jsonl`). A missing key, timeout or malformed answer fails open:
 the article stays unclassified and the post-mortem is stored without a Jev label. Neither
 classifier changes a trade signal, entry size, stop or target.

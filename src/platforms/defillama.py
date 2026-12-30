@@ -68,9 +68,6 @@ class MacroMarketData(BaseModel):
 
 
 class DefiLlamaClient:
-    BASE_URL = "https://api.llama.fi"
-    STABLECOINS_URL = "https://stablecoins.llama.fi"
-
     DEFILLAMA_CACHE_FILE = "defillama_fundamentals.json"
     COMPONENT_NAMES = ("macro", "dex_volumes", "fees", "options")
     _COMPONENT_TYPES: ClassVar[dict[str, type[BaseModel]]] = {
@@ -80,9 +77,10 @@ class DefiLlamaClient:
         "options": OptionsData,
     }
 
-    def __init__(self, logger: Logger, session: aiohttp.ClientSession | None = None,
-                 cache_dir: str = "cache", update_interval_hours: float = 0.25,
-                 fetch_timeout_seconds: float = 30.0, max_stale_hours: float = 6.0,
+    def __init__(self, logger: Logger, session: aiohttp.ClientSession | None = None, *,
+                 cache_dir: str, update_interval_hours: float,
+                 fetch_timeout_seconds: float, max_stale_hours: float,
+                 base_url: str, stablecoins_url: str,
                  clock: Callable[[], datetime] | None = None):
         if fetch_timeout_seconds <= 0 or max_stale_hours <= 0 or update_interval_hours <= 0:
             raise ValueError("DefiLlama intervals and timeout must be positive")
@@ -90,6 +88,8 @@ class DefiLlamaClient:
         self._external_session = session is not None
         self.session = session
 
+        self.base_url = base_url.rstrip("/")
+        self.stablecoins_url = stablecoins_url.rstrip("/")
         self.cache_dir = cache_dir
         self.update_interval = timedelta(hours=update_interval_hours)
         self.fetch_timeout_seconds = fetch_timeout_seconds
@@ -171,7 +171,7 @@ class DefiLlamaClient:
 
     async def get_stablecoins(self) -> list[StablecoinData]:
 
-        data = await self._fetch_json(f"{self.STABLECOINS_URL}/stablecoins", dict)
+        data = await self._fetch_json(f"{self.stablecoins_url}/stablecoins", dict)
         if data is None:
             return []
         pegged = data.get("peggedAssets")
@@ -196,7 +196,7 @@ class DefiLlamaClient:
 
     async def get_chains_tvl(self) -> list[ChainTVLData]:
 
-        data = await self._fetch_json(f"{self.BASE_URL}/v2/chains", list)
+        data = await self._fetch_json(f"{self.base_url}/v2/chains", list)
         if data is None:
             return []
         return [ChainTVLData(**item) for item in self._records(data)]
@@ -262,7 +262,7 @@ class DefiLlamaClient:
 
     async def get_dex_volumes(self) -> DexVolumeData | None:
 
-        data = await self._fetch_json(f"{self.BASE_URL}/overview/dexs", dict)
+        data = await self._fetch_json(f"{self.base_url}/overview/dexs", dict)
         if data is None:
             return None
         protocols = self._records(data.get("protocols"))
@@ -280,7 +280,7 @@ class DefiLlamaClient:
 
     async def get_fees_data(self) -> FeesData | None:
 
-        data = await self._fetch_json(f"{self.BASE_URL}/overview/fees", dict)
+        data = await self._fetch_json(f"{self.base_url}/overview/fees", dict)
         if data is None:
             return None
         protocols = self._records(data.get("protocols"))
@@ -302,7 +302,7 @@ class DefiLlamaClient:
 
     async def get_options_data(self) -> OptionsData | None:
 
-        data = await self._fetch_json(f"{self.BASE_URL}/overview/options", dict)
+        data = await self._fetch_json(f"{self.base_url}/overview/options", dict)
         if data is None:
             return None
         protocols = self._records(data.get("protocols"))

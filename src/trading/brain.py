@@ -84,9 +84,9 @@ class TradingBrainService:
         self.vector_memory = vector_memory
         self._default_exit_execution_context: ExitExecutionContext = exit_execution_context or ExitExecutionContext()
         self._timeframe_minutes: int = minutes
-        self._tightening_policy: StopLossTighteningPolicy = (
-            tightening_policy if tightening_policy is not None else StopLossTighteningPolicy()
-        )
+        if tightening_policy is None:
+            raise ValueError("tightening_policy is required for TradingBrainService")
+        self._tightening_policy: StopLossTighteningPolicy = tightening_policy
         self.exit_profiles = ExitProfileResolver(self._default_exit_execution_context)
         self.pattern_analyzer = TradePatternAnalyzer(self.exit_profiles)
         self.reflection_engine = BrainReflectionEngine(

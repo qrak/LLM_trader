@@ -18,8 +18,8 @@ class ExitMonitor:
         self.timeframe = timeframe
         self.default_status_interval_seconds = default_status_interval_seconds
         self.logger = logger
-        self.stop_loss_confirm_seconds = float(getattr(config, "STOP_LOSS_CONFIRM_SECONDS", 0.0))
-        self.take_profit_confirm_seconds = float(getattr(config, "TAKE_PROFIT_CONFIRM_SECONDS", 0.0))
+        self.stop_loss_confirm_seconds = float(config.STOP_LOSS_CONFIRM_SECONDS)
+        self.take_profit_confirm_seconds = float(config.TAKE_PROFIT_CONFIRM_SECONDS)
         self._breaches: dict[str, tuple[tuple[str, datetime, float | None], datetime, datetime]] = {}
 
     @staticmethod

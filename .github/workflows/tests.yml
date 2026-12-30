@@ -37,7 +37,7 @@ jobs:
         run: |
           python scripts/check_agents_md.py
           python scripts/check_config_contract.py
-          python scripts/check_hardcoded_timeframes.py
+          python scripts/check_hardcoded_values.py
           python scripts/check_loose_helpers.py
           python scripts/check_dead_symbols.py
           python scripts/check_comment_policy.py

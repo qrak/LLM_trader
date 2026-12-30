@@ -81,7 +81,7 @@ class RagFileHandler:
         except Exception as e:  # noqa: BLE001
             self.logger.error("Error saving JSON file %s: %s", file_path, e)
 
-    def filter_articles_by_age(self, articles: list[dict], max_age_seconds: int) -> list[dict]:
+    def filter_articles_by_age(self, articles: list[dict], max_age_seconds: float) -> list[dict]:
 
         current_timestamp = datetime.now(UTC).timestamp()
         cutoff_time = current_timestamp - max_age_seconds
@@ -105,7 +105,9 @@ class RagFileHandler:
 
         self._last_news_save_time = current_time
 
-        recent_articles = self.filter_articles_by_age(articles, max_age_seconds=86400)
+        recent_articles = self.filter_articles_by_age(
+            articles, max_age_seconds=int(self.config.RAG_NEWS_RETENTION_HOURS * 3600)
+        )
 
         if not recent_articles:
             self.logger.debug("No recent articles to save")
@@ -138,10 +140,17 @@ class RagFileHandler:
                 return []
 
             articles = data.get("articles", [])
-            recent_articles = self.filter_articles_by_age(articles, max_age_seconds=86400)
+            retention_hours = self.config.RAG_NEWS_RETENTION_HOURS
+            recent_articles = self.filter_articles_by_age(
+                articles, max_age_seconds=int(retention_hours * 3600)
+            )
 
             if len(recent_articles) < len(articles):
-                self.logger.debug("Filtered out %s articles older than 24 hours", len(articles) - len(recent_articles))
+                self.logger.debug(
+                    "Filtered out %s articles older than %s hours",
+                    len(articles) - len(recent_articles),
+                    retention_hours,
+                )
 
             return recent_articles
 
@@ -149,7 +158,7 @@ class RagFileHandler:
             self.logger.error("Error loading news articles: %s", e)
             return []
 
-    def load_fallback_articles(self, max_age_hours: int = 72) -> list[dict]:
+    def load_fallback_articles(self, max_age_hours: float) -> list[dict]:
 
         try:
             data = self.load_json_file(self.news_file_path)

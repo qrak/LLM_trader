@@ -21,6 +21,15 @@ ALLOWLIST: dict[str, str] = {
     "jev.model": "optional override; absent uses the provider model, commented in the template",
     "jev.input_cost_per_million": "optional override; absent uses the provider price, commented in the template",
 }
+DEFAULT_OVERRIDE_ALLOWLIST: dict[str, str] = {
+    "general.timezone": "the template recommends Europe/Warsaw; the loader falls back to the OS zone",
+    "risk_management.stop_loss_type": "the template recommends hard; the loader fallback is soft",
+    "risk_management.take_profit_type": "the template recommends hard; the loader fallback is soft",
+    "model_config.opencode_reasoning_effort": "the template recommends high; the loader sends no parameter when unset",
+    "model_config.commandcode_reasoning_effort": "the template recommends high; unset sends no parameter",
+    "model_config.meta_reasoning_effort": "the template recommends max; unset sends no parameter",
+    "model_config.custom_reasoning_effort": "the template leaves it empty; the loader also sends nothing when unset",
+}
 
 
 class ConfigContractChecker:
@@ -69,6 +78,16 @@ class ConfigContractChecker:
                 key if section == "model_context_windows" else key.lower()
                 for key in parser[section]
             }
+            for section in parser.sections()
+        }
+
+    @staticmethod
+    def _read_ini_values(path: Path) -> dict[str, dict[str, str]]:
+        parser = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=("#", ";"))
+        parser.optionxform = lambda optionstr: optionstr
+        parser.read(path, encoding="utf-8")
+        return {
+            section: dict(parser.items(section))
             for section in parser.sections()
         }
 
@@ -261,6 +280,115 @@ class ConfigContractChecker:
         return defaults
 
     @staticmethod
+    def _literal_default(node: ast.AST) -> object | None:
+        if isinstance(node, ast.Constant):
+            value = node.value
+            if isinstance(value, (bool, str, int, float)):
+                return value
+            return None
+        if isinstance(node, (ast.List, ast.Tuple)):
+            items: list[object] = []
+            for element in node.elts:
+                if not isinstance(element, ast.Constant):
+                    return None
+                value = element.value
+                if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+                    return None
+                items.append(value)
+            return items
+        return None
+
+    def _loader_default_values(self) -> dict[tuple[str, str], list[tuple[object, str]]]:
+        if not self.loader_path.exists():
+            return {}
+        tree = ast.parse(self.loader_path.read_text(encoding="utf-8"))
+        defaults: dict[tuple[str, str], list[tuple[object, str]]] = {}
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            if node.func.attr != "get_config" or len(node.args) < 3:
+                continue
+            section, key, default = node.args[0], node.args[1], node.args[2]
+            if not isinstance(section, ast.Constant) or not isinstance(key, ast.Constant):
+                continue
+            if not isinstance(section.value, str) or not isinstance(key.value, str):
+                continue
+            value = self._literal_default(default)
+            if value is None:
+                continue
+            defaults.setdefault((section.value, key.value.lower()), []).append(
+                (value, f"src/config/loader.py:{node.lineno}")
+            )
+        return defaults
+
+    @staticmethod
+    def _template_scalar(raw: str, key: str) -> object:
+        text = raw.strip()
+        if key == "cors_origins":
+            if not text:
+                return []
+            if text == "*":
+                return ["*"]
+            return [origin.strip() for origin in text.split(",") if origin.strip()]
+        lowered = text.lower()
+        if lowered in ("true", "yes", "on"):
+            return True
+        if lowered in ("false", "no", "off"):
+            return False
+        try:
+            return float(text)
+        except ValueError:
+            pass
+        if "," in text:
+            return [item.strip() for item in text.split(",") if item.strip()]
+        return text
+
+    @staticmethod
+    def _normalized_value(value: object) -> tuple[str, object]:
+        if isinstance(value, bool):
+            return ("number", 1.0 if value else 0.0)
+        if isinstance(value, (int, float)):
+            return ("number", float(value))
+        if isinstance(value, (list, tuple)):
+            return ("list", tuple(str(item).strip().lower() for item in value))
+        return ("text", str(value).strip())
+
+    def _template_default_violations(self) -> list[str]:
+        defaults = self._loader_default_values()
+        violations: list[str] = []
+        for path in sorted(self.config_dir.glob("*.ini.example")):
+            try:
+                values = self._read_ini_values(path)
+            except configparser.Error as exc:
+                violations.append(f"config/{path.name}: {exc}")
+                continue
+            for section, entries in values.items():
+                if section == "model_context_windows":
+                    continue
+                for raw_key, raw_value in entries.items():
+                    key = raw_key.lower()
+                    qualified = f"{section}.{key}"
+                    if qualified in ALLOWLIST or qualified in DEFAULT_OVERRIDE_ALLOWLIST:
+                        continue
+                    candidates = defaults.get((section, key))
+                    if not candidates:
+                        continue
+                    template_value = self._template_scalar(raw_value, key)
+                    normalized_template = self._normalized_value(template_value)
+                    if any(
+                        normalized_template == self._normalized_value(candidate)
+                        for candidate, _ in candidates
+                    ):
+                        continue
+                    expected, where = candidates[0]
+                    violations.append(
+                        f"config/{path.name}: [{section}] {key} = {raw_value.strip()!r} disagrees with the loader "
+                        f"fallback {expected!r} at {where}; align the template and loader or add {qualified!r} "
+                        "to DEFAULT_OVERRIDE_ALLOWLIST"
+                    )
+        return violations
+
+    @staticmethod
     def _same_default(documented: str, actual: str) -> bool:
         if documented == actual:
             return True
@@ -303,6 +431,7 @@ class ConfigContractChecker:
         violations.extend(self._required_in_example(example))
         violations.extend(self._documented_keys(example))
         violations.extend(self._documented_defaults())
+        violations.extend(self._template_default_violations())
         return violations
 
 

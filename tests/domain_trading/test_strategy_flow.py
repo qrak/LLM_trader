@@ -26,6 +26,7 @@ from src.utils.format_utils import FormatUtils
 from tests.conftest import (
     make_config,
     make_market_conditions,
+    make_policy,
     make_position,
     mock_brain,
     mock_persistence,
@@ -180,6 +181,7 @@ def _isolated_config(**overrides: Any) -> Any:
 
     values: dict[str, Any] = {
         "SL_PROFIT_LOCK_ENABLED": False,
+        "PAPER_MODE": False,
         "BOT_INTENT_JOURNAL_PATH": str(
             Path(tempfile.mkdtemp()) / "bot_position_intents.jsonl"
         )
@@ -219,7 +221,7 @@ def _strategy(
         config=config if config is not None else _isolated_config(),
         position_extractor=extractor if extractor is not None else PositionExtractor(),
         conditions_extractor=MarketConditionsExtractor(logger),
-        tightening_policy=policy if policy is not None else StopLossTighteningPolicy(profit_lock_enabled=False),
+        tightening_policy=policy if policy is not None else make_policy(profit_lock_enabled=False),
     )
     return strategy, logger, persistence, brain, statistics
 
@@ -521,7 +523,7 @@ class TestUpdatePositionParameters:
         [
             pytest.param(
                 {"entry_price": 100.0, "stop_loss": 95.0, "take_profit": 110.0},
-                StopLossTighteningPolicy(swing_threshold=0.20),
+                make_policy(swing_threshold=0.20),
                 95.0,
                 110.0,
                 105.0,
@@ -533,7 +535,7 @@ class TestUpdatePositionParameters:
             ),
             pytest.param(
                 {"entry_price": 100.0, "stop_loss": 95.0, "take_profit": 110.0},
-                StopLossTighteningPolicy(swing_threshold=0.20),
+                make_policy(swing_threshold=0.20),
                 99.0,
                 None,
                 101.5,
@@ -545,7 +547,7 @@ class TestUpdatePositionParameters:
             ),
             pytest.param(
                 {"entry_price": 100.0, "stop_loss": 95.0, "take_profit": 110.0},
-                StopLossTighteningPolicy(swing_threshold=0.15),
+                make_policy(swing_threshold=0.15),
                 99.0,
                 None,
                 102.0,
@@ -557,7 +559,7 @@ class TestUpdatePositionParameters:
             ),
             pytest.param(
                 {"entry_price": 100.0, "stop_loss": 95.0, "take_profit": 110.0},
-                StopLossTighteningPolicy(swing_threshold=0.20),
+                make_policy(swing_threshold=0.20),
                 92.5,
                 None,
                 105.0,
@@ -569,7 +571,7 @@ class TestUpdatePositionParameters:
             ),
             pytest.param(
                 {"entry_price": 100.0, "stop_loss": 95.0, "take_profit": 110.0},
-                StopLossTighteningPolicy(swing_threshold=0.20),
+                make_policy(swing_threshold=0.20),
                 93.0,
                 None,
                 105.0,
@@ -581,7 +583,7 @@ class TestUpdatePositionParameters:
             ),
             pytest.param(
                 {"entry_price": 100.0, "stop_loss": 95.0, "take_profit": 110.0},
-                StopLossTighteningPolicy(swing_threshold=0.20),
+                make_policy(swing_threshold=0.20),
                 92.0,
                 None,
                 105.0,
@@ -593,7 +595,7 @@ class TestUpdatePositionParameters:
             ),
             pytest.param(
                 {"entry_price": 100.0, "stop_loss": 105.0, "take_profit": 90.0, "direction": "SHORT"},
-                StopLossTighteningPolicy(swing_threshold=0.20),
+                make_policy(swing_threshold=0.20),
                 107.0,
                 None,
                 100.0,
@@ -605,7 +607,7 @@ class TestUpdatePositionParameters:
             ),
             pytest.param(
                 {"entry_price": 100.0, "stop_loss": 105.0, "take_profit": 90.0, "direction": "SHORT"},
-                StopLossTighteningPolicy(swing_threshold=0.20),
+                make_policy(swing_threshold=0.20),
                 108.0,
                 None,
                 100.0,
@@ -617,7 +619,7 @@ class TestUpdatePositionParameters:
             ),
             pytest.param(
                 {"entry_price": 100.0, "stop_loss": 105.0, "take_profit": 90.0, "direction": "SHORT"},
-                StopLossTighteningPolicy(swing_threshold=0.20),
+                make_policy(swing_threshold=0.20),
                 103.0,
                 None,
                 99.0,
@@ -629,7 +631,7 @@ class TestUpdatePositionParameters:
             ),
             pytest.param(
                 {"entry_price": 100.0, "stop_loss": 95.0, "take_profit": 110.0},
-                StopLossTighteningPolicy(swing_threshold=0.20),
+                make_policy(swing_threshold=0.20),
                 None,
                 115.0,
                 105.0,
@@ -641,7 +643,7 @@ class TestUpdatePositionParameters:
             ),
             pytest.param(
                 {"entry_price": 100.0, "stop_loss": 95.0, "take_profit": 110.0},
-                StopLossTighteningPolicy(swing_threshold=0.20),
+                make_policy(swing_threshold=0.20),
                 93.0,
                 115.0,
                 105.0,
@@ -653,7 +655,7 @@ class TestUpdatePositionParameters:
             ),
             pytest.param(
                 {"entry_price": 100.0, "stop_loss": 95.0, "take_profit": 100.0},
-                StopLossTighteningPolicy(swing_threshold=0.20),
+                make_policy(swing_threshold=0.20),
                 99.0,
                 None,
                 102.0,
@@ -665,7 +667,7 @@ class TestUpdatePositionParameters:
             ),
             pytest.param(
                 {"entry_price": 100.0, "stop_loss": 95.0, "take_profit": 110.0},
-                StopLossTighteningPolicy(swing_threshold=0.20),
+                make_policy(swing_threshold=0.20),
                 96.0,
                 None,
                 None,
@@ -721,7 +723,7 @@ class TestUpdatePositionParameters:
                 stop_loss=83850.0,
                 take_profit=90400.0,
             ),
-            policy=StopLossTighteningPolicy(swing_threshold=0.15),
+            policy=make_policy(swing_threshold=0.15),
             config=_isolated_config(TIMEFRAME="4h"),
         )
         result = {
@@ -757,7 +759,7 @@ class TestUpdatePositionParameters:
                 stop_loss=83850.0,
                 take_profit=90400.0,
             ),
-            policy=StopLossTighteningPolicy(swing_threshold=0.15),
+            policy=make_policy(swing_threshold=0.15),
             config=_isolated_config(TIMEFRAME="4h"),
         )
         result = {
@@ -935,7 +937,7 @@ class TestOpenNewPosition:
 
         strategy, _, _, brain, _ = _strategy(
             thresholds=thresholds,
-            config=make_config(MIN_RR_ENTRY=config_min_rr),
+            config=make_config(MIN_RR_ENTRY=config_min_rr, PAPER_MODE=False),
         )
         strategy.risk_manager.calculate_entry_parameters.return_value = _risk(
             rr_ratio=rr_ratio
@@ -1064,7 +1066,7 @@ class TestOpenNewPosition:
     ) -> None:
 
         strategy, logger, _, _, _ = _strategy(
-            config=make_config(EXECUTOR_MAX_POSITION_USDC=executor_max)
+            config=make_config(EXECUTOR_MAX_POSITION_USDC=executor_max, PAPER_MODE=False)
         )
         strategy.risk_manager.calculate_entry_parameters.return_value = _risk(
             **risk_overrides
@@ -1134,6 +1136,7 @@ class TestCheckPosition:
             position=position,
             config=make_config(
                 EXECUTOR_API_ENABLED=False,
+                PAPER_MODE=False,
                 SL_PROFIT_LOCK_ENABLED=False,
                 BOT_INTENT_JOURNAL_PATH=str(tmp_path / "bot_position_intents.jsonl"),
             ),
@@ -1170,7 +1173,7 @@ class TestTradingMemoryContext:
     @pytest.mark.parametrize("rebooked", [True, False])
     def test_confirmed_close_prompt_reports_structured_provenance(self, rebooked: bool, tmp_path: Path) -> None:
         strategy, _, _, _, _ = _strategy(
-            config=make_config(BOT_INTENT_JOURNAL_PATH=str(tmp_path / "bot_position_intents.jsonl")),
+            config=make_config(BOT_INTENT_JOURNAL_PATH=str(tmp_path / "bot_position_intents.jsonl"), PAPER_MODE=False),
         )
         strategy.position_intents().record(
             "CLOSE", "BTC/USDC", key="close:test", state="confirmed",

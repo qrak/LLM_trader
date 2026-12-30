@@ -15,28 +15,17 @@ import defusedxml.ElementTree as ET
 import feedparser
 from defusedxml.common import DefusedXmlException
 
-_DEFAULT_RSS_SOURCES: list[dict[str, str]] = [
-    {"name": "coindesk",      "url": "https://www.coindesk.com/arc/outboundfeeds/rss/"},
-    {"name": "cointelegraph", "url": "https://cointelegraph.com/rss"},
-    {"name": "decrypt",       "url": "https://decrypt.co/feed"},
-    {"name": "cryptoslate",   "url": "https://cryptoslate.com/feed/"},
-]
-
-RSS_SOURCES: list[dict[str, str]] = _DEFAULT_RSS_SOURCES
-
 
 def get_sources(
+    source_urls: dict[str, str],
     enabled_names: list[str] | None = None,
-    source_urls: dict[str, str] | None = None,
 ) -> list[dict[str, str]]:
 
-    registry = RSS_SOURCES
-    if source_urls:
-        registry = [
-            {"name": str(name).strip().lower(), "url": str(url).strip()}
-            for name, url in source_urls.items()
-            if name and url
-        ]
+    registry = [
+        {"name": str(name).strip().lower(), "url": str(url).strip()}
+        for name, url in source_urls.items()
+        if name and url
+    ]
 
     if not enabled_names:
         return registry
@@ -256,7 +245,7 @@ def parse_pub_date_to_epoch(raw_date: str | None) -> float:
 def parse_rss_items(
     payload_text: str,
     source_name: str,
-    max_items: int = 50,
+    max_items: int,
 ) -> list[dict[str, Any]]:
 
     results: list[dict[str, Any]] = []
@@ -321,8 +310,8 @@ async def fetch_source(
     session: aiohttp.ClientSession,
     source_name: str,
     source_url: str,
-    max_items: int = 50,
-    timeout: float = 20.0,
+    max_items: int,
+    timeout: float,
 ) -> FetchResult:
 
     try:

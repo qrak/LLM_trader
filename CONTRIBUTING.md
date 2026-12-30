@@ -131,7 +131,9 @@ context that never reports keeps the branch permanently unmergeable.
 - Nine repository gates run in CI for pushes and pull requests to `master` and must pass locally too:
   `python scripts/check_agents_md.py` (every path quoted in the AGENTS.md files and in the
   reader-facing docs exists), `python scripts/check_config_contract.py`,
-  `python scripts/check_hardcoded_timeframes.py`, `python scripts/check_loose_helpers.py`,
+  `python scripts/check_hardcoded_values.py` (no exchange, pair, market-type, timeframe or
+  quote-fragment literal outside `Config` and the gate's allowlist),
+  `python scripts/check_loose_helpers.py`,
   `python scripts/check_dead_symbols.py`, `python scripts/check_comment_policy.py`,
   `python scripts/check_line_length.py` (no line carries more than 120 characters of code
   outside string content), `python scripts/check_claims.py --pytest` (no public text quotes a

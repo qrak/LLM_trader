@@ -75,7 +75,7 @@ ADVERSARIAL_AND_TERMINOLOGY_LINES: tuple[str, ...] = (
     "- Consider: who is on the other side of this trade? Is the liquidity there?",
     "- When order book imbalance is against your direction, count it against the setup in p_win and size.",
     (
-        "- Use only this cycle's Binance BTCUSDC perpetual funding snapshot. This is BTC market context even when "
+        "- Use only this cycle's BTC perpetual funding snapshot; the funding section names its venue. This is BTC market context even when "
         "analyzing another asset; do not attribute it to another instrument or to all exchanges. "
         "The sign identifies who pays, not price direction. Do not infer a squeeze, a directional bias or an entry from funding alone. "
         "If unavailable, ignore funding and do not carry it over from prior analysis."

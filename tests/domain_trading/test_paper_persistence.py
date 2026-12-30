@@ -23,6 +23,21 @@ def _persistence(tmp_path: Path) -> PersistenceManager:
     return PersistenceManager(null_logger(), str(tmp_path))
 
 
+def test_a_position_file_without_symbol_is_rejected_not_given_a_pair(tmp_path: Path) -> None:
+    import json
+
+    persistence = _persistence(tmp_path)
+    persistence.save_position(make_position(), strict=True)
+    data = json.loads(persistence.positions_file.read_text(encoding="utf-8"))
+    del data["symbol"]
+    persistence.positions_file.write_text(json.dumps(data), encoding="utf-8")
+
+    restarted = _persistence(tmp_path)
+    assert restarted.load_position() is None
+    with pytest.raises(KeyError, match="symbol"):
+        restarted.load_position(strict=True)
+
+
 def _strategy(persistence: PersistenceManager, *, executor_enabled: bool = False) -> TradingStrategy:
     return TradingStrategy(
         logger=null_logger(),

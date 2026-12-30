@@ -1,7 +1,8 @@
 
 import math
 import time
-from typing import Any, Protocol, cast
+from collections.abc import AsyncIterator
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import ccxt.async_support as ccxt
 import numpy as np
@@ -12,6 +13,9 @@ from src.utils.decorators import retry_async
 from src.utils.profiler import profile_performance
 from src.utils.timeframe_validator import TimeframeValidator
 
+if TYPE_CHECKING:
+    from src.platforms.exchange_manager import ExchangeManager
+
 MARKET_DATA_RETRY = {
     "max_retries": 4,
     "initial_delay": 5,
@@ -20,17 +24,21 @@ MARKET_DATA_RETRY = {
 }
 
 
-class _PremiumIndexEndpoint(Protocol):
-    async def fapiPublicGetPremiumIndex(self, params: dict[str, str]) -> Any: ...
-
-
 class DataFetcher:
     TREND_TIMEFRAME = "1d"
     WEEK_TIMEFRAME = "1w"
+    FUNDING_SYMBOLS = ("BTC/USDC:USDC", "BTC/USDT:USDT")
+    FUNDING_QUOTE_PRIORITY: ClassVar[dict[str, int]] = {"USDC": 0, "USDT": 1}
 
-    def __init__(self, exchange: ccxt.Exchange, logger: Logger):
+    def __init__(
+        self,
+        exchange: ccxt.Exchange,
+        logger: Logger,
+        exchange_manager: "ExchangeManager | None" = None,
+    ):
         self.exchange = exchange
         self.logger: Logger = logger
+        self.exchange_manager = exchange_manager
 
     @retry_async(**MARKET_DATA_RETRY)
     @profile_performance
@@ -445,27 +453,77 @@ class DataFetcher:
         return result
 
     async def fetch_funding_rate(self) -> dict[str, Any] | None:
+        async for exchange in self._funding_exchanges():
+            funding = await self._fetch_funding_from(exchange)
+            if funding is not None:
+                return funding
+        return None
 
-        if self.exchange.id != "binance":
+    async def _funding_exchanges(self) -> AsyncIterator[ccxt.Exchange]:
+        yield self.exchange
+        manager = self.exchange_manager
+        if manager is None:
+            return
+        for exchange_id in manager.exchange_names:
+            if exchange_id == self.exchange.id:
+                continue
+            for symbol in self.FUNDING_SYMBOLS:
+                exchange = await manager.find_symbol_on(exchange_id, symbol)
+                if exchange is not None:
+                    yield exchange
+                    break
+
+    async def _fetch_funding_from(self, exchange: ccxt.Exchange) -> dict[str, Any] | None:
+        has = exchange.has if isinstance(exchange.has, dict) else {}
+        if not has.get("fetchFundingRate", False):
             return None
-        endpoint = cast(_PremiumIndexEndpoint, self.exchange)
+        symbol = self._btc_perpetual_symbol(exchange)
+        if symbol is None:
+            return None
         try:
-            funding = await endpoint.fapiPublicGetPremiumIndex({"symbol": "BTCUSDC"})
-            if not isinstance(funding, dict) or funding.get("symbol") != "BTCUSDC":
-                return None
-            timestamp = funding.get("time")
-            raw_rate = funding.get("lastFundingRate")
-            if type(timestamp) is not int or not isinstance(raw_rate, str):
-                return None
-            if not -5_000 <= time.time() * 1000 - timestamp <= 120_000:
-                return None
-            rate_percent = float(raw_rate) * 100
-            if not math.isfinite(rate_percent):
-                return None
-            return {"funding_rate_percent": rate_percent, "funding_timestamp": timestamp}
-        except (ccxt.BaseError, ValueError) as error:
-            self.logger.debug("Binance BTCUSDC perpetual funding unavailable: %s", error)
+            funding = await exchange.fetch_funding_rate(symbol)
+        except Exception as error:  # noqa: BLE001
+            self.logger.debug("BTC perpetual funding unavailable on %s %s: %s", exchange.id, symbol, error)
             return None
+        if not isinstance(funding, dict):
+            return None
+        rate = funding.get("fundingRate")
+        if isinstance(rate, bool) or not isinstance(rate, (int, float)):
+            return None
+        rate_percent = float(rate) * 100
+        if not math.isfinite(rate_percent):
+            return None
+        now_ms = int(time.time() * 1000)
+        timestamp = funding.get("timestamp")
+        if timestamp is None:
+            timestamp = now_ms
+        elif type(timestamp) is not int or not -5_000 <= now_ms - timestamp <= 120_000:
+            return None
+        name = exchange.name if isinstance(exchange.name, str) and exchange.name else exchange.id
+        return {
+            "funding_rate_percent": rate_percent,
+            "funding_timestamp": timestamp,
+            "exchange": exchange.id,
+            "exchange_name": name,
+            "symbol": symbol.split(":", 1)[0],
+        }
+
+    @classmethod
+    def _btc_perpetual_symbol(cls, exchange: ccxt.Exchange) -> str | None:
+        markets = exchange.markets if isinstance(exchange.markets, dict) else {}
+        candidates = [
+            symbol for symbol, market in markets.items()
+            if isinstance(market, dict)
+            and market.get("swap")
+            and market.get("base") == "BTC"
+            and market.get("quote") in cls.FUNDING_QUOTE_PRIORITY
+        ]
+        if not candidates:
+            return None
+        return min(
+            candidates,
+            key=lambda symbol: (cls.FUNDING_QUOTE_PRIORITY[markets[symbol]["quote"]], symbol),
+        )
 
     async def fetch_market_microstructure(self, pair: str, cached_ticker: dict | None = None) -> dict[str, Any]:
 

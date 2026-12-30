@@ -318,28 +318,33 @@ def test_serializable_mixin_restores_tuples_and_rejects_corrupt_datetime():
 
 def test_statistics_calculator_trade_pairing_and_pnl():
     calculator = StatisticsCalculator()
+    capital = 10000.0
 
     def history(*rows):
         return [{"action": action, "price": price, "quantity": quantity} for action, price, quantity in rows]
 
-    assert calculator.calculate_from_history(history(("BUY", 100.0, 1.0), ("CLOSE", 110.0, 1.0))).total_pnl_quote == 10.0
+    assert calculator.calculate_from_history(history(("BUY", 100.0, 1.0), ("CLOSE", 110.0, 1.0)), capital).total_pnl_quote == 10.0
 
-    short = calculator.calculate_from_history(history(("SELL", 110.0, 1.0), ("CLOSE_SHORT", 100.0, 1.0)))
+    short = calculator.calculate_from_history(history(("SELL", 110.0, 1.0), ("CLOSE_SHORT", 100.0, 1.0)), capital)
     assert (short.total_trades, short.winning_trades, short.total_pnl_quote) == (1, 1, 10.0)
 
-    assert calculator.calculate_from_history(history(("CLOSE", 110.0, 1.0), ("BUY", 100.0, 1.0), ("CLOSE", 105.0, 1.0))).total_trades == 1
-    assert calculator.calculate_from_history(history(("BUY", 100.0, 1.0), ("CLOSE", 110.0, 1.0), ("CLOSE", 115.0, 1.0))).total_trades == 1
+    assert calculator.calculate_from_history(
+        history(("CLOSE", 110.0, 1.0), ("BUY", 100.0, 1.0), ("CLOSE", 105.0, 1.0)), capital
+    ).total_trades == 1
+    assert calculator.calculate_from_history(
+        history(("BUY", 100.0, 1.0), ("CLOSE", 110.0, 1.0), ("CLOSE", 115.0, 1.0)), capital
+    ).total_trades == 1
     warnings = []
     ambiguous = history(("CLOSE", 90.0, 1.0), ("BUY", 100.0, 1.0), ("BUY", 120.0, 1.0), ("CLOSE", 110.0, 1.0))
     for row_id, row in enumerate(ambiguous, start=1):
         row["id"] = row_id
-    stats = calculator.calculate_from_history(ambiguous, warn=warnings.append)
+    stats = calculator.calculate_from_history(ambiguous, capital, warn=warnings.append)
     assert (stats.total_trades, stats.total_pnl_quote) == (1, -10.0)
     assert warnings == [
         "Trade statistics: ignored close 1 without an entry",
         "Trade statistics: entry 3 replaced unmatched entry 2",
     ]
-    assert calculator.calculate_from_history(history(("BUY", 0.0, 1.0), ("CLOSE", 110.0, 1.0))).total_trades == 0
+    assert calculator.calculate_from_history(history(("BUY", 0.0, 1.0), ("CLOSE", 110.0, 1.0)), capital).total_trades == 0
 
 
 def test_statistics_calculator_long_signal_direction_and_bad_exit_price():
@@ -366,14 +371,19 @@ def test_statistics_calculator_without_closed_trades_keeps_initial_capital():
 
 
 def test_statistics_and_models_survive_json_round_trip_with_non_finite_values():
-    stats = TradingStatistics(total_trades=5, winning_trades=5, sortino_ratio=float("inf"), profit_factor=float("inf"))
+    stats = TradingStatistics(
+        total_trades=5, winning_trades=5, sortino_ratio=float("inf"), profit_factor=float("inf"),
+        initial_capital=10000.0, current_capital=10000.0,
+    )
     loaded_raw = json.loads(json.dumps(serialize_for_json(stats.to_dict())))
     assert loaded_raw["sortino_ratio"] is None
     assert loaded_raw["profit_factor"] is None
     restored = TradingStatistics.from_dict(loaded_raw)
     assert (restored.sortino_ratio, restored.profit_factor) == (0.0, 0.0)
 
-    nan_stats = TradingStatistics(win_rate=float("nan"), sharpe_ratio=float("nan"))
+    nan_stats = TradingStatistics(
+        win_rate=float("nan"), sharpe_ratio=float("nan"), initial_capital=10000.0, current_capital=10000.0
+    )
     restored_nan = TradingStatistics.from_dict(json.loads(json.dumps(serialize_for_json(nan_stats.to_dict()))))
     assert (restored_nan.win_rate, restored_nan.sharpe_ratio) == (0.0, 0.0)
 

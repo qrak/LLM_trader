@@ -53,8 +53,9 @@ class DashboardServer:
         logger,
         unified_parser=None,
         exchange_manager=None,
-        host="0.0.0.0",
-        port=8000,
+        *,
+        host: str,
+        port: int,
         cost_storage=None,
         log_archive: ConsoleArchive | None = None,
     ):
@@ -76,7 +77,10 @@ class DashboardServer:
         self.active_markets_provider: Callable[[], list[dict]] | None = None
 
         self.log_stream_manager = LogStreamManager()
-        self.console_buffer = ConsoleBuffer(max_days=7, max_lines_per_day=10000)
+        self.console_buffer = ConsoleBuffer(
+            max_days=self.config.DASHBOARD_CONSOLE_RETENTION_DAYS,
+            max_lines_per_day=self.config.DASHBOARD_CONSOLE_LINES_PER_DAY,
+        )
         self.log_archive = log_archive
 
         self.app = self._create_app()
@@ -95,7 +99,12 @@ class DashboardServer:
         logger_name = self.logger.name
         if not isinstance(logger_name, str) or not logger_name:
             return None
-        return ConsoleArchive(self.config.LOG_DIR, logger_name)
+        return ConsoleArchive(
+            self.config.LOG_DIR,
+            logger_name,
+            days=self.config.DASHBOARD_CONSOLE_RETENTION_DAYS,
+            max_lines_per_day=self.config.DASHBOARD_CONSOLE_LINES_PER_DAY,
+        )
 
     async def _seed_console_buffer(self) -> None:
 
@@ -230,11 +239,7 @@ class DashboardServer:
 
     @staticmethod
     def _market_profile(panel: MarketPanel) -> str:
-        return getattr(
-            panel.config,
-            "STRATEGY_PROFILE",
-            getattr(panel.config.MARKET, "strategy_profile", "default"),
-        )
+        return panel.config.STRATEGY_PROFILE
 
     def _markets_payload(self) -> dict:
 
@@ -375,9 +380,11 @@ class DashboardServer:
     def _register_pages(self, app: FastAPI) -> None:
 
         @app.get("/story", include_in_schema=False)
-        async def story_page() -> RedirectResponse:
-
-            return RedirectResponse("https://qrak.org/story/", status_code=301)
+        async def story_page():
+            story_url = self.config.DASHBOARD_STORY_URL
+            if story_url:
+                return RedirectResponse(story_url, status_code=301)
+            return PlainTextResponse("Story page not configured", status_code=404)
 
         @app.get("/landing", include_in_schema=False)
         async def landing_page():

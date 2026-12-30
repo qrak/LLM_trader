@@ -84,7 +84,17 @@ def make_exchange_manager(exchanges: list[str] | None = None) -> ExchangeManager
 
     config = MagicMock()
     config.SUPPORTED_EXCHANGES = ["binance", "kucoin", "gate"] if exchanges is None else exchanges
+    config.MARKET_TYPE = "spot"
     return ExchangeManager(logger=MagicMock(), config=config)
+
+
+@pytest.mark.parametrize(("market_type", "expected"), [("spot", "spot"), ("futures", "swap")])
+def test_exchange_default_type_follows_the_configured_market_type(market_type, expected):
+    config = make_config(MARKET_TYPE=market_type)
+
+    manager = ExchangeManager(logger=MagicMock(), config=config)
+
+    assert manager.exchange_config["options"]["defaultType"] == expected
 
 
 async def attempted_exchanges(manager: ExchangeManager, loader: AsyncMock) -> list[str]:
@@ -627,6 +637,7 @@ async def test_concurrent_markets_on_one_exchange_share_a_single_client(monkeypa
 
     config = MagicMock()
     config.SUPPORTED_EXCHANGES = ["binance"]
+    config.MARKET_TYPE = "spot"
     config.EXCHANGE_SANDBOX = False
     config.MARKET_REFRESH_HOURS = 1
     manager = ExchangeManager(logger=MagicMock(), config=config)
@@ -841,3 +852,79 @@ async def test_analyzer_provisioning_injects_format_utils_into_the_pattern_engin
     )
 
     assert created and created[0].format_utils is format_utils
+
+
+async def test_funding_falls_back_to_the_other_supported_exchange(monkeypatch):
+    from src.analyzer.data_fetcher import DataFetcher
+
+    now = 1796329762
+    manager = MagicMock()
+    manager.exchange_names = ["binance", "kucoin"]
+    primary = MagicMock()
+    primary.id = "binance"
+    primary.name = "Binance"
+    primary.has = {"fetchFundingRate": True}
+    primary.markets = {"BTC/USDC:USDC": {"swap": True, "base": "BTC", "quote": "USDC"}}
+    primary.fetch_funding_rate = AsyncMock(side_effect=RuntimeError("country blocked"))
+    fallback = MagicMock()
+    fallback.id = "kucoin"
+    fallback.name = "KuCoin"
+    fallback.has = {"fetchFundingRate": True}
+    fallback.markets = {"BTC/USDC:USDC": {"swap": True, "base": "BTC", "quote": "USDC"}}
+    fallback.fetch_funding_rate = AsyncMock(return_value={"fundingRate": 0.0001, "timestamp": now * 1000})
+    manager.find_symbol_on = AsyncMock(return_value=fallback)
+    monkeypatch.setattr("src.analyzer.data_fetcher.time.time", lambda: now)
+    fetcher = DataFetcher(exchange=primary, logger=MagicMock(), exchange_manager=manager)
+
+    funding = await fetcher.fetch_funding_rate()
+
+    assert funding == {
+        "funding_rate_percent": 0.01,
+        "funding_timestamp": now * 1000,
+        "exchange": "kucoin",
+        "exchange_name": "KuCoin",
+        "symbol": "BTC/USDC",
+    }
+    primary.fetch_funding_rate.assert_awaited_once_with("BTC/USDC:USDC")
+    fallback.fetch_funding_rate.assert_awaited_once_with("BTC/USDC:USDC")
+
+
+async def test_funding_prefers_the_configured_exchange_over_an_alternative(monkeypatch):
+    from src.analyzer.data_fetcher import DataFetcher
+
+    now = 1796329762
+    manager = MagicMock()
+    manager.exchange_names = ["binance", "kucoin"]
+    primary = MagicMock()
+    primary.id = "kucoin"
+    primary.name = "KuCoin"
+    primary.has = {"fetchFundingRate": True}
+    primary.markets = {"BTC/USDC:USDC": {"swap": True, "base": "BTC", "quote": "USDC"}}
+    primary.fetch_funding_rate = AsyncMock(return_value={"fundingRate": 0.0001, "timestamp": now * 1000})
+    manager.find_symbol_on = AsyncMock()
+    monkeypatch.setattr("src.analyzer.data_fetcher.time.time", lambda: now)
+    fetcher = DataFetcher(exchange=primary, logger=MagicMock(), exchange_manager=manager)
+
+    funding = await fetcher.fetch_funding_rate()
+
+    assert funding is not None
+    assert funding["exchange"] == "kucoin"
+    assert funding["exchange_name"] == "KuCoin"
+    manager.find_symbol_on.assert_not_awaited()
+
+
+async def test_funding_returns_none_when_no_exchange_answers(monkeypatch):
+    from src.analyzer.data_fetcher import DataFetcher
+
+    now = 1796329762
+    manager = MagicMock()
+    manager.exchange_names = ["binance"]
+    primary = MagicMock()
+    primary.id = "binance"
+    primary.has = {"fetchFundingRate": True}
+    primary.markets = {"BTC/USDC:USDC": {"swap": True, "base": "BTC", "quote": "USDC"}}
+    primary.fetch_funding_rate = AsyncMock(side_effect=RuntimeError("country blocked"))
+    monkeypatch.setattr("src.analyzer.data_fetcher.time.time", lambda: now)
+    fetcher = DataFetcher(exchange=primary, logger=MagicMock(), exchange_manager=manager)
+
+    assert await fetcher.fetch_funding_rate() is None

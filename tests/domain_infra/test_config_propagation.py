@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
+from scripts.check_hardcoded_values import PROJECT_ROOT, HardcodedValueChecker
 from src.analyzer.analysis_engine import AnalysisEngine
 from src.analyzer.market_data_collector import MarketDataCollector
 from src.analyzer.market_metrics_calculator import MarketMetricsCalculator
@@ -21,6 +22,7 @@ from src.config import loader
 from src.config.loader import Config
 from src.notifiers.filehandler import DiscordFileHandler
 from src.rag.local_taxonomy import LocalTaxonomyProvider
+from src.rag.market_components.market_data_fetcher import MarketDataFetcher
 from src.trading.brain_context import BrainContextProvider
 from src.trading.regime_risk_profile import RegimeRiskProfile, RegimeRiskProfileSelector
 from src.utils.timeframe_validator import TimeframeValidator
@@ -371,3 +373,121 @@ def test_period_metrics_refuse_an_unknown_frame():
 
     with pytest.raises(ValueError, match="13h"):
         calculator.update_period_metrics(context)
+
+
+def write_gate_tree(root: Path, source: str, market_type: str = "spot") -> Path:
+    config_dir = root / "config"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    config_dir.joinpath("trading.ini.example").write_text(
+        "[general]\n"
+        "crypto_pairs = BTC/USDC\n"
+        f"market_type = {market_type}\n"
+        "[exchanges]\n"
+        "supported = binance,kucoin\n",
+        encoding="utf-8",
+    )
+    src = root / "src"
+    src.mkdir(exist_ok=True)
+    path = src / "sample.py"
+    path.write_text(source, encoding="utf-8")
+    return path
+
+
+def test_the_repository_has_no_hardcoded_configured_values():
+    assert HardcodedValueChecker(PROJECT_ROOT).check() == []
+
+
+@pytest.mark.parametrize(
+    ("literal", "kind"),
+    [
+        ("binance", "exchange"),
+        ("BTC/USDC", "pair"),
+        ("futures", "market type"),
+    ],
+)
+def test_a_literal_configured_value_is_reported_with_file_line_and_value(tmp_path, literal, kind):
+    write_gate_tree(tmp_path, f"VALUE = {literal!r}\n")
+
+    violations = HardcodedValueChecker(tmp_path).check()
+
+    assert violations == [
+        f"src/sample.py:1: hardcoded {kind} {literal!r} must come from the configured value"
+    ]
+
+
+def test_docstrings_and_allowlisted_files_are_exempt(tmp_path):
+    write_gate_tree(tmp_path, '"""binance BTC/USDC futures"""\n\ndef f():\n    """binance BTC/USDC"""\n    return 1\n')
+    loader_path = tmp_path / "src" / "config" / "loader.py"
+    loader_path.parent.mkdir(parents=True)
+    loader_path.write_text("EXCHANGE = 'binance'\n", encoding="utf-8")
+
+    violations = HardcodedValueChecker(tmp_path).check()
+
+    assert violations == []
+
+
+@pytest.mark.parametrize("literal", ["BTCUSDC", "SOL/USDT"])
+def test_a_compact_or_any_exchange_pair_literal_is_reported(tmp_path, literal):
+    write_gate_tree(tmp_path, f"PAIR = {literal!r}\n")
+
+    violations = HardcodedValueChecker(tmp_path).check()
+
+    assert violations == [
+        f"src/sample.py:1: hardcoded pair {literal!r} must come from the configured value"
+    ]
+
+
+def test_market_data_fetcher_uses_the_configured_exchange_order():
+    manager = MagicMock()
+    manager.exchange_names = ["kucoin", "binance"]
+    manager.exchanges = {
+        "binance": MagicMock(has={"fetchTickers": True}),
+        "kucoin": MagicMock(has={"fetchTickers": True}),
+    }
+    fetcher = MarketDataFetcher(MagicMock(), exchange_manager=manager, quote_currency="USDT")
+
+    assert fetcher._select_exchange() is manager.exchanges["kucoin"]
+
+
+@pytest.mark.parametrize("literal", ["4h", "15m"])
+def test_a_timeframe_literal_is_reported(tmp_path, literal):
+    write_gate_tree(tmp_path, f"FRAME = {literal!r}\n")
+
+    violations = HardcodedValueChecker(tmp_path).check()
+
+    assert violations == [
+        f"src/sample.py:1: timeframe literal {literal!r} must come from Config.TIMEFRAME"
+    ]
+
+
+def test_the_timeframe_definition_file_is_exempt(tmp_path):
+    write_gate_tree(tmp_path, "VALUE = 'UTC'\n")
+    definition = tmp_path / "src" / "utils" / "timeframe_validator.py"
+    definition.parent.mkdir(parents=True)
+    definition.write_text("TIMEFRAMES = ('4h', '1h')\n", encoding="utf-8")
+
+    violations = HardcodedValueChecker(tmp_path).check()
+
+    assert violations == []
+
+
+def test_a_configured_quote_fragment_in_an_fstring_is_reported(tmp_path):
+    write_gate_tree(tmp_path, "SYMBOL = f'{coin}/USDC'\n")
+
+    violations = HardcodedValueChecker(tmp_path).check()
+
+    assert violations == [
+        "src/sample.py:1: hardcoded quote fragment '/USDC' must come from the configured quote"
+    ]
+
+
+def test_a_whole_quote_string_literal_is_not_a_fragment(tmp_path):
+    write_gate_tree(tmp_path, "QUOTE = 'USDC'\nPREFIX = '/USDC'\n")
+
+    violations = HardcodedValueChecker(tmp_path).check()
+
+    assert violations == []
+
+
+def test_the_repository_has_no_hardcoded_timeframes_or_quote_fragments():
+    assert HardcodedValueChecker(PROJECT_ROOT).check() == []

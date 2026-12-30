@@ -139,11 +139,23 @@ def make_builder(config, timeframe: str = "1h") -> PromptBuilder:
     )
 
 
-@pytest.mark.parametrize("funding", [None, {"funding_rate_percent": -0.01, "funding_timestamp": 1796329761000}])
+@pytest.mark.parametrize("funding", [
+    None,
+    {
+        "funding_rate_percent": -0.01,
+        "funding_timestamp": 1796329761000,
+        "exchange": "kucoin",
+        "exchange_name": "KuCoin",
+        "symbol": "BTC/USDC",
+    },
+])
 def test_altcoin_prompt_labels_btc_funding_or_marks_it_unavailable(funding):
     context = AnalysisContext(symbol="ETH/USDC", market_microstructure={"funding_rate": funding} if funding else {})
     prompt = make_builder(make_config()).build_prompt(context)
-    assert "BTC Funding — Binance BTCUSDC Perpetual (BTC market context only)" in prompt
+    if funding is None:
+        assert "BTC Funding — BTC Perpetual (BTC market context only)" in prompt
+    else:
+        assert "BTC Funding — KuCoin BTCUSDC Perpetual (BTC market context only)" in prompt
     assert ("Unavailable this cycle. Do not reuse funding" if funding is None else "-0.010000% (shorts pay longs)") in prompt
 
 

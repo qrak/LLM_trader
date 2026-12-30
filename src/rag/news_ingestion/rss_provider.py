@@ -38,7 +38,7 @@ class RSSNewsProvider:
     ) -> list[dict[str, Any]]:
 
         enabled_names = self._enabled_source_names()
-        sources = get_sources(enabled_names, self.config.RAG_NEWS_SOURCE_URLS)
+        sources = get_sources(self.config.RAG_NEWS_SOURCE_URLS, enabled_names)
 
         if not sources:
             self.logger.error("No RSS sources configured or none enabled")
@@ -185,7 +185,7 @@ class RSSNewsProvider:
     def filter_by_age(
         self,
         articles: list[dict[str, Any]],
-        max_age_hours: int = 24,
+        max_age_hours: float,
     ) -> list[dict[str, Any]]:
 
         cutoff = (

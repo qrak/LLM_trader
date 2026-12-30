@@ -31,7 +31,7 @@ class FakePersistence:
 
     def load_statistics(self):
         from src.trading.statistics_calculator import TradingStatistics
-        return TradingStatistics()
+        return TradingStatistics(initial_capital=10000.0, current_capital=10000.0)
 
     def save_statistics(self, stats):
         self.saved.append(stats)
@@ -178,7 +178,9 @@ async def test_entry_is_clamped_and_rejected_when_shared_capital_unavailable():
         market_id="btc", pair="BTC/USDC", timeframe="1h",
         persistence=FakePersistence(position=open_position),
     )
-    config = make_config(CRYPTO_PAIR="BTC/USDC", TIMEFRAME="1h", MAX_POSITION_SIZE=0.10, MIN_RR_ENTRY=0.0)
+    config = make_config(
+        CRYPTO_PAIR="BTC/USDC", TIMEFRAME="1h", MAX_POSITION_SIZE=0.10, MIN_RR_ENTRY=0.0, PAPER_MODE=False,
+    )
     brain = mock_brain()
     brain.get_dynamic_thresholds.return_value = {"rr_borderline_min": 0.0}
     brain.vector_memory = SimpleNamespace(store_blocked_trade=lambda **kwargs: True)

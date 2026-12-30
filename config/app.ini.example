@@ -15,10 +15,15 @@ port = 8000
 # unless you need it; with enable_cors = true, origins "*" means ANY page on the
 # internet is allowed to talk to your dashboard.
 enable_cors = false
-cors_origins = *
+cors_origins =
 # Comma-separated CIDR networks allowed to read and edit config/keys in the
 # settings desk. Loopback is always allowed; unset uses the built-in default.
 # trusted_networks = <cidr>[,<cidr>...]
+# Public story link shown by the dashboard; leave empty to hide the link.
+story_url = https://qrak.org/story/
+# How many daily console pages the dashboard keeps and how many lines each page holds.
+console_retention_days = 7
+console_lines_per_day = 10000
 
 # === Paths ===
 [directories]
@@ -37,7 +42,7 @@ save_chart_images = false
 # Folder for those PNGs, relative to the working directory (repo root)
 chart_save_path = chart_images
 # Include DEBUG and source locations in local log files, not the terminal or dashboard stream
-logger_debug = true
+logger_debug = false
 # === Cooldowns ===
 [cooldowns]
 # hours before tracked chat messages are cleaned up

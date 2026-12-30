@@ -22,13 +22,13 @@ from src.trading.executor_reconciliation import (
 from src.trading.lifecycle import INTENT_CONFIRMED, INTENT_REFUSED
 from src.trading.market_conditions_extractor import MarketConditionsExtractor
 from src.trading.position_extractor import PositionExtractor
-from src.trading.stop_loss_tightening_policy import StopLossTighteningPolicy
 from src.trading.trading_strategy import TradingStrategy
 from src.utils.prompt_budget import PromptBudgetPolicy
 from src.utils.token_counter import TokenCounter
 from tests.conftest import (
     make_config,
     make_market_conditions,
+    make_policy,
     make_position,
     mock_brain,
     mock_persistence,
@@ -93,7 +93,7 @@ def _strategy(tmp_path, *, config_overrides: dict[str, Any] | None = None,
         config=make_config(**values),
         position_extractor=PositionExtractor(),
         conditions_extractor=MarketConditionsExtractor(logger),
-        tightening_policy=policy or StopLossTighteningPolicy(
+        tightening_policy=policy or make_policy(
             profit_lock_enabled=False, breakeven_progress=0.0
         ),
         learned_rule_filter=learned_rule_filter,
@@ -221,7 +221,7 @@ class TestPositionAttribution:
         strategy, _, _ = _strategy(
             tmp_path,
             config_overrides={"SL_PROFIT_LOCK_ENABLED": True},
-            policy=StopLossTighteningPolicy(profit_lock_enabled=True, breakeven_progress=0.0),
+            policy=make_policy(profit_lock_enabled=True, breakeven_progress=0.0),
         )
         strategy.current_position = position
         assert asyncio.run(strategy.check_stop_loss(95.0)) is None
@@ -351,6 +351,7 @@ def _learning_brain():
     memory.experience_exists.return_value = False
     brain = TradingBrainService(
         MagicMock(), MagicMock(), memory, timeframe_minutes=240,
+        tightening_policy=make_policy(),
         prompt_budget=PromptBudgetPolicy(TokenCounter(), MagicMock()),
     )
     return brain, memory

@@ -25,7 +25,7 @@ class TradingStatisticsService:
         self.account = account
         self.statistics = persistence.load_statistics()
 
-    def recalculate(self, initial_capital: float = 10000.0) -> None:
+    def recalculate(self, initial_capital: float) -> None:
 
         history = self.persistence.load_trade_history(limit=None)
         self.statistics = StatisticsCalculator.calculate_from_history(

@@ -18,6 +18,7 @@ from src.trading.stop_quality import StopQualityAnalyzer
 from src.trading.vector_memory import VectorMemoryService
 from src.utils.prompt_budget import PromptBudgetPolicy
 from src.utils.token_counter import TokenCounter
+from tests.conftest import make_policy
 
 
 def memory() -> VectorMemoryService:
@@ -237,6 +238,7 @@ def _brain(service: VectorMemoryService) -> TradingBrainService:
         MagicMock(),
         service,
         timeframe_minutes=60,
+        tightening_policy=make_policy(),
         prompt_budget=PromptBudgetPolicy(TokenCounter(), MagicMock()),
     )
 

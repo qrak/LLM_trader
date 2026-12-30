@@ -132,7 +132,27 @@ PRODUCTION_DEFAULTS: dict[str, Any] = {
     "EXECUTOR_EXIT_PATH": "data/trading/executor_exits.jsonl",
     "EXECUTOR_MAX_POSITION_USDC": 0.0,
     "EXCHANGE_SANDBOX": False,
+    "PAPER_MODE": True,
+    "STOP_LOSS_CONFIRM_SECONDS": 0.0,
+    "TAKE_PROFIT_CONFIRM_SECONDS": 0.0,
     "REFERENCE_EXIT_CHECK_SECONDS": 10.0,
+    "RECONCILE_INTERVAL_SECONDS": 120.0,
+    "STREAM_PRICE_MAX_AGE_SECONDS": 15.0,
+    "REFERENCE_PRICE_MAX_AGE_SECONDS": 60.0,
+    "DASHBOARD_STORY_URL": "",
+    "DASHBOARD_CONSOLE_RETENTION_DAYS": 7,
+    "DASHBOARD_CONSOLE_LINES_PER_DAY": 10000,
+    "RAG_COINGECKO_API_BASE_URL": "https://api.coingecko.com/api/v3",
+    "RAG_DEFILLAMA_BASE_URL": "https://api.llama.fi",
+    "RAG_DEFILLAMA_STABLECOINS_URL": "https://stablecoins.llama.fi",
+    "RAG_DEFILLAMA_FETCH_TIMEOUT_SECONDS": 20.0,
+    "RAG_DEFILLAMA_MAX_STALE_HOURS": 6.0,
+    "RAG_ALTERNATIVE_ME_UPDATE_INTERVAL_HOURS": 12,
+    "RAG_ALTERNATIVE_ME_BASE_URL": "https://api.alternative.me",
+    "RAG_MARKET_OVERVIEW_QUOTE": "USDT",
+    "RAG_NEWS_RETENTION_HOURS": 168,
+    "RAG_NEWS_FETCH_MAX_AGE_HOURS": 24,
+    "JEV_ENABLED": False,
     "TIMEZONE": "",
     "FILE_MESSAGE_EXPIRY": 604800,
 }
@@ -169,6 +189,26 @@ def make_config(**overrides: Any) -> SimpleNamespace:
 def null_logger() -> MagicMock:
 
     return MagicMock()
+
+
+def make_policy(**overrides: Any):
+    from src.trading.stop_loss_tightening_policy import StopLossTighteningPolicy
+
+    values: dict[str, Any] = {
+        "scalping_threshold": 0.25,
+        "intraday_threshold": 0.20,
+        "swing_threshold": 0.15,
+        "position_threshold": 0.10,
+        "floor": 0.05,
+        "ceiling": 0.40,
+        "min_brain_samples": 10,
+        "breakeven_progress": 0.0,
+        "profit_lock_enabled": True,
+        "fee_percent": 0.0,
+        "slippage_percent": 0.0,
+    }
+    values.update(overrides)
+    return StopLossTighteningPolicy(**values)
 
 
 def mock_brain() -> MagicMock:

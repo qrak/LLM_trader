@@ -191,11 +191,11 @@ class ArticleScoringPolicy:
             return self.config.RAG_DENSITY_BOOST_MULTIPLIER
         return 1.0
 
-    @staticmethod
-    def calculate_recency_factor(current_time: float, pub_time: float) -> float:
+    def calculate_recency_factor(self, current_time: float, pub_time: float) -> float:
 
         time_diff = current_time - pub_time
-        return min(1.0, max(0.0, 1.0 - (time_diff / (24 * 3600))))
+        window_seconds = self.config.RAG_NEWS_RETENTION_HOURS * 3600
+        return min(1.0, max(0.0, 1.0 - (time_diff / window_seconds)))
 
     @staticmethod
     def _calculate_coin_relevance_multiplier(

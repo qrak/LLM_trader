@@ -78,6 +78,8 @@ def panel_for(profile: str = "default") -> SimpleNamespace:
         TIMEFRAME_MINUTES=240,
         MARKET_TYPE="spot",
         EXCHANGE_SANDBOX=False,
+        TRANSACTION_FEE_PERCENT=0.00075,
+        DEMO_QUOTE_CAPITAL=10000.0,
     )
     return SimpleNamespace(
         market_id=market.market_id("spot", False),

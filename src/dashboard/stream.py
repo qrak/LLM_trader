@@ -53,11 +53,10 @@ class DashboardStream:
 
     @staticmethod
     def _fee_rate(config) -> float:
-        try:
-            value = float(getattr(config, "TRANSACTION_FEE_PERCENT", 0.0))
-        except (TypeError, ValueError):
-            return 0.0
-        return value if math.isfinite(value) and value > 0 else 0.0
+        value = float(config.TRANSACTION_FEE_PERCENT)
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("TRANSACTION_FEE_PERCENT must be a finite positive fraction")
+        return value
 
     @staticmethod
     def _now() -> datetime:
@@ -71,7 +70,7 @@ class DashboardStream:
 
     def _default_frame(self, market_id: str) -> str:
         panel = self._panels[market_id]
-        timeframe = str(getattr(panel.config, "TIMEFRAME", "")).lower()
+        timeframe = str(panel.config.TIMEFRAME).lower()
         return timeframe if timeframe in FRAMES else PRICE_CHART_FALLBACK_TIMEFRAME
 
     def _parse_selection(self, websocket: WebSocket) -> tuple[str, str, str]:
@@ -264,11 +263,7 @@ class DashboardStream:
 
     @staticmethod
     def _market_profile(panel) -> str:
-        return getattr(
-            panel.config,
-            "STRATEGY_PROFILE",
-            getattr(panel.config.MARKET, "strategy_profile", "default"),
-        )
+        return panel.config.STRATEGY_PROFILE
 
     async def _report(self, *, force: bool = False) -> dict[str, Any]:
         if self._report_cache is not None and not force:
@@ -305,7 +300,7 @@ class DashboardStream:
         return report
 
     async def _fallback_report(self, market_ids: list[str] | None = None) -> dict[str, Any]:
-        initial = float(getattr(self._config, "DEMO_QUOTE_CAPITAL", 10000.0) or 10000.0)
+        initial = float(self._config.DEMO_QUOTE_CAPITAL)
         pairs: list[dict[str, Any]] = []
         open_positions: list[dict[str, Any]] = []
         allocated = 0.0
@@ -335,16 +330,16 @@ class DashboardStream:
                     "paper": bool(getattr(position, "paper", False)),
                 }
                 open_positions.append({
-                    "pair": getattr(panel.config, "CRYPTO_PAIR", None),
-                    "timeframe": getattr(panel.config, "TIMEFRAME", None),
+                    "pair": panel.config.CRYPTO_PAIR,
+                    "timeframe": panel.config.TIMEFRAME,
                     **summary,
                 })
             pairs.append({
                 "market_id": market_id,
-                "pair": getattr(panel.config, "CRYPTO_PAIR", None),
-                "timeframe": getattr(panel.config, "TIMEFRAME", None),
-                "provider": getattr(panel.config, "PROVIDER", None),
-                "exchange": getattr(getattr(panel.config, "MARKET", None), "exchange", None),
+                "pair": panel.config.CRYPTO_PAIR,
+                "timeframe": panel.config.TIMEFRAME,
+                "provider": panel.config.PROVIDER,
+                "exchange": panel.config.MARKET.exchange,
                 "active": True,
                 "trades": 0,
                 "winning_trades": 0,
@@ -369,9 +364,9 @@ class DashboardStream:
         return {
             "generated_at": self._now().isoformat(),
             "account": {
-                "exchange": getattr(getattr(self._config, "MARKET", None), "exchange", None),
-                "market_type": str(getattr(self._config, "MARKET_TYPE", "")),
-                "sandbox": bool(getattr(self._config, "EXCHANGE_SANDBOX", False)),
+                "exchange": self._config.MARKET.exchange,
+                "market_type": str(self._config.MARKET_TYPE),
+                "sandbox": bool(self._config.EXCHANGE_SANDBOX),
                 "initial_capital": initial,
                 "current_capital": initial,
                 "realized_pnl_quote": 0.0,

@@ -172,6 +172,11 @@ def monitor_config(**overrides: Any) -> SimpleNamespace:
         "TAKE_PROFIT_CHECK_INTERVAL_SECONDS": 900,
         "MAIN_CHANNEL_ID": 123,
         "PAPER_MODE": False,
+        "STRATEGY_PROFILE": "default",
+        "SLIPPAGE_PERCENT": 0.0005,
+        "TRANSACTION_FEE_PERCENT": 0.00075,
+        "STOP_LOSS_CONFIRM_SECONDS": 0.0,
+        "TAKE_PROFIT_CONFIRM_SECONDS": 0.0,
     }
     values.update(overrides)
     return SimpleNamespace(**values)

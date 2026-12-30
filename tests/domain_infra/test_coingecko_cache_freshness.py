@@ -24,6 +24,9 @@ def make_client(tmp_path, logger=None) -> CoinGeckoAPI:
         logger=logger or null_logger(),
         cache_backend=None,
         cache_dir=str(tmp_path),
+        update_interval_hours=24,
+        global_api_url="https://api.coingecko.com/api/v3/global",
+        api_base_url="https://api.coingecko.com/api/v3",
     )
 
 
@@ -239,15 +242,17 @@ class _Context:
 
 
 class FakeSession:
-    def __init__(self, global_data: dict):
+    def __init__(self, global_data: dict, coins_markets_url: str, global_defi_url: str):
         self.global_data = global_data
+        self.coins_markets_url = coins_markets_url
+        self.global_defi_url = global_defi_url
         self.calls: list[tuple[str, dict]] = []
 
     def get(self, url: str, **kwargs):
         self.calls.append((url, kwargs))
-        if url == CoinGeckoAPI.COINS_MARKETS_URL:
+        if url == self.coins_markets_url:
             return _Context([])
-        if url == CoinGeckoAPI.GLOBAL_DEFI_URL:
+        if url == self.global_defi_url:
             return _Context({"data": {}})
         return _Context(self.global_data)
 
@@ -256,7 +261,7 @@ async def test_cached_snapshot_within_the_source_cap_is_served_without_a_fetch(t
     client = make_client(tmp_path)
     write_cache(client, 2)
     client.last_update = datetime.now(UTC) - timedelta(hours=2)
-    session = FakeSession(global_payload())
+    session = FakeSession(global_payload(), client.coins_markets_url, client.global_defi_url)
     client.session = cast(CachedSession, session)
 
     data = await client.get_global_market_data()
@@ -270,7 +275,7 @@ async def test_cached_snapshot_past_the_source_cap_is_refetched(tmp_path):
     write_cache(client, 20)
     client.last_update = datetime.now(UTC) - timedelta(hours=20)
     fresh_epoch = int((datetime.now(UTC) - timedelta(minutes=5)).timestamp())
-    session = FakeSession(global_payload(updated_at=fresh_epoch))
+    session = FakeSession(global_payload(updated_at=fresh_epoch), client.coins_markets_url, client.global_defi_url)
     client.session = cast(CachedSession, session)
 
     data = await client.get_global_market_data()
@@ -287,7 +292,7 @@ async def test_outage_fallback_past_the_source_cap_reports_its_age(tmp_path):
     client = make_client(tmp_path, logger)
     write_cache(client, 20)
     client.last_update = datetime.now(UTC) - timedelta(hours=20)
-    client.session = cast(CachedSession, FakeSession({}))
+    client.session = cast(CachedSession, FakeSession({}, client.coins_markets_url, client.global_defi_url))
 
     data = await client.get_global_market_data()
 

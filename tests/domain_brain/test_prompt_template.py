@@ -258,7 +258,7 @@ def test_prompt_metadata_is_backend_only():
 
     manager = make_manager()
     assert manager.build_prompt_metadata() == {
-        "prompt_version": "trading-analysis-prompt-v2.73",
+        "prompt_version": "trading-analysis-prompt-v2.74",
         "response_contract_version": "trading-analysis-response-v1",
         "prompt_variant": "decision-gated",
         "model_verbosity": "high",
@@ -1115,7 +1115,8 @@ def test_paper_prompt_blocks_both_counter_di_sides_in_transitional_c():
 def test_btc_funding_is_context_not_a_trade_trigger(market_type):
 
     prompt = make_manager(make_config(MARKET_TYPE=market_type)).build_system_prompt()
-    assert "this cycle's Binance BTCUSDC perpetual funding snapshot" in prompt
+    assert "this cycle's BTC perpetual funding snapshot" in prompt
+    assert "the funding section names its venue" in prompt
     assert "do not carry it over from prior analysis" in prompt
     assert "Do not infer a squeeze, a directional bias or an entry from funding alone" in prompt
 

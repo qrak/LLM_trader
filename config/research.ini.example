@@ -26,6 +26,20 @@ defillama_update_interval_hours = 0.25 # hours between DeFiLlama TVL refreshes
 market_overview_max_age_hours = 24
 market_overview_read_max_age_hours = 1
 coingecko_global_api_url = https://api.coingecko.com/api/v3/global
+# Quote currency for the market overview (non-empty uppercase).
+market_overview_quote = USDT
+# Remote source roots (https URLs without credentials).
+coingecko_api_base_url = https://api.coingecko.com/api/v3
+defillama_base_url = https://api.llama.fi
+defillama_stablecoins_url = https://stablecoins.llama.fi
+alternative_me_base_url = https://api.alternative.me
+# Source refresh limits (seconds / hours, all positive).
+defillama_fetch_timeout_seconds = 20
+defillama_max_stale_hours = 6
+alternative_me_update_interval_hours = 12
+# Hours a news article stays in the database and the oldest fetch it may come from.
+news_retention_hours = 24
+news_fetch_max_age_hours = 72
 # Context budget: how many articles reach the model and how many tokens each may take.
 news_limit = 5                         # max articles in AI context
 article_max_tokens = 1000              # max tokens per article
@@ -58,7 +72,7 @@ rag_update_timeout_seconds = 180       # whole market-knowledge refresh per cycl
 news_fetch_total_timeout_seconds = 45  # all RSS feeds together
 news_enrichment_timeout_seconds = 120  # the whole enrichment batch
 news_max_concurrency = 6               # parallel page fetches
-news_max_items_per_source = 100        # articles read per RSS feed
+news_max_items_per_source = 50        # articles read per RSS feed
 # Article scoring weights - the thresholds are CHARACTER counts of the article body
 # body shorter than this -> score x penalty_multiplier
 density_penalty_threshold = 300

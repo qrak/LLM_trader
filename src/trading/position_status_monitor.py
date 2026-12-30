@@ -56,6 +56,7 @@ class PositionStatusMonitor:
         manages_exits: Callable[[], bool] | None = None,
         reconcile_position: Callable[[], Awaitable[LocalPositionReconciliation]] | None = None,
         reconcile_interval_seconds: float = DEFAULT_RECONCILE_INTERVAL_SECONDS,
+        stream_price_max_age_seconds: float = STREAM_PRICE_MAX_AGE_SECONDS,
         reference_exits_enabled: Callable[[], bool] | None = None,
         reference_exit_check_seconds: float = DEFAULT_REFERENCE_CHECK_SECONDS,
         forward_local_close: Callable[[], Awaitable[Any]] | None = None,
@@ -78,6 +79,7 @@ class PositionStatusMonitor:
         self.manages_exits = manages_exits if manages_exits is not None else self._always_manages_exits
         self.reconcile_position = reconcile_position
         self.reconcile_interval_seconds = float(reconcile_interval_seconds)
+        self.stream_price_max_age_seconds = float(stream_price_max_age_seconds)
         self.reference_exits_enabled = (
             reference_exits_enabled if reference_exits_enabled is not None else self._never_checks_reference
         )
@@ -373,7 +375,7 @@ class PositionStatusMonitor:
         if reader is None:
             return None
         print_ = reader()
-        if print_ is None or not print_.is_fresh(now, STREAM_PRICE_MAX_AGE_SECONDS):
+        if print_ is None or not print_.is_fresh(now, self.stream_price_max_age_seconds):
             return None
         return print_.price
 

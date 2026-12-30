@@ -75,8 +75,8 @@ class JevClient:
         url: str,
         model: str,
         api_key: str,
-        timeout_seconds: float = 20.0,
-        input_cost_per_million: float = 0.04,
+        timeout_seconds: float,
+        input_cost_per_million: float,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.url = url

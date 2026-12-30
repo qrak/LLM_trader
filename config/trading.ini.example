@@ -47,7 +47,7 @@ timezone = Europe/Warsaw
 # Candles fetched per timeframe. The chart image is rendered for the dashboard and Discord only;
 # it is never sent to the model. The prompt carries the last 183 closed candles of each frame as text.
 candle_limit = 999
-ai_chart_candle_limit = 125
+ai_chart_candle_limit = 200
 # Discord notifications (analysis posts + old-message cleanup); needs BOT_TOKEN_DISCORD and
 # MAIN_CHANNEL_ID from the environment.
 discord_bot = false
@@ -66,6 +66,7 @@ entry_order_type = market
 # === Risk Management ===
 [risk_management]
 # SL/TP execution mode: soft (candle-close only) | hard (intra-candle polling)
+# These are recommended template values, not loader fallbacks (the loader default is soft).
 stop_loss_type = hard
 take_profit_type = hard
 # How often "hard" mode polls the price for an exit. Format: number + s/m/h/d/w
@@ -86,6 +87,12 @@ take_profit_confirm_seconds = 0
 # testnet book and protects nothing. Turning it off (0) is safe ONLY together with
 # PROTECTION_BACKSTOP_MULTIPLIER=1.0 and PROTECTION_BACKSTOP_MIN_PCT=0.
 reference_exit_check_seconds = 10
+# How long a real-market reference price stays usable (seconds) and how often the
+# executor position status is reconciled (seconds).
+reference_price_max_age_seconds = 60
+reconcile_interval_seconds = 120
+# Maximum age of a trade-stream print before it is ignored as stale (seconds).
+stream_price_max_age_seconds = 15
 # Hard ceiling on the position as a fraction of the shared account capital; the regime profile may only tighten it
 # (with 0.10: aggressive 0.10 / neutral 0.08 / conservative 0.05).
 max_position_size = 0.10

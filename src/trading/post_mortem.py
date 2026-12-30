@@ -193,6 +193,14 @@ class PostMortemService:
                                 "choppiness_at_entry": closed_position.conditions_at_entry.choppiness,
                             },
                             "entry_reasoning": entry_decision.reasoning,
+                            "initial_stop": entry_decision.stop_loss,
+                            "final_stop": self._final_stop(
+                                entry_decision, exit_decision, stop_updates
+                            ),
+                            "stop_updates": stop_updates or [],
+                            "stop_origin": self._stop_origin(
+                                stop_updates, entry_decision.stop_loss
+                            ),
                         },
                         post_mortem=result,
                     )
@@ -258,6 +266,45 @@ class PostMortemService:
             reason = reason[:240].rstrip() + "…"
         line = f"- {stamp} UTC — stop moved to {level}"
         return f"{line}: {reason}" if reason else line
+
+    @staticmethod
+    def _final_stop(
+        entry_decision: TradeDecision,
+        exit_decision: TradeDecision,
+        stop_updates: list[dict[str, Any]] | None,
+    ) -> float | None:
+        for update in reversed(stop_updates or []):
+            level = update.get("stop_loss")
+            if level is not None:
+                return level
+        if exit_decision.stop_loss is not None:
+            return exit_decision.stop_loss
+        return entry_decision.stop_loss
+
+    @staticmethod
+    def _stop_origin(
+        stop_updates: list[dict[str, Any]] | None,
+        initial_stop: float | None = None,
+    ) -> str:
+        if not stop_updates:
+            return "unknown"
+        origin = "unknown"
+        previous = initial_stop
+        for update in stop_updates:
+            level = update.get("stop_loss")
+            if level is None:
+                continue
+            if previous is not None and level == previous:
+                continue
+            previous = level
+            reasoning = str(update.get("reasoning") or "").strip()
+            if reasoning.startswith(("Bot profit lock", "Bot policy override")):
+                origin = "bot"
+            elif reasoning.startswith("Updated position parameters."):
+                origin = "model"
+            else:
+                origin = "unknown"
+        return origin
 
     def _build_prompt(
         self,

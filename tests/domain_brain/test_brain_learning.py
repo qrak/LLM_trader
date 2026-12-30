@@ -49,6 +49,7 @@ from src.utils.token_counter import TokenCounter
 from tests.conftest import (
     make_config,
     make_market_conditions,
+    make_policy,
     verified_market_evidence,
 )
 from tests.conftest import (
@@ -231,6 +232,7 @@ def test_extracted_portfolio_pnl_survives_position_storage_and_brain_context(tmp
     memory = VectorMemoryService(logger, client, timeframe_minutes=240)
     brain = TradingBrainService(
         logger, MagicMock(), memory, timeframe_minutes=240,
+        tightening_policy=make_policy(),
         prompt_budget=PromptBudgetPolicy(TokenCounter(), logger),
     )
     cases = [
@@ -272,6 +274,7 @@ def test_a_closed_trade_without_a_frame_stores_no_frame(tmp_path):
     memory = VectorMemoryService(logger, client, timeframe_minutes=240)
     brain = TradingBrainService(
         logger, MagicMock(), memory, timeframe_minutes=240,
+        tightening_policy=make_policy(),
         prompt_budget=PromptBudgetPolicy(TokenCounter(), logger),
     )
     position = make_position(conditions_at_entry=make_market_conditions())
@@ -320,6 +323,7 @@ def learning_brain(
     logger = MagicMock()
     kwargs.setdefault("prompt_budget", PromptBudgetPolicy(TokenCounter(), logger))
     kwargs.setdefault("timeframe_minutes", 240)
+    kwargs.setdefault("tightening_policy", make_policy())
     return TradingBrainService(
         logger=logger,
         persistence=MagicMock(),
@@ -356,7 +360,11 @@ def test_closed_trades_round_trip_through_chroma_to_dashboard_and_prompt(tmp_pat
     embedding.encode.return_value = np.array([1.0, 0.0, 0.0])
     client = memory_client()
     memory = VectorMemoryService(logger, client, timeframe_minutes=15)
-    brain = TradingBrainService(logger, MagicMock(), memory, timeframe_minutes=15, prompt_budget=PromptBudgetPolicy(TokenCounter(), logger))
+    brain = TradingBrainService(
+        logger, MagicMock(), memory, timeframe_minutes=15,
+        tightening_policy=make_policy(),
+        prompt_budget=PromptBudgetPolicy(TokenCounter(), logger),
+    )
     config = make_config(DATA_DIR=str(tmp_path), TIMEFRAME="15m")
     formatter = FormatUtils()
     overview = MarketOverviewFormatter(logger, formatter)
@@ -424,6 +432,7 @@ def test_closed_trades_round_trip_through_chroma_to_dashboard_and_prompt(tmp_pat
     )
     server = DashboardServer(
         markets=[panel], config=config, logger=logger, unified_parser=None, exchange_manager=None,
+        host="127.0.0.1", port=8000,
     )
     with TestClient(server.app) as http:
         response = http.get("/api/brain/vectors")
@@ -829,6 +838,7 @@ def test_a_rule_that_stops_passing_its_evidence_is_withheld_and_can_recover(tmp_
     memory = VectorMemoryService(logger, client, timeframe_minutes=240)
     brain = TradingBrainService(
         logger, MagicMock(), memory, timeframe_minutes=240,
+        tightening_policy=make_policy(),
         prompt_budget=PromptBudgetPolicy(TokenCounter(), logger),
     )
     rest_wins = [dict(WIN_META, direction="SHORT", market_regime="BEARISH")] * 8

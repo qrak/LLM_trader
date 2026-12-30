@@ -26,6 +26,7 @@ ANSWERS = {
 
 
 def make_client(handler, **overrides):
+    overrides.setdefault("input_cost_per_million", 0.04)
     return JevClient(
         url="https://example.test/jev",
         model="typesafe/jev-1.14.0",

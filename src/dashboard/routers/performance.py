@@ -116,7 +116,14 @@ class PerformanceRouter:
     def _process_trade_history(self, trades: list, stats: dict[str, Any]) -> list:
 
         equity_curve = []
-        initial_capital = stats.get("initial_capital", 10000.0)
+        initial_capital = stats.get("initial_capital")
+        if initial_capital is None:
+            initial_capital = (
+                self.account.initial_capital
+                if self.account is not None
+                else float(self.config.DEMO_QUOTE_CAPITAL)
+            )
+        initial_capital = float(initial_capital)
         running_capital = initial_capital
         for pair in self._pair_trades(trades):
             equity_curve.append({
@@ -213,7 +220,7 @@ class PerformanceRouter:
             "account": {
                 "exchange": exchange,
                 "market_type": str(self.config.MARKET_TYPE),
-                "sandbox": bool(getattr(self.config, "EXCHANGE_SANDBOX", False)),
+                "sandbox": bool(self.config.EXCHANGE_SANDBOX),
                 "initial_capital": initial,
                 "current_capital": current,
                 "realized_pnl_quote": pnl_quote,

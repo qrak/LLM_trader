@@ -99,15 +99,11 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         self.memory_service = memory_service
         self.risk_manager = risk_manager
         self.config = config
-        self.strategy_profile = normalize_strategy_profile(
-            getattr(config, "STRATEGY_PROFILE", None)
-        )
+        self.strategy_profile = normalize_strategy_profile(config.STRATEGY_PROFILE)
         self._strategy_profile_policy: StrategyProfilePolicy = strategy_profile_policy(
             self.strategy_profile
         )
-        if self._strategy_profile_policy.paper_only and not bool(
-            getattr(config, "PAPER_MODE", False)
-        ):
+        if self._strategy_profile_policy.paper_only and not bool(config.PAPER_MODE):
             raise ValueError(
                 f"Strategy profile '{self.strategy_profile}' is paper-only; "
                 "disable the executor or use profile 'default'"
@@ -152,7 +148,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
         self._tf_minutes: int = TimeframeValidator.to_minutes(config.TIMEFRAME)
 
         self._tightening_policy: StopLossTighteningPolicy = (
-            tightening_policy if tightening_policy is not None else StopLossTighteningPolicy()
+            tightening_policy if tightening_policy is not None else StopLossTighteningPolicy.from_config(config)
         )
         self._time_decay_policy = PositionTimeDecayPolicy()
 
@@ -519,9 +515,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
                 conditions = None
             if conditions is None:
                 conditions = position.conditions_at_entry
-            fee = abs(position.size) * fill_price * getattr(
-                self.config, "TRANSACTION_FEE_PERCENT", 0.0
-            )
+            fee = abs(position.size) * fill_price * self.config.TRANSACTION_FEE_PERCENT
             evidence = PaperExitEvidence(
                 price=fill_price,
                 quantity=position.size,
@@ -564,7 +558,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
 
     def _apply_paper_mode(self, position: Position | None) -> None:
 
-        if getattr(self.config, "PAPER_MODE", False):
+        if self.config.PAPER_MODE:
             self.logger.warning(
                 "⚠️  PAPER MODE — the executor is disabled: exits are simulated at production "
                 "prices (SL %s, TP %s). Nothing is sent to the exchange.",
@@ -1220,7 +1214,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             return []
         stamp = (intent.created_at or intent.updated_at or "")[:16].replace("T", " ")
         payload = intent.payload or {}
-        paper = bool(getattr(self.config, "PAPER_MODE", False))
+        paper = bool(self.config.PAPER_MODE)
         rebooked_close = intent.action == "CLOSE" and intent.state == INTENT_CONFIRMED and payload.get("rebooked") is True
         if rebooked_close:
             provenance = " (provenance: operator reconstruction)"
@@ -1401,7 +1395,7 @@ class TradingStrategy(ExecutorReconciliationMixin, PositionManagementMixin):
             proof_suffix = " — NOT exchange-verified"
         else:
             proof_suffix = " — do not assume exchange protection"
-        if not getattr(self.config, "PAPER_MODE", False):
+        if not self.config.PAPER_MODE:
             lines.append(
                 f"- Execution proof: {LifecycleProjection.verification_label(proof_state)}"
                 f"{age_text}{proof_suffix}"

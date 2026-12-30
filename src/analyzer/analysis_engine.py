@@ -59,6 +59,7 @@ class AnalysisEngine:
         result_processor=None,
         chart_generator=None,
         snapshot_store=None,
+        exchange_manager=None,
     ) -> None:
 
         # pylint: disable=too-many-arguments, too-many-locals
@@ -93,6 +94,7 @@ class AnalysisEngine:
         self.metrics_calculator = metrics_calculator
         self.result_processor = result_processor
         self.chart_generator = chart_generator
+        self.exchange_manager = exchange_manager
 
         self.rag_engine = rag_engine
         self.market_api = market_api
@@ -124,14 +126,11 @@ class AnalysisEngine:
             )
 
         self.context = AnalysisContext(symbol)
-        profile_value = getattr(self.config, "STRATEGY_PROFILE", None)
-        self.context.strategy_profile = normalize_strategy_profile(
-            profile_value if isinstance(profile_value, str) else None
-        )
+        self.context.strategy_profile = normalize_strategy_profile(self.config.STRATEGY_PROFILE)
         self.context.exchange = exchange.name if exchange.name else str(exchange)
         self.context.timeframe = effective_timeframe
 
-        data_fetcher = DataFetcher(exchange, self.logger)
+        data_fetcher = DataFetcher(exchange, self.logger, exchange_manager=self.exchange_manager)
 
         assert self.data_collector is not None
         self.data_collector.initialize(

@@ -284,12 +284,13 @@ class MarketDataCollector:
 
             self.logger.warning("AlternativeMeAPI client not available, falling back to direct API call")
             params = {"limit": limit, "format": "json"} if limit > 0 else {}
+            url = AlternativeMeAPI.FEAR_GREED_INDEX_URL
 
             if self.session:
-                return await self._fetch_fear_greed_from_api(self.session, params)
+                return await self._fetch_fear_greed_from_api(self.session, url, params)
 
             async with aiohttp.ClientSession() as session:
-                return await self._fetch_fear_greed_from_api(session, params)
+                return await self._fetch_fear_greed_from_api(session, url, params)
 
         except Exception as e:  # noqa: BLE001
             self.logger.error("Fear & Greed index fetch failed: %s", e)
@@ -298,12 +299,13 @@ class MarketDataCollector:
     async def _fetch_fear_greed_from_api(
         self,
         session: aiohttp.ClientSession,
+        url: str,
         params: dict[str, Any]
     ) -> list[dict[str, Any]]:
 
         client_timeout = aiohttp.ClientTimeout(total=10)
         async with session.get(
-                "https://api.alternative.me/fng/",
+                url,
                 params=params,
                 timeout=client_timeout
         ) as resp:

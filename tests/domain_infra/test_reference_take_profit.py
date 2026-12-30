@@ -9,7 +9,6 @@ import pytest
 
 from src.app import (
     REFERENCE_TARGET_FUTURE_SKEW_SECONDS,
-    REFERENCE_TARGET_MAX_AGE_SECONDS,
     CryptoTradingBot,
 )
 
@@ -27,7 +26,11 @@ def reference_bot(
         current_exchange=exchange,
         current_exchange_id=exchange_id,
         current_symbol=symbol,
-        config=SimpleNamespace(EXCHANGE_SANDBOX=sandbox, CRYPTO_PAIR=pair),
+        config=SimpleNamespace(
+            EXCHANGE_SANDBOX=sandbox,
+            CRYPTO_PAIR=pair,
+            REFERENCE_PRICE_MAX_AGE_SECONDS=60.0,
+        ),
         logger=MagicMock(),
         latest_market_print=lambda: None,
     )
@@ -66,7 +69,7 @@ async def test_a_fresh_production_binance_print_supplies_the_price() -> None:
     [
         pytest.param(list, id="no-trades"),
         pytest.param(
-            lambda: [trade(50_000.0, age_seconds=REFERENCE_TARGET_MAX_AGE_SECONDS + 1)],
+            lambda: [trade(50_000.0, age_seconds=61.0)],
             id="stale-print",
         ),
         pytest.param(

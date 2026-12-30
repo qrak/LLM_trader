@@ -111,7 +111,7 @@ def make_strategy(
         statistics_service=statistics,
         memory_service=MagicMock(),
         risk_manager=risk_manager or RiskManager(logger=MagicMock(), config=make_config()),
-        config=config or make_config(MIN_RR_ENTRY=min_rr_entry),
+        config=config or make_config(MIN_RR_ENTRY=min_rr_entry, PAPER_MODE=False),
         position_extractor=extractor,
     )
 

@@ -61,6 +61,7 @@ MAX_EXIT_CONFIRM_SECONDS = 3600.0
 DEFAULT_NEWS_SOURCE_WEIGHTS = "coindesk:1.0,cointelegraph:1.0,decrypt:0.9,cryptoslate:0.8"
 _HEADER_NAME_PATTERN = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 MAX_CUSTOM_HEADER_VALUE_LENGTH = 4096
+_QUOTE_PATTERN = re.compile(r"^[A-Z0-9]{1,20}$")
 
 class Config:
     _markets: tuple[MarketSpec, ...] = ()
@@ -87,6 +88,7 @@ class Config:
         self._validate_model_verbosity()
         self._validate_prompt_budget()
         self._validate_jev()
+        self._validate_runtime_limits()
 
     @staticmethod
     def resolve_config_paths(config_paths: str | Path | Sequence[str | Path] | None = None) -> list[Path]:
@@ -236,6 +238,26 @@ class Config:
             self.JEV_MODEL,
             self.JEV_TIMEOUT_SECONDS,
             self.JEV_INPUT_COST_PER_MILLION,
+        )
+
+    def _validate_runtime_limits(self) -> None:
+        _ = (
+            self.RECONCILE_INTERVAL_SECONDS,
+            self.STREAM_PRICE_MAX_AGE_SECONDS,
+            self.REFERENCE_PRICE_MAX_AGE_SECONDS,
+            self.RAG_NEWS_RETENTION_HOURS,
+            self.RAG_NEWS_FETCH_MAX_AGE_HOURS,
+            self.RAG_MARKET_OVERVIEW_QUOTE,
+            self.RAG_COINGECKO_API_BASE_URL,
+            self.RAG_DEFILLAMA_BASE_URL,
+            self.RAG_DEFILLAMA_STABLECOINS_URL,
+            self.RAG_DEFILLAMA_FETCH_TIMEOUT_SECONDS,
+            self.RAG_DEFILLAMA_MAX_STALE_HOURS,
+            self.RAG_ALTERNATIVE_ME_BASE_URL,
+            self.RAG_ALTERNATIVE_ME_UPDATE_INTERVAL_HOURS,
+            self.DASHBOARD_STORY_URL,
+            self.DASHBOARD_CONSOLE_RETENTION_DAYS,
+            self.DASHBOARD_CONSOLE_LINES_PER_DAY,
         )
 
     def _parse_markets(self) -> tuple[MarketSpec, ...]:
@@ -507,6 +529,40 @@ class Config:
             raise ValueError(f"[risk_management] {key} must be a non-negative integer")
         return parsed
 
+    @staticmethod
+    def _parse_positive_number(value: Any, key: str, section: str) -> float:
+        if isinstance(value, bool):
+            raise ValueError(f"[{section}] {key} must be a positive number")  # noqa: TRY004
+        try:
+            number = float(value.strip() if isinstance(value, str) else value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"[{section}] {key} must be a positive number") from exc
+        if not math.isfinite(number) or number <= 0:
+            raise ValueError(f"[{section}] {key} must be a positive number")
+        return number
+
+    @staticmethod
+    def _parse_positive_int(value: Any, key: str, section: str) -> int:
+        if isinstance(value, bool):
+            raise ValueError(f"[{section}] {key} must be a positive integer")  # noqa: TRY004
+        if isinstance(value, int):
+            parsed = value
+        elif isinstance(value, str) and re.fullmatch(r"\d+", value.strip()):
+            parsed = int(value.strip())
+        else:
+            raise ValueError(f"[{section}] {key} must be a positive integer")
+        if parsed <= 0:
+            raise ValueError(f"[{section}] {key} must be a positive integer")
+        return parsed
+
+    @staticmethod
+    def _parse_https_url(value: Any, key: str, section: str) -> str:
+        raw = str(value).strip()
+        parsed = urlparse(raw)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None:
+            raise ValueError(f"[{section}] {key} must be an https URL without credentials")
+        return raw
+
     def _sampling_config(self, prefix: str) -> dict[str, Any]:
 
         values: dict[str, Any] = {}
@@ -550,7 +606,7 @@ class Config:
         deepseek_max_tokens = self.get_config("model_config", "deepseek_max_tokens", default_max_tokens)
         self._deepseek_model_config = {
             "max_tokens": deepseek_max_tokens,
-            "reasoning_effort": self.get_config("model_config", "deepseek_reasoning_effort", "max"),
+            "reasoning_effort": self.get_config("model_config", "deepseek_reasoning_effort", "high"),
             "response_format": {"type": "json_object"},
             **self._sampling_config("deepseek"),
         }
@@ -775,7 +831,7 @@ class Config:
 
     @property
     def DEBUG_CHART_SAVE_PATH(self):
-        return self.get_config("debug", "chart_save_path", "test_images")
+        return self.get_config("debug", "chart_save_path", "chart_images")
 
     @property
     def TIMEZONE(self) -> str:
@@ -800,7 +856,7 @@ class Config:
 
     @property
     def DASHBOARD_HOST(self):
-        return self.get_config("dashboard", "host", "0.0.0.0")
+        return self.get_config("dashboard", "host", "127.0.0.1")
 
     @property
     def DASHBOARD_PORT(self):
@@ -813,11 +869,38 @@ class Config:
     @property
     def DASHBOARD_CORS_ORIGINS(self):
         origins = self.get_config("dashboard", "cors_origins", [])
-        return origins
+        if not origins:
+            return []
+        if isinstance(origins, str):
+            origins = [origin.strip() for origin in origins.split(",") if origin.strip()]
+        return [str(origin).strip() for origin in origins if str(origin).strip()]
 
     @property
     def DASHBOARD_TRUSTED_NETWORKS(self):
         return self.get_config("dashboard", "trusted_networks", [])
+
+    @property
+    def DASHBOARD_STORY_URL(self) -> str:
+        raw = str(self.get_config("dashboard", "story_url", "https://qrak.org/story/") or "").strip()
+        if not raw:
+            return ""
+        return self._parse_https_url(raw, "story_url", "dashboard")
+
+    @property
+    def DASHBOARD_CONSOLE_RETENTION_DAYS(self) -> int:
+        return self._parse_positive_int(
+            self.get_config("dashboard", "console_retention_days", 7),
+            "console_retention_days",
+            "dashboard",
+        )
+
+    @property
+    def DASHBOARD_CONSOLE_LINES_PER_DAY(self) -> int:
+        return self._parse_positive_int(
+            self.get_config("dashboard", "console_lines_per_day", 10000),
+            "console_lines_per_day",
+            "dashboard",
+        )
 
     @property
     def FILE_MESSAGE_EXPIRY(self):
@@ -948,6 +1031,85 @@ class Config:
         return self.get_config("rag", "coingecko_global_api_url", "https://api.coingecko.com/api/v3/global")
 
     @property
+    def RAG_NEWS_RETENTION_HOURS(self) -> float:
+        return self._parse_positive_number(
+            self.get_config("rag", "news_retention_hours", 24),
+            "news_retention_hours",
+            "rag",
+        )
+
+    @property
+    def RAG_NEWS_FETCH_MAX_AGE_HOURS(self) -> float:
+        return self._parse_positive_number(
+            self.get_config("rag", "news_fetch_max_age_hours", 72),
+            "news_fetch_max_age_hours",
+            "rag",
+        )
+
+    @property
+    def RAG_MARKET_OVERVIEW_QUOTE(self) -> str:
+        raw = str(self.get_config("rag", "market_overview_quote", "USDT") or "").strip()
+        if not _QUOTE_PATTERN.fullmatch(raw):
+            raise ValueError("[rag] market_overview_quote must be a non-empty uppercase quote currency")
+        return raw
+
+    @property
+    def RAG_COINGECKO_API_BASE_URL(self) -> str:
+        return self._parse_https_url(
+            self.get_config("rag", "coingecko_api_base_url", "https://api.coingecko.com/api/v3"),
+            "coingecko_api_base_url",
+            "rag",
+        )
+
+    @property
+    def RAG_DEFILLAMA_BASE_URL(self) -> str:
+        return self._parse_https_url(
+            self.get_config("rag", "defillama_base_url", "https://api.llama.fi"),
+            "defillama_base_url",
+            "rag",
+        )
+
+    @property
+    def RAG_DEFILLAMA_STABLECOINS_URL(self) -> str:
+        return self._parse_https_url(
+            self.get_config("rag", "defillama_stablecoins_url", "https://stablecoins.llama.fi"),
+            "defillama_stablecoins_url",
+            "rag",
+        )
+
+    @property
+    def RAG_DEFILLAMA_FETCH_TIMEOUT_SECONDS(self) -> float:
+        return self._parse_positive_number(
+            self.get_config("rag", "defillama_fetch_timeout_seconds", 20),
+            "defillama_fetch_timeout_seconds",
+            "rag",
+        )
+
+    @property
+    def RAG_DEFILLAMA_MAX_STALE_HOURS(self) -> float:
+        return self._parse_positive_number(
+            self.get_config("rag", "defillama_max_stale_hours", 6),
+            "defillama_max_stale_hours",
+            "rag",
+        )
+
+    @property
+    def RAG_ALTERNATIVE_ME_BASE_URL(self) -> str:
+        return self._parse_https_url(
+            self.get_config("rag", "alternative_me_base_url", "https://api.alternative.me"),
+            "alternative_me_base_url",
+            "rag",
+        )
+
+    @property
+    def RAG_ALTERNATIVE_ME_UPDATE_INTERVAL_HOURS(self) -> float:
+        return self._parse_positive_number(
+            self.get_config("rag", "alternative_me_update_interval_hours", 12),
+            "alternative_me_update_interval_hours",
+            "rag",
+        )
+
+    @property
     def RAG_NEWS_LIMIT(self):
 
         return int(self.get_config("rag", "news_limit", 5))
@@ -1051,7 +1213,7 @@ class Config:
     @property
     def SUPPORTED_EXCHANGES(self):
 
-        value = self.get_config("exchanges", "supported", ["binance", "kucoin"])
+        value = self.get_config("exchanges", "supported", ["binance", "kucoin", "mexc", "hyperliquid"])
         items = value if isinstance(value, list) else [value]
         return [str(item).strip().lower() for item in items if str(item).strip()]
 
@@ -1300,6 +1462,30 @@ class Config:
                 f"the exchange's public rate limit"
             )
         return value
+
+    @property
+    def RECONCILE_INTERVAL_SECONDS(self) -> float:
+        return self._parse_positive_number(
+            self.get_config("risk_management", "reconcile_interval_seconds", 120),
+            "reconcile_interval_seconds",
+            "risk_management",
+        )
+
+    @property
+    def STREAM_PRICE_MAX_AGE_SECONDS(self) -> float:
+        return self._parse_positive_number(
+            self.get_config("risk_management", "stream_price_max_age_seconds", 15),
+            "stream_price_max_age_seconds",
+            "risk_management",
+        )
+
+    @property
+    def REFERENCE_PRICE_MAX_AGE_SECONDS(self) -> float:
+        return self._parse_positive_number(
+            self.get_config("risk_management", "reference_price_max_age_seconds", 60),
+            "reference_price_max_age_seconds",
+            "risk_management",
+        )
 
 
     @property

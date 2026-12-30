@@ -36,29 +36,14 @@ class ArticleBodyEnricher:
     def __init__(
         self,
         logger: Logger,
-        config: Config | None = None,
-        concurrency: int | None = None,
-        timeout: float | None = None,
-        min_chars: int | None = None,
+        config: Config,
     ) -> None:
         self.logger = logger
         self.config = config
 
-        self.concurrency: int = (
-            concurrency
-            if concurrency is not None
-            else (config.RAG_NEWS_PAGE_CONCURRENCY if config else 3)
-        )
-        self.timeout: float = (
-            float(timeout)
-            if timeout is not None
-            else (float(config.RAG_NEWS_FETCH_TIMEOUT) if config else 30.0)
-        )
-        self.min_chars: int = (
-            min_chars
-            if min_chars is not None
-            else (config.RAG_NEWS_ENRICH_MIN_CHARS if config else 400)
-        )
+        self.concurrency: int = config.RAG_NEWS_PAGE_CONCURRENCY
+        self.timeout: float = float(config.RAG_NEWS_FETCH_TIMEOUT)
+        self.min_chars: int = config.RAG_NEWS_ENRICH_MIN_CHARS
 
     @staticmethod
     def _is_safe_external_url(url: str) -> bool:

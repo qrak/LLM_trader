@@ -18,8 +18,8 @@ def origin_allowed(websocket: WebSocket, config: Any) -> bool:
     parsed = urlparse(origin)
     if websocket.headers.get("host") and parsed.netloc == websocket.headers.get("host"):
         return True
-    if getattr(config, "DASHBOARD_ENABLE_CORS", False):
-        origins = getattr(config, "DASHBOARD_CORS_ORIGINS", []) or []
+    if config.DASHBOARD_ENABLE_CORS:
+        origins = config.DASHBOARD_CORS_ORIGINS
         return "*" in origins or origin in origins
     return False
 

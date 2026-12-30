@@ -66,6 +66,11 @@ def make_client(tmp_path, routes, logger=None, **kwargs):
         logger or null_logger(),
         session=FakeSession(routes),
         cache_dir=str(tmp_path),
+        update_interval_hours=kwargs.pop("update_interval_hours", 0.25),
+        fetch_timeout_seconds=kwargs.pop("fetch_timeout_seconds", 30.0),
+        max_stale_hours=kwargs.pop("max_stale_hours", 6.0),
+        base_url="https://api.llama.fi",
+        stablecoins_url="https://stablecoins.llama.fi",
         **kwargs,
     )
 
@@ -383,7 +388,10 @@ async def test_shared_client_injected_into_market_fetchers_refreshes_once(tmp_pa
         OPTIONS_URL: FakeResponse(200, EMPTY_OVERVIEW_BODY),
     }
     client = make_client(tmp_path, routes)
-    fetchers = [MarketDataFetcher(null_logger(), defillama_client=client) for _ in range(6)]
+    fetchers = [
+        MarketDataFetcher(null_logger(), defillama_client=client, quote_currency="USDT")
+        for _ in range(6)
+    ]
 
     results = await asyncio.gather(*(fetcher.fetch_defi_fundamentals() for fetcher in fetchers))
 

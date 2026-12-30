@@ -35,6 +35,7 @@ from src.utils.format_utils import FormatUtils
 from tests.conftest import (
     make_config,
     make_market_conditions,
+    make_policy,
     make_position,
     mock_brain,
     mock_extractor,
@@ -195,6 +196,7 @@ def guard_strategy(
             **{
                 "CRYPTO_PAIR": CONFIG_PAIR,
                 "TIMEFRAME": "4h",
+                "PAPER_MODE": False,
                 "BOT_INTENT_JOURNAL_PATH": str(
                     Path(tempfile.mkdtemp()) / "bot_position_intents.jsonl"
                 ),
@@ -256,6 +258,11 @@ def exit_config(
         TAKE_PROFIT_CHECK_INTERVAL_SECONDS=900,
         MAIN_CHANNEL_ID=123,
         PAPER_MODE=False,
+        STRATEGY_PROFILE="default",
+        SLIPPAGE_PERCENT=0.0005,
+        TRANSACTION_FEE_PERCENT=0.00075,
+        STOP_LOSS_CONFIRM_SECONDS=0.0,
+        TAKE_PROFIT_CONFIRM_SECONDS=0.0,
     )
 
 
@@ -282,13 +289,19 @@ def exit_strategy(direction: str = "LONG", *, executor_api_enabled: bool = False
     strategy._local_exit_request = None
     strategy._pending_local_close_decision = None
     strategy._pending_local_update_decision = None
-    strategy._tightening_policy = StopLossTighteningPolicy(profit_lock_enabled=False)
+    strategy._tightening_policy = make_policy(profit_lock_enabled=False)
     strategy._position_transition_lock = None
     strategy._booked_exit_events = set()
     strategy._position_intent_ledger = None
     strategy.config = SimpleNamespace(
         EXECUTOR_API_ENABLED=executor_api_enabled,
         EXECUTOR_API_URL="http://127.0.0.1:9199/decision" if executor_api_enabled else "",
+        PAPER_MODE=False,
+        STRATEGY_PROFILE="default",
+        SLIPPAGE_PERCENT=0.0005,
+        TRANSACTION_FEE_PERCENT=0.00075,
+        STOP_LOSS_CONFIRM_SECONDS=0.0,
+        TAKE_PROFIT_CONFIRM_SECONDS=0.0,
         BOT_INTENT_JOURNAL_PATH=str(
             Path(tempfile.mkdtemp()) / "bot_position_intents.jsonl"
         ),
@@ -597,7 +610,7 @@ def test_policy_thresholds_from_config_and_from_defaults() -> None:
             SL_TIGHTENING_MIN_SAMPLES=15,
         )
     )
-    defaults = StopLossTighteningPolicy()
+    defaults = make_policy()
 
     assert (
         from_config._scalping,
@@ -635,7 +648,7 @@ def test_tightening_gate_at_the_exact_progress_threshold(
     expected_progress: float,
 ) -> None:
 
-    result = StopLossTighteningPolicy(swing_threshold=0.15).evaluate_update(
+    result = make_policy(swing_threshold=0.15).evaluate_update(
         position, proposed_sl=97.0 if position.direction == "LONG" else 103.0,
         current_price=price, tf_minutes=240,
     )
@@ -671,7 +684,7 @@ def test_a_stop_inside_the_entry_noise_buffer_is_refused(
     position: Position, inside_sl: float, outside_sl: float
 ) -> None:
 
-    policy = StopLossTighteningPolicy(swing_threshold=0.15)
+    policy = make_policy(swing_threshold=0.15)
     price = 56_638.68 if position.direction == "SHORT" else 110.0
 
     inside = policy.evaluate_update(

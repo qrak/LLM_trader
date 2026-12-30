@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-12-30 — Configurable runtime limits and consolidated hardcoded-values gate
+
+- **Config:** new keys `[risk_management] reconcile_interval_seconds`, `stream_price_max_age_seconds`, `reference_price_max_age_seconds`; `[rag] news_retention_hours`, `news_fetch_max_age_hours`, `market_overview_quote`, `coingecko_api_base_url`, `defillama_base_url`, `defillama_stablecoins_url`, `defillama_fetch_timeout_seconds`, `defillama_max_stale_hours`, `alternative_me_base_url`, `alternative_me_update_interval_hours`; `[dashboard] story_url`, `console_retention_days`, `console_lines_per_day`. Invalid values abort startup.
+- **Consumers:** dashboard fee/capital, trading slippage/paper mode/confirm seconds/strategy profile, news retention and recency, the market-overview quote, CoinGecko/DeFiLlama/Alternative.me endpoints and the console retention read Config directly instead of local defaults; `StopLossTighteningPolicy` requires its values and `TradingBrainService` an injected policy. Platform, persistence, RSS, Jev and chart constructors no longer carry fallback defaults.
+- **Templates:** loader fallbacks aligned with the shipped templates (`dashboard.host`, `chart_save_path`, `deepseek_reasoning_effort`, `exchanges.supported`); template values aligned with the loader (`cors_origins`, `ai_chart_candle_limit`, `news_max_items_per_source`, `logger_debug`); `check_config_contract.py` now also rejects template-vs-loader default drift outside an explicit allowlist.
+- **Gate:** `scripts/check_hardcoded_timeframes.py` is merged into `scripts/check_hardcoded_values.py`; the gate now also rejects configured exchange, pair, market-type, timeframe and quote-fragment literals. CI, AGENTS and CONTRIBUTING updated.
+- **Verification:** full suite 1745 passed; ruff, pyright and all repository gates clean.
+
+## 2026-12-30 — Hardcoded-values gate
+
+- **Gate:** `scripts/check_hardcoded_values.py` scans `src/**/*.py` and `start.py` for string literals naming a configured exchange, pair or market type; CI and the AGENTS fast gate run it.
+- **Exchanges:** `ExchangeManager` maps `market_type` `spot` to ccxt `spot` and `futures` to ccxt `swap` (the `futures` literal was not a ccxt type, so Binance stayed on spot), rejects any other value, and the Binance trade-stream adapter owns its ccxt id.
+- **Pairs:** position load no longer substitutes `BTC/USDC` for a missing `symbol`; the market overview fetcher walks the configured exchange order; `DataFetcher` funding symbols and the exchange manager's ccxt mapping are allowlisted in the gate.
+- **Paths and costs:** `start.py` writes the exit diagnostic under `[directories] log_dir`; the verdict journal path comes only from `EXECUTOR_VERDICT_PATH`; `scripts/replay_bench.py` reads `slippage_percent` from Config.
+- **Verification:** full suite 1739 passed; ruff, pyright and all repository gates clean.
+
+## 2026-12-30 — Funding follows the configured exchange
+
+- **Funding:** `DataFetcher.fetch_funding_rate` asks the row's ccxt exchange for its BTC perpetual funding rate first, then the other `[exchanges] supported` venues when that exchange does not answer or returns a stale/non-finite rate. The prompt labels the venue, symbol and UTC snapshot time (v2.74) instead of naming Binance BTCUSDC.
+- **Verification:** full suite 1728 passed; live probe returned a fresh funding snapshot from Binance, KuCoin, MEXC and Hyperliquid; ruff, pyright and repository gates clean.
+
 ## 2026-12-29 — Jev 1.14 classification and current+ profile
 
 - **Jev:** the shared Jev client supports Command Code GOAT, OpenCode Go and OpenRouter through `[jev]`; news articles receive typed relevance/event/sentiment/materiality/novelty labels that feed `ArticleScoringPolicy`, and post-mortem lessons receive typed mistake/process/actionability/consistency labels stored on the lesson row. Calls are journaled and fail open.

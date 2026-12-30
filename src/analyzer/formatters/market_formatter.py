@@ -342,7 +342,13 @@ class MarketFormatter:
 
     def format_funding_rate(self, funding: dict[str, Any] | None) -> str:
 
-        header = "## BTC Funding — Binance BTCUSDC Perpetual (BTC market context only)"
+        venue = "BTC Perpetual"
+        if funding is not None:
+            exchange_name = funding.get("exchange_name")
+            symbol = funding.get("symbol")
+            if isinstance(exchange_name, str) and isinstance(symbol, str):
+                venue = f"{exchange_name} {symbol.replace('/', '')} Perpetual"
+        header = f"## BTC Funding — {venue} (BTC market context only)"
         if funding is None:
             return f"{header}\n- Unavailable this cycle. Do not reuse funding from a previous thesis."
 

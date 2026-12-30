@@ -18,7 +18,7 @@ from src.utils.profiler import profile_performance
 
 
 class ChartGenerator:
-    def __init__(self, logger: Logger | None = None, config: Any | None = None,
+    def __init__(self, logger: Logger, config: Any,
                  formatter: Callable | None = None, format_utils=None):
 
         self.logger = logger
@@ -44,7 +44,7 @@ class ChartGenerator:
             "rsi_oversold": "#00ff00",
             "rsi_overbought": "#ff0000"
         }
-        self.ai_candle_limit = config.AI_CHART_CANDLE_LIMIT if config is not None else 200
+        self.ai_candle_limit = config.AI_CHART_CANDLE_LIMIT
 
     def _default_formatter(self, val, _precision=8):
 
@@ -161,7 +161,7 @@ class ChartGenerator:
                         timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
 
                     chart_type = "simple" if simple_mode else "full"
-                    base_path = self.config.DEBUG_CHART_SAVE_PATH if self.config else "test_images"
+                    base_path = self.config.DEBUG_CHART_SAVE_PATH
 
                     filename = f"{pair_symbol.replace('/', '')}_{timeframe}_{chart_type}_AI_analysis_{timestamp}.png"
                     output_path = os.path.join(os.getcwd(), base_path, filename)

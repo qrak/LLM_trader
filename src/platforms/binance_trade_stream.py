@@ -39,6 +39,8 @@ class MarketPrint:
 
 
 class BinanceTradeStream:
+    EXCHANGE_ID = "binance"
+
     def __init__(
         self,
         logger: Logger,

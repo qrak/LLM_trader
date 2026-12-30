@@ -57,7 +57,9 @@ class NewsManager:
                 self.logger.warning("No articles returned from news provider")
                 return self._fallback()
 
-            articles = self.news_client.filter_by_age(raw, max_age_hours=72)
+            articles = self.news_client.filter_by_age(
+                raw, max_age_hours=self.file_handler.config.RAG_NEWS_FETCH_MAX_AGE_HOURS
+            )
 
             for article in articles:
                 coins = self.article_processor.detect_coins_in_article(article, known_crypto_tickers)
@@ -78,7 +80,8 @@ class NewsManager:
             self.logger.debug("No new articles to process")
             return False
 
-        recent = self.file_handler.filter_articles_by_age(new_articles, max_age_seconds=86400)
+        retention_seconds = int(self.file_handler.config.RAG_NEWS_RETENTION_HOURS * 3600)
+        recent = self.file_handler.filter_articles_by_age(new_articles, max_age_seconds=retention_seconds)
         min_body = self.min_body_chars
         url_to_existing: dict[str, dict[str, Any]] = {}
         existing_ids: set[str] = set()
@@ -124,7 +127,9 @@ class NewsManager:
 
         combined = self.news_database + unique
         combined.sort(key=self.article_processor.get_article_timestamp, reverse=True)
-        self.news_database = self.file_handler.filter_articles_by_age(combined, max_age_seconds=86400)
+        self.news_database = self.file_handler.filter_articles_by_age(
+            combined, max_age_seconds=retention_seconds
+        )
         self.file_handler.save_news_articles(self.news_database, True)
         if self.news_archive is not None:
             self.news_archive.append(self.news_database)
@@ -137,7 +142,9 @@ class NewsManager:
 
 
     def _fallback(self) -> list[dict[str, Any]]:
-        articles = self.file_handler.load_fallback_articles()
+        articles = self.file_handler.load_fallback_articles(
+            max_age_hours=self.file_handler.config.RAG_NEWS_FETCH_MAX_AGE_HOURS
+        )
         if articles:
             self.logger.info("Using %s cached articles as fallback", len(articles))
         return articles

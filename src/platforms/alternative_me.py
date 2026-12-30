@@ -18,11 +18,15 @@ class AlternativeMeAPI:
     def __init__(
         self,
         logger: Logger,
-        data_dir: str = "data/market_data",
-        cache_update_hours: int = 12
+        *,
+        data_dir: str,
+        cache_update_hours: float,
+        base_url: str,
     ) -> None:
         self.logger = logger
         self.data_dir = data_dir
+        self.FEAR_GREED_INDEX_URL = f"{base_url.rstrip('/')}/fng/"
+        self.FEAR_GREED_HISTORY_URL = f"{base_url.rstrip('/')}/fng/?limit={{limit}}&format=json"
         self.update_interval = timedelta(hours=cache_update_hours)
         self.fear_greed_cache_file = os.path.join(data_dir, "fear_greed_index.json")
         self.fear_greed_history_file = os.path.join(data_dir, "fear_greed_history.json")

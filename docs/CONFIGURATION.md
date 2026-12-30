@@ -44,6 +44,7 @@ log stream stay at INFO and above. Set the flag to `false` and restart to stop r
 | `pair_exchanges` | absent = `auto` for every row | Optional. ccxt id from `[exchanges] supported` per row, or `auto`. Several rows may share one exchange. `auto` picks the first supported exchange that lists the pair and pins it in `data/markets/index.json`; a pinned exchange never changes on restart or outage. When present, the list has exactly as many entries as `crypto_pairs`. |
 | `pair_providers` | absent = `default` for every row | Optional. `[ai_providers]` provider name per row, or `default` (= `[ai_providers] provider`). Several rows may share one provider and call it concurrently; the model and its keys come from that provider's settings, and only providers a row uses need their API key. When present, the list has exactly as many entries as `crypto_pairs`. |
 | `strategy_profiles` | absent = `default` for every row | Optional. Strategy profile per row: `default`, `classic`, `current`, `current+` or `minimal` (values are normalized to lowercase). When present, the list has exactly as many entries as `crypto_pairs`. `default` keeps the current policy and its existing `market_id`; `classic`, `current`, `current+` and `minimal` are paper-only (startup and every settings-desk save refuse them with `[executor_api] enabled = true`) and each keeps its own state, capital account and `market_id`. What each profile changes: [FEATURES.md](FEATURES.md#strategy-profiles). |
+| `market_type` | `spot` | `spot` or `futures`. The prompt uses BUY/SELL for `spot` and LONG/SHORT for `futures`; ccxt receives `spot` or `swap` accordingly. Any other value aborts startup. |
 
 `market_id` is the SHA-256 of `[exchange, pair, timeframe, market_type, sandbox]` for the `default` profile; a named profile appends its name as a sixth element. The provider and the row position are not part of it, so reordering rows or switching a row's provider keeps its history, and `default` keeps the id and data directory it had. One exchange + pair + timeframe may run once per strategy profile, so the same market can run under `default` and a named profile side by side, each with its own state under `data/markets/<market_id>/`.
 
@@ -65,6 +66,9 @@ log stream stay at INFO and above. Set the flag to `false` and restart to stop r
 | `take_profit_check_interval` | configured timeframe (template: 1m) | Same as `stop_loss_check_interval`, for the take-profit leg |
 | `stop_loss_confirm_seconds` | 0 | Anti-wick guard for hard stops: require consecutive valid observations beyond the stop spanning this many seconds (`0` = first breach). A missing or invalid quote, a gap of at least two polling intervals, or a changed level resets confirmation. Polling does not prove what happened between samples |
 | `take_profit_confirm_seconds` | 0 | Same as `stop_loss_confirm_seconds`, for the take-profit level |
+| `reconcile_interval_seconds` | 120 | How often (seconds) the executor position status is reconciled with the local position while the executor is live. Positive finite number; `0`, negative or non-numeric values abort startup |
+| `stream_price_max_age_seconds` | 15 | Maximum age (seconds) of a trade-stream print before the bot treats it as stale and falls back to the ticker. Positive finite number |
+| `reference_price_max_age_seconds` | 60 | Maximum age (seconds) of a real-market reference price used for the live exit check. Positive finite number |
 | `enabled` (`[executor_api]`) | `false` | `false` = **paper mode**: no orders leave the bot; entries and SL/TP/CLOSE exits are simulated at the observed market price moved adversely by `slippage_percent`, charged `transaction_fee_percent` and booked into history, statistics and the Brain. `true` forwards orders; a row whose strategy profile is `classic`, `current`, `current+` or `minimal` refuses `true` at startup and on settings-desk saves |
 | `sl_breakeven_progress` | 0.5 | Fraction of the entry-to-TP distance required to move the SL to breakeven; the price must also be at least one entry buffer away. The breakeven level is the entry adjusted for the entry fee, the estimated exit fee and `slippage_percent` (never below cost for the side). The bot does not widen the stop back (`0` disables that automatic move). It is evaluated only during a successful analysis cycle and only against a freshly fetched ticker price, and the bot applies it whichever decision the model sends: a worse proposal is clamped to the floor, a proposal the tightening policy rejects still leaves the floor in force. `0` does not permit widening a stop that already sits at or beyond the entry |
 | `sl_profit_lock_enabled` | true | Deterministic profit lock monitored on every live-reference or paper hard-exit price check. It protects peak unrealized profit in initial-risk multiples: 0.75R moves the stop to breakeven after fees and slippage, 1R protects 25% of peak profit, 1.5R protects 40%, 2R protects 60%, and 3R protects 70%. The stop only tightens and a live executor UPDATE is forwarded on each change. When false only the model/analysis-cycle floors remain active |
@@ -74,6 +78,19 @@ The prompt chooses TP from market structure: boundary mean-reversion uses the op
 | `reference_exit_check_seconds` | 10 | How often the SL/TP is checked against the REAL market while a position is open and the executor is live (`0` = off). This is the stop that runs; the exchange leg is only a catastrophe backstop |
 | `market_overview_max_age_hours` | 24 | Age (hours) at which the periodic RAG task rebuilds the market overview |
 | `market_overview_read_max_age_hours` | 1 | Age (hours) at which a prompt read refreshes the market overview itself instead of serving the cached one |
+| `news_retention_hours` | 24 | Hours a news article stays in the news database. Positive number |
+| `news_fetch_max_age_hours` | 72 | Maximum age (hours) of a fetched article before it is dropped. Positive number |
+| `market_overview_quote` | `USDT` | Non-empty uppercase quote currency used for the market-overview pairs |
+| `coingecko_api_base_url` | `https://api.coingecko.com/api/v3` | CoinGecko API root; must be an https URL without credentials |
+| `defillama_base_url` | `https://api.llama.fi` | DeFiLlama API root; must be an https URL without credentials |
+| `defillama_stablecoins_url` | `https://stablecoins.llama.fi` | DeFiLlama stablecoins API root; must be an https URL without credentials |
+| `defillama_fetch_timeout_seconds` | 20 | Per-request timeout (seconds) for DeFiLlama calls. Positive number |
+| `defillama_max_stale_hours` | 6 | Age (hours) at which a cached DeFiLlama snapshot is discarded as stale. Positive number |
+| `alternative_me_base_url` | `https://api.alternative.me` | Alternative.me API root; must be an https URL without credentials |
+| `alternative_me_update_interval_hours` | 12 | Hours between Alternative.me Fear & Greed refreshes. Positive number |
+| `story_url` | `https://qrak.org/story/` | Public story link shown by the dashboard; empty disables the link, non-empty must be an https URL |
+| `console_retention_days` | 7 | Number of daily console pages the dashboard keeps. Positive integer |
+| `console_lines_per_day` | 10000 | Maximum console lines kept per day. Positive integer |
 
 CoinGecko source freshness is separate from overview build age. On rebuild, a source snapshot older than six hours triggers a refetch that bypasses the HTTP cache. If fresh data is unavailable, the prompt labels an older snapshot with a known source timestamp as historical, not current.
 
@@ -277,7 +294,8 @@ unknown intent and the position stays open until the executor confirms.
 `[directories] data_dir` moves the whole runtime tree: trade database, statistics, brain ChromaDB,
 metrics journals, the intent journal, the API-cost ledger (`api_costs.json`), the coin taxonomy
 (`categories.json`), the news database and archive, the tracked Discord messages, the CoinGecko
-and Fear & Greed market-data cache and the forwarding dead-letter queue
+market-data cache, the CoinGecko HTTP cache in `<data_dir>/cache/`, the DeFiLlama cache in
+`<data_dir>/cache/`, the Fear & Greed market-data cache and the forwarding dead-letter queue
 (`<data_dir>/trading/failed_forwards.jsonl`) all derive their path from it, so a custom data
 directory does not split that state across two trees. A fresh directory therefore starts with an
 empty history, statistics and cost ledger. Only the two executor journals stay outside it by

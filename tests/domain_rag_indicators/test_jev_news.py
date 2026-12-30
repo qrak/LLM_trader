@@ -216,6 +216,7 @@ def test_scoring_policy_folds_jev_multiplier_into_score():
         RAG_DENSITY_PENALTY_MULTIPLIER=0.5,
         RAG_DENSITY_BOOST_THRESHOLD=10000,
         RAG_DENSITY_BOOST_MULTIPLIER=1.0,
+        RAG_NEWS_RETENTION_HOURS=24,
     )
     policy = ArticleScoringPolicy(config)
     content = Content("bitcoin regulation", "bitcoin news body", "regulation", "", "btc")
@@ -276,7 +277,11 @@ def make_engine(news_manager: FakeNewsManager, classifier: JevNewsClassifier) ->
     market_data_manager.update_market_overview_if_needed = AsyncMock()
     return RagEngine(
         logger=MagicMock(),
-        config=SimpleNamespace(RAG_UPDATE_INTERVAL_HOURS=4, RAG_MARKET_OVERVIEW_MAX_AGE_HOURS=24),
+        config=SimpleNamespace(
+            RAG_UPDATE_INTERVAL_HOURS=4,
+            RAG_MARKET_OVERVIEW_MAX_AGE_HOURS=24,
+            RAG_NEWS_RETENTION_HOURS=24,
+        ),
         news_manager=news_manager,
         market_data_manager=market_data_manager,
         index_manager=MagicMock(),
@@ -361,7 +366,11 @@ def test_news_update_persists_immediately_after_label_save(tmp_path, monkeypatch
     monkeypatch.setattr(RagFileHandler, "_resolve_base_dir", lambda *args: str(tmp_path))
     parser = MagicMock()
     parser.format_utils.parse_timestamp.return_value = 4102444800.0
-    files = RagFileHandler(MagicMock(), MagicMock(DATA_DIR="data"), parser)
+    files = RagFileHandler(
+        MagicMock(),
+        MagicMock(DATA_DIR="data", RAG_NEWS_RETENTION_HOURS=24, RAG_NEWS_FETCH_MAX_AGE_HOURS=72),
+        parser,
+    )
     processor = MagicMock()
     processor.get_article_timestamp.return_value = 4102444800.0
     manager = NewsManager(MagicMock(), files, processor, min_body_chars=50)

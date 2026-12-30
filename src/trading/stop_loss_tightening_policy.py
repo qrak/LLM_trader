@@ -38,17 +38,18 @@ class StopLossTighteningPolicy:
 
     def __init__(
         self,
-        scalping_threshold: float = 0.25,
-        intraday_threshold: float = 0.20,
-        swing_threshold: float = 0.15,
-        position_threshold: float = 0.10,
-        floor: float = 0.05,
-        ceiling: float = 0.40,
-        min_brain_samples: int = 10,
-        breakeven_progress: float = 0.0,
-        profit_lock_enabled: bool = True,
-        fee_percent: float = 0.0,
-        slippage_percent: float = 0.0,
+        *,
+        scalping_threshold: float,
+        intraday_threshold: float,
+        swing_threshold: float,
+        position_threshold: float,
+        floor: float,
+        ceiling: float,
+        min_brain_samples: int,
+        breakeven_progress: float,
+        profit_lock_enabled: bool,
+        fee_percent: float,
+        slippage_percent: float,
     ) -> None:
 
         self._scalping = scalping_threshold

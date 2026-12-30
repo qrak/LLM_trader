@@ -22,12 +22,12 @@ from src.trading.lifecycle import (
     INTENT_PENDING,
 )
 from src.trading.position_extractor import PositionExtractor
-from src.trading.stop_loss_tightening_policy import StopLossTighteningPolicy
 from src.trading.trading_strategy import TradingStrategy
 from src.trading.vector_memory import VectorMemoryService
 from tests.conftest import (
     make_config,
     make_market_conditions,
+    make_policy,
     make_position,
     mock_brain,
     mock_persistence,
@@ -125,6 +125,7 @@ def _strategy(
         risk_manager=MagicMock(),
         config=make_config(
             **{
+                "PAPER_MODE": False,
                 "BOT_INTENT_JOURNAL_PATH": str(
                     Path(tempfile.mkdtemp()) / "bot_position_intents.jsonl"
                 ),
@@ -218,7 +219,7 @@ class TestSignalComesFromTheDecision:
             position=make_position(
                 direction="LONG", entry_price=100.0, stop_loss=95.0, take_profit=110.0
             ),
-            tightening_policy=StopLossTighteningPolicy(profit_lock_enabled=False),
+            tightening_policy=make_policy(profit_lock_enabled=False),
         )
         strategy.extractor = PositionExtractor()
         return strategy, logger
@@ -315,7 +316,7 @@ class TestBreakevenRatchet:
 
         strategy, logger, _ = _strategy(
             position=make_position(**position_overrides),
-            tightening_policy=StopLossTighteningPolicy(
+            tightening_policy=make_policy(
                 breakeven_progress=0.5, profit_lock_enabled=False
             ),
         )

@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 
 MISTAKE_TYPES: dict[str, str] = {
     "none": "no mistake; process followed",
+    "unconfirmed": "cause cannot be attributed from the available evidence",
     "premature_entry": "entered before confirmation",
     "chased_entry": "entered late, after the move",
     "ignored_regime": "entered against the market regime",
@@ -42,16 +43,22 @@ class JevLessonClassifier:
             "symbol": state.get("symbol"),
             "close_reason": state.get("close_reason"),
             "model": self.model,
+            "stop_origin": state.get("stop_origin"),
         }
         try:
             response = await self.client.ask(state, self._questions())
             mistake_type = response.choice("mistake_type")
             if mistake_type not in MISTAKE_TYPES:
                 mistake_type = "other"
+            mistake_confidence = response.choice_confidence("mistake_type")
+            if mistake_type == "stop_too_tight" and state.get("stop_origin") != "model":
+                mistake_type = "unconfirmed"
+                mistake_confidence = None
             classification = {
                 "model": response.model,
                 "mistake_type": mistake_type,
-                "mistake_confidence": response.choice_confidence("mistake_type"),
+                "mistake_confidence": mistake_confidence,
+                "stop_origin": state.get("stop_origin"),
                 "process_valid": response.noul("process_valid"),
                 "lesson_actionable": response.noul("lesson_actionable"),
                 "lesson_consistent": response.noul("lesson_consistent"),
@@ -73,6 +80,7 @@ class JevLessonClassifier:
             "model": classification["model"],
             "mistake_type": classification["mistake_type"],
             "mistake_confidence": classification["mistake_confidence"],
+            "stop_origin": classification["stop_origin"],
             "process_valid": classification["process_valid"],
             "lesson_actionable": classification["lesson_actionable"],
             "lesson_consistent": classification["lesson_consistent"],
@@ -99,6 +107,9 @@ class JevLessonClassifier:
                 "lesson": getattr(post_mortem, "lesson_learned", None),
                 "expected_vs_actual": getattr(post_mortem, "expected_vs_actual", None),
             }
+        stop_origin = trade.get("stop_origin")
+        if stop_origin not in ("bot", "model", "unknown"):
+            stop_origin = "unknown"
         return {
             "symbol": trade.get("symbol"),
             "direction": trade.get("direction"),
@@ -106,6 +117,10 @@ class JevLessonClassifier:
             "close_reason": trade.get("close_reason"),
             "entry_price": trade.get("entry_price"),
             "exit_price": trade.get("exit_price"),
+            "initial_stop": trade.get("initial_stop"),
+            "final_stop": trade.get("final_stop"),
+            "stop_updates": trade.get("stop_updates") or [],
+            "stop_origin": stop_origin,
             "indicators": trade.get("indicators") or {},
             "conditions": trade.get("conditions") or {},
             "entry_reasoning": trade.get("entry_reasoning"),
@@ -118,7 +133,12 @@ class JevLessonClassifier:
         return {
             "mistake_type": {
                 "type": "choice",
-                "instructions": "Which mistake best describes this closed trade? Choose none when the process was sound.",
+                "instructions": (
+                    "Which model process mistake best describes this closed trade? Classify fault, not outcome: "
+                    "a losing trade can have no process mistake. Use initial_stop, final_stop, stop_updates and "
+                    "stop_origin; a stop moved by the bot is not a model mistake. Choose stop_too_tight only when "
+                    "stop_origin is model. Use unconfirmed for insufficient evidence, not for unrelated mistakes."
+                ),
                 "criteria": MISTAKE_TYPES,
             },
             "process_valid": {

@@ -1,7 +1,7 @@
 
 import asyncio
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import ccxt.async_support as ccxt
 
@@ -12,6 +12,8 @@ if TYPE_CHECKING:
 
 
 class ExchangeManager:
+    DEFAULT_TYPES: ClassVar[dict[str, str]] = {"spot": "spot", "futures": "swap"}
+
     def __init__(self, logger: Logger, config: "Config"):
 
 
@@ -26,9 +28,13 @@ class ExchangeManager:
         self._load_locks: dict[str, asyncio.Lock] = {}
         self._update_task: asyncio.Task | None = None
         self._shutdown_in_progress = False
+        market_type = str(self.config.MARKET_TYPE).lower().strip()
+        default_type = self.DEFAULT_TYPES.get(market_type)
+        if default_type is None:
+            raise ValueError(f"[general] market_type {market_type!r} is not spot or futures")
         self.exchange_config: dict[str, Any] = {
             "enableRateLimit": True,
-            "options": {"defaultType": "spot"}
+            "options": {"defaultType": default_type}
         }
         self.exchange_names = self.config.SUPPORTED_EXCHANGES
 
@@ -257,4 +263,3 @@ class ExchangeManager:
         for exchange_id in self.exchange_names:
             if await self._ensure_exchange_loaded(exchange_id) is not None:
                 return
-

@@ -50,7 +50,12 @@ def _history_payload(limit: int = 7) -> dict:
 
 
 def _client(tmp_path, session: _FakeSession) -> AlternativeMeAPI:
-    client = AlternativeMeAPI(MagicMock(), data_dir=str(tmp_path))
+    client = AlternativeMeAPI(
+        MagicMock(),
+        data_dir=str(tmp_path),
+        cache_update_hours=12,
+        base_url="https://api.alternative.me",
+    )
     client.session = session
     return client
 
@@ -127,12 +132,12 @@ async def test_current_index_from_a_previous_utc_day_is_refetched(tmp_path):
 
 
 async def test_history_survives_a_restart_without_a_request(tmp_path):
-    first = AlternativeMeAPI(MagicMock(), data_dir=str(tmp_path))
+    first = AlternativeMeAPI(MagicMock(), data_dir=str(tmp_path), cache_update_hours=12, base_url="https://api.alternative.me")
     first.session = _FakeSession(_history_payload())
     await first.get_historical_fear_greed(days=7)
     await first.close()
 
-    second = AlternativeMeAPI(MagicMock(), data_dir=str(tmp_path))
+    second = AlternativeMeAPI(MagicMock(), data_dir=str(tmp_path), cache_update_hours=12, base_url="https://api.alternative.me")
     await second.initialize()
     session = _FakeSession(_history_payload())
     second.session = session

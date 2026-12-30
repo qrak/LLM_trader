@@ -94,7 +94,7 @@ class PositionManagementMixin:
         return reason
 
     def _paper_slippage_rate(self) -> float:
-        raw = getattr(self.config, "SLIPPAGE_PERCENT", 0.0)
+        raw = self.config.SLIPPAGE_PERCENT
         if isinstance(raw, bool):
             return 0.0
         try:
@@ -658,7 +658,7 @@ class PositionManagementMixin:
 
         if ev_scenarios is EV_SCENARIOS_UNSPECIFIED:
             return None, None
-        paper_mode = bool(getattr(self.config, "PAPER_MODE", False))
+        paper_mode = bool(self.config.PAPER_MODE)
         policy = self._strategy_profile_policy
         result = None
         diagnostics: dict[str, Any] | None = None
@@ -836,7 +836,7 @@ class PositionManagementMixin:
             market_conditions=market_conditions,
             choppiness=market_conditions.choppiness,
         )
-        paper_mode = bool(getattr(self.config, "PAPER_MODE", False))
+        paper_mode = bool(self.config.PAPER_MODE)
         if paper_mode:
             risk = self._paper_entry_risk(risk, direction)
         min_rr_for_entry = self._resolve_min_rr_for_entry()

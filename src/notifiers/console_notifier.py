@@ -176,7 +176,7 @@ class ConsoleNotifier(BaseNotifier):
             if not stats.get("fees_complete", True):
                 total_fees_value += f" (+{stats['fees_unknown_trades']} trade(s) without fee data)"
             print(f"Total Fees:       {total_fees_value}")
-            print(f"Net P&L (USDT):   ${stats['net_pnl']:+,.2f}")
+            print(f"Net P&L ({self.config.QUOTE_CURRENCY}):   ${stats['net_pnl']:+,.2f}")
 
             last_closed_trade = stats.get("last_closed_trade")
             if last_closed_trade:
@@ -233,4 +233,3 @@ class ConsoleNotifier(BaseNotifier):
             print("=" * 60)
         except Exception as e:  # noqa: BLE001
             self.logger.error("Error formatting analysis data: %s", e)
-

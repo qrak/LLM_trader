@@ -58,6 +58,7 @@ JEV_CLASSIFICATION = {
     "model": "typesafe/jev-1.14.0",
     "mistake_type": "chased_entry",
     "mistake_confidence": 0.82,
+    "stop_origin": "unknown",
     "process_valid": 0.15,
     "lesson_actionable": 0.9,
     "lesson_consistent": 0.95,
@@ -690,6 +691,10 @@ async def test_jev_lesson_classifier_returns_classification_and_journals(tmp_pat
         "close_reason": "stop_loss",
         "entry_price": 72500.0,
         "exit_price": 71200.0,
+        "initial_stop": 70000.0,
+        "final_stop": 71200.0,
+        "stop_updates": [{"timestamp": "2026-06-17T10:00:00+00:00", "stop_loss": 71200.0, "reasoning": "Bot profit lock"}],
+        "stop_origin": "unknown",
         "indicators": {"adx_at_entry": 28.0},
         "conditions": {"choppiness_at_entry": 55.0},
         "entry_reasoning": "Expected bullish continuation.",
@@ -703,12 +708,83 @@ async def test_jev_lesson_classifier_returns_classification_and_journals(tmp_pat
     assert "SECRET" not in json.dumps(state)
     assert state["post_mortem"]["verdict"] == "overestimated_breakout"
     assert state["post_mortem"]["lesson"] == post_mortem.lesson_learned
+    assert state["initial_stop"] == 70000.0
+    assert state["final_stop"] == 71200.0
+    assert state["stop_updates"] == trade["stop_updates"]
+    assert state["stop_origin"] == "unknown"
     assert set(questions) == {"mistake_type", "process_valid", "lesson_actionable", "lesson_consistent"}
     journal = [json.loads(line) for line in (tmp_path / "jev_lessons.jsonl").read_text().splitlines()]
     assert len(journal) == 1
     assert journal[0]["mistake_type"] == "chased_entry"
     assert journal[0]["symbol"] == "BTC/USDC"
     assert journal[0]["error"] is None
+
+
+@pytest.mark.parametrize(
+    ("origin", "expected_origin"),
+    [("bot", "bot"), ("unknown", "unknown"), (None, "unknown"), ("invalid", "unknown")],
+)
+async def test_jev_lesson_classifier_unconfirms_stop_too_tight_without_model_origin(
+    tmp_path, origin, expected_origin
+):
+    response = FakeJevResponse()
+    response.answers["mistake_type"] = {"choice": "stop_too_tight", "confidence": 0.52}
+    classifier = JevLessonClassifier(
+        logger=MagicMock(),
+        client=FakeJevClient(response=response),
+        journal_path=tmp_path / "jev_lessons.jsonl",
+        model="typesafe/jev-1.14.0",
+    )
+    trade = {"symbol": "BTC/USDC", "stop_origin": origin}
+
+    result = await classifier.classify(trade=trade, post_mortem=PostMortemResult(**valid_payload()))
+
+    assert result["mistake_type"] == "unconfirmed"
+    assert result["mistake_confidence"] is None
+    assert result["stop_origin"] == expected_origin
+    journal = [json.loads(line) for line in (tmp_path / "jev_lessons.jsonl").read_text().splitlines()]
+    assert journal[0]["mistake_type"] == "unconfirmed"
+    assert journal[0]["stop_origin"] == expected_origin
+
+
+async def test_jev_lesson_classifier_keeps_stop_too_tight_when_model_set_stop(tmp_path):
+    response = FakeJevResponse()
+    response.answers["mistake_type"] = {"choice": "stop_too_tight", "confidence": 0.52}
+    classifier = JevLessonClassifier(
+        logger=MagicMock(),
+        client=FakeJevClient(response=response),
+        journal_path=tmp_path / "jev_lessons.jsonl",
+        model="typesafe/jev-1.14.0",
+    )
+
+    result = await classifier.classify(
+        trade={"symbol": "BTC/USDC", "stop_origin": "model"},
+        post_mortem=PostMortemResult(**valid_payload()),
+    )
+
+    assert result["mistake_type"] == "stop_too_tight"
+    assert result["mistake_confidence"] == 0.52
+    assert result["stop_origin"] == "model"
+
+
+async def test_jev_lesson_classifier_does_not_reclassify_other_mistakes_for_bot_stop(tmp_path):
+    response = FakeJevResponse()
+    response.answers["mistake_type"] = {"choice": "chased_entry", "confidence": 0.7}
+    classifier = JevLessonClassifier(
+        logger=MagicMock(),
+        client=FakeJevClient(response=response),
+        journal_path=tmp_path / "jev_lessons.jsonl",
+        model="typesafe/jev-1.14.0",
+    )
+
+    result = await classifier.classify(
+        trade={"symbol": "BTC/USDC", "stop_origin": "bot"},
+        post_mortem=PostMortemResult(**valid_payload()),
+    )
+
+    assert result["mistake_type"] == "chased_entry"
+    assert result["mistake_confidence"] == 0.7
+    assert result["stop_origin"] == "bot"
 
 
 async def test_jev_lesson_classifier_fails_open_and_journals_error(tmp_path):
@@ -761,6 +837,97 @@ async def test_jev_lesson_classifier_maps_unknown_mistake_to_other(tmp_path):
     )
 
     assert result["mistake_type"] == "other"
+
+
+@pytest.mark.parametrize(("updates", "initial_stop", "expected"), [
+    ([], None, "unknown"),
+    (None, None, "unknown"),
+    ([{"stop_loss": 48348.0, "reasoning": "Bot profit lock — SL moved"}], 49350.0, "bot"),
+    ([{"stop_loss": 48348.0, "reasoning": "Bot policy override — floor"}], 49350.0, "bot"),
+    ([{"stop_loss": 48000.0, "reasoning": "Updated position parameters. model"}], 49350.0, "model"),
+    ([{"stop_loss": 49350.0, "reasoning": "Updated position parameters. tp only"}], 49350.0, "unknown"),
+    (
+        [
+            {"stop_loss": 48000.0, "reasoning": "Updated position parameters. model"},
+            {"stop_loss": 47500.0, "reasoning": "Bot profit lock — SL moved"},
+        ],
+        49350.0,
+        "bot",
+    ),
+    ([{"stop_loss": 48000.0, "reasoning": "manual edit"}], 49350.0, "unknown"),
+])
+def test_stop_origin_uses_last_stop_change(updates, initial_stop, expected):
+    assert PostMortemService._stop_origin(updates, initial_stop) == expected
+
+
+async def test_analyze_closed_trade_forwards_stop_context_to_jev():
+    manager = MagicMock()
+    manager.send_prompt = AsyncMock(return_value=VALID_RESPONSE)
+    repository = MagicMock()
+    classifier = MagicMock()
+    classifier.classify = AsyncMock(return_value=JEV_CLASSIFICATION)
+    service = make_service(
+        manager=manager,
+        parser=MagicMock(extract_json_block=MagicMock(return_value=None)),
+        repository=repository,
+        jev_classifier=classifier,
+    )
+    entry = decision("Expected bearish continuation.", 48445.765, ENTRY_TIME)
+    entry.stop_loss = 49350.0
+    exit_record = decision("Stop loss hit.", 48382.689, EXIT_TIME)
+    exit_record.stop_loss = 48348.97632497766
+    updates = [{
+        "timestamp": "2026-12-29T18:32:08.118738+00:00",
+        "stop_loss": 48348.97632497766,
+        "reasoning": "Bot profit lock — SL moved from $49,350.00 to $48,348.98",
+    }]
+
+    result = await service.analyze_closed_trade(
+        closed_position=closed_position(stop_loss=48348.97632497766),
+        entry_decision=entry,
+        exit_decision=exit_record,
+        pnl=-0.0197,
+        reason="stop_loss",
+        stop_updates=updates,
+    )
+
+    assert result is not None
+    trade = classifier.classify.call_args.kwargs["trade"]
+    assert trade["initial_stop"] == 49350.0
+    assert trade["final_stop"] == 48348.97632497766
+    assert trade["stop_updates"] == updates
+    assert trade["stop_origin"] == "bot"
+
+
+async def test_analyze_closed_trade_forwards_exit_stop_without_updates():
+    manager = MagicMock()
+    manager.send_prompt = AsyncMock(return_value=VALID_RESPONSE)
+    classifier = MagicMock()
+    classifier.classify = AsyncMock(return_value=JEV_CLASSIFICATION)
+    service = make_service(
+        manager=manager,
+        parser=MagicMock(extract_json_block=MagicMock(return_value=None)),
+        repository=MagicMock(),
+        jev_classifier=classifier,
+    )
+    entry = decision("Expected bullish continuation.", 72500.0, ENTRY_TIME)
+    entry.stop_loss = 71200.0
+    exit_record = decision("Stop loss hit.", 71200.0, EXIT_TIME)
+    exit_record.stop_loss = 70500.0
+
+    await service.analyze_closed_trade(
+        closed_position=closed_position(),
+        entry_decision=entry,
+        exit_decision=exit_record,
+        pnl=-1.79,
+        reason="stop_loss",
+    )
+
+    trade = classifier.classify.call_args.kwargs["trade"]
+    assert trade["initial_stop"] == 71200.0
+    assert trade["final_stop"] == 70500.0
+    assert trade["stop_updates"] == []
+    assert trade["stop_origin"] == "unknown"
 
 
 async def test_analyze_closed_trade_stores_jev_classification():

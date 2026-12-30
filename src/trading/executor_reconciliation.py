@@ -1506,10 +1506,7 @@ class ExecutorReconciliationMixin:
 
     def _executor_verdict_path(self) -> Path:
 
-        configured = self.config.EXECUTOR_VERDICT_PATH
-        if configured:
-            return Path(configured)
-        return Path("data/trading/executor_verdicts.jsonl")
+        return Path(self.config.EXECUTOR_VERDICT_PATH)
 
     def _read_executor_verdict_entry(self, order_id: str) -> dict | None:
 

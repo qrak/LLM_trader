@@ -38,7 +38,7 @@ class PersistenceManager:
             return dt.replace(tzinfo=UTC)
         return dt
 
-    def __init__(self, logger: Logger, data_dir: str = "trading_data"):
+    def __init__(self, logger: Logger, data_dir: str):
 
         self.logger = logger
         self.data_dir = Path(data_dir)
@@ -176,7 +176,7 @@ class PersistenceManager:
                     entry_time=self._ensure_utc(datetime.fromisoformat(data["entry_time"])),
                     confidence=data.get("confidence", "MEDIUM"),
                     direction=data.get("direction", "LONG"),
-                    symbol=data.get("symbol", "BTC/USDC"),
+                    symbol=data["symbol"],
                     confluence_factors=cf_tuple,
                     entry_fee=data.get("entry_fee"),
                     entry_execution_quality=data.get("entry_execution_quality"),
@@ -379,7 +379,7 @@ class PersistenceManager:
                 action = decision_dict.get("action", "")
                 return TradeDecision(
                     timestamp=decision_time,
-                    symbol=decision_dict.get("symbol", "BTC/USDC"),
+                    symbol=decision_dict["symbol"],
                     action=action,
                     confidence=decision_dict.get("confidence", "MEDIUM"),
                     price=decision_dict.get("price", 0.0),
@@ -440,14 +440,14 @@ class PersistenceManager:
     def load_statistics(self) -> TradingStatistics:
 
         if not self.statistics_file.exists():
-            return TradingStatistics()
+            return TradingStatistics(initial_capital=0.0, current_capital=0.0)
         try:
             with open(self.statistics_file, encoding="utf-8") as f:
                 data = json.load(f)
                 return TradingStatistics.from_dict(data)
         except Exception as e:  # noqa: BLE001
             self.logger.error("Error loading statistics: %s", e)
-            return TradingStatistics()
+            return TradingStatistics(initial_capital=0.0, current_capital=0.0)
 
     def save_position_monitor_state(self, state: dict[str, Any]) -> None:
 

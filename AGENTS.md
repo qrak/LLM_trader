@@ -276,7 +276,7 @@ No comments, no docstrings, no bare string standing in for one. A `#` comment in
 
 1. Reproduce before fixing: a bug you cannot reproduce is a bug you cannot verify.
 2. One change, one purpose. Always: fix without refactoring, behaviour identical beyond the stated fix. A refactor or retirement is the opposite exception — it removes the superseded implementation in the same change and its production diff is net-negative (§10.8).
-3. Fast gate first: `py_compile` the touched files, `ruff check src scripts start.py`, `python -c "import start"`, `python scripts/check_loose_helpers.py`, `check_config_contract.py`, `check_hardcoded_timeframes.py`, `check_dead_symbols.py`, `check_comment_policy.py`, `check_line_length.py`, then the targeted `pytest tests/<file> -x -q -n0` (the suite default is half the logical cores, capped by free RAM in `tests/conftest.py`).
+3. Fast gate first: `py_compile` the touched files, `ruff check src scripts start.py`, `python -c "import start"`, `python scripts/check_loose_helpers.py`, `check_config_contract.py`, `check_hardcoded_values.py`, `check_dead_symbols.py`, `check_comment_policy.py`, `check_line_length.py`, then the targeted `pytest tests/<file> -x -q -n0` (the suite default is half the logical cores, capped by free RAM in `tests/conftest.py`).
 4. Full gate before claiming done: `pytest tests/ -q` with 0 failures and 0 skips, `pyright src start.py` with no new errors. A refactor or retirement also runs `python scripts/check_net_diff.py --base origin/master --head HEAD --require-negative` and quotes the net.
 5. Test isolation: a double never defaults to a live state file, a live journal path (`data/markets/<market_id>/trading/*.jsonl`, legacy `data/trading/*.jsonl`) or a live brain database; point it at a temp directory.
 6. A bug fix ships with a regression test in the existing file for that module, not a new one.
@@ -292,7 +292,7 @@ Every mechanically provable rule names its gate in §12.1; rules without a gate,
 | Rule | Gate |
 |---|---|
 | Loader keys, template, ini and docs agree | `python scripts/check_config_contract.py` |
-| No timeframe literal outside its definition | `python scripts/check_hardcoded_timeframes.py` |
+| No configured exchange, pair, market-type, timeframe or quote-fragment literal outside Config | `python scripts/check_hardcoded_values.py` |
 | A configured value reaches every consumer | `pytest tests/domain_infra/test_config_propagation.py` |
 | The response contract names only the configured frame | `pytest tests/domain_infra/test_config_propagation.py -k response_contract` |
 | The prompt's position cap is the effective one | `pytest tests/domain_infra/test_config_propagation.py -k sizing_cap` |

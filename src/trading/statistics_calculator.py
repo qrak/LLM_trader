@@ -35,8 +35,8 @@ class TradingStatistics(SerializableMixin):
     win_rate: float = 0.0
     total_pnl_pct: float = 0.0
     total_pnl_quote: float = 0.0
-    initial_capital: float = 10000.0
-    current_capital: float = 10000.0
+    initial_capital: float = field(kw_only=True)
+    current_capital: float = field(kw_only=True)
     avg_trade_pct: float = 0.0
     best_trade_pct: float = 0.0
     worst_trade_pct: float = 0.0
@@ -52,7 +52,7 @@ class StatisticsCalculator:
     @staticmethod
     def calculate_from_history(
         trade_history: list[dict[str, Any]],
-        initial_capital: float = 10000.0,
+        initial_capital: float,
         warn: Callable[[str], None] | None = None,
     ) -> TradingStatistics:
 
@@ -62,7 +62,7 @@ class StatisticsCalculator:
     @staticmethod
     def calculate_from_closed_trades(
         trades: list[ClosedTradeResult],
-        initial_capital: float = 10000.0,
+        initial_capital: float,
     ) -> TradingStatistics:
 
         if not trades:

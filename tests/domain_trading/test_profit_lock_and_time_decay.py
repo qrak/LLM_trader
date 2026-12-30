@@ -15,6 +15,7 @@ from src.trading.trading_strategy import TradingStrategy
 from tests.conftest import (
     make_config,
     make_market_conditions,
+    make_policy,
     make_position,
     mock_brain,
     mock_persistence,
@@ -41,7 +42,7 @@ def _strategy(
 
 class TestProfitLock:
     def test_tiers_protect_peak_profit_in_initial_risk_multiples(self) -> None:
-        policy = StopLossTighteningPolicy(breakeven_progress=0.0)
+        policy = make_policy(breakeven_progress=0.0)
         base = make_position(
             direction="SHORT", entry_price=100.0, stop_loss=102.5, take_profit=90.0,
             size=1.0, sl_distance_pct=0.025, max_profit_pct=5.0,
@@ -63,15 +64,15 @@ class TestProfitLock:
             direction="SHORT", entry_price=100.0, stop_loss=102.5, take_profit=90.0,
             size=1.0, sl_distance_pct=0.025, max_profit_pct=5.0,
         )
-        policy = StopLossTighteningPolicy(
+        policy = make_policy(
             breakeven_progress=0.0, fee_percent=0.00075, slippage_percent=0.0005
         )
         floor = policy.profit_lock_floor(position, 95.0)
         assert floor == pytest.approx(policy.breakeven_price(position) - 3.0)
-        assert StopLossTighteningPolicy(profit_lock_enabled=False).profit_lock_floor(position, 95.0) is None
+        assert make_policy(profit_lock_enabled=False).profit_lock_floor(position, 95.0) is None
 
     def test_live_metrics_tighten_the_stop_and_never_widen_it(self) -> None:
-        strategy = _strategy(StopLossTighteningPolicy(breakeven_progress=0.0))
+        strategy = _strategy(make_policy(breakeven_progress=0.0))
         strategy.current_position = make_position(
             direction="SHORT", entry_price=100.0, stop_loss=102.5, take_profit=90.0,
             size=1.0, sl_distance_pct=0.025, max_profit_pct=0.0,
@@ -90,7 +91,7 @@ class TestProfitLock:
 
     def test_live_mode_queues_the_tightened_stop_for_executor_forwarding(self) -> None:
         strategy = _strategy(
-            StopLossTighteningPolicy(breakeven_progress=0.0),
+            make_policy(breakeven_progress=0.0),
             EXECUTOR_API_ENABLED=True,
             EXECUTOR_API_URL="http://127.0.0.1:9199/decision",
         )
@@ -105,7 +106,7 @@ class TestProfitLock:
         assert decision.stop_loss == pytest.approx(97.0)
 
     def test_a_breached_profit_lock_closes_instead_of_giving_the_gain_back(self) -> None:
-        strategy = _strategy(StopLossTighteningPolicy(breakeven_progress=0.0))
+        strategy = _strategy(make_policy(breakeven_progress=0.0))
         strategy.current_position = make_position(
             direction="SHORT", entry_price=100.0, stop_loss=102.5, take_profit=90.0,
             size=1.0, sl_distance_pct=0.025, max_profit_pct=5.0,

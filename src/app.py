@@ -63,7 +63,6 @@ ERROR_WAIT_SHORT = 60
 ERROR_WAIT_LONG = 300
 EXCHANGE_WAIT_INITIAL_SECONDS = 30
 EXCHANGE_WAIT_MAX_SECONDS = 300
-REFERENCE_TARGET_MAX_AGE_SECONDS = 60.0
 REFERENCE_TARGET_FUTURE_SKEW_SECONDS = 5.0
 PRICE_BROADCAST_INTERVAL_SECONDS = 1.0
 
@@ -1293,7 +1292,7 @@ class CryptoTradingBot:
 
     async def _start_market_stream(self) -> None:
 
-        if self.current_exchange_id != "binance" or self.config.EXCHANGE_SANDBOX:
+        if self.current_exchange_id != BinanceTradeStream.EXCHANGE_ID or self.config.EXCHANGE_SANDBOX:
             self.logger.info(
                 "Shared Binance trade stream is off: exchange=%s sandbox=%s",
                 self.current_exchange_id,
@@ -1570,13 +1569,14 @@ class CryptoTradingBot:
 
         if self.current_exchange is None or self.current_symbol is None:
             return None
-        if self.current_exchange_id != "binance" or self.config.EXCHANGE_SANDBOX:
+        if self.current_exchange_id != BinanceTradeStream.EXCHANGE_ID or self.config.EXCHANGE_SANDBOX:
             return None
         if self.current_symbol != self.config.CRYPTO_PAIR:
             return None
+        max_age = float(self.config.REFERENCE_PRICE_MAX_AGE_SECONDS)
         streamed = self.latest_market_print()
         if streamed is not None and streamed.is_fresh(
-            datetime.now(UTC), REFERENCE_TARGET_MAX_AGE_SECONDS
+            datetime.now(UTC), max_age
         ):
             return streamed.price
         try:
@@ -1600,7 +1600,7 @@ class CryptoTradingBot:
         if not math.isfinite(price) or price <= 0 or not math.isfinite(stamp):
             return None
         age = datetime.now(UTC).timestamp() - stamp / 1000.0
-        if age > REFERENCE_TARGET_MAX_AGE_SECONDS or age < -REFERENCE_TARGET_FUTURE_SKEW_SECONDS:
+        if age > max_age or age < -REFERENCE_TARGET_FUTURE_SKEW_SECONDS:
             return None
         return price
 

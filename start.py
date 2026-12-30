@@ -424,6 +424,8 @@ class CompositionRoot(ProvisioningMixin):
                 get_symbol=lambda: bot.current_symbol,
                 manages_exits=lambda: not config.EXECUTOR_API_ENABLED,
                 reconcile_position=trading["strategy"].reconcile_local_position,
+                reconcile_interval_seconds=config.RECONCILE_INTERVAL_SECONDS,
+                stream_price_max_age_seconds=config.STREAM_PRICE_MAX_AGE_SECONDS,
                 reference_exits_enabled=trading["strategy"].executor_query_available,
                 reference_exit_check_seconds=config.REFERENCE_EXIT_CHECK_SECONDS,
                 forward_local_close=bot.forward_local_exit_request,
@@ -752,7 +754,7 @@ class CompositionRoot(ProvisioningMixin):
     def _open_exit_diag() -> TextIO | None:
 
         try:
-            return open(Path("logs") / "exit_diag.log", "a", encoding="utf-8")
+            return open(Path(config.LOG_DIR) / "exit_diag.log", "a", encoding="utf-8")
         except OSError:
             return None
 

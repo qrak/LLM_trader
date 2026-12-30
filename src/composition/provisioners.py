@@ -109,10 +109,7 @@ from src.trading.guards.transitional_di import TransitionalDiGuard
 from src.trading.jev_lesson_classifier import JevLessonClassifier
 from src.trading.learned_rules import LearnedRuleFilter
 from src.trading.portfolio_risk import PortfolioRiskPolicy
-from src.trading.position_status_monitor import (
-    DEFAULT_RECONCILE_INTERVAL_SECONDS,
-    VERIFICATION_FRESHNESS_FACTOR,
-)
+from src.trading.position_status_monitor import VERIFICATION_FRESHNESS_FACTOR
 from src.trading.post_mortem import PostMortemService
 from src.trading.stop_loss_tightening_policy import StopLossTighteningPolicy
 from src.trading.strategy_profile import StrategyProfilePolicy, strategy_profile_policy
@@ -349,7 +346,7 @@ class ProvisioningMixin:
             self.config.RAG_COINGECKO_UPDATE_INTERVAL_HOURS * 3600
         )
         coingecko_backend = SQLiteBackend(
-            cache_name="cache/coingecko_cache.db",
+            cache_name=os.path.join(self.config.ROOT_DATA_DIR, "cache", "coingecko_cache.db"),
             expire_after=coingecko_cache_ttl_seconds,
         )
 
@@ -360,6 +357,7 @@ class ProvisioningMixin:
             api_key=self.config.COINGECKO_API_KEY,
             update_interval_hours=self.config.RAG_COINGECKO_UPDATE_INTERVAL_HOURS,
             global_api_url=self.config.RAG_COINGECKO_GLOBAL_API_URL,
+            api_base_url=self.config.RAG_COINGECKO_API_BASE_URL,
         )
         await coingecko.initialize()
         self.logger.info(
@@ -379,15 +377,19 @@ class ProvisioningMixin:
         defillama = DefiLlamaClient(
             logger=self.logger,
             session=infra["session"],
-            cache_dir="cache",
+            cache_dir=os.path.join(self.config.ROOT_DATA_DIR, "cache"),
             update_interval_hours=self.config.RAG_DEFILLAMA_UPDATE_INTERVAL_HOURS,
-            fetch_timeout_seconds=20.0,
-            max_stale_hours=6.0,
+            fetch_timeout_seconds=self.config.RAG_DEFILLAMA_FETCH_TIMEOUT_SECONDS,
+            max_stale_hours=self.config.RAG_DEFILLAMA_MAX_STALE_HOURS,
+            base_url=self.config.RAG_DEFILLAMA_BASE_URL,
+            stablecoins_url=self.config.RAG_DEFILLAMA_STABLECOINS_URL,
         )
 
         alternative_me = AlternativeMeAPI(
             logger=self.logger,
             data_dir=os.path.join(self.config.DATA_DIR, "market_data"),
+            cache_update_hours=self.config.RAG_ALTERNATIVE_ME_UPDATE_INTERVAL_HOURS,
+            base_url=self.config.RAG_ALTERNATIVE_ME_BASE_URL,
         )
         await alternative_me.initialize()
 
@@ -439,6 +441,7 @@ class ProvisioningMixin:
             infra["exchange_manager"],
             apis["market"],
             apis["defillama"],
+            quote_currency=self.config.RAG_MARKET_OVERVIEW_QUOTE,
         )
         market_processor = MarketDataProcessor(self.logger, utils["parser"])
         data_manager = MarketDataManager(
@@ -670,13 +673,14 @@ class ProvisioningMixin:
                 format_utils=utils["format_utils"],
             ),
             snapshot_store=MicrostructureSnapshotStore(self.logger, config.DATA_DIR),
+            exchange_manager=infra.get("exchange_manager"),
         )
 
         return {"engine": engine, "ev_formatter": ev_fmt}
 
     def _build_jev_client(self, config: "Config") -> JevClient | None:
 
-        if not getattr(config, "JEV_ENABLED", False):
+        if not config.JEV_ENABLED:
             return None
         provider = config.JEV_PROVIDER
         api_key = config.JEV_API_KEY
@@ -986,7 +990,8 @@ class ProvisioningMixin:
             strategy: TradingStrategy = market["trading"]["strategy"]
             strategy.set_dashboard_state(state)
             state.venue_stop_provider = lambda view, owner=strategy: owner.dashboard_venue_stop(
-                view, DEFAULT_RECONCILE_INTERVAL_SECONDS * VERIFICATION_FRESHNESS_FACTOR
+                view,
+                self.config.RECONCILE_INTERVAL_SECONDS * VERIFICATION_FRESHNESS_FACTOR,
             )
             market["dashboard_state"] = state
             market["force_analysis_event"] = asyncio.Event()

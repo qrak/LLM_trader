@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 
 class MarketDataFetcher:
     def __init__(self, logger: Logger, coingecko_api=None, exchange_manager=None, market_api=None,
-                 defillama_client: DefiLlamaClient | None = None):
+                 defillama_client: DefiLlamaClient | None = None, *, quote_currency: str):
         # pylint: disable=too-many-arguments
 
         self.logger = logger
@@ -19,6 +19,7 @@ class MarketDataFetcher:
         self.exchange_manager = exchange_manager
         self.market_api = market_api
         self.defillama_client = defillama_client
+        self.quote_currency = quote_currency
 
     async def fetch_global_market_data(self) -> dict | None:
 
@@ -71,7 +72,7 @@ class MarketDataFetcher:
             )
 
             data_fetcher = DataFetcher(exchange=exchange, logger=self.logger)
-            symbols = [f"{coin}/USDT" for coin in top_coins]
+            symbols = [f"{coin}/{self.quote_currency}" for coin in top_coins]
             self.logger.debug("Fetching data for top coins: %s", symbols)
 
             price_data = await data_fetcher.fetch_multiple_tickers(symbols)
@@ -83,14 +84,16 @@ class MarketDataFetcher:
 
     def _select_exchange(self):
 
-        if "binance" in self.exchange_manager.exchanges:  # type: ignore
-            self.logger.debug("Using Binance exchange for market data")
-            return self.exchange_manager.exchanges["binance"]  # type: ignore
-
-        for exchange_id, exch in self.exchange_manager.exchanges.items():  # type: ignore
-            if exch.has.get("fetchTickers", False):
+        manager = self.exchange_manager
+        for exchange_id in manager.exchange_names:  # type: ignore
+            exchange = manager.exchanges.get(exchange_id)  # type: ignore
+            if exchange is not None and exchange.has.get("fetchTickers", False):
                 self.logger.debug("Using %s exchange for market data", exchange_id)
-                return exch
+                return exchange
+
+        for exchange_id, exchange in manager.exchanges.items():  # type: ignore
+            if exchange.has.get("fetchTickers", False):
+                self.logger.debug("Using %s exchange for market data", exchange_id)
+                return exchange
 
         return None
-

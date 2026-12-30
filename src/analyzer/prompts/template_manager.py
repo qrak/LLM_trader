@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 
 
 class TemplateManager:
-    PROMPT_VERSION = "trading-analysis-prompt-v2.73"
+    PROMPT_VERSION = "trading-analysis-prompt-v2.74"
     RESPONSE_CONTRACT_VERSION = "trading-analysis-response-v1"
     PROMPT_VARIANT = "decision-gated"
     NARRATIVE_TARGET_TOKENS = {  # noqa: RUF012
@@ -105,10 +105,7 @@ class TemplateManager:
 
         self.logger = logger
         self.config = config
-        profile_value = getattr(config, "STRATEGY_PROFILE", None)
-        self.strategy_profile = normalize_strategy_profile(
-            profile_value if isinstance(profile_value, str) else None
-        )
+        self.strategy_profile = normalize_strategy_profile(config.STRATEGY_PROFILE)
         self.strategy_policy = strategy_profile_policy(self.strategy_profile)
         self.timeframe_validator = timeframe_validator
         self.format_utils = format_utils if format_utils is not None else FormatUtils()

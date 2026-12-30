@@ -425,7 +425,12 @@ class BrainContextProvider:
         mistake = data.get("mistake_type")
         if isinstance(mistake, str) and mistake in MISTAKE_TYPES:
             confidence = data.get("mistake_confidence")
-            if isinstance(confidence, (int, float)) and not isinstance(confidence, bool):
+            origin = data.get("stop_origin")
+            if mistake == "unconfirmed" or (mistake == "stop_too_tight" and origin != "model"):
+                parts.append("model_mistake=unconfirmed")
+                if origin == "bot":
+                    parts.append("source=bot")
+            elif isinstance(confidence, (int, float)) and not isinstance(confidence, bool):
                 parts.append(f"mistake={mistake}@{confidence:.2f}")
             else:
                 parts.append(f"mistake={mistake}")

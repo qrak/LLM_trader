@@ -336,11 +336,10 @@ class RagEngine:
 
         return relevant_indices
 
-    @staticmethod
-    def _is_fresh(article: dict[str, Any]) -> bool:
+    def _is_fresh(self, article: dict[str, Any]) -> bool:
 
         age = datetime.now(UTC).timestamp() - float(article.get("published_on") or 0.0)
-        return -300 <= age < 86400
+        return -300 <= age < self.config.RAG_NEWS_RETENTION_HOURS * 3600
 
     def build_context_query(self, symbol: str, ticker: dict[str, Any] | None = None) -> str:
 

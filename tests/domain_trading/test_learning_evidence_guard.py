@@ -451,7 +451,7 @@ class TestMarketEvidenceQuarantine:
         decision = persistence.async_save_trade_decision.await_args.args[0]
         assert decision.execution_quality["eligible"] is False
         history = [{"action": "BUY", "price": 81200.45, "quantity": 0.00554}, decision.to_dict()]
-        assert StatisticsCalculator.calculate_from_history(history).total_trades == 0
+        assert StatisticsCalculator.calculate_from_history(history, 10000.0).total_trades == 0
         assert strategy.current_position is None
         post_mortem.analyze_closed_trade.assert_not_awaited()
         strategy.brain_service.update_from_closed_trade.assert_not_called()

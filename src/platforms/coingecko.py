@@ -20,9 +20,6 @@ from src.utils.decorators import retry_async
 
 class CoinGeckoAPI:
     SOURCE_STALE_AFTER_HOURS = 6.0
-    COINS_LIST_URL = "https://api.coingecko.com/api/v3/coins/list"
-    COINS_MARKETS_URL = "https://api.coingecko.com/api/v3/coins/markets"
-    GLOBAL_DEFI_URL = "https://api.coingecko.com/api/v3/global/decentralized_finance_defi"
     CANONICAL_IDS: dict[str, str] = {  # noqa: RUF012
         "btc": "bitcoin",
         "eth": "ethereum",
@@ -49,10 +46,12 @@ class CoinGeckoAPI:
         self,
         logger: Logger,
         cache_backend: SQLiteBackend | None = None,
-        cache_dir: str = "data/market_data",
+        *,
+        cache_dir: str,
         api_key: str | None = None,
-        update_interval_hours: int = 24,
-        global_api_url: str = "https://api.coingecko.com/api/v3/global"
+        update_interval_hours: float,
+        global_api_url: str,
+        api_base_url: str,
     ) -> None:
         self.cache_backend = cache_backend
         self.session: CachedSession | None = None
@@ -64,6 +63,10 @@ class CoinGeckoAPI:
         self.last_update: datetime | None = None
         self.api_key = api_key
         self.global_api_url = global_api_url
+        self.api_base_url = api_base_url.rstrip("/")
+        self.coins_list_url = f"{self.api_base_url}/coins/list"
+        self.coins_markets_url = f"{self.api_base_url}/coins/markets"
+        self.global_defi_url = f"{self.api_base_url}/global/decentralized_finance_defi"
         self._file_lock = asyncio.Lock()
         self._expiry_warned: set[str] = set()
 
@@ -180,7 +183,7 @@ class CoinGeckoAPI:
 
         try:
             async with self.session.get(
-                self.COINS_MARKETS_URL,
+                self.coins_markets_url,
                 params=params,
                 expire_after=0
             ) as response:
@@ -199,7 +202,7 @@ class CoinGeckoAPI:
             self.session = CachedSession(cache=self.cache_backend)
 
         try:
-            async with self.session.get(self.GLOBAL_DEFI_URL, expire_after=0) as response:
+            async with self.session.get(self.global_defi_url, expire_after=0) as response:
                 self._warn_if_response_has_no_expiry(response, "global/decentralized_finance_defi")
                 if response.status == 200:
                     return await response.json()
@@ -363,7 +366,7 @@ class CoinGeckoAPI:
         if not self.session:
             self.session = CachedSession(cache=self.cache_backend)
 
-        async with self.session.get(self.COINS_LIST_URL) as response:
+        async with self.session.get(self.coins_list_url) as response:
             self._warn_if_response_has_no_expiry(response, "coins/list")
             if response.status == 200:
                 return await response.json()
