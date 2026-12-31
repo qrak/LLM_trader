@@ -31,6 +31,14 @@ class BrainContextProvider:
     STATS_CACHE_TTL_SECONDS = 300
     RULE_PROMPT_LIMIT = 3
     STOP_RULE_PROMPT_LIMIT = 2
+    JEV_SUFFIX_LEGEND = (
+        "Jev suffix is post-mortem metadata from a separate Jev decision model, not a trading "
+        "signal or order approval: model_mistake=unconfirmed means no model mistake could be "
+        "attributed from the available evidence (e.g. bot-moved stop or unknown origin); "
+        "mistake=<type>@<confidence> is the attributed model mistake and confidence (0–1); "
+        "process/actionable/consistent are 0–1 scores for process validity, lesson actionability "
+        "and lesson consistency; source=bot means the active stop was moved by the bot."
+    )
 
     def __init__(
         self,
@@ -384,6 +392,7 @@ class BrainContextProvider:
             if not recent:
                 return ""
             lines = []
+            has_jev = False
             for pm in recent:
                 verdict_raw = pm.get("verdict")
                 created_at = str(pm.get("created_at") or "")
@@ -396,9 +405,13 @@ class BrainContextProvider:
                 if not lesson:
                     continue
                 jev_suffix = self._jev_suffix(pm.get("jev_classification"))
+                if jev_suffix:
+                    has_jev = True
                 lines.append(
                     f"— {verdict} ({created_at[:10]}, {symbol}): {lesson}{pnl_str}{jev_suffix}"
                 )
+            if has_jev:
+                lines.insert(0, self.JEV_SUFFIX_LEGEND)
             return "\n".join(lines)
         except Exception as e:  # noqa: BLE001
             if self.logger:

@@ -521,7 +521,8 @@ relevance, event type, sentiment, materiality and novelty; the result is stored 
 and folded into `ArticleScoringPolicy` as a bounded `jev_multiplier` (0.25–2.0). Post-mortem
 results are classified for mistake type, process validity, lesson actionability and consistency;
 the JSON is stored on the post-mortem row and rendered as a compact `[Jev: ...]` suffix in the
-Brain lesson block. Jev receives the initial and final stops, recorded adjustments and stop origin.
+Brain lesson block; a one-line legend above the lessons explains the suffix fields. Jev receives the
+initial and final stops, recorded adjustments and stop origin.
 Brain shows `stop_too_tight` only when the model set the active stop. For automated stops or
 records without a known origin, Brain marks the attribution as unconfirmed and keeps the lesson.
 Every call appends to a JSONL journal (`<data_dir>/jev_news.jsonl` or
