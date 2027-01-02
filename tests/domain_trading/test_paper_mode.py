@@ -226,6 +226,40 @@ async def test_paper_entry_uses_one_adjusted_risk_for_feedback_and_position(
     assert persistence.async_save_position.await_count == 1
 
 
+async def test_a_failure_after_the_paper_entry_is_saved_does_not_open_a_second_position(
+    tmp_path: Path,
+) -> None:
+    strategy, persistence, _ = _strategy(tmp_path)
+    strategy.risk_manager.calculate_entry_parameters.return_value = _entry_risk(
+        "LONG", stop_loss=90.0, take_profit=130.0, rr_ratio=10.0
+    )
+    strategy.risk_manager.get_and_clear_frictions.return_value = []
+    strategy.extractor = MagicMock()
+    strategy.extractor.extract_trading_info.return_value = (
+        "BUY", "HIGH", 90.0, 130.0, 0.05, "setup",
+    )
+    strategy.extractor.validate_signal.return_value = True
+    strategy._conditions = MagicMock()
+    strategy._conditions.extract_price.return_value = 100.0
+    strategy._conditions.extract_market_conditions.return_value = MarketConditions(atr=0.4)
+    strategy._conditions.extract_confluence_factors.return_value = ()
+    strategy._record_trade_decision = AsyncMock(side_effect=OSError("disk unavailable"))
+    analysis_result = {"analysis": {"signal": "BUY", "confidence": 80}}
+
+    first = await strategy.process_analysis(analysis_result, "BTC/USDT")
+
+    assert first is None
+    assert strategy.current_position is not None
+    assert persistence.async_save_position.await_count == 1
+
+    strategy._record_trade_decision = AsyncMock(return_value=1)
+    second = await strategy.process_analysis(analysis_result, "BTC/USDT")
+
+    assert second is None
+    assert strategy.current_position is not None
+    assert persistence.async_save_position.await_count == 1
+
+
 async def test_live_entry_keeps_the_market_price_without_paper_slippage(tmp_path: Path) -> None:
     strategy, _, _ = _strategy(tmp_path, PAPER_MODE=False, EXECUTOR_API_ENABLED=True)
     memory = MagicMock()

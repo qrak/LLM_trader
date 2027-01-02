@@ -4,7 +4,7 @@ import asyncio
 import signal
 import tempfile
 from collections import deque
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -214,6 +214,7 @@ def trading_check_bot(**overrides: Any) -> SimpleNamespace:
     position_monitor = MagicMock()
     position_monitor.check_soft_exit_status = AsyncMock()
     position_monitor.handle_new_position = AsyncMock()
+    position_monitor.start = AsyncMock()
 
     services: dict[str, Any] = {
         "logger": MagicMock(),
@@ -1003,3 +1004,176 @@ async def test_the_reference_take_profit_prefers_a_fresh_trade_print() -> None:
 
     assert await bot.reference_take_profit_price() == 71234.5
     bot.current_exchange.fetch_trades.assert_not_awaited()
+
+
+def run_cycle_bot() -> tuple[SimpleNamespace, list[bool]]:
+    harness = trading_check_bot()
+    bot = harness.bot
+    bot.persistence.get_last_analysis_time = MagicMock(return_value=datetime.now(UTC))
+    bot._wait_until_next_timeframe_after = AsyncMock()
+    bot._await_exchange_connectivity = AsyncMock(return_value=(MagicMock(), "binance"))
+    bot._start_market_stream = AsyncMock()
+    bot._fetch_current_ticker = AsyncMock(return_value=None)
+    bot.trading_strategy.current_position = None
+    bot._interruptible_sleep = AsyncMock(return_value=False)
+    waits: list[bool] = []
+
+    async def wait_for_next(*, startup: bool = False):
+        waits.append(startup)
+        bot.running = False
+        return False
+
+    bot._wait_for_next_timeframe = AsyncMock(side_effect=wait_for_next)
+    return harness, waits
+
+
+def test_the_startup_schedule_uses_the_latest_cycle_checkpoint() -> None:
+    harness = trading_check_bot()
+    bot = harness.bot
+    older = datetime.now(UTC) - timedelta(days=2)
+    checkpoint = bot._cycle_checkpoints.record(
+        CycleState.FAILED, symbol="BTC/USDC", detail="analysis_error"
+    )
+    checkpoint_time = datetime.fromisoformat(checkpoint.ts)
+
+    assert bot._last_cycle_time(older) == checkpoint_time
+    newer = checkpoint_time + timedelta(hours=1)
+    assert bot._last_cycle_time(newer) == newer
+
+
+async def test_run_waits_for_the_next_timeframe_after_a_post_response_error() -> None:
+    harness, waits = run_cycle_bot()
+    harness.bot._ev_diagnostics = MagicMock(side_effect=RuntimeError("post-response boom"))
+
+    await harness.bot.run("BTC/USDC", "4h")
+
+    assert waits == [False]
+    harness.market_analyzer.analyze_market.assert_awaited_once()
+    harness.bot._interruptible_sleep.assert_not_awaited()
+    checkpoint = harness.bot._cycle_checkpoints.load()
+    assert checkpoint is not None
+    assert (checkpoint.state, checkpoint.detail) == ("failed", "analysis_error")
+    assert harness.bot._analysis_response_received is True
+
+
+async def test_run_keeps_the_short_retry_for_an_error_before_the_model_answer() -> None:
+    harness = trading_check_bot()
+    bot = harness.bot
+    bot.persistence.get_last_analysis_time = MagicMock(return_value=datetime.now(UTC))
+    bot._wait_until_next_timeframe_after = AsyncMock()
+    bot._await_exchange_connectivity = AsyncMock(return_value=(MagicMock(), "binance"))
+    bot._start_market_stream = AsyncMock()
+    bot._fetch_current_ticker = AsyncMock(return_value=None)
+    bot.trading_strategy.current_position = None
+    harness.market_analyzer.analyze_market = AsyncMock(side_effect=RuntimeError("provider down"))
+    sleeps: list[float] = []
+
+    async def stop(seconds: float, respect_force_analysis: bool = True):
+        sleeps.append(seconds)
+        bot.running = False
+        return False
+
+    bot._interruptible_sleep = AsyncMock(side_effect=stop)
+    bot._wait_for_next_timeframe = AsyncMock()
+
+    await bot.run("BTC/USDC", "4h")
+
+    assert sleeps == [60]
+    bot._wait_for_next_timeframe.assert_not_awaited()
+    assert bot._cycle_checkpoints.load() is None
+    assert bot._analysis_response_received is False
+
+
+async def test_a_post_response_error_in_one_profile_does_not_skip_the_second_profile() -> None:
+    first, first_waits = run_cycle_bot()
+    second, second_waits = run_cycle_bot()
+    first.bot._ev_diagnostics = MagicMock(side_effect=RuntimeError("post-response boom"))
+    second.market_analyzer.analyze_market = AsyncMock(
+        return_value={"analysis": {"signal": "HOLD", "confidence": 50, "reasoning": "Wait."}}
+    )
+    second.bot.trading_strategy.process_analysis = AsyncMock(return_value=None)
+
+    await asyncio.gather(
+        first.bot.run("BTC/USDC", "4h"),
+        second.bot.run("ETH/USDT", "4h"),
+    )
+
+    assert first_waits == [False]
+    assert second_waits == [False]
+    assert first.bot._cycle_checkpoints.path != second.bot._cycle_checkpoints.path
+    first_checkpoint = first.bot._cycle_checkpoints.load()
+    second_checkpoint = second.bot._cycle_checkpoints.load()
+    assert (first_checkpoint.state, first_checkpoint.detail) == ("failed", "analysis_error")
+    assert first_checkpoint.symbol == "BTC/USDC"
+    assert (second_checkpoint.state, second_checkpoint.detail) == ("decided", "hold")
+    assert second_checkpoint.symbol == "ETH/USDT"
+    assert second.bot._analysis_response_received is True
+
+
+async def test_a_paper_exit_booked_before_a_post_response_error_is_reported_on_the_next_cycle() -> None:
+    harness = trading_check_bot()
+    bot = harness.bot
+    bot.config.EXECUTOR_API_ENABLED = False
+    bot.market_analyzer.analyze_market = AsyncMock(
+        return_value={"analysis": {"signal": "CLOSE", "confidence": 80}}
+    )
+    bot.trading_strategy.process_analysis = AsyncMock(return_value=None)
+    bot.trading_strategy.take_paper_analysis_exit_reason = MagicMock(
+        side_effect=["analysis_signal", None]
+    )
+    harness.position_monitor.handle_position_closed = AsyncMock()
+    bot._protection_snapshot = MagicMock(side_effect=[None, RuntimeError("post-close boom")])
+
+    with pytest.raises(RuntimeError, match="post-close boom"):
+        await bot._execute_trading_check(check_count=1)
+
+    harness.position_monitor.handle_position_closed.assert_awaited_once_with("analysis_signal")
+    checkpoint = bot._cycle_checkpoints.load()
+    assert (checkpoint.state, checkpoint.detail) == ("failed", "analysis_error")
+    bot._protection_snapshot = MagicMock(return_value=None)
+    bot.market_analyzer.analyze_market = AsyncMock(
+        return_value={"analysis": {"signal": "HOLD", "confidence": 50}}
+    )
+
+    await bot._execute_trading_check(check_count=2)
+
+    harness.position_monitor.handle_position_closed.assert_awaited_once_with("analysis_signal")
+    assert bot.trading_strategy.take_paper_analysis_exit_reason.call_count == 2
+    checkpoint = bot._cycle_checkpoints.load()
+    assert (checkpoint.state, checkpoint.detail) == ("decided", "hold")
+
+
+async def test_a_position_left_by_a_swallowed_strategy_failure_is_still_monitored() -> None:
+    harness = trading_check_bot()
+    harness.bot.market_analyzer.analyze_market = AsyncMock(
+        return_value={"analysis": {"signal": "BUY", "confidence": 80}}
+    )
+    harness.bot.trading_strategy.current_position = None
+
+    async def process_analysis(result, symbol, market_price=None):
+        harness.bot.trading_strategy.current_position = object()
+
+    harness.bot.trading_strategy.process_analysis = AsyncMock(side_effect=process_analysis)
+
+    await harness.bot._execute_trading_check(check_count=1)
+
+    harness.position_monitor.start.assert_awaited_once()
+
+
+async def test_a_post_response_error_after_forwarding_does_not_resend_the_same_order() -> None:
+    harness, _analysis, _decision, executor_handler = entry_signal_harness("order-once-1")
+    harness.bot._save_analysis_data = AsyncMock(side_effect=RuntimeError("post-forward boom"))
+
+    with pytest.raises(RuntimeError, match="post-forward boom"):
+        await harness.bot._execute_trading_check(check_count=1)
+
+    executor_handler.handle.assert_awaited_once()
+    checkpoint = harness.bot._cycle_checkpoints.load()
+    assert checkpoint.state == "intent_sent"
+    harness.bot._save_analysis_data = AsyncMock()
+
+    await harness.bot._execute_trading_check(check_count=2)
+
+    assert executor_handler.handle.await_count == 1
+    checkpoint = harness.bot._cycle_checkpoints.load()
+    assert checkpoint.detail == "duplicate_intent"

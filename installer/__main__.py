@@ -527,7 +527,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--pair-providers", help="comma-separated provider names or default, one per market row")
     parser.add_argument(
         "--strategy-profiles",
-        help="comma-separated strategy profiles (default, classic, current, current+, minimal), one per market row",
+        help="comma-separated strategy profiles (default, classic, current, minimal+, minimal), one per market row",
     )
     parser.add_argument("--timezone")
     parser.add_argument(

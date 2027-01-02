@@ -131,6 +131,10 @@ class AnalysisResultProcessor:
                 self.logger.error(
                     "Contract still violated after one retry: %s", "; ".join(remaining[:3])
                 )
+                return {
+                    "error": "Invalid decision contract after contract retry: " + "; ".join(remaining[:5]),
+                    "raw_response": cleaned_response,
+                }
         analysis = parsed_response.get("analysis")
         if isinstance(analysis, dict) and str(analysis.get("signal", "")).upper() == "HOLD":
             for field, value in {

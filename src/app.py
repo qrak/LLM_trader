@@ -150,6 +150,8 @@ class CryptoTradingBot:
         self.tasks = []
         self.running = False
         self._analyzing_since: datetime | None = None
+        self._analysis_response_received = False
+        self._cycle_checkpoint_recorded = False
         self._active_tasks = set()
         self._force_analysis = services.force_analysis_event or asyncio.Event()
         self._discord_task = services.discord_task
@@ -522,13 +524,13 @@ class CryptoTradingBot:
         except Exception:  # noqa: BLE001
             self.logger.warning("Initial ticker fetch failed, continuing without price")
 
-        last_analysis_time = self.persistence.get_last_analysis_time()
+        last_analysis_time = self._last_cycle_time(self.persistence.get_last_analysis_time())
         if last_analysis_time:
             await self._wait_until_next_timeframe_after(last_analysis_time)
+            is_regular_run = True
         else:
             self.logger.info("Crypto Trading Bot ready")
-
-        is_regular_run = True
+            is_regular_run = not await self._wait_for_next_timeframe(startup=True)
 
         while self.running:
             try:
@@ -549,7 +551,12 @@ class CryptoTradingBot:
                 break
             except Exception as e:  # noqa: BLE001
                 self.logger.error("Error in trading loop: %s", e)
-                await self._interruptible_sleep(ERROR_WAIT_SHORT)
+                self._record_cycle_exception(e)
+                if self._analysis_response_received:
+                    was_forced_wait = await self._wait_for_next_timeframe()
+                    is_regular_run = not was_forced_wait
+                else:
+                    await self._interruptible_sleep(ERROR_WAIT_SHORT)
 
     async def _await_exchange_connectivity(self, symbol: str) -> tuple[Any, str | None]:
 
@@ -588,8 +595,15 @@ class CryptoTradingBot:
     async def _execute_trading_check(self, check_count: int, force_news_update: bool = True,
                                      is_candle_close: bool = True):
 
+        self._analysis_response_received = False
+        self._cycle_checkpoint_recorded = False
+        self._analyzing_since = datetime.now(UTC)
         try:
             await self._run_trading_check(check_count, force_news_update, is_candle_close)
+        except Exception as error:
+            self._record_cycle_exception(error)
+            await self._settle_after_cycle_error()
+            raise
         finally:
             self._analyzing_since = None
 
@@ -663,6 +677,7 @@ class CryptoTradingBot:
                 symbol=self.current_symbol,
                 detail="analysis_error",
             )
+            self._cycle_checkpoint_recorded = True
             self._analyzing_since = None
             inference_usage = self._inference_usage(cost_before)
             self._record_cycle_metric(
@@ -675,6 +690,8 @@ class CryptoTradingBot:
             await self.publish_cycle()
             return
 
+        self._analysis_response_received = True
+        self._analyzing_since = datetime.now(UTC)
         ev_diagnostics = self._ev_diagnostics(ev_inputs, result.get("ev_scenarios"))
         if ev_diagnostics is not None:
             result["ev_diagnostics"] = ev_diagnostics
@@ -705,6 +722,15 @@ class CryptoTradingBot:
             decision = await self.trading_strategy.process_analysis(
                 result, symbol, market_price=decision_price
             )
+
+        if self.trading_strategy.current_position and decision is None:
+            try:
+                await self._require_position_monitor().start()
+            except Exception as error:  # noqa: BLE001
+                self.logger.warning(
+                    "Could not keep the position monitor running after the strategy returned no decision: %s",
+                    error,
+                )
 
         protection_after = self._protection_snapshot()
         protection_guard_note = self._protection_guard_note(
@@ -846,6 +872,7 @@ class CryptoTradingBot:
             decision_hash=decision_hash,
             detail=cycle_detail,
         )
+        self._cycle_checkpoint_recorded = True
         self._analyzing_since = None
 
         if paper_exit_reason:
@@ -1616,10 +1643,59 @@ class CryptoTradingBot:
         next_check_time = datetime.fromtimestamp(next_candle_ms / 1000, UTC)
         return delay_seconds, next_check_time
 
-    async def _wait_for_next_timeframe(self):
+    def _last_cycle_time(self, persisted: datetime | None) -> datetime | None:
+
+        store = getattr(self, "_cycle_checkpoints", None)
+        if store is None:
+            return persisted
+        checkpoint = store.load()
+        if checkpoint is None:
+            return persisted
+        checkpoint_time = LifecycleProjection.parse_timestamp(checkpoint.ts)
+        if persisted is None:
+            return checkpoint_time
+        if checkpoint_time is None:
+            return persisted
+        return max(persisted, checkpoint_time)
+
+    async def _settle_after_cycle_error(self) -> None:
+
+        if not self._analysis_response_received:
+            return
+        take_reason = getattr(self.trading_strategy, "take_paper_analysis_exit_reason", None)
+        paper_exit_reason = take_reason() if callable(take_reason) else None
+        if isinstance(paper_exit_reason, str) and paper_exit_reason:
+            try:
+                await self._require_position_monitor().handle_position_closed(paper_exit_reason)
+            except Exception as error:  # noqa: BLE001
+                self.logger.warning("Failed to report paper close after a cycle error: %s", error)
+        if self.trading_strategy.current_position:
+            try:
+                await self._require_position_monitor().start()
+            except Exception as error:  # noqa: BLE001
+                self.logger.warning("Failed to keep the position monitor running after a cycle error: %s", error)
+
+    def _record_cycle_exception(self, error: Exception) -> None:
+
+        if self._cycle_checkpoint_recorded or not self._analysis_response_received:
+            return
+        try:
+            self._cycle_checkpoints.record(
+                CycleState.FAILED,
+                symbol=self.current_symbol,
+                detail="analysis_error",
+            )
+            self._cycle_checkpoint_recorded = True
+            self.logger.debug("Recorded failed checkpoint after post-response error", exc_info=error)
+        except Exception as checkpoint_error:  # noqa: BLE001
+            self.logger.error("Could not record failed checkpoint: %s", checkpoint_error)
+
+    async def _wait_for_next_timeframe(self, *, startup: bool = False):
 
         try:
             current_time_ms = int(time.time() * 1000)
+            if startup:
+                current_time_ms -= CANDLE_BUFFER_SECONDS * 1000
             delay_seconds, next_check_time = self._calculate_next_check(current_time_ms)
 
             self.logger.info(

@@ -123,7 +123,9 @@ def make_processor() -> AnalysisResultProcessor:
     model_manager.send_prompt = AsyncMock(return_value=VALID_ANALYSIS_RESPONSE)
 
     unified_parser = MagicMock()
-    unified_parser.parse_ai_response.return_value = {"analysis": {"signal": "HOLD", "trend": {}}}
+    unified_parser.parse_ai_response.return_value = {
+        "analysis": {"signal": "HOLD", "confidence": 60, "trend": {}}
+    }
     unified_parser.validate_ai_response.return_value = True
 
     return AnalysisResultProcessor(
@@ -374,7 +376,13 @@ async def test_ev_scenarios_keep_only_valid_inputs_for_the_calculator():
 
 
 async def test_missing_model_forecast_reaches_entry_gate_as_empty_scenarios():
-    reply = json.dumps({"narrative": NARRATIVE_ONLY, "analysis": {"signal": "SELL", "confidence": 63}})
+    reply = json.dumps({
+        "narrative": NARRATIVE_ONLY,
+        "analysis": {
+            "signal": "SELL", "confidence": 63, "entry_price": 100.0,
+            "stop_loss": 105.0, "take_profit": 90.0, "position_size": 0.05,
+        },
+    })
     processor, _ = make_json_parser_processor(reply)
     result = await processor.process_analysis(system_prompt="system", prompt="prompt")
     assert result["ev_scenarios"] == []
@@ -489,21 +497,26 @@ async def test_json_object_reply_keeps_the_narrative_and_a_trailing_block():
     model_manager.send_prompt.assert_awaited_once()
 
 
-async def test_hold_clears_stale_execution_fields_and_blocked_buy_rewrites_medium_action():
+async def test_hold_clears_stale_execution_fields_and_blocked_buy_is_rejected():
     hold = json.loads(json_object_reply("HOLD"))
     hold["analysis"].update(quantity=.01, order_type="market", reduce_only=True)
+    processor, model = make_json_parser_processor(json.dumps(hold))
+    result = await processor.process_analysis("system", "user")
+    analysis = result["analysis"]
+    assert analysis["signal"] == "HOLD"
+    assert all(analysis[key] is None for key in ("entry_price", "stop_loss", "take_profit", "risk_reward_ratio"))
+    assert analysis["position_size"] == 0.0
+    assert model.send_prompt.await_count == 1
+
     buy = json.loads(json_object_reply("BUY"))
     buy["narrative"] = "5) ACTION & NEXT CHECK: BUY at market."
     buy["analysis"]["stop_loss"] = buy["analysis"]["take_profit"]
-    for reply, expected_calls in ((hold, 1), (buy, 2)):
-        processor, model = make_json_parser_processor(json.dumps(reply))
-        result = await processor.process_analysis("system", "user")
-        analysis = result["analysis"]
-        assert analysis["signal"] == "HOLD"
-        assert all(analysis[key] is None for key in ("entry_price", "stop_loss", "take_profit", "risk_reward_ratio"))
-        assert analysis["position_size"] == 0.0
-        assert "5) ACTION & NEXT CHECK: BUY" not in result["raw_response"]
-        assert model.send_prompt.await_count == expected_calls
+    processor, model = make_json_parser_processor(json.dumps(buy))
+    result = await processor.process_analysis("system", "user")
+    assert model.send_prompt.await_count == 2
+    assert "analysis" not in result
+    assert "stop_loss and take_profit must differ" in result["error"]
+    assert "5) ACTION & NEXT CHECK: BUY" in result["raw_response"]
 
 
 async def test_reply_without_a_json_block_falls_back_without_a_second_request():

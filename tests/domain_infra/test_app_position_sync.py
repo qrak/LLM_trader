@@ -9,6 +9,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from src.app import BotServices, CryptoTradingBot
 from src.trading.data_models import TradeDecision
 from src.trading.executor_reconciliation import (
@@ -214,6 +216,7 @@ def harness(
     position_monitor.check_soft_exit_status = AsyncMock()
     position_monitor.handle_new_position = AsyncMock()
     position_monitor.handle_position_closed = AsyncMock()
+    position_monitor.start = AsyncMock()
 
     executor_handler = MagicMock()
     executor_handler.handle = AsyncMock(return_value=True)
@@ -667,3 +670,40 @@ async def test_a_broken_protection_version_query_never_blocks_the_cycle() -> Non
 
     fixture.executor_handler.handle.assert_awaited_once()
     assert note_for(fixture) is None
+
+
+async def test_a_post_response_error_after_an_entry_keeps_the_position_checked() -> None:
+    strategy = FakeStrategy(
+        position=None,
+        decision=update_decision(action="BUY", order_id="entry-1"),
+        outcome=open_outcome(),
+        book_entry_on_analysis=True,
+    )
+    fixture = harness(
+        strategy, analysis={"signal": "BUY", "confidence": 80, "reasoning": "Enter now."}
+    )
+    fixture.position_monitor.handle_new_position = AsyncMock(
+        side_effect=RuntimeError("monitor handoff failed")
+    )
+
+    with pytest.raises(RuntimeError, match="monitor handoff failed"):
+        await fixture.bot._execute_trading_check(check_count=1)
+
+    assert strategy.current_position is not None
+    fixture.executor_handler.handle.assert_not_awaited()
+    fixture.position_monitor.start.assert_awaited_once()
+    checkpoint = fixture.bot._cycle_checkpoints.load()
+    assert checkpoint is not None
+    assert (checkpoint.state, checkpoint.detail) == ("failed", "analysis_error")
+    strategy._decision = None
+    strategy.book_entry_on_analysis = False
+    fixture.position_monitor.handle_new_position = AsyncMock()
+    fixture.market_analyzer.analyze_market = AsyncMock(
+        return_value={"analysis": {"signal": "HOLD", "confidence": 50, "reasoning": "Wait."}}
+    )
+
+    await fixture.bot._execute_trading_check(check_count=2)
+
+    assert strategy.current_position is not None
+    assert fixture.position_monitor.check_soft_exit_status.await_count == 2
+    fixture.executor_handler.handle.assert_not_awaited()

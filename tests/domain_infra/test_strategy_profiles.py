@@ -45,7 +45,7 @@ def test_named_profiles_get_new_ids_labels_and_are_paper_only():
         crypto_pairs="BTC/USDC,BTC/USDC,BTC/USDC,BTC/USDC,BTC/USDC",
         timeframes="4h,4h,4h,4h,4h",
         pair_exchanges="binance,binance,binance,binance,binance",
-        strategy_profiles="default,classic,current,current+,minimal",
+        strategy_profiles="default,classic,current,minimal+,minimal",
     )
     assert [spec.strategy_profile for spec in specs] == list(STRATEGY_PROFILES)
     ids = [spec.market_id("spot", False) for spec in specs]

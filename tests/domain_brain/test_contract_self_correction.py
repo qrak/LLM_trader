@@ -74,7 +74,23 @@ async def test_second_violation_is_logged_and_not_retried_again():
 
     assert manager.send_prompt.await_count == 2
     logger.error.assert_called()
-    assert result["analysis"]["signal"] == "HOLD"
+    assert "analysis" not in result
+    assert result["error"].startswith("Invalid decision contract after contract retry:")
+    assert "analysis.take_profit must be a positive number for SELL" in result["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_corrected_decision_is_accepted_after_one_retry():
+    corrected = json.loads(_reply("SELL"))
+    corrected["analysis"]["take_profit"] = 90.0
+    processor, manager, _ = _processor([_reply("SELL"), json.dumps(corrected)])
+
+    result = await processor.process_analysis("system", "user prompt")
+
+    assert manager.send_prompt.await_count == 2
+    assert "error" not in result
+    assert result["analysis"]["signal"] == "SELL"
+    assert result["analysis"]["take_profit"] == 90.0
 
 
 @pytest.mark.asyncio

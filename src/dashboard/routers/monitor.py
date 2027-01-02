@@ -11,6 +11,8 @@ from src.analyzer.formatters.ohlcv_formatter import truncate_ohlcv_section
 from src.utils.token_counter import CostStorage
 
 NEWS_FILES = ("crypto_news.json", "news_cache/recent_news.json")
+NEWS_CACHE_TTL_SECONDS = 3600.0
+NEWS_ERROR_CACHE_TTL_SECONDS = 10.0
 
 class MonitorRouter:
     # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -22,6 +24,7 @@ class MonitorRouter:
         self.analysis_engine = analysis_engine
         self.rag_engine = rag_engine
         self.cost_storage = cost_storage
+        self._news_tasks: dict[str, asyncio.Task[list[dict[str, Any]]]] = {}
 
         self.router.add_api_route("/last_prompt", self.get_last_prompt, methods=["GET"])
         self.router.add_api_route("/last_response", self.get_last_response, methods=["GET"])
@@ -124,13 +127,25 @@ class MonitorRouter:
             return data.get("articles", data)
 
     async def get_news(self, preview: bool = False) -> dict[str, Any]:
-
-        cached = self.dashboard_state.get_cached("news", ttl_seconds=3600.0)
-        if cached is not None:
+        cached = self.dashboard_state.get_cached("news", ttl_seconds=NEWS_CACHE_TTL_SECONDS)
+        if cached is not None and (
+            cached or self.dashboard_state.get_cached("news", ttl_seconds=NEWS_ERROR_CACHE_TTL_SECONDS) is not None
+        ):
             return self._news_payload(cached, preview)
+        task = self._news_tasks.get("news")
+        if task is None or task.done():
+            task = asyncio.create_task(self._load_news())
+            self._news_tasks["news"] = task
+        articles = await asyncio.shield(task)
+        return self._news_payload(articles, preview)
+
+    async def _load_news(self) -> list[dict[str, Any]]:
         articles = []
-        if self.rag_engine:
-            articles = self.rag_engine.get_news_cache_snapshot()
+        try:
+            if self.rag_engine:
+                articles = self.rag_engine.get_news_cache_snapshot()
+        except Exception:
+            self.logger.exception("Failed to load news from RAG")
         if not articles:
             data_dir = self.config.DATA_DIR
             for news_path in NEWS_FILES:
@@ -143,9 +158,8 @@ class MonitorRouter:
                             break
                     except Exception:
                         self.logger.error("Failed to load news from %s", news_path, exc_info=True)  # noqa: G201
-        if articles:
-            self.dashboard_state.set_cached("news", articles)
-        return self._news_payload(articles, preview)
+        self.dashboard_state.set_cached("news", articles)
+        return articles
 
     @staticmethod
     def _news_payload(articles: list[dict[str, Any]], preview: bool) -> dict[str, Any]:

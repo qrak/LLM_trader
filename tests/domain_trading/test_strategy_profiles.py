@@ -96,7 +96,7 @@ def _scenario(side: str, stop: float, take: float, p_win: float = 0.30) -> list[
     [
         ("default", True, True, True, False),
         ("current", True, True, True, True),
-        ("current+", True, True, True, True),
+        ("minimal+", True, True, True, True),
         ("classic", False, False, False, True),
         ("minimal", False, False, False, True),
     ],
@@ -194,7 +194,7 @@ async def test_diagnostic_ev_missing_scenarios_do_not_block_paper(
     assert decision.indicators_json["nearest_level_check"] == {"mismatches": []}
 
 
-@pytest.mark.parametrize("profile", ["default", "current", "current+"])
+@pytest.mark.parametrize("profile", ["default", "current", "minimal+"])
 @pytest.mark.parametrize(
     ("signal", "side", "stop", "take"),
     [("BUY", "LONG", 95.0, 110.0), ("SELL", "SHORT", 105.0, 90.0)],
@@ -220,7 +220,7 @@ async def test_full_profiles_still_block_negative_ev_in_paper(
     assert brain.vector_memory.store_blocked_trade.call_args.kwargs["guard_type"] == "ev_gate"
 
 
-@pytest.mark.parametrize("profile", ["classic", "current", "current+", "minimal"])
+@pytest.mark.parametrize("profile", ["classic", "current", "minimal+", "minimal"])
 def test_named_profiles_refuse_live_mode(tmp_path: Path, profile: str) -> None:
     with pytest.raises(ValueError) as exc_info:
         _strategy(tmp_path, profile=profile, paper=False)
@@ -262,7 +262,7 @@ def test_di_guard_passes_for_diagnostic_profiles_in_paper(profile: str) -> None:
     assert result.metadata["strategy_profile"] == profile
 
 
-@pytest.mark.parametrize("profile", ["default", "current", "current+"])
+@pytest.mark.parametrize("profile", ["default", "current", "minimal+"])
 def test_di_guard_still_blocks_for_full_profiles_in_paper(profile: str) -> None:
     config = make_config(STRATEGY_PROFILE=profile, PAPER_MODE=True)
     result = TransitionalDiGuard(lambda: THRESHOLDS).check(

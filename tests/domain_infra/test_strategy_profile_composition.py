@@ -20,7 +20,7 @@ from src.utils.token_counter import CostStorage
 from start import CompositionRoot
 from tests.conftest import make_config, make_position
 
-NAMED_PROFILES = ("classic", "current", "current+", "minimal")
+NAMED_PROFILES = ("classic", "current", "minimal+", "minimal")
 
 
 def profile_config(tmp_path: Path, profiles: tuple[str, ...] = NAMED_PROFILES, *, executor: bool = False) -> Config:
@@ -225,7 +225,7 @@ async def test_named_profile_markets_keep_brain_history_wallets_and_guards_separ
     assert accounts["classic"].get_allocated_capital() == pytest.approx(1000.0)
     assert accounts["classic"].get_available_capital() == pytest.approx(9010.0)
     assert len(accounts["classic"].open_positions()) == 1
-    for peer in ("current", "current+", "minimal"):
+    for peer in ("current", "minimal+", "minimal"):
         assert accounts[peer].get_current_capital() == pytest.approx(10000.0)
         assert accounts[peer].get_allocated_capital() == 0.0
         assert accounts[peer].get_available_capital() == pytest.approx(10000.0)
@@ -239,14 +239,14 @@ async def test_named_profile_markets_keep_brain_history_wallets_and_guards_separ
     }
     assert statistics["classic"].get_current_capital(10000.0) == pytest.approx(10010.0)
     assert statistics["current"].get_current_capital(10000.0) == pytest.approx(10000.0)
-    assert statistics["current+"].get_current_capital(10000.0) == pytest.approx(10000.0)
+    assert statistics["minimal+"].get_current_capital(10000.0) == pytest.approx(10000.0)
     assert statistics["minimal"].get_current_capital(10000.0) == pytest.approx(10000.0)
 
     guards = {market["config"].STRATEGY_PROFILE: market["trading"]["strategy"].guard_pipeline.guard_names for market in markets}
     assert guards["classic"] == ["configured_symbol", "max_position_size"]
     assert guards["minimal"] == ["configured_symbol", "max_position_size"]
     assert guards["current"] == ["configured_symbol", "max_position_size", "transitional_di"]
-    assert guards["current+"] == ["configured_symbol", "max_position_size", "transitional_di"]
+    assert guards["minimal+"] == ["configured_symbol", "max_position_size", "transitional_di"]
     assert all(market["trading"]["strategy"].account is accounts[market["config"].STRATEGY_PROFILE] for market in markets)
 
     assert (default_dir / "trading" / "trade_history.db").exists()

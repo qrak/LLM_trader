@@ -214,7 +214,7 @@ the stricter of the configured R/R floor and the brain's learned threshold. Pape
 rejects entries against the leading DI in TRANSITIONAL (c) and requires the forecast to exceed
 break-even by at least five percentage points. In `classic` and `minimal`, EV is diagnostic only: the forecast requirement, the margin and the transitional-DI filter are not enforced. The margin is an experimental paper filter, not
 a calibrated probability. Gross and net reward/risk and round-trip cost relative to ATR are diagnostics.
-A new entry that skips the nearest qualifying target without a valid exception becomes HOLD in `default`, `current` and `current+`; `classic` and `minimal` log the mismatch without blocking.
+A new entry that skips the nearest qualifying target without a valid exception becomes HOLD in `default`, `current` and `minimal+`; `classic` and `minimal` log the mismatch without blocking.
 Boundary eligibility uses the unrounded distance, not the displayed ATR multiple. These checks
 do not change open positions.
 
@@ -246,13 +246,13 @@ The Decision Protocol classifies a market with one exhaustive, first-match table
 
 `src/trading/strategy_profile.py`, `src/config/markets.py`, `src/config/loader.py`, `src/analyzer/prompts/template_manager.py`, `src/analyzer/prompts/prompt_text.py`, `src/analyzer/analysis_result_processor.py`, `src/analyzer/nearest_level_validator.py`, `src/trading/trading_strategy.py`, `src/trading/position_management.py`, `src/trading/guards/transitional_di.py`
 
-An optional `[general] strategy_profiles` column pairs row-by-row with `crypto_pairs`; an omitted value resolves to `default`. Each row binds `Config.STRATEGY_PROFILE`; prompt and execution both read the shared `StrategyProfilePolicy` from `src/trading/strategy_profile.py`. The rendered prompt carries no literal profile name; its JSON `prompt_metadata` carries `strategy_profile`. The profile is part of the row identity: `default` keeps the existing `market_id` hash and data directory, while a named profile appends its name to the hash and keeps its own directory under `data/markets/<market_id>/` — trade history, position, intents, metrics, brain and paper capital account. `classic`, `current`, `current+` and `minimal` are paper-only: startup and settings-desk saves refuse them with `[executor_api] enabled = true`, and `TradingStrategy` refuses live mode.
+An optional `[general] strategy_profiles` column pairs row-by-row with `crypto_pairs`; an omitted value resolves to `default`. Each row binds `Config.STRATEGY_PROFILE`; prompt and execution both read the shared `StrategyProfilePolicy` from `src/trading/strategy_profile.py`. The rendered prompt carries no literal profile name; its JSON `prompt_metadata` carries `strategy_profile`. The profile is part of the row identity: `default` keeps the existing `market_id` hash and data directory, while a named profile appends its name to the hash and keeps its own directory under `data/markets/<market_id>/` — trade history, position, intents, metrics, brain and paper capital account. `classic`, `current`, `minimal+` and `minimal` are paper-only: startup and settings-desk saves refuse them with `[executor_api] enabled = true`, and `TradingStrategy` refuses live mode.
 
 | Profile | Prompt policy | Entry EV | Nearest qualifying TP | Transitional DI | Mode |
 |---|---|---|---|---|---|
 | `default` | full current policy | gate can reject | mismatch becomes HOLD | paper block | paper/live |
 | `current` | full current policy | gate can reject | mismatch becomes HOLD | paper block | paper only |
-| `current+` | full current policy, independent paper copy of `current` | gate can reject | mismatch becomes HOLD | paper block | paper only |
+| `minimal+` | compact minimal prompt with entry filters | gate can reject | mismatch becomes HOLD | paper block | paper only |
 | `classic` | v1.3-inspired ADX thresholds, confluence evidence and R/R rules | diagnostic only | logged, no HOLD | not applied | paper only |
 | `minimal` | direction, invalidation, risk and costs; no regime table or confidence thresholds | diagnostic only | logged, no HOLD | not applied | paper only |
 

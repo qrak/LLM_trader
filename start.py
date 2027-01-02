@@ -518,7 +518,7 @@ class CompositionRoot(ProvisioningMixin):
         if not paper_only:
             return None
         return (
-            "strategy profiles classic, current, current+, minimal are paper mode only while [executor_api] "
+            "strategy profiles classic, current, minimal+, minimal are paper mode only while [executor_api] "
             "enabled = true: " + "; ".join(paper_only)
         )
 

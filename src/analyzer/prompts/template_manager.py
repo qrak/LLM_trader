@@ -15,10 +15,12 @@ from src.analyzer.prompts.prompt_text import (
     CLASSIC_DECISION_RULES,
     DATA_DICTIONARY_LINES,
     DECISION_RULES,
+    ENTRY_EV,
     FULL_REPORT_SECTIONS,
     MINIMAL_ANALYSIS_STEPS,
     MINIMAL_DECISION_PROTOCOL_LINES,
     MINIMAL_DECISION_RULES,
+    MINIMAL_EV,
     RESPONSE_TEMPLATE,
 )
 from src.logger.logger import Logger
@@ -485,8 +487,14 @@ class TemplateManager:
         return parts
 
     def _decision_protocol_lines(self, paper_prompt: bool) -> list[str]:
-        if self.strategy_policy.name == "minimal":
-            return list(MINIMAL_DECISION_PROTOCOL_LINES)
+        if self.strategy_policy.name in {"minimal", "minimal+"}:
+            lines = list(MINIMAL_DECISION_PROTOCOL_LINES)
+            if self.strategy_policy.transitional_di_enabled:
+                lines[3] = (
+                    "- TRANSITIONAL (c): when DI gap exceeds 5, block new entries against the leading DI. "
+                    "Enforce the nearest qualifying TP and EV entry gate."
+                )
+            return lines
         transitional_rule = (
             "- TRANSITIONAL: not an automatic HOLD. (a) ADX >= S with one DI leading by > 5 points and price closing on the leader's side of SMA20: treat as an early/developing trend and trade WITH it (weigh payoff and costs in Decision Rules). (b) A < S with D <= 5: the tape is undecided — HOLD in the middle of the recent range, but at a range boundary a mean-reversion entry against that boundary is valid (SL just beyond the boundary, TP per the boundary-fade rule in Decision Rules). "
             + (
@@ -842,11 +850,22 @@ class TemplateManager:
         max_pos_percent = max_pos * 100
         if self.strategy_policy.name == "classic":
             template = CLASSIC_DECISION_RULES
-        elif self.strategy_policy.name == "minimal":
+        elif self.strategy_policy.name in {"minimal", "minimal+"}:
             template = MINIMAL_DECISION_RULES
         else:
             template = DECISION_RULES
+        gated = self.strategy_policy.ev_gate_enabled
         rules = template.format(
+            entry_ev=ENTRY_EV,
+            compact_ev=ENTRY_EV if gated else MINIMAL_EV,
+            compact_policy=(
+                "No regime table or confluence quota applies." if gated
+                else "No regime table, confluence quota, EV entry gate, nearest-TP block or transitional DI block applies."
+            ),
+            compact_tp=(
+                "Use the nearest qualifying target; skipping it without a valid exception forces HOLD." if gated
+                else "Nearest-level mismatches are diagnostics only and never force HOLD."
+            ),
             update_sl_rule=update_sl_rule,
             rr_check_rule=rr_check_rule,
             profile_cap_text=profile_cap_text,
@@ -1102,7 +1121,7 @@ class TemplateManager:
                 "3) ACTION: same signal as analysis.signal, the one-sentence reason and the main counter-argument; with no open position describe the payoff in words (for example 'the stop sits wider than the remaining move'), never as a ratio - no '1:1', '0.68 reward-to-risk' or '2.4:1'"
             )
             _reasoning_example = "(1) thesis and key drivers, (2) invalidation trigger, (3) what to watch next."
-        if self.strategy_policy.name == "minimal":
+        if self.strategy_policy.name in {"minimal", "minimal+"}:
             _reasoning_example = self.MINIMAL_REASONING_SLOTS
 
         is_json_object_output = self.config.PROVIDER.strip().lower() == "deepseek"
@@ -1214,7 +1233,7 @@ class TemplateManager:
             )
         pwin_basis_rule = (
             "Base it on direction, structure and invalidation;"
-            if self.strategy_policy.name == "minimal"
+            if self.strategy_policy.name in {"minimal", "minimal+"}
             else "Base it on confluences, regime and structure;"
         )
         response_template = RESPONSE_TEMPLATE.format(
@@ -1237,7 +1256,9 @@ class TemplateManager:
 
     def build_analysis_steps(self) -> str:
 
-        if self.strategy_policy.name == "minimal":
+        if self.strategy_policy.name in {"minimal", "minimal+"}:
+            if self.strategy_policy.ev_gate_enabled:
+                return MINIMAL_ANALYSIS_STEPS.replace("as diagnostics", "for the mandatory EV entry gate")
             return MINIMAL_ANALYSIS_STEPS
         ev_decision_clause = (
             "evaluate the scenarios under the EV entry gate and choose ONE signal under the Decision Gate."

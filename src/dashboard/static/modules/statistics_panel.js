@@ -89,37 +89,80 @@ function isActive() {
     return !!tab && tab.classList.contains('active');
 }
 
+function formatDuration(seconds) {
+    if (!finite(seconds) || Number(seconds) < 0) return '—';
+    const total = Math.floor(Number(seconds));
+    const days = Math.floor(total / 86400);
+    const hours = Math.floor((total % 86400) / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    if (days) return hours ? `${days}d ${hours}h` : `${days}d`;
+    if (hours) return minutes ? `${hours}h ${String(minutes).padStart(2, '0')}m` : `${hours}h`;
+    if (minutes) return `${minutes}m`;
+    return `${total}s`;
+}
+
+function formatPlainPct(value, digits = 1) {
+    return finite(value) ? `${Number(value).toFixed(digits)}%` : '—';
+}
+
+function formatRatio(value) {
+    return finite(value) ? Number(value).toFixed(2) : '—';
+}
+
+function tradeAmountRow(label, usd, pct, closed) {
+    if (!closed) return [label, '—', ''];
+    if (finite(usd)) return [label, formatSignedMoney(usd), formatPct(pct)];
+    return [label, formatPct(pct), 'return on entry'];
+}
+
 function renderMetrics(stats, costs) {
     const container = document.getElementById('stats-metrics-content');
     if (!container) return;
     const meta = document.getElementById('stats-metrics-meta');
     if (meta) meta.textContent = stats.last_updated ? `Updated ${formatTime(stats.last_updated)}` : '';
     const closed = Number(stats.total_trades) || 0;
-    const rows = [
-        ['Sharpe', finite(stats.sharpe_ratio) ? Number(stats.sharpe_ratio).toFixed(2) : '—', 'per trade'],
-        ['Sortino', finite(stats.sortino_ratio) ? Number(stats.sortino_ratio).toFixed(2) : '—', 'downside only'],
-        ['Average trade', formatPct(stats.avg_trade_pct), 'closed trades'],
-        ['Best trade', formatPct(stats.best_trade_pct), ''],
-        ['Worst trade', formatPct(stats.worst_trade_pct), ''],
-    ];
-    const cost = costs && finite(costs.total_session_cost) ? Number(costs.total_session_cost) : null;
-    if (cost !== null) rows.push(['Model spend (session)', formatCost(cost), 'all markets · all providers']);
     if (!closed) {
         container.innerHTML = '<p class="empty-state-text">No closed trades yet.</p>';
         return;
     }
+    const wins = Number(stats.winning_trades) || 0;
+    const losses = Number(stats.losing_trades) || 0;
+    const initial = finite(stats.initial_capital) ? Number(stats.initial_capital) : null;
+    const profitFactor = finite(stats.profit_factor) ? ` · PF ${formatRatio(stats.profit_factor)}` : '';
+    const rows = [
+        ['Start', formatTime(stats.first_entry_at), ''],
+        ['End', formatTime(stats.last_exit_at), ''],
+        ['Duration', formatDuration(stats.trading_span_seconds), 'first entry → last exit'],
+        ['Exposure time', formatPlainPct(stats.exposure_pct, 1), 'union of trade intervals / period'],
+        ['Final equity', finite(stats.current_capital) ? usd.format(Number(stats.current_capital)) : '—', initial !== null ? `initial ${usd.format(initial)}` : 'realized capital'],
+        ['Equity peak', finite(stats.equity_peak) ? usd.format(Number(stats.equity_peak)) : '—', 'highest realized equity'],
+        ['Return', formatPct(stats.total_pnl_pct), finite(stats.total_pnl_quote) ? formatSignedMoney(stats.total_pnl_quote) : ''],
+        ['Trades', String(closed), `${wins} win · ${losses} loss${profitFactor}`],
+        ['Win rate', formatPlainPct(stats.win_rate, 1), ''],
+        tradeAmountRow('Best trade', stats.best_trade_usd, stats.best_trade_pct, closed),
+        tradeAmountRow('Worst trade', stats.worst_trade_usd, stats.worst_trade_pct, closed),
+        tradeAmountRow('Avg trade', stats.avg_trade_usd, stats.avg_trade_pct, closed),
+        ['Avg duration', formatDuration(stats.avg_trade_duration_seconds), 'per closed trade'],
+        ['Max drawdown', formatPct(stats.max_drawdown_pct), 'peak to trough'],
+        ['Avg drawdown', formatPct(stats.avg_drawdown_pct), 'mean of negative drawdowns'],
+        ['Sharpe', closed >= 2 ? formatRatio(stats.sharpe_ratio) : '—', 'per trade'],
+        ['Sortino', closed >= 2 ? formatRatio(stats.sortino_ratio) : '—', 'downside only'],
+    ];
+    const cost = costs && finite(costs.total_session_cost) ? Number(costs.total_session_cost) : null;
+    if (cost !== null) rows.push(['Model spend (session)', formatCost(cost), 'all markets · all providers']);
     container.innerHTML = `<table class="stats-table"><tbody>${rows.map(([name, value, sub]) => `
         <tr><td class="stats-metric" data-label="Metric">${escapeHtml(name)}</td>
         <td class="num" data-label="Value">${escapeHtml(value)}</td>
         <td class="stats-note" data-label="Note">${escapeHtml(sub)}</td></tr>`).join('')}</tbody></table>`;
 }
 
-function renderTrades(trades) {
+function renderTrades(trades, totalClosed) {
     const body = document.getElementById('stats-trades-body');
     if (!body) return;
     const shown = (Array.isArray(trades) ? trades : []).slice(0, 10);
+    const total = Number.isFinite(Number(totalClosed)) && Number(totalClosed) >= trades.length ? Number(totalClosed) : trades.length;
     const meta = document.getElementById('stats-trades-meta');
-    if (meta) meta.textContent = shown.length ? `Latest ${shown.length} of ${trades.length}` : '';
+    if (meta) meta.textContent = shown.length ? `Latest ${shown.length} of ${total}` : '';
     const table = body.closest('table');
     const wrap = table ? table.closest('.table-wrap') : null;
     const empty = document.getElementById('stats-trades-empty');
@@ -359,7 +402,7 @@ function renderReport(view) {
     const equityMeta = document.getElementById('stats-equity-meta');
     if (equityMeta) equityMeta.textContent = `Realized capital · initial ${usd.format(Number(account.initial_capital) || 0)}`;
     renderMetrics(stats, view.costs || {});
-    renderTrades(report.trades || []);
+    renderTrades(report.trades || [], stats.total_trades);
     if (isActive()) renderCharts(report, Number(account.initial_capital) || 0);
 }
 

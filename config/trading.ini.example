@@ -24,7 +24,7 @@
 # REQUIRED: crypto_pairs and timeframes. Optional: pair_exchanges (ccxt id from
 # [exchanges] supported, or auto) and pair_providers (an [ai_providers] provider name,
 # or default = [ai_providers] provider) and strategy_profiles (default, classic,
-# current, current+ or minimal; default keeps the current strategy and market_id; the other
+# current, minimal+ or minimal; default keeps the current strategy and market_id; the other
 # profiles are paper-only and keep separate state). An optional list must have
 # exactly as many entries as crypto_pairs. The settings desk (/admin/ → Markets)
 # edits all five at once.
@@ -38,7 +38,7 @@ timeframes = 4h
 # pair_exchanges = binance
 # pair_providers = default
 # strategy_profiles = default
-# Ready-to-copy BTC/USDC x4 block (classic, current, current+, minimal): docs/CONFIGURATION.md#strategy-profiles
+# Ready-to-copy BTC/USDC x4 block (classic, current, minimal+, minimal): docs/CONFIGURATION.md#strategy-profiles
 # Zone used to print timestamps for humans (log lines, notifications, operator
 # messages). Trading itself always runs on UTC candles. Leave empty to follow the OS
 # zone; an IANA name keeps the labels — including the DST switch — correct no matter

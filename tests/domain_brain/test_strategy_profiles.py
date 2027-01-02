@@ -54,6 +54,15 @@ def test_relaxed_profiles_have_no_blocking_ev_nearest_or_di_rules(profile):
     assert "does not block an entry in this profile" in prompt
 
 
+def test_minimal_plus_keeps_compact_reasoning_and_enforces_entry_filters():
+    prompt = render("minimal+")
+    assert "Regime table (first matching row wins):" not in prompt
+    assert "Base it on direction, structure and invalidation;" in prompt
+    assert "EV ENTRY GATE" in prompt
+    assert "Nearest-level mismatches are diagnostics only" not in prompt
+    assert "TRANSITIONAL" in prompt
+
+
 def test_classic_and_minimal_are_distinct_policies():
     classic = render("classic")
     minimal = render("minimal")
@@ -80,7 +89,7 @@ def test_minimal_response_reasoning_and_pwin_are_neutral(verbosity):
     assert '"ev_scenarios"' in prompt
 
 
-@pytest.mark.parametrize("profile", ["default", "classic", "current", "current+"])
+@pytest.mark.parametrize("profile", ["default", "classic", "current"])
 def test_full_and_classic_profiles_keep_existing_reasoning_and_pwin(profile):
     prompt = render(profile)
 
@@ -88,7 +97,7 @@ def test_full_and_classic_profiles_keep_existing_reasoning_and_pwin(profile):
     assert "Base it on confluences, regime and structure;" in prompt
 
 
-@pytest.mark.parametrize("profile", ["default", "classic", "current", "current+", "minimal"])
+@pytest.mark.parametrize("profile", ["default", "classic", "current", "minimal+", "minimal"])
 def test_every_profile_shares_safety_rr_costs_and_json(profile):
     prompt = render(profile)
 
@@ -107,7 +116,7 @@ def test_every_profile_shares_safety_rr_costs_and_json(profile):
         assert shared in prompt
 
 
-@pytest.mark.parametrize("profile", ["default", "classic", "current", "current+", "minimal"])
+@pytest.mark.parametrize("profile", ["default", "classic", "current", "minimal+", "minimal"])
 def test_every_profile_resolves_placeholders_and_active_parameters(profile):
     prompt = render(profile)
 

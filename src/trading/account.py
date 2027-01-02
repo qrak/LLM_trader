@@ -169,7 +169,80 @@ class TradingAccountService:
         return self.statistics.current_capital
 
     def statistics_dict(self) -> dict[str, Any]:
-        return serialize_for_json(self.statistics.to_dict())
+        return serialize_for_json({**self.statistics.to_dict(), **self._history_metrics()})
+
+    def _history_metrics(self) -> dict[str, Any]:
+        trades = self._closed_trades
+        if not trades:
+            return {
+                "equity_peak": None,
+                "best_trade_usd": None,
+                "worst_trade_usd": None,
+                "avg_trade_usd": None,
+                "avg_trade_duration_seconds": None,
+                "first_entry_at": None,
+                "last_exit_at": None,
+                "trading_span_seconds": None,
+                "exposure_pct": None,
+            }
+        pnl = [float(row.get("pnl_quote") or 0.0) for row in trades]
+        temporal_valid = True
+        entries: list[datetime] = []
+        exits: list[datetime] = []
+        durations: list[float] = []
+        intervals: list[tuple[datetime, datetime]] = []
+        for row in trades:
+            entry = self._parse_time(row.get("entry_time"))
+            exit_at = self._parse_time(row.get("time"))
+            if (
+                entry is None
+                or exit_at is None
+                or entry.year <= 1
+                or exit_at.year <= 1
+                or exit_at < entry
+            ):
+                temporal_valid = False
+                continue
+            entries.append(entry)
+            exits.append(exit_at)
+            durations.append((exit_at - entry).total_seconds())
+            intervals.append((entry, exit_at))
+        first_entry = min(entries) if temporal_valid and entries else None
+        last_exit = max(exits) if temporal_valid and exits else None
+        trading_span = (
+            (last_exit - first_entry).total_seconds()
+            if first_entry is not None and last_exit is not None and last_exit >= first_entry
+            else None
+        )
+        exposure = None
+        if trading_span and trading_span > 0 and intervals and temporal_valid:
+            intervals.sort(key=lambda pair: pair[0])
+            covered = 0.0
+            start, end = intervals[0]
+            for next_start, next_end in intervals[1:]:
+                if next_start <= end:
+                    end = max(end, next_end)
+                else:
+                    covered += (end - start).total_seconds()
+                    start, end = next_start, next_end
+            covered += (end - start).total_seconds()
+            exposure = round(min(100.0, covered / trading_span * 100.0), 2)
+        equity_peak = None
+        if self._equity:
+            equity_peak = max(self.initial_capital, max(float(point["value"]) for point in self._equity))
+        return {
+            "equity_peak": equity_peak,
+            "best_trade_usd": max(pnl),
+            "worst_trade_usd": min(pnl),
+            "avg_trade_usd": math.fsum(pnl) / len(pnl),
+            "avg_trade_duration_seconds": (
+                round(math.fsum(durations) / len(durations), 2) if temporal_valid and durations else None
+            ),
+            "first_entry_at": first_entry.isoformat() if first_entry is not None else None,
+            "last_exit_at": last_exit.isoformat() if last_exit is not None else None,
+            "trading_span_seconds": round(trading_span, 2) if trading_span is not None else None,
+            "exposure_pct": exposure,
+        }
 
     def get_context(self) -> str:
         return StatisticsCalculator.format_context(self.statistics)

@@ -15,6 +15,7 @@ from src.utils.timeframe_validator import TimeframeValidator
 
 PRICE_CHART_DAYS = {"1h": 30, "4h": 90, "1d": 365}
 PRICE_CHART_FALLBACK_TIMEFRAME = "1d"
+PRICE_CHART_ERROR_TTL_SECONDS = 10.0
 
 
 class PerformanceRouter:
@@ -26,6 +27,7 @@ class PerformanceRouter:
         self.persistence = persistence
         self.exchange_manager = exchange_manager
         self.account = account
+        self._price_chart_tasks: dict[str, asyncio.Task[dict[str, Any]]] = {}
 
         self.router.add_api_route("/history", self.get_performance_history, methods=["GET"])
         self.router.add_api_route("/stats", self.get_statistics, methods=["GET"])
@@ -315,26 +317,52 @@ class PerformanceRouter:
         return markers
 
     async def get_price_chart(self, timeframe: str | None = None) -> dict[str, Any]:
-
         frame = self._chart_timeframe(timeframe)
         cache_key = f"{PRICE_CHART_CACHE_PREFIX}{frame}"
-        cached = self.dashboard_state.get_cached(cache_key, ttl_seconds=self.config.TIMEFRAME_MINUTES * 60)
-        if cached:
+        ttl_seconds = self.config.TIMEFRAME_MINUTES * 60
+        cached = self.dashboard_state.get_cached(cache_key, ttl_seconds=ttl_seconds)
+        if cached is not None and cached.get("available"):
             return cached
+        if cached is not None and self.dashboard_state.get_cached(
+            cache_key, ttl_seconds=PRICE_CHART_ERROR_TTL_SECONDS
+        ) is not None:
+            return cached
+        task = self._price_chart_tasks.get(cache_key)
+        if task is None or task.done():
+            task = asyncio.create_task(self._load_price_chart(cache_key))
+            self._price_chart_tasks[cache_key] = task
+        return await asyncio.shield(task)
+
+    async def _load_price_chart(self, cache_key: str) -> dict[str, Any]:
+        frame = cache_key.removeprefix(PRICE_CHART_CACHE_PREFIX)
         symbol = self.config.CRYPTO_PAIR
-        candles, reason = await self._load_candles(symbol, frame)
-        since_ms = int(candles[0]["t"]) if candles else None
-        trades = await self._price_trades(since_ms)
-        result = {
-            "pair": symbol,
-            "timeframe": frame,
-            "timeframes": list(PRICE_CHART_DAYS),
-            "days": PRICE_CHART_DAYS[frame],
-            "available": bool(candles),
-            "reason": reason,
-            "candles": candles,
-            "trades": trades,
-        }
-        if candles:
+        try:
+            candles, reason = await self._load_candles(symbol, frame)
+            since_ms = int(candles[0]["t"]) if candles else None
+            trades = await self._price_trades(since_ms)
+            result = {
+                "pair": symbol,
+                "timeframe": frame,
+                "timeframes": list(PRICE_CHART_DAYS),
+                "days": PRICE_CHART_DAYS[frame],
+                "available": bool(candles),
+                "reason": reason,
+                "candles": candles,
+                "trades": trades,
+            }
             self.dashboard_state.set_cached(cache_key, result)
-        return result
+            return result
+        except Exception:
+            self.logger.exception("Price chart load failed")
+            result = {
+                "pair": symbol,
+                "timeframe": frame,
+                "timeframes": list(PRICE_CHART_DAYS),
+                "days": PRICE_CHART_DAYS[frame],
+                "available": False,
+                "reason": "Market data unavailable",
+                "candles": [],
+                "trades": [],
+            }
+            self.dashboard_state.set_cached(cache_key, result)
+            return result

@@ -295,12 +295,7 @@ RISK/REWARD GUIDELINES (enforce the floor only when active):
 R/R: LONG/BUY reward = TP - entry, risk = entry - SL; SHORT/SELL reward = entry - TP, risk = SL - entry. Compute two positive distances from ONE explicit price triple, then divide reward by risk; multiply the ratio by risk to check it. Use null in JSON for HOLD/CLOSE. the bot recomputes the executable R/R after price/SL/TP normalization; your ratio is not the source of truth. Do not reuse R/R numbers from the previous analysis or quote an unverified ratio in other narrative sections/reasoning.
 {rr_check_rule}
 
-EV ENTRY GATE (new BUY/SELL):
-- Evaluate only after structure and the entry, SL and TP are fixed; never tighten SL or move TP to improve R/R or clear this gate.
-- The entry side's scenario must be in ev_scenarios with all six inputs; p_win is an honest forecast of reaching TP before SL, not a target.
-- Missing or invalid entry scenario, or net EV <= 0 after fees and slippage: HOLD on new entries.
-- Never raise p_win to clear the gate; if the honest estimate does not cover the costs, HOLD.
-- The 1.5x diagnostic threshold is not the entry rule.
+{entry_ev}
 
 POSITION SIZING:
 - Max position: active cap {profile_cap_text}{cap_note}; fallback {max_pos:.2f} ({max_pos_percent:.0f}%) if no profile. BUY/SELL: 0 < position_size <= cap; HOLD: position_size = 0.
@@ -380,9 +375,21 @@ If 365D or Weekly trend conflicts with the chosen side, state the conflict in an
 For BUY/SELL against the 365D trend, write "365D MACRO CONFLICT: [direction]" in analysis.reasoning.
 """
 
+ENTRY_EV = """EV ENTRY GATE (new BUY/SELL):
+- Evaluate only after structure and the entry, SL and TP are fixed; never tighten SL or move TP to improve R/R or clear this gate.
+- The entry side's scenario must be in ev_scenarios with all six inputs; p_win is an honest forecast of reaching TP before SL, not a target.
+- Missing or invalid entry scenario, or net EV <= 0 after fees and slippage: HOLD on new entries.
+- Never raise p_win to clear the gate; if the honest estimate does not cover the costs, HOLD.
+- The 1.5x diagnostic threshold is not the entry rule."""
+
+MINIMAL_EV = """EV DIAGNOSTICS (not an entry gate for this profile):
+- Record evaluated sides in ev_scenarios with all six inputs when available; p_win is an honest forecast of reaching TP before SL.
+- A missing or incomplete scenario, or net EV <= 0 after fees and slippage, does not block an entry in this profile.
+- Never raise p_win to clear a diagnostic threshold; the 1.5x threshold is informational."""
+
 MINIMAL_DECISION_RULES = """## Decision Rules
 
-This profile keeps the decision compact: direction, invalidation, risk and costs. No regime table, confluence quota, EV entry gate, nearest-TP block or transitional DI block applies.
+This profile keeps the decision compact: direction, invalidation, risk and costs. {compact_policy}
 
 SIGNALS:
 <ENTRY_RR_RULE>
@@ -405,7 +412,7 @@ STOP LOSS & TAKE PROFIT:
   - TP distance <= 50% of entry; clamp any larger value to 50%.
   - A new-entry SL below the hard floor: reject as HOLD; never widen it automatically to the floor and never tighten the setup to clear R/R.
 - SL level: LONG below swing low or range support, SHORT above swing high or range resistance; place it beyond the structural level that invalidates the thesis. Excluded SL sources: SMA, VWAP, TWAP, Bollinger, Keltner, Parabolic SAR, Chandelier, Ichimoku, 1x ATR rows. No structural level: fallback ATR × the active risk profile ATR multiple ({sl_multiple_text}), capped at 10%.
-- TP level: a qualifying structural level on the target side (retested support/resistance, classic or Fibonacci pivots, Donchian or window high/low). Nearest-level mismatches are diagnostics only and never force HOLD.
+- TP level: a qualifying structural level on the target side (retested support/resistance, classic or Fibonacci pivots, Donchian or window high/low). {compact_tp}
 - R/R: compute reward/risk from ONE explicit entry, SL and TP triple; use null for HOLD/CLOSE. The bot recomputes executable R/R and enforces the active floor; your ratio is not the source of truth.
 {rr_check_rule}
 HARD RULE: BUY/SELL requires an SL that invalidates the thesis and a qualifying TP; fallback SL uses the active risk profile ATR multiple when no structural level exists. A new-entry SL whose fraction abs(entry − SL) / entry is below max(ATR / entry, 0.01, technical floor fraction), or with missing ATR, is HOLD, never auto-widened or tightened to clear any gate.
@@ -413,10 +420,7 @@ HARD RULE: BUY/SELL requires an SL that invalidates the thesis and a qualifying 
 RISK/REWARD GUIDELINES (enforce the floor only when active):
 <RR_GATE_RULES>
 
-EV DIAGNOSTICS (not an entry gate for this profile):
-- Record evaluated sides in ev_scenarios with all six inputs when available; p_win is an honest forecast of reaching TP before SL.
-- A missing or incomplete scenario, or net EV <= 0 after fees and slippage, does not block an entry in this profile.
-- Never raise p_win to clear a diagnostic threshold; the 1.5x threshold is informational.
+{compact_ev}
 
 POSITION SIZING:
 - Max position: active cap {profile_cap_text}{cap_note}; fallback {max_pos:.2f} ({max_pos_percent:.0f}%) if no profile. BUY/SELL: 0 < position_size <= cap; HOLD: position_size = 0.

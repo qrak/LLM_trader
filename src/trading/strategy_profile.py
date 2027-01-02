@@ -3,9 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 DEFAULT_PROFILE = "default"
-STRATEGY_PROFILES = ("default", "classic", "current", "current+", "minimal")
+STRATEGY_PROFILES = ("default", "classic", "current", "minimal+", "minimal")
 DIAGNOSTIC_EV_PROFILES = frozenset({"classic", "minimal"})
-PAPER_ONLY_PROFILES = frozenset({"classic", "current", "current+", "minimal"})
+PAPER_ONLY_PROFILES = frozenset({"classic", "current", "minimal+", "minimal"})
 
 
 @dataclass(frozen=True, slots=True)

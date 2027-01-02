@@ -78,7 +78,7 @@ is rejected with `422`; use **Rynki**.
 The **Rynki** tab is a table with one row per independent analysis cycle:
 **Para** (pair input), **Interwał** (timeframe select), **Giełda** (exchange select: `auto` or a
 supported exchange), **Provider LLM** (provider select showing the configured model and whether its
-key is available), **Profil** (strategy-profile select: `default`, `classic`, `current`, `current+` or
+key is available), **Profil** (strategy-profile select: `default`, `classic`, `current`, `minimal+` or
 `minimal`; named options are marked `(paper only)`), **Analizy/dobę** (1440 / timeframe minutes;
 `1w` is shown as `1/tydz.`) and **Akcje**. One row is one pair + timeframe + exchange + provider +
 strategy profile; rows are never a cross product. The same pair, timeframe and exchange may appear
@@ -108,7 +108,7 @@ The API contract:
     (`[]` when none is wired), each row carrying `strategy_profile`;
   - `market_options`: `{timeframes, exchanges, strategy_profiles, providers}` where `timeframes` is
     `TimeframeValidator.SUPPORTED_TIMEFRAMES`, `exchanges` is `["auto", *SUPPORTED_EXCHANGES]`,
-    `strategy_profiles` is `["default", "classic", "current", "current+", "minimal"]` and `providers` starts
+    `strategy_profiles` is `["default", "classic", "current", "minimal+", "minimal"]` and `providers` starts
     with `{name: "default", label, model, ready}` followed by one entry per provider from
     `src/config/provider_catalog.py`. `model` is read from `[ai_providers]` for the
     provider's `model_key`; `ready` says whether `api_key_env` is set in the environment or

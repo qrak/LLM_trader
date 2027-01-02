@@ -169,7 +169,7 @@ def test_settings_config_exposes_profiles_and_saves_them(tmp_path):
     first = editor.read_config()
     assert first["markets"][0]["strategy_profile"] == "default"
     assert first["market_options"]["strategy_profiles"] == [
-        "default", "classic", "current", "current+", "minimal",
+        "default", "classic", "current", "minimal+", "minimal",
     ]
     row = dict(first["markets"][0])
     row["strategy_profile"] = "classic"
